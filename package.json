@@ -1,0 +1,20 @@
+{
+  "name": "gem-trade",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vue-tsc --noEmit && vite build",
+    "start": "node server/app.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "vue": "^3.5.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "typescript": "~5.9.0",
+    "vue-tsc": "^3.1.0"
+  }
+}
