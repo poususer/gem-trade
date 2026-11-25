@@ -474,7 +474,7 @@ const demo: Card[] = [
           </div>
         </section>
         <aside>
-          <GemTray ref="gemTray" :game="g" :me="me" :moves="moves" :muted="muted" :locked="pending || !online" @take="act" />
+          <GemTray ref="gemTray" :game="g" :me="me" :moves="moves" :muted="muted" :locked="pending || !online" :turn-hint="desc" @take="act" />
           <section class="panel">
             <h2>商会印记</h2>
             <div class="goal" v-for="o in g.goals">

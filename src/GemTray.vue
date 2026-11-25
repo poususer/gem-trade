@@ -10,6 +10,7 @@ const props = defineProps({
   moves: { type: Array, required: true },
   muted: Boolean,
   locked: Boolean,
+  turnHint: String,
 });
 const emit = defineEmits(["take"]);
 const names = ["红宝石", "蓝宝石", "祖母绿", "月光石", "紫水晶", "黄金"];
@@ -47,6 +48,45 @@ const available = (c) =>
   props.game.bank[c] - picked.value.filter((x) => x === c).length;
 const possible = (c) =>
   !props.locked && takes.value.some((a) => covers(a, [...picked.value, c]));
+const blockedHint = ref("");
+const pair = computed(() => picked.value.length === 2 && picked.value[0] === picked.value[1]);
+const pickGuide = computed(() => {
+  if (props.locked) return props.moves.length ? "正在提交行动，请稍候。" : props.turnHint;
+  if (!takes.value.length) {
+    if (props.game.turn === props.me && props.game.phase === "act" && !props.game.done)
+      return props.moves.length ? "宝石池已没有彩色宝石，请选择其他行动。" : "当前席位由 AI 托管。";
+    return props.turnHint;
+  }
+  if (pair.value) return "已选两枚同色，本回合不能再拿第三枚。可以确认拿取，或点盘中宝石撤回。";
+  const count = picked.value.length;
+  const distinct = takes.value.find(a => new Set(a.cs).size === a.cs.length)?.cs.length;
+  if (choice.value) {
+    if (count === 1 && possible(picked.value[0])) return "池中只剩一种颜色。可以确认拿一枚，也可以再拿一枚同色。";
+    return count === 3 ? "三种颜色已选齐，可以确认拿取。" : "池中可取的颜色已选齐，可以确认拿取。";
+  }
+  if (!count) return distinct < 3
+    ? `池中可取的颜色只剩 ${distinct} 种，可以每色各拿一枚。`
+    : "拿三种不同颜色各一枚，或从库存至少四枚的一色拿两枚。";
+  if (count === 1 && possible(picked.value[0])) return "可以再拿一枚同色，或继续选其他颜色。";
+  if (count === 1) {
+    const c = picked.value[0];
+    return `拿取前${names[c]}只有 ${props.game.bank[c]} 枚，不足 4 枚。请再选 ${distinct - 1} 种其他颜色。`;
+  }
+  return `再选 ${distinct - count} 种不同颜色，各拿一枚。`;
+});
+function explainPick(c) {
+  if (c === 5) return props.game.bank[5] > 0
+    ? "黄金不能直接拿取。预留一张明牌或从牌堆盲留时，可获得一枚黄金。"
+    : "黄金不能直接拿取。金池已空，现在预留卡牌也不会获得黄金。";
+  if (!takes.value.length || props.locked || pair.value || picked.value.length === 3)
+    return pickGuide.value;
+  if (picked.value.length === 1 && picked.value[0] === c && props.game.bank[c] < 4)
+    return `拿取前${names[c]}有 ${props.game.bank[c]} 枚，至少要有 4 枚才能拿两枚同色。`;
+  if (props.game.bank[c] === 0) return `${names[c]}已取空，请选池中还有的颜色。`;
+  if (picked.value.includes(c)) return "盘中已有不同颜色，每种只能拿一枚。可以点盘中宝石撤回重选。";
+  return pickGuide.value;
+}
+watch([() => props.locked, () => props.turnHint], () => { blockedHint.value = ""; });
 let studio,
   observer,
   disposed = false;
@@ -128,7 +168,11 @@ function copyGem(c) {
   return piece;
 }
 function pick(c) {
-  if (!possible(c)) return;
+  if (!possible(c)) {
+    blockedHint.value = explainPick(c);
+    return;
+  }
+  blockedHint.value = "";
   unlock();
   const i = selection.value.indexOf(null);
   const gem = copyGem(c);
@@ -151,11 +195,13 @@ function undo(i) {
   const c = selection.value[i],
     gem = flights[i];
   if (c === null || props.locked) return;
+  blockedHint.value = "";
   selection.value[i] = flights[i] = null;
   if (!props.muted) gemSound(c, "return");
   gem.move(wells[c], gem.remove);
 }
 function clear() {
+  blockedHint.value = "";
   flights.forEach((gem) => gem?.remove());
   flights.fill(null);
   selection.value = [null, null, null];
@@ -213,9 +259,9 @@ const prospects = computed(() => {
       <button
         v-for="(n, c) in game.bank"
         :key="c"
-        :disabled="!possible(c)"
-        :aria-label="names[c] + '，库存 ' + available(c)"
-        :title="c === 5 ? '预留卡牌时获得黄金' : names[c]"
+        :class="{ unavailable: !possible(c) }"
+        :aria-label="names[c] + '，库存 ' + available(c) + (possible(c) ? '' : '，查看取石限制')"
+        :title="possible(c) ? names[c] : explainPick(c)"
         @click="pick(c)"
         @pointermove="tilt(c, $event)"
         @pointerleave="tilt(c, null)"
@@ -243,6 +289,7 @@ const prospects = computed(() => {
         @click="undo(i)"
       ></button>
     </div>
+    <p class="pick-hint" :class="{ blocked: blockedHint }" role="status">{{ blockedHint || pickGuide }}</p>
     <button
       class="gold"
       :disabled="locked || !choice"
@@ -293,10 +340,18 @@ const prospects = computed(() => {
   gap: 2px;
   color: #efdfc5;
 }
-.bank button:disabled {
+.bank button.unavailable {
   opacity: 1;
   color: #b8b2a6;
 }
+.pick-hint {
+  min-height: 2.9em;
+  margin: 0 0 10px;
+  color: #d4c8b9;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.pick-hint.blocked { color: #ffce90; }
 .bank button > span:last-child {
   font-size: clamp(10px, 0.8vw, 13px);
   white-space: nowrap;
