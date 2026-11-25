@@ -5,14 +5,9 @@ export function fly(
   if (!seats || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const end = seats.children[event.seat]?.getBoundingClientRect();
   if (!end) return;
-  const sources =
-    event.type === "take"
-      ? (event.cs || []).map(
-          (c) => document.querySelectorAll(".bank .jewel")[c],
-        )
-      : ["buy", "reserve"].includes(event.type)
-        ? [document.querySelector('[data-card="' + event.target + '"]')]
-        : [];
+  const sources = ["buy", "reserve"].includes(event.type)
+    ? [document.querySelector('[data-card="' + event.target + '"]')]
+    : [];
   sources.forEach((source, i) => {
     if (!source) return;
     const from = source.getBoundingClientRect(),

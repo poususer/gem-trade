@@ -3,6 +3,7 @@ import { ref, computed, onMounted, nextTick } from "vue";
 import { arts, colors, tiers, labels } from "./types";
 import type { Room, Card, Action } from "./types";
 import GemCard from "./GemCard.vue";
+import GemTray from "./GemTray.vue";
 import { fly } from "./motion";
 import { unlock, sound } from "./audio";
 const room = ref<Room | null>(null),
@@ -19,8 +20,8 @@ const error = ref(""),
   muted = ref(localStorage.getItem("atelier-muted") === "1"),
   pending = ref(false),
   online = ref(false),
-  selected = ref<Card | null>(null),
-  chips = ref<number[]>([]);
+  selected = ref<Card | null>(null);
+const gemTray = ref<InstanceType<typeof GemTray> | null>(null);
 const logOpen = ref(false),
   status = ref(""),
   seatBox = ref<HTMLElement | null>(null);
@@ -87,14 +88,20 @@ function connect(frame: Record<string, unknown>) {
     if (data.event === "state") {
       const old = g.value?.seq;
       const last = data.game?.log.at(-1);
-      if (old !== undefined && data.game?.seq === old + 1 && last)
-        fly(last, seatBox.value);
+      if (old !== undefined && data.game?.seq === old + 1 && last) {
+        const seat = seatBox.value?.children[last.seat];
+        if (last.type === "take") gemTray.value?.collect(last, seat);
+        else {
+          fly(last, seatBox.value);
+          if ((last.type === "reserve" || last.type === "blind") && g.value!.bank[5] > data.game.bank[5])
+            gemTray.value?.collect({seat:last.seat,cs:[5]}, seat);
+        }
+      }
       room.value = data;
       pending.value = false;
       error.value = "";
       if (old !== data.game?.seq) {
         selected.value = null;
-        chips.value = [];
         const last = data.game?.log.at(-1);
         if (old !== undefined && last) {
           if (!muted.value) sound(last.type);
@@ -176,38 +183,17 @@ function settings(
   msg({ type: "settings", seat: i, provider, strategy, orders });
 }
 function act(a?: Action) {
-  if (a && online.value) {
+  if (a && online.value && !pending.value) {
+    pending.value = true;
     msg({ type: "act", id: a.id, seq: g.value?.seq });
     selected.value = null;
-    chips.value = [];
   }
 }
 const moves = computed(() =>
-  room.value?.busy || room.value?.seats[me.value]?.away
+  !online.value || room.value?.busy || room.value?.seats[me.value]?.away
     ? []
     : g.value?.actions || [],
 );
-const take = computed(() => moves.value.filter((x) => x.type === "take"));
-const sorted = (cs: number[]) => [...cs].sort().join(",");
-const choice = computed(() =>
-  take.value.find((a) => sorted(a.cs!) === sorted(chips.value)),
-);
-function possible(c: number) {
-  const list = [...chips.value, c];
-  return take.value.some((a) =>
-    list.every(
-      (n) =>
-        a.cs!.filter((v) => v === n).length >=
-        list.filter((v) => v === n).length,
-    ),
-  );
-}
-function pick(c: number) {
-  if (possible(c)) {
-    chips.value.push(c);
-    if (!muted.value) sound("tap");
-  }
-}
 const desc = computed(() => {
   if (!online.value) return status.value || "正在连接";
   if (!g.value) return "";
@@ -488,27 +474,7 @@ const demo: Card[] = [
           </div>
         </section>
         <aside>
-          <section class="panel">
-            <h2>宝石池</h2>
-            <div class="bank">
-              <button
-                v-for="(n, c) in g.bank"
-                :disabled="!possible(c)"
-                @click="pick(c)"
-              >
-                <i class="jewel" :class="'c' + c"></i
-                ><span>{{ colors[c] }}</span
-                ><b>{{ n }}</b>
-              </button>
-            </div>
-            <div v-if="chips.length" class="tray">
-              {{ chips.map((c) => colors[c]).join(" · ") }}
-              <button @click="chips = []">重选</button>
-            </div>
-            <button class="gold" :disabled="!choice" @click="act(choice)">
-              确认拿取
-            </button>
-          </section>
+          <GemTray ref="gemTray" :game="g" :me="me" :moves="moves" :muted="muted" :locked="pending || !online" @take="act" />
           <section class="panel">
             <h2>商会印记</h2>
             <div class="goal" v-for="o in g.goals">

@@ -284,48 +284,17 @@ aside .gold {
 .jewel,
 .dot {
   display: inline-block;
-  --gem: #c75550;
-  background:
-    linear-gradient(135deg, #fff9, var(--gem) 36%, #0004 76%), var(--gem);
-  box-shadow: inset 0 0 0 1px #fff5;
+  background: var(--gem-image) center / contain no-repeat;
+  flex-shrink: 0;
 }
-.jewel {
-  width: 25px;
-  height: 24px;
-  clip-path: polygon(22% 0, 80% 0, 100% 39%, 51% 100%, 0 39%);
-  background:
-    conic-gradient(
-      from 20deg at 50% 40%,
-      var(--gem),
-      #fff9,
-      var(--gem),
-      #0005,
-      var(--gem),
-      #fff8,
-      var(--gem)
-    ),
-    var(--gem);
-}
-.dot {
-  border-radius: 50%;
-  width: 9px;
-  height: 9px;
-}
-.c1 {
-  --gem: #529dd7;
-}
-.c2 {
-  --gem: #59b588;
-}
-.c3 {
-  --gem: #dad8cd;
-}
-.c4 {
-  --gem: #ac82cb;
-}
-.c5 {
-  --gem: #e6ba5b;
-}
+.jewel { width: 28px; height: 27px; }
+.dot { width: 14px; height: 14px; }
+.c0 { --gem-image: url("/gems/ruby.png"); }
+.c1 { --gem-image: url("/gems/sapphire.png"); }
+.c2 { --gem-image: url("/gems/emerald.png"); }
+.c3 { --gem-image: url("/gems/moonstone.png"); }
+.c4 { --gem-image: url("/gems/amethyst.png"); }
+.c5 { --gem-image: url("/gems/gold.png"); }
 .compact {
   min-height: 190px;
 }
@@ -636,6 +605,10 @@ aside .panel {
   }
   .seats {
     gap: 6px;
+  }
+  .inventory {
+    gap: 4px;
+    flex-wrap: wrap;
   }
   .seats article {
     padding: 8px;

@@ -61,3 +61,28 @@ export function sound(type: string) {
     }
   });
 }
+
+export function gemSound(color: number, phase: "lift" | "return" | "land") {
+  if (!ctx || ctx.state !== "running") return;
+  const pitch = [587, 740, 659, 988, 831, 440][color];
+  const tones =
+    phase === "land"
+      ? [
+          [pitch, 0.062, 0.37],
+          [pitch * 2.62, 0.015, 0.15],
+          [155, 0.065, 0.08],
+        ]
+      : [[phase === "return" ? pitch * 0.7 : pitch, 0.045, 0.14]];
+  for (const [hz, volume, duration] of tones) {
+    const oscillator = ctx.createOscillator(),
+      gain = ctx.createGain(),
+      at = ctx.currentTime;
+    oscillator.frequency.value = hz;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(volume, at + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+    oscillator.connect(gain).connect(mix);
+    oscillator.start(at);
+    oscillator.stop(at + duration + 0.02);
+  }
+}
