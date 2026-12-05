@@ -4,13 +4,33 @@ import { createReadStream, statSync } from "node:fs";
 import { resolve, extname, sep } from "node:path";
 import { WebSocketServer } from "ws";
 import { createGame, play, view } from "./game.js";
-import { decide, providers, strategies, refreshLocalModel } from "./models.js";
+import {
+  applyModelConfig,
+  decide,
+  defaultProfile,
+  getModelConfigView,
+  getProvidersView,
+  isProfileUsable,
+  refreshModels,
+  strategies,
+} from "./models.js";
+import { handleModelConfigApi } from "./config-api.js";
 const root = resolve("dist"),
   rooms = new Map(),
-  port = Number(process.env.PORT || 8080);
-const server = http.createServer((req, res) => {
+  port = Number(process.env.PORT || process.env.GAME_PORT || 8080);
+
+const server = http.createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(new URL(req.url, "http://game").pathname);
+    if (path.startsWith("/api/")) {
+      await handleModelConfigApi(req, res, path, {
+        getModelConfigView,
+        applyModelConfig,
+        refreshModels,
+        broadcastAll,
+      });
+      return;
+    }
     const file = resolve(root, "." + (path === "/" ? "/index.html" : path));
     if (!file.startsWith(root + sep) || !statSync(file).isFile()) throw Error();
     const mime = {
@@ -29,8 +49,11 @@ const server = http.createServer((req, res) => {
       .on("error", () => res.destroy())
       .pipe(res);
   } catch {
-    res.writeHead(404);
-    res.end();
+    if (res.headersSent) res.destroy();
+    else {
+      res.writeHead(404);
+      res.end();
+    }
   }
 });
 const sockets = new WebSocketServer({
@@ -52,7 +75,7 @@ function broadcast(r) {
       busy: r.busy,
       error: r.error,
       orders: r.orders,
-      providers,
+      providers: getProvidersView(),
       strategies,
       seats: r.seats.map(({ name, ws, bot, away, profile }) => ({
         name,
@@ -64,6 +87,9 @@ function broadcast(r) {
       game: r.game && view(r.game, me),
     }),
   );
+}
+function broadcastAll() {
+  for (const room of rooms.values()) broadcast(room);
 }
 function tick(r) {
   clearTimeout(r.timer);
@@ -114,11 +140,7 @@ function tick(r) {
 function seat() {
   return {
     name: "空席",
-    profile: {
-      provider:
-        Object.keys(providers).find((id) => providers[id].available) || "",
-      strategy: "自主判断",
-    },
+    profile: defaultProfile(),
     ws: null,
     token: null,
     bot: false,
@@ -211,21 +233,26 @@ sockets.on("connection", (ws, req) => {
         return;
       }
       if (m.type === "settings" && !r.game && i === r.host) {
-        const dest = r.seats[m.seat];
+        const dest = r.seats[m.seat],
+          viewProviders = getProvidersView(),
+          provider = String(m.provider || "");
         if (
           !dest ||
-          !(Object.hasOwn(providers, m.provider) || m.provider === "") ||
+          !(Object.hasOwn(viewProviders, provider) || provider === "") ||
           !strategies.includes(m.strategy)
         )
           throw Error("设置无效");
-        dest.profile = { provider: m.provider, strategy: m.strategy };
+        dest.profile = {
+          provider,
+          strategy: m.strategy,
+          model: provider
+            ? String(m.model || "").slice(0, 120) ||
+              viewProviders[provider].model
+            : "",
+        };
         r.orders = !!m.orders;
       } else if (m.type === "start" && !r.game && i === r.host) {
-        if (
-          r.seats.some(
-            (s) => !s.token && !providers[s.profile.provider]?.available,
-          )
-        )
+        if (r.seats.some((s) => !s.token && !isProfileUsable(s.profile)))
           throw Error("请为每个空席选择可用模型");
         r.seats.forEach((s, i) => {
           if (!s.token) {
@@ -286,8 +313,9 @@ setInterval(() => {
       rooms.delete(id);
     }
 }, 15000).unref();
-await refreshLocalModel();
-setInterval(refreshLocalModel, 60000).unref();
+await refreshModels();
+setInterval(() => refreshModels("ollama").catch(() => {}), 60000).unref();
+setInterval(() => refreshModels("bailian").catch(() => {}), 300000).unref();
 server.listen(port, "0.0.0.0", () =>
   console.log("Gem Atelier listening on " + port),
 );

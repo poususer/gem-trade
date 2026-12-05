@@ -10,15 +10,27 @@
 
 ## 模型配置
 
-复制 `.env.example` 到 `.env`，修改所需供应商后执行 `docker compose up -d`。云端密钥只在服务端读取。
+本地 `npm start` 会自动读取项目根目录的 `.env`；已有的系统环境变量优先，`.env` 只做补位。`.env` 已被 `.gitignore` 忽略，真实密钥只放在这里。Docker 部署时由 `compose.yaml` 透传同名环境变量。
 
 |供应商|配置|
 |---|---|
-|本地 Ollama|`OLLAMA_URL` 指向容器可达的 Ollama 服务，`OLLAMA_MODEL` 填已下载的对话模型。默认通过 host.docker.internal 连接宿主机的 qwen3.5:4b。|
+|Docker Ollama|`OLLAMA_URL` 指向 Ollama 服务，本地默认 `http://127.0.0.1:11435`；`OLLAMA_MODEL` 填已下载的对话模型。服务端从 `/api/tags` 自动读取可用对话模型。|
+|百炼 API|`BAILIAN_BASE_URL`、`BAILIAN_API_KEY`、`BAILIAN_MODEL` 和 `BAILIAN_MODELS`。默认使用 `https://dashscope.aliyuncs.com/compatible-mode/v1`，也兼容 `DASHSCOPE_*` 变量名。|
 |DeepSeek|`DEEPSEEK_API_KEY` 和 `DEEPSEEK_MODEL`|
 |OpenAI GPT|`OPENAI_API_KEY` 和 `OPENAI_MODEL`|
 
-房主可按席位选供应商和策略。真人席可选“等待真人”以关闭该席的模型托管。主动离席可立即托管，掉线则在轮到该席后等待 60 秒。重新连接后，正在处理的 AI 回合结束时交还席位。模型调用失败时保留局面，页面提供重试。
+页面右上角提供「模型配置」：可查看各供应商的连接状态和脱敏 Key，修改地址、默认模型、可选模型和 API Key（留空保留原 Key），并立即保存、检测连接。Ollama 模型列表会在刷新后写入席位选择；保存时可选择同时写回本机 `.env`。API Key 只在服务端使用，浏览器只会看到 `sk-ws-***` 这类脱敏提示。
+
+模型配置接口只接受本机回环地址（`127.0.0.1`、`localhost`、`::1`），局域网玩家访问会得到 `403`，页面也不会显示配置入口。写操作还要求同源 `Origin` 和 `Content-Type: application/json`，避免跨站页面借本机浏览器改写配置。
+
+本地 Ollama 容器使用 `11435` 映射：
+
+```sh
+docker start ollama
+curl http://127.0.0.1:11435/api/tags
+```
+
+房主可按席位选供应商、具体模型和策略。真人席可选“等待真人”以关闭该席的模型托管。主动离席可立即托管，掉线则在轮到该席后等待 60 秒。重新连接后，正在处理的 AI 回合结束时交还席位。模型调用失败时保留局面，页面提供重试。
 
 ## 游戏
 

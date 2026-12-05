@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick } from "vue";
 import { arts, colors, tiers, labels } from "./types";
-import type { Room, Card, Action } from "./types";
+import type { Room, Card, Action, ModelConfig, ProviderInfo } from "./types";
 import GemCard from "./GemCard.vue";
 import GemTray from "./GemTray.vue";
 import { fly } from "./motion";
@@ -10,7 +10,12 @@ const room = ref<Room | null>(null),
   g = computed(() => room.value?.game),
   me = computed(() => room.value?.me ?? -1);
 const player = computed(() => g.value?.players[me.value]),
-  isHost = computed(() => room.value?.host === me.value);
+  isHost = computed(() => room.value?.host === me.value),
+  isLocalClient = computed(() =>
+    ["127.0.0.1", "localhost", "::1", "[::1]"].includes(
+      location.hostname.toLowerCase(),
+    ),
+  );
 const name = ref(localStorage.getItem("atelier-name") || ""),
   invite = ref(location.hash.slice(1)),
   joining = ref(!!invite.value);
@@ -21,6 +26,19 @@ const error = ref(""),
   pending = ref(false),
   online = ref(false),
   selected = ref<Card | null>(null);
+const configOpen = ref(false),
+  configPersist = ref(true),
+  configBusy = ref(false),
+  configMsg = ref(""),
+  configError = ref(""),
+  configDenied = ref(false),
+  config = ref<ModelConfig | null>(null),
+  configDraft = ref<
+    Record<string, { url: string; model: string; models: string; apiKey: string }>
+  >({});
+const canConfigure = computed(
+  () => isLocalClient.value && !configDenied.value,
+);
 const gemTray = ref<InstanceType<typeof GemTray> | null>(null);
 const logOpen = ref(false),
   status = ref(""),
@@ -179,8 +197,126 @@ function settings(
   provider: string,
   strategy: string,
   orders = room.value!.orders,
+  model = room.value!.seats[i]?.profile.model || "",
 ) {
-  msg({ type: "settings", seat: i, provider, strategy, orders });
+  msg({ type: "settings", seat: i, provider, strategy, orders, model });
+}
+function setProvider(i: number, provider: string) {
+  const p = provider ? room.value?.providers[provider] : null;
+  settings(
+    i,
+    provider,
+    room.value!.seats[i].profile.strategy,
+    undefined,
+    p?.models[0] || p?.model || "",
+  );
+}
+function seatModels(provider: string) {
+  return provider ? room.value?.providers[provider]?.models || [] : [];
+}
+function seatModel(i: number) {
+  const s = room.value?.seats[i];
+  return s
+    ? s.profile.model || room.value?.providers[s.profile.provider]?.model || ""
+    : "";
+}
+async function loadConfig() {
+  configError.value = "";
+  configMsg.value = "";
+  try {
+    const response = await fetch("/api/model-config", { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 403) {
+      configDenied.value = true;
+      configOpen.value = false;
+      error.value = data.error || "仅本机可查看或修改模型配置";
+      return;
+    }
+    if (!response.ok) throw Error(data.error || "读取模型配置失败");
+    applyConfig(data);
+  } catch (e) {
+    configError.value = e instanceof Error ? e.message : "读取模型配置失败";
+  }
+}
+function applyConfig(data: ModelConfig) {
+  config.value = data;
+  const draft: typeof configDraft.value = {};
+  for (const [id, p] of Object.entries(data.providers || {}))
+    draft[id] = {
+      url: p.url || "",
+      model: p.model || "",
+      models: (p.models || []).join(", "),
+      apiKey: "",
+    };
+  configDraft.value = draft;
+}
+async function openConfig() {
+  if (!canConfigure.value) return;
+  configOpen.value = true;
+  await loadConfig();
+}
+function configPayload() {
+  const providers: Record<string, unknown> = {};
+  for (const [id, d] of Object.entries(configDraft.value)) {
+    const item: Record<string, unknown> = {
+      url: d.url.trim(),
+      model: d.model.trim(),
+    };
+    if (id !== "ollama") {
+      item.models = d.models
+        .split(/[,\n]/)
+        .map((model) => model.trim())
+        .filter(Boolean);
+      if (d.apiKey.trim()) item.apiKey = d.apiKey.trim();
+    }
+    providers[id] = item;
+  }
+  return providers;
+}
+async function saveConfig() {
+  if (configBusy.value) return;
+  configBusy.value = true;
+  configError.value = "";
+  configMsg.value = "正在保存并检测连接…";
+  try {
+    let response = await fetch("/api/model-config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        providers: configPayload(),
+        persist: configPersist.value,
+      }),
+    });
+    let data = await response.json().catch(() => ({}));
+    if (response.status === 403) {
+      configDenied.value = true;
+      configOpen.value = false;
+      throw Error(data.error || "仅本机可修改模型配置");
+    }
+    if (!response.ok) throw Error(data.error || "保存模型配置失败");
+    response = await fetch("/api/model-config/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    data = await response.json().catch(() => ({}));
+    if (!response.ok) throw Error(data.error || "连接检测失败");
+    applyConfig(data);
+    configMsg.value = configPersist.value
+      ? "已保存到本机 .env，并完成连接检测"
+      : "已在当前服务生效，并完成连接检测";
+  } catch (e) {
+    configMsg.value = "";
+    configError.value = e instanceof Error ? e.message : "模型配置失败";
+  } finally {
+    configBusy.value = false;
+  }
+}
+function providerStatus(p: ProviderInfo) {
+  if (p.kind !== "ollama" && !p.hasKey) return "未配置 Key";
+  if (p.status === "ok") return "已连接";
+  if (p.status === "error") return "连接失败";
+  return "待检测";
 }
 function act(a?: Action) {
   if (a && online.value && !pending.value) {
@@ -264,7 +400,8 @@ const demo: Card[] = [
         ><span class="crest">◇</span>琉光商会 <small>GEM ATELIER</small></a
       >
       <nav>
-        <button @click="guide = true">玩法指南</button
+        <button v-if="canConfigure" @click="openConfig">模型配置</button
+        ><button @click="guide = true">玩法指南</button
         ><button @click="toggle">{{ muted ? "开启声音" : "声音已开" }}</button>
       </nav>
     </header>
@@ -330,6 +467,22 @@ const demo: Card[] = [
         <button @click="copy">复制邀请链接</button><span>{{ hint }}</span
         ><button @click="exitRoom">离开房间</button>
       </div>
+      <div class="providerStrip">
+        <span
+          v-for="(p, k) in room.providers"
+          :key="k"
+          class="providerPill"
+          :class="{ ok: p.available, bad: p.status === 'error' }"
+        >
+          <b>{{ p.label || labels[k] }}</b>
+          {{
+            p.available
+              ? " · " + p.models.length + " 个模型"
+              : " · " + providerStatus(p)
+          }}
+        </span>
+        <button v-if="canConfigure" @click="openConfig">修改模型配置</button>
+      </div>
       <section class="setupgrid">
         <article class="panel" v-for="(s, i) in room.seats" :key="i">
           <span class="overline">SEAT 0{{ i + 1 }}</span>
@@ -348,11 +501,7 @@ const demo: Card[] = [
               :disabled="!isHost"
               :value="s.profile.provider"
               @change="
-                settings(
-                  i,
-                  ($event.target as HTMLSelectElement).value,
-                  s.profile.strategy,
-                )
+                setProvider(i, ($event.target as HTMLSelectElement).value)
               "
             >
               <option value="">等待真人</option>
@@ -364,6 +513,34 @@ const demo: Card[] = [
               >
                 {{ labels[k] }} · {{ p.model
                 }}{{ p.available ? "" : "（未配置）" }}
+              </option>
+            </select></label
+          ><label v-if="s.profile.provider"
+            >模型<select
+              :disabled="!isHost"
+              :value="seatModel(i)"
+              @change="
+                settings(
+                  i,
+                  s.profile.provider,
+                  s.profile.strategy,
+                  undefined,
+                  ($event.target as HTMLSelectElement).value,
+                )
+              "
+            >
+              <option
+                v-for="m in seatModels(s.profile.provider)"
+                :key="m"
+                :value="m"
+              >
+                {{ m }}
+              </option>
+              <option
+                v-if="!seatModels(s.profile.provider).includes(seatModel(i))"
+                :value="seatModel(i)"
+              >
+                {{ seatModel(i) }}
               </option>
             </select></label
           ><label
@@ -611,6 +788,84 @@ const demo: Card[] = [
             第 {{ x.round }} 轮 · {{ room?.seats[x.seat].name }} · {{ x.label }}
           </p></template
         >
+      </section>
+    </div>
+    <div v-if="configOpen" class="shade" @click.self="configOpen = false">
+      <section class="modal configModal">
+        <button class="close" @click="configOpen = false">关闭</button>
+        <span class="overline">MODEL ROUTING</span>
+        <h2>模型配置</h2>
+        <p class="configHint">
+          API Key 只保存在服务端，浏览器仅读取脱敏状态。Ollama 模型列表会自动从 Docker Ollama 刷新。
+        </p>
+        <div v-if="configError" class="configError">{{ configError }}</div>
+        <div v-if="configMsg" class="configMsg">{{ configMsg }}</div>
+        <div class="configbar">
+          <label class="check"
+            ><input type="checkbox" v-model="configPersist" />同时写入本机
+            .env（已被 git 忽略）</label
+          ><button
+            class="gold"
+            :disabled="configBusy || !config"
+            @click="saveConfig"
+          >
+            {{ configBusy ? "检测中…" : "保存并检测" }}
+          </button>
+        </div>
+        <div v-if="!config" class="configLoading">正在读取模型配置…</div>
+        <div v-else class="configgrid">
+          <article
+            v-for="(p, id) in config.providers"
+            v-show="configDraft[id]"
+            :key="id"
+            class="providerCard"
+          >
+            <div class="providerHead">
+              <b>{{ p.label }}</b
+              ><span class="badge" :class="p.status">{{
+                providerStatus(p)
+              }}</span>
+            </div>
+            <p class="providerMeta">
+              {{ p.message
+              }}<span v-if="p.latencyMs"> · {{ p.latencyMs }} ms</span>
+            </p>
+            <label
+              >服务地址<input
+                v-model="configDraft[id].url"
+                spellcheck="false"
+            /></label>
+            <label
+              >默认模型<input
+                v-model="configDraft[id].model"
+                spellcheck="false"
+            /></label>
+            <label v-if="id !== 'ollama'"
+              >可选模型<input
+                v-model="configDraft[id].models"
+                placeholder="逗号分隔"
+                spellcheck="false"
+            /></label>
+            <label v-if="id !== 'ollama'"
+              >API Key<input
+                v-model="configDraft[id].apiKey"
+                type="password"
+                autocomplete="off"
+                :placeholder="
+                  p.hasKey
+                    ? '留空保留已配置 Key（' + p.keyHint + '）'
+                    : '输入 API Key'
+                "
+            /></label>
+            <p v-if="id === 'ollama'" class="providerHint">
+              地址示例：http://127.0.0.1:11435，模型来自 /api/tags。
+            </p>
+            <div class="modelchips">
+              <span v-for="m in p.models" :key="m">{{ m }}</span>
+              <span v-if="!p.models.length" class="empty">暂无模型</span>
+            </div>
+          </article>
+        </div>
       </section>
     </div>
     <div class="toast" v-if="error" role="alert">

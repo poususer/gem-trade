@@ -47,6 +47,27 @@ export interface Game {
   goals: Goal[];
   orders: Goal[];
 }
+export interface ProviderInfo {
+  id: string;
+  label: string;
+  kind: "ollama" | "openai" | string;
+  url: string;
+  model: string;
+  models: string[];
+  available: boolean;
+  configured: boolean;
+  hasKey: boolean;
+  keyHint: string;
+  status: "ok" | "error" | "unknown" | "unconfigured" | string;
+  message: string;
+  latencyMs: number | null;
+  checkedAt: string | null;
+}
+export interface ModelConfig {
+  providers: Record<string, ProviderInfo>;
+  envIgnored: boolean;
+  persisted?: boolean;
+}
 export interface Room {
   inviteOrigin: string;
   code: string;
@@ -55,14 +76,14 @@ export interface Room {
   busy: boolean;
   error: string;
   orders: boolean;
-  providers: Record<string, { model: string; available: boolean }>;
+  providers: Record<string, ProviderInfo>;
   strategies: string[];
   seats: {
     name: string;
     online: boolean;
     away: boolean;
     bot: boolean;
-    profile: { provider: string; strategy: string };
+    profile: { provider: string; strategy: string; model: string };
   }[];
   game: Game | null;
 }
@@ -77,7 +98,8 @@ export const arts = [
 ];
 export const tiers = ["工坊", "工艺", "珍品"];
 export const labels: Record<string, string> = {
-  ollama: "Ollama",
+  ollama: "Docker Ollama",
+  bailian: "百炼 API",
   gpt: "GPT",
   deepseek: "DeepSeek",
   "": "等待真人",

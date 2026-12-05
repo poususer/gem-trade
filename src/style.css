@@ -327,6 +327,162 @@ small {
 .check input {
   width: auto;
 }
+.providerStrip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 14px;
+}
+.providerPill {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 11px;
+  color: var(--muted);
+  background: #121e19;
+  font-size: 13px;
+}
+.providerPill b {
+  color: #e8d8b5;
+}
+.providerPill.ok {
+  border-color: #4e725b;
+  color: #b9d7bd;
+}
+.providerPill.bad {
+  border-color: #7d4b42;
+  color: #e0a99b;
+}
+.providerStrip button {
+  margin-left: auto;
+  font-size: 13px;
+  padding: 0.45rem 0.8rem;
+}
+.configModal {
+  width: min(1000px, 100%);
+}
+.configHint {
+  margin-top: -4px;
+  font-size: 13px;
+}
+.configbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #121e19;
+}
+.configbar .check {
+  flex: 1;
+  margin: 0;
+}
+.configbar .gold {
+  width: auto;
+  min-width: 120px;
+}
+.configgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.providerCard {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  background: #15231d;
+}
+.providerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.providerHead b {
+  color: #efdfbd;
+  font: 17px "Noto Serif SC", SimSun, serif;
+}
+.badge {
+  border: 1px solid #555;
+  border-radius: 999px;
+  padding: 3px 8px;
+  color: #c5cabe;
+  font-size: 12px;
+}
+.badge.ok {
+  color: #9fd8ac;
+  border-color: #3f6a4b;
+  background: #1c3324;
+}
+.badge.error {
+  color: #e3a99a;
+  border-color: #75443b;
+  background: #32201c;
+}
+.badge.unconfigured {
+  color: #d8c18d;
+  border-color: #6c5b38;
+  background: #2d271a;
+}
+.providerMeta {
+  min-height: 20px;
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+.providerHint {
+  margin-top: -6px;
+  font-size: 12px;
+}
+.providerCard label {
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.providerCard input {
+  padding: 7px 9px;
+}
+.modelchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+.modelchips span {
+  border: 1px solid #35483c;
+  border-radius: 5px;
+  background: #203129;
+  color: #b9c7b7;
+  padding: 3px 7px;
+  font-size: 11px;
+}
+.modelchips span.empty {
+  color: #7f8c80;
+}
+.configLoading {
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+}
+.configError,
+.configMsg {
+  margin: 8px 0;
+  border-radius: 7px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.configError {
+  border: 1px solid #75443b;
+  background: #3a211d;
+  color: #efb5a7;
+}
+.configMsg {
+  border: 1px solid #3f6a4b;
+  background: #1b3323;
+  color: #acd8b6;
+}
 .tabletitle {
   justify-content: space-between;
 }
@@ -511,6 +667,9 @@ aside .panel {
 @media (max-width: 900px) {
   .homegrid,
   .playgrid {
+    grid-template-columns: 1fr;
+  }
+  .configgrid {
     grid-template-columns: 1fr;
   }
   .setupgrid,
