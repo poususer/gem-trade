@@ -10,26 +10,28 @@ const common = `
 uniform mat4 modelMatrix;
 varying vec3 point,n,v;
 ${studioLight}
-vec3 expose(vec3 c){c=max(c,vec3(0.));return clamp((c/(c+.72)-.10)*1.19+.072,0.,1.);}
+vec3 expose(vec3 c){c=max(c,vec3(0.));return clamp((c/(c+.72)-.095)*1.19+.068,0.,1.);}
 `;
 function stampTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = 768;
   canvas.height = 384;
   const g = canvas.getContext("2d");
-  g.fillStyle = "black";
-  g.fillRect(0, 0, 768, 384);
-  g.strokeStyle = g.fillStyle = "white";
-  g.lineWidth = 8;
-  g.beginPath();
-  g.moveTo(222, 192);
-  g.lineTo(270, 143);
-  g.lineTo(318, 192);
-  g.lineTo(270, 241);
-  g.closePath();
-  g.stroke();
-  g.font = "bold 67px Georgia";
-  g.fillText("999.9", 352, 213);
+  if (g) {
+    g.fillStyle = "black";
+    g.fillRect(0, 0, 768, 384);
+    g.strokeStyle = g.fillStyle = "white";
+    g.lineWidth = 8;
+    g.beginPath();
+    g.moveTo(222, 192);
+    g.lineTo(270, 143);
+    g.lineTo(318, 192);
+    g.lineTo(270, 241);
+    g.closePath();
+    g.stroke();
+    g.font = "bold 67px Georgia";
+    g.fillText("999.9", 352, 213);
+  }
   return new T.CanvasTexture(canvas);
 }
 export function bullion() {
@@ -59,16 +61,20 @@ export function bullion() {
  void main(){
  vec3 N=normalize(n),V=normalize(v);
  float top=smoothstep(.8,.97,N.z);
+ float edgeGrip=pow(1.-max(dot(N,V),0.),2.2);
  float grain=sin(point.y*210.+.5*sin(point.x*6.))*.0025;
  vec3 brushed=normalize(N+vec3(point.x*.14,point.y*.53+grain,0.)*top);
  vec3 ray=reflect(-V,brushed), reflection=studio(ray);
  vec3 world=normalize(mat3(viewMatrix*modelMatrix)*ray);
  float strip=dot(world,normalize(vec3(-.55,.81,.20)));
- float band=exp(-pow((strip+.18)/.14,2.));
+ float bandOffset=(strip+.18)/.14;
+ float band=exp(-bandOffset*bandOffset);
  float broad=smoothstep(-.72,-.16,strip)*(1.-smoothstep(-.16,.02,strip));
- float glint=exp(-pow((strip+.40)/.031,2.));
- vec3 gold=vec3(1.06,.56,.14)*(.19+.45*max(N.z,0.)+grain);
- gold+=(reflection+vec3(2.9*band+1.15*broad+3.*glint))*vec3(1.5,.93,.39);
+ float glintOffset=(strip+.40)/.031;
+ float glint=exp(-glintOffset*glintOffset);
+ vec3 gold=vec3(1.08,.58,.14)*(.21+.46*max(N.z,0.)+grain);
+ gold+=(reflection+vec3(2.9*band+1.18*broad+3.1*glint))*vec3(1.52,.94,.38);
+ gold*=mix(1.,.72,edgeGrip);
  vec2 uv=point.xy/vec2(1.94,.92)+.5;
  float ink=texture2D(stamp,uv).r*top,lip=texture2D(stamp,uv+vec2(.002,.006)).r*top;
  gl_FragColor=vec4(expose(gold*(1.-ink*.62))+vec3(.38,.27,.10)*(lip-ink),1.);

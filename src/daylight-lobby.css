@@ -1,0 +1,473 @@
+/* Materials shared by the room controls, seat cards and model configuration. */
+body:has(.daylight-lobby),
+.daylight-config {
+  --day-ink: #382e25;
+  --day-muted: #655643;
+  --day-edge: #b48e5c;
+  --day-border: #bca681;
+  --day-paper: #fffbf1;
+  --day-cream: #faf0db;
+  --day-jade: #315e4f;
+  --day-jade-hover: #267361;
+  --day-jade-paper: #e4efe5;
+  --day-plum: #653c68;
+  --day-plum-paper: #ede0ec;
+  --day-clay: #833d30;
+  --day-clay-paper: #f8e8df;
+  --day-serif: "STSong", "SimSun", "Songti SC", serif;
+  --day-wood:
+    repeating-linear-gradient(97deg, #9659210b 0 1px, transparent 2px 9px),
+    linear-gradient(105deg, #efdcbb, #f8e9cf 49%, #e8cc9f);
+  --day-sheet: linear-gradient(125deg, var(--day-paper), var(--day-cream));
+  --day-inlay: inset 0 0 0 3px #fff8e7d9, 0 3px 8px #71482020;
+  color: var(--day-ink);
+  color-scheme: light;
+}
+
+body:has(.daylight-lobby) {
+  background: radial-gradient(ellipse at 20% 0, #fffaf0, transparent 67%), #f0e2c9;
+}
+
+.shell:has(> .daylight-lobby) {
+  max-width: 1220px;
+}
+
+.shell:has(> .daylight-lobby) > header {
+  min-height: 58px;
+  height: auto;
+  margin-bottom: clamp(12px, 2vw, 22px);
+  padding: 10px 0;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-color: var(--day-border);
+}
+
+.shell:has(> .daylight-lobby) :is(.brand, .brand small) {
+  color: var(--day-jade);
+}
+
+.shell:has(> .daylight-lobby) .brand {
+  font-family: var(--day-serif);
+}
+
+.shell:has(> .daylight-lobby) .crest {
+  color: var(--day-plum);
+}
+
+:is(.daylight-lobby, .daylight-config) :is(p, label) {
+  color: var(--day-muted);
+}
+
+:is(.daylight-lobby, .daylight-config) :is(button, input, select, textarea),
+.daylight-lobby .apiTabs button,
+.shell:has(> .daylight-lobby) > header button {
+  border-color: var(--day-border);
+  background: var(--day-paper);
+  color: var(--day-ink);
+}
+
+:is(.daylight-lobby, .daylight-config) :is(button, input, select, textarea):focus-visible,
+.shell:has(> .daylight-lobby) > header :is(a, button):focus-visible {
+  outline: 2px solid var(--day-jade-hover);
+  outline-offset: 2px;
+}
+
+:is(.daylight-lobby, .daylight-config) button:hover:enabled,
+.shell:has(> .daylight-lobby) > header button:hover:enabled {
+  border-color: var(--day-jade-hover);
+  background: var(--day-jade-paper);
+  color: var(--day-jade);
+}
+
+:is(.daylight-lobby, .daylight-config) button:disabled {
+  color: var(--day-muted);
+  background: var(--day-cream);
+  opacity: 0.72;
+}
+
+.daylight-lobby {
+  --muted: var(--day-muted);
+  gap: 12px;
+  padding: clamp(10px, 1.7vw, 20px);
+  border: 1px solid var(--day-edge);
+  border-radius: 12px;
+  background: var(--day-wood);
+  box-shadow: var(--day-inlay);
+}
+
+.daylight-lobby :is(.roomHeaderBar, .launchBar, .seatCard),
+.daylight-config .providerCard {
+  min-width: 0;
+  border: 1px solid var(--day-border);
+  border-radius: 6px 12px;
+  background: var(--day-sheet);
+  box-shadow: var(--day-inlay);
+}
+
+.daylight-lobby :is(.roomHeaderBar, .launchBar) {
+  padding: 14px 18px;
+  gap: 10px 18px;
+}
+
+.daylight-lobby .roomCodeRow h1 {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--day-ink);
+  font: 700 clamp(20px, 3vw, 27px) var(--day-serif);
+}
+
+.daylight-lobby .roomCodeBadge {
+  border-color: #c7a6c4;
+  color: var(--day-plum);
+  background: var(--day-plum-paper);
+}
+
+.daylight-lobby :is(.copyFeedback, .configTrigger, .subtleBtn, .fillAiBtn) {
+  color: var(--day-jade);
+}
+
+.daylight-lobby .hostBanner {
+  border: 1px solid var(--day-border);
+  border-inline-start: 4px solid var(--day-edge);
+  border-radius: 5px 9px;
+  padding: 10px 13px;
+  color: #614727;
+  background: var(--day-cream);
+}
+
+.daylight-lobby .hostBanner.urgent {
+  border-color: #a66943;
+  background: var(--day-clay-paper);
+  color: var(--day-clay);
+}
+
+.daylight-lobby :is(.hostBannerDot, .summaryDot) {
+  background: #9a6938;
+  box-shadow: none;
+}
+
+.daylight-lobby .seatTableGrid {
+  gap: 12px;
+}
+
+.daylight-lobby .seatCard {
+  min-height: 198px;
+  padding: clamp(12px, 1.6vw, 20px);
+  gap: 12px;
+}
+
+.daylight-lobby .seat-me {
+  border-color: #718f7d;
+  box-shadow: inset 0 0 0 3px #e5eee1, 0 3px 8px #71482020;
+}
+
+.daylight-lobby .seat-offline {
+  border-color: #ac725e;
+  opacity: 1;
+}
+
+.daylight-lobby .seat-ai {
+  background: linear-gradient(125deg, #fffef5, #edf0e2);
+}
+
+.daylight-lobby .seat-empty {
+  border-style: dashed;
+  box-shadow: inset 0 0 0 3px #fff8e7d9;
+}
+
+.daylight-lobby .seatTag {
+  color: var(--day-muted);
+  font: 700 13px var(--day-serif);
+  letter-spacing: 0.08em;
+}
+
+.daylight-lobby :is(.pill, .statusChip),
+.daylight-lobby .statusChip.emptyChip,
+.daylight-config .badge {
+  border-color: var(--day-border);
+  background: var(--day-cream);
+  color: var(--day-muted);
+}
+
+.daylight-lobby :is(.pill-gold, .pill-bailian) {
+  border-color: #c7a6c4;
+  background: var(--day-plum-paper);
+  color: var(--day-plum);
+}
+
+.daylight-lobby :is(.pill-me, .pill-ollama, .statusChip.online),
+.daylight-config .badge.ok {
+  border-color: #90a999;
+  background: var(--day-jade-paper);
+  color: var(--day-jade);
+}
+
+.daylight-lobby .statusChip.ready {
+  border-color: var(--day-jade);
+  background: var(--day-jade);
+  color: var(--day-paper);
+}
+
+.daylight-lobby .statusChip.online i,
+.daylight-lobby .summaryDot.ready {
+  background: var(--day-jade-hover);
+  box-shadow: none;
+}
+
+.daylight-lobby .statusChip.ready i {
+  background: #bbdbbe;
+  box-shadow: none;
+}
+
+.daylight-lobby :is(.statusChip.offline, .dangerGhostBtn),
+.daylight-config :is(.badge.error, .configError) {
+  border-color: #c4907c;
+  color: var(--day-clay);
+  background: var(--day-clay-paper);
+}
+
+.daylight-lobby .statusChip.offline i {
+  background: var(--day-clay);
+}
+
+.daylight-lobby .dangerGhostBtn:hover:enabled {
+  background: #f4dcd1;
+  border-color: var(--day-clay);
+  color: var(--day-clay);
+}
+
+.daylight-lobby .seatTitleBlock h2,
+.daylight-config :is(.configTitlebar h2, .providerHead h3) {
+  color: var(--day-ink);
+  font-family: var(--day-serif);
+}
+
+.daylight-lobby .seatTitleBlock .modelTitle {
+  font-family: Consolas, "Microsoft YaHei", monospace;
+}
+
+.daylight-lobby .seatAvatar {
+  border: 1px solid var(--day-border);
+  box-shadow: inset 0 0 0 2px #fff7e4;
+  font-family: var(--day-serif);
+}
+
+.daylight-lobby .humanAvatar {
+  background: var(--day-plum-paper);
+  color: var(--day-plum);
+}
+
+.daylight-lobby .aiAvatar {
+  background: var(--day-jade-paper);
+  color: var(--day-jade);
+}
+
+.daylight-lobby :is(.seatMetaSection, .seatFooterAi),
+.daylight-config .modelchipsWrap {
+  border-color: #d7c7ac;
+}
+
+.daylight-lobby :is(.metaValue, .launchSummary) {
+  color: var(--day-ink);
+  overflow-wrap: anywhere;
+}
+
+.daylight-lobby :is(.emptyPrompt, .emptyGuestState p, .emptyModelNote) {
+  color: var(--day-muted);
+}
+
+.daylight-lobby .emptyPickerArea {
+  align-content: start;
+}
+
+.daylight-lobby :is(.segmentedMini, .inlineSwitcher),
+.daylight-config .configbar {
+  border-color: var(--day-border);
+  background: var(--day-cream);
+}
+
+.daylight-lobby .segmentedMini {
+  max-width: 100%;
+}
+
+.daylight-lobby .segmentedMini button {
+  background: transparent;
+}
+
+.daylight-lobby .segmentedMini button:hover:enabled {
+  background: var(--day-jade-paper);
+  color: var(--day-jade);
+}
+
+.daylight-lobby .apiTabs button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.daylight-lobby .apiTabs button small {
+  color: var(--day-muted);
+}
+
+.daylight-lobby :is(.apiTabs button.active, .segmentedMini button.active, .modelOption.current),
+.daylight-config :is(.chipBtn.active, .configMsg) {
+  border-color: #829f8b;
+  background: var(--day-jade-paper);
+  color: var(--day-jade);
+}
+
+.daylight-lobby .apiTabs button.active small {
+  color: var(--day-jade);
+}
+
+.daylight-lobby .compactSelect,
+.daylight-lobby :is(.modelOption, .builtinSeatBtn),
+.daylight-config .chipBtn {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.daylight-lobby :is(.startBtn, .builtinSeatBtn):enabled,
+.daylight-config .saveConfigBtn:enabled {
+  color: var(--day-paper);
+  border-color: var(--day-jade);
+  background: var(--day-jade);
+  font-weight: 700;
+}
+
+.daylight-lobby :is(.startBtn, .builtinSeatBtn):hover:enabled,
+.daylight-config .saveConfigBtn:hover:enabled {
+  border-color: var(--day-jade-hover);
+  background: var(--day-jade-hover);
+}
+
+.shade.daylight-config {
+  background: #342b21a6;
+  --muted: var(--day-muted);
+}
+
+.daylight-config .configModal {
+  width: min(940px, 100%);
+  max-height: min(88dvh, calc(100dvh - 32px));
+  padding: clamp(12px, 2.5vw, 24px);
+  border: 1px solid var(--day-edge);
+  border-radius: 10px;
+  background: var(--day-wood);
+  box-shadow: var(--day-inlay), 0 24px 56px #2f211752;
+}
+
+.daylight-config .configTitlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.daylight-config .configTitlebar h2,
+.daylight-config .providerHead h3 {
+  margin: 0;
+}
+
+.daylight-config .providerHead h3 {
+  font-size: 17px;
+}
+
+.daylight-config .badge.unconfigured {
+  border-color: #c7a6c4;
+  background: var(--day-plum-paper);
+  color: var(--day-plum);
+}
+
+.daylight-config .configHint {
+  margin: 6px 0 0;
+}
+
+.daylight-config :is(.providerHint, .modelchips .empty) {
+  color: var(--day-muted);
+}
+
+.daylight-config .providerHint code {
+  color: var(--day-plum);
+}
+
+.daylight-config .providerCard input:disabled {
+  background: #eee4d1;
+}
+
+.daylight-config .providerMeta {
+  overflow-wrap: anywhere;
+}
+
+.daylight-config .clearKeyCheck {
+  color: var(--day-clay);
+}
+
+.daylight-config input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--day-jade);
+}
+
+.daylight-config .configbar .check {
+  display: flex;
+  align-items: center;
+}
+
+.daylight-config .configMsg {
+  border: 1px solid #829f8b;
+}
+
+@media (max-width: 900px) {
+  .daylight-lobby .apiTabs button {
+    padding-inline: 7px;
+  }
+
+  .daylight-config .configgrid {
+    gap: 10px;
+  }
+}
+
+@media (max-width: 600px) {
+  .daylight-lobby :is(.roomHeaderBar, .launchBar) {
+    padding: 12px;
+  }
+
+  .daylight-lobby .seatCard {
+    min-height: 0;
+  }
+
+  .daylight-lobby .apiTabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .daylight-lobby .startBtn {
+    min-width: 0;
+  }
+
+  .daylight-config {
+    padding: 10px;
+  }
+
+  .daylight-config .configModal {
+    max-height: calc(100dvh - 20px);
+  }
+
+  .daylight-config :is(.providerCard, .configbar) {
+    padding: 10px;
+  }
+
+  .daylight-config .configbar .check,
+  .daylight-config .configActions {
+    flex: 1 0 100%;
+  }
+
+  .daylight-config .configActions button {
+    flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.daylight-lobby, .daylight-config) button:hover:enabled,
+  .shell:has(> .daylight-lobby) > header button:hover:enabled {
+    transform: none;
+  }
+}
+
