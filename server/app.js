@@ -92,7 +92,6 @@ function broadcast(r) {
       aiFault: r.aiFault,
       waitingSeat: waitingSeat(r),
       rescueModels,
-      orders: r.orders,
       providers,
       strategies,
       seats,
@@ -275,7 +274,7 @@ function lobbyModel(provider, model, useDefaults = false) {
 
 const lobbyCommands = new Set([
   "assign_seat_ai", "clear_seat_ai", "fill_empty_seats_ai",
-  "set_human_offline_policy", "set_seat_strategy", "set_orders", "start_game",
+  "set_human_offline_policy", "set_seat_strategy", "start_game",
 ]);
 
 function lobbyCommand(r, i, m) {
@@ -313,13 +312,9 @@ function lobbyCommand(r, i, m) {
       seat.strategy = m.strategy;
       break;
     }
-    case "set_orders":
-      if (typeof m.orders !== "boolean") throw Error("设置无效");
-      r.orders = m.orders;
-      break;
     case "start_game":
       if (r.seats.some((seat) => seat.kind === "empty")) throw Error("四个席位全部入座后才能开局");
-      r.game = createGame(r.orders);
+      r.game = createGame();
       break;
   }
 }
@@ -369,7 +364,6 @@ sockets.on("connection", (ws, req) => {
             code,
             seats: Array.from({ length: 4 }, () => ({ kind: "empty" })),
             host: 0,
-            orders: false,
             hostTransfer: null,
             hostNotice: "",
             hostGraceExpired: false,

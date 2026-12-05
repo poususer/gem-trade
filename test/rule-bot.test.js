@@ -12,7 +12,7 @@ function pick(game, type) {
   return action;
 }
 
-test("规则 AI 在可买时优先高分牌，可交付时使用订单", () => {
+test("规则 AI 在可买时优先高分发展牌", () => {
   const buy = createGame();
   buy.players[0].chips = [3, 3, 3, 3, 3, 0];
   const action = pick(buy, "buy");
@@ -20,14 +20,6 @@ test("规则 AI 在可买时优先高分牌，可交付时使用订单", () => {
   const buyable = new Set(actions(buy).filter((option) => option.type === "buy").map((option) => option.target));
   assert.equal(cards.find((card) => card.id === action.target).points,
     Math.max(...cards.filter((card) => buyable.has(card.id)).map((card) => card.points)));
-
-  const order = createGame(true);
-  order.market = [[], [], []];
-  order.players[0].chips = [...order.orders[0].cost, 0];
-  const delivery = pick(order, "order");
-  play(order, delivery.id);
-  assert.equal(order.seq, 1);
-  assert.ok(order.players[0].score > 0);
 });
 
 test("规则 AI 取石靠近目标并在超限时保留所需筹码", () => {
@@ -43,16 +35,14 @@ test("规则 AI 取石靠近目标并在超限时保留所需筹码", () => {
 });
 
 test("规则 AI 在多副牌局的每一步都确定性选择合法动作", () => {
-  for (const orders of [false, true]) {
-    for (const seed of [3, 16, 53, 200]) {
-      let value = seed;
-      const game = createGame(orders, () => {
-        value = (1664525 * value + 1013904223) >>> 0;
-        return value / 2 ** 32;
-      });
-      while (!game.done && game.seq < 300) play(game, pick(game).id);
-      assert.ok(game.done, `牌局未结束: orders=${orders}, seed=${seed}`);
-      assert.ok(game.round > 3);
-    }
+  for (const seed of [3, 16, 53, 200]) {
+    let value = seed;
+    const game = createGame(() => {
+      value = (1664525 * value + 1013904223) >>> 0;
+      return value / 2 ** 32;
+    });
+    while (!game.done && game.seq < 300) play(game, pick(game).id);
+    assert.ok(game.done, `牌局未结束: seed=${seed}`);
+    assert.ok(game.round > 3);
   }
 });

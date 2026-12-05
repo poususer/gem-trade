@@ -15,9 +15,10 @@ test("百炼发送合法动作，按模型能力设置思考参数，并解析�
   const api = t.mock.method(globalThis, "fetch", async (url, params) => {
     const request = JSON.parse(params.body);
     assert.equal(url, base + "/chat/completions");
-    assert.ok(
-      JSON.parse(request.messages[1].content).actions.some((a) => a[0] === id),
-    );
+    const board = JSON.parse(request.messages[1].content);
+    assert.ok(board.actions.some((a) => a[0] === id));
+    assert.equal(board.goals.length, 5);
+    assert.ok(!Object.hasOwn(board, "orders"));
     assert.equal(request.stream, false);
     assert.equal(params.headers.Authorization, "Bearer " + fixtureKey);
     if (request.model === "glm-5.4") {

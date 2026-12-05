@@ -152,6 +152,21 @@ const rescue = (frame, mode, extra = {}) => ({
 });
 const error = (frame) => frame.event === "error";
 
+test("房主发送旧订单开关会收到错误，候场与开局状态均无订单字段", async (t) => {
+  const host = await create(t);
+  const initial = await host.state(() => true);
+  const legacy = { type: "set_orders", orders: true };
+  const reply = await host.command(legacy, (frame) => error(frame) || frame.event === "state");
+  assert.deepEqual(reply, { event: "error", message: "当前无法执行该操作" });
+  assert.ok(!Object.hasOwn(initial, "orders"));
+
+  await host.command({ type: "fill_empty_seats_ai", provider: "builtin", model: "rule-bot" },
+    (frame) => frame.seats?.every((seat) => seat.kind !== "empty"));
+  const started = await start(host);
+  assert.ok(!Object.hasOwn(started, "orders"));
+  assert.ok(!Object.hasOwn(started.game, "orders"));
+});
+
 test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序加入", async (t) => {
   const host = await create(t);
   const initial = await host.state(() => true);

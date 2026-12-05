@@ -29,7 +29,6 @@ export interface Goal {
   id: string;
   name: string;
   cost: number[];
-  points?: number;
 }
 export interface Game {
   players: Player[];
@@ -45,7 +44,6 @@ export interface Game {
   log: { seat: number; type: string; label: string; round: number }[];
   actions: Action[];
   goals: Goal[];
-  orders: Goal[];
 }
 export type ExternalProvider = "bailian" | "ollama";
 export type ModelProvider = ExternalProvider | "builtin";
@@ -115,7 +113,6 @@ export interface Room {
   aiFault: AiFault | null;
   waitingSeat: number | null;
   rescueModels: ModelChoice[];
-  orders: boolean;
   providers: Record<ModelProvider, ProviderInfo>;
   strategies: string[];
   seats: Seat[];
