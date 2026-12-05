@@ -415,7 +415,7 @@ export async function decide(game, seat, profile, signal) {
     {
       role: "system",
       content:
-        '你在玩四人宝石桌游，目标15分。颜色顺序红蓝绿白紫金。购买卡牌积累折扣和分数，达成公共目标得3分。只返回合法动作的 JSON 对象 {"action":"动作id"}。请按策略' +
+        '你在玩四人宝石桌游，有玩家达到15声望后打完当前轮。颜色顺序红蓝绿白紫金。购买发展牌积累折扣与声望，满足公开奖励所需的折扣组合可领取3声望。只返回合法动作的 JSON 对象 {"action":"动作id"}。请按策略' +
         profile.strategy +
         "决策。",
     },

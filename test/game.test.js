@@ -31,7 +31,7 @@ test("库存四枚才可拿双枚，颜色不足时拿所有可用色", () => {
   assert.ok(ids.includes("take:d1"));
   assert.ok(!ids.includes("take:d0"));
 });
-test("最后行动者达标时领取组合后结算平局", () => {
+test("末席领取贵族奖励达到 15 分后结算，同分时购牌较少者胜", () => {
   const g = createGame();
   g.turn = 3;
   g.players[3].score = 12;
@@ -41,18 +41,27 @@ test("最后行动者达标时领取组合后结算平局", () => {
   play(g, "take:012");
   assert.equal(g.phase, "goal");
   assert.equal(g.done, false);
-  play(g, actions(g)[0].id);
+  const goal = g.goals[0];
+  play(g, "goal:" + goal.id);
+  assert.equal(g.players[3].score, 15);
+  assert.deepEqual(g.players[3].honors, [goal.name]);
+  assert.equal(g.goals.length, 4);
+  assert.ok(!g.goals.includes(goal));
   assert.equal(g.done, true);
   assert.deepEqual(g.winners, [3]);
 });
-test("订单耗费指定筹码且补一张，默认规则关闭", () => {
-  assert.equal(createGame().orders.length, 0);
-  const g = createGame(true),
-    o = g.orders[0];
-  g.players[0].chips = [...o.cost, 0];
-  play(g, "order:" + o.id);
-  assert.equal(g.players[0].score, o.points);
-  assert.equal(g.orders.length, 2);
-  assert.ok(!g.orders.includes(o));
-  assert.deepEqual(g.players[0].chips, [0, 0, 0, 0, 0, 0]);
+test("基础牌局使用 75 张发展牌与五项公开奖励，并拒绝旧订单动作", () => {
+  const g = createGame();
+  assert.deepEqual(g.market.map((row) => row.length), [4, 4, 4]);
+  assert.deepEqual(g.decks.map((row) => row.length), [26, 21, 16]);
+  assert.equal(g.goals.length, 5);
+  for (const state of [g, view(g, 0)]) {
+    assert.ok(!Object.hasOwn(state, "orders"));
+    assert.ok(!Object.hasOwn(state, "contracts"));
+  }
+
+  g.players[0].chips = [2, 2, 2, 2, 2, 0];
+  assert.throws(() => play(g, "order:o0"), /该动作当前不可用/);
+  assert.equal(g.seq, 0);
+  assert.equal(g.players[0].score, 0);
 });

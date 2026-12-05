@@ -57,7 +57,7 @@ function deck(tier, rng) {
     rng,
   );
 }
-export function createGame(orders = false, rng = Math.random) {
+export function createGame(rng = Math.random) {
   const decks = [0, 1, 2].map((t) => deck(t, rng));
   const goals = shuffle(
     Array.from({ length: 10 }, (_, i) => ({
@@ -69,15 +69,6 @@ export function createGame(orders = false, rng = Math.random) {
     })),
     rng,
   ).slice(0, 5);
-  const contracts = shuffle(
-    Array.from({ length: 10 }, (_, i) => ({
-      id: "o" + i,
-      name: "工坊委托",
-      cost: rotate(i < 5 ? [1, 1, 1, 1, 0] : [3, 0, 2, 0, 0], i % 5),
-      points: i < 5 ? 1 : 2,
-    })),
-    rng,
-  );
   return {
     players: Array.from({ length: 4 }, () => ({
       chips: zero(),
@@ -91,8 +82,6 @@ export function createGame(orders = false, rng = Math.random) {
     market: decks.map((d) => d.splice(0, 4)),
     decks,
     goals,
-    orders: orders ? contracts.splice(0, 2) : [],
-    contracts,
     turn: 0,
     round: 1,
     phase: "act",
@@ -146,10 +135,6 @@ export function actions(g) {
     g.decks.forEach((d, t) => {
       if (d.length) add("blind", t, "盲留第 " + (t + 1) + " 档", { t });
     });
-  g.orders.forEach((o) => {
-    if (o.cost.every((n, i) => p.chips[i] >= n))
-      add("order", o.id, "交付 " + o.name, { target: o.id });
-  });
   if (!options.length) add("pass", 0, "跳过回合");
   return options;
 }
@@ -205,14 +190,6 @@ export function play(g, id) {
     if (g.bank[5]) transfer(5, 1);
   }
   if (a.type === "return") transfer(a.c, -1);
-  if (a.type === "order") {
-    const i = g.orders.findIndex((o) => o.id === a.target),
-      o = g.orders[i];
-    o.cost.forEach((n, c) => transfer(c, -n));
-    p.score += o.points;
-    g.contracts.push(o);
-    g.orders[i] = g.contracts.shift();
-  }
   g.log.push({
     seat: g.turn,
     label: a.label,
@@ -242,7 +219,7 @@ export function play(g, id) {
   advance(g);
 }
 export function view(g, seat) {
-  const { decks, contracts, ...rest } = g;
+  const { decks, ...rest } = g;
   return {
     ...rest,
     decks: decks.map((d) => d.length),
