@@ -123,8 +123,6 @@
   padding: 8px 0 5px;
   min-height: 0;
 }
-.dl-table .dl-layout:has(.dl-inspecting, .dl-easel-rise-leave-active) { --dl-bench-height: 194px; }
-.dl-table .dl-layout:has(.dl-easel-note) { --dl-bench-height: 204px; }
 .dl-table .dl-layout:not(:has(.dl-notices)) {
   grid-template-areas: "rivals" "board" "bench" "activity";
   grid-template-rows: 66px minmax(0, 1fr) var(--dl-bench-height) 22px;
@@ -262,24 +260,31 @@
   background: var(--dl-wood);
   pointer-events: none;
 }
-.dl-table .dl-deck {
+.dl-table .dl-deck,
+.dl-card-ghost.dl-deck {
+  position: relative;
+  display: grid;
+  place-items: center;
   min-width: 0;
   min-height: 0;
-  padding: 0 1px;
-  align-self: center;
-  height: 65%;
+  padding: 0;
   border: 3px double #dfc28b;
+  border-radius: 4px;
   color: #faf1d3;
   background: repeating-linear-gradient(45deg, transparent 0 5px, #ffe9be20 5px 6px), #4d6655;
   box-shadow: 2px 2px #d4b889, 4px 4px #967e64;
-  font: 600 16px Georgia, var(--dl-serif);
+  font: 600 16px Georgia, STSong, serif;
 }
-.dl-table [data-tier="1"] .dl-deck { background-color: #825b49; }
-.dl-table [data-tier="0"] .dl-deck { background-color: #577077; }
-.dl-deck small { display: block; color: #fff5d7; font: 10px/1.2 "Microsoft YaHei", sans-serif; }
-.dl-table .dl-deck:hover:enabled { filter: brightness(1.15); }
+.dl-shelf > .dl-deck { align-self: center; height: 65%; }
+.dl-deck[data-tier="1"] { --dl-back-color: #825b49; }
+.dl-deck[data-tier="0"] { --dl-back-color: #577077; }
+.dl-table button.dl-deck:hover:enabled:not(.dl-inspected-slot),
+.dl-table .dl-deck,
+.dl-card-ghost.dl-deck { background-color: var(--dl-back-color, #4d6655); }
+.dl-table .dl-deck small,
+.dl-card-ghost.dl-deck small { display: block; color: #fff5d7; font: 10px/1.2 "Microsoft YaHei", sans-serif; }
+.dl-deck-face { text-align: center; }
 .dl-table .dl-reserve-ready { outline: 1px solid #267361; outline-offset: -1px; }
-.dl-table .dl-deck[aria-pressed="true"] { outline: 2px solid #905f25; outline-offset: 1px; }
 .dl-table .dl-card,
 .dl-card-ghost.dl-card {
   --dl-serif: STSong, SimSun, Georgia, serif;
@@ -287,6 +292,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
@@ -294,45 +300,31 @@
   border: 2px solid #fcf1d5;
   border-radius: 6px;
   background: #2f251c;
-  box-shadow: 0 2px 5px rgba(58, 41, 23, 0.34);
-  transition: transform .22s cubic-bezier(0.22, 0.86, 0.24, 1), box-shadow .22s ease, border-color .22s ease;
+  box-shadow: 0 2px 5px #3a291757;
+  transition: box-shadow .22s ease;
 }
-.dl-table :is(.dl-card, .dl-stub):not(.dl-inspected-slot):is(:hover, :focus-visible) {
-  transform: translateY(-3px);
-  box-shadow: 0 6px 14px rgba(56, 38, 18, 0.3), 0 2px 4px rgba(56, 38, 18, 0.16);
+.dl-table button:is(.dl-card, .dl-deck):hover:enabled { transform: none; }
+.dl-table button.dl-card:not(.dl-inspected-slot):is(:hover, :focus-visible) {
+  box-shadow: 0 4px 12px #3826124d;
 }
-.dl-table :is(.dl-card, .dl-stub):not(.dl-inspected-slot):active {
-  transform: translateY(-1px) scale(0.986);
-}
-.dl-table :is(.dl-card, .dl-stub).dl-affordable,
+.dl-table .dl-card.dl-affordable,
 .dl-card-ghost.dl-affordable {
   border-color: #267361;
-  box-shadow: 0 0 0 1px rgba(38, 115, 97, 0.28), 0 3px 9px rgba(33, 103, 91, 0.26);
+  box-shadow: 0 0 0 1px #26736147, 0 3px 9px #21675b42;
 }
-.dl-table :is(.dl-card, .dl-stub).dl-affordable:not(.dl-inspected-slot):is(:hover, :focus-visible) {
-  border-color: #1e816b;
-  box-shadow: 0 0 0 1.5px rgba(30, 129, 107, 0.42), 0 7px 16px rgba(27, 94, 80, 0.32);
+.dl-table button.dl-card.dl-affordable:not(.dl-inspected-slot):is(:hover, :focus-visible) {
+  box-shadow: 0 0 0 1px #1e816b6b, 0 4px 12px #1b5e5052;
 }
-.dl-table :is(.dl-card, .dl-stub).dl-selected:not(.dl-inspected-slot) {
-  outline: 2px solid #905f25;
-  outline-offset: 1px;
-}
-.dl-table :is(.dl-card, .dl-stub).dl-inspected-slot {
-  background: radial-gradient(ellipse at 50% 45%, rgba(250, 241, 220, 0.82), rgba(226, 206, 173, 0.72)) !important;
-  background-image: none !important;
-  border: 1.5px dashed #b48f5a !important;
-  outline: 1px solid rgba(33, 103, 91, 0.22);
+.dl-table :is(.dl-deck, .dl-card).dl-inspected-slot {
+  background: radial-gradient(ellipse at 50% 45%, #f8ebcf, #d9bf96);
+  border-color: #b48f5a;
+  border-style: dashed;
+  outline: 1px solid #21675b38;
   outline-offset: -4px;
-  box-shadow: inset 0 3px 8px rgba(74, 48, 22, 0.22), inset 0 1px 2px rgba(74, 48, 22, 0.14) !important;
-  transform: none !important;
+  box-shadow: inset 0 3px 8px #4a301638, inset 0 1px 2px #4a301624;
 }
-.dl-card.dl-inspected-slot > .dl-art,
-.dl-stub.dl-inspected-slot > .dl-stub-top,
-.dl-stub.dl-inspected-slot > .dl-stub-cost {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
+.dl-inspected-slot > :is(.dl-art, .dl-deck-face) { visibility: hidden; }
+.dl-card-ghost * { box-sizing: border-box; }
 .dl-slot-label {
   position: absolute;
   inset: 0;
@@ -355,8 +347,7 @@
   background-size: cover;
 }
 .dl-art .dl-fame { position: absolute; top: 4px; left: 5px; z-index: 1; }
-.dl-art .dl-bonus,
-.dl-sample-art .dl-bonus {
+.dl-art .dl-bonus {
   position: absolute;
   top: 4px;
   right: 4px;
@@ -411,7 +402,7 @@
 .dl-cost-medallions {
   justify-content: flex-start;
   gap: 5px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .dl-cost-chip {
   --gem-ring: #b4925e;
@@ -555,72 +546,8 @@
 .dl-reserves { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 4px; }
 .dl-reserves h2 small { font: 12px Georgia, var(--dl-serif); white-space: nowrap; }
 .dl-reserve-cards { display: flex; align-items: center; gap: 4px; }
-.dl-table .dl-stub,
-.dl-card-ghost.dl-stub {
-  --dl-serif: STSong, SimSun, Georgia, serif;
-  --dl-ink: #382e25;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  justify-content: space-between;
-  align-items: stretch;
-  min-width: 0;
-  height: 82%;
-  min-height: 54px;
-  max-height: 88px;
-  padding: 3px;
-  overflow: hidden;
-  border: 2px solid #f2dfb6;
-  border-radius: 6px;
-  background-size: cover;
-  background-position: center;
-  box-shadow: 1px 3px 4px #69533748;
-  transition: transform .22s cubic-bezier(0.22, 0.86, 0.24, 1), box-shadow .22s ease, border-color .22s ease;
-}
-.dl-stub::before {
-  content: "";
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 55%;
-  background: linear-gradient(to top, rgba(28, 20, 12, 0.72), transparent);
-  pointer-events: none;
-}
-.dl-stub.dl-inspected-slot::before { display: none; }
-.dl-stub-top {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 2px;
-}
-.dl-stub .dl-fame { padding: 1px 4px; font-size: 10px; }
-.dl-stub .dl-stub-bonus {
-  width: 17px;
-  height: 17px;
-  padding: 1px;
-  object-fit: contain;
-  background: #fff6e2f2;
-  border: 1px solid rgba(180, 146, 94, 0.65);
-  border-radius: 50%;
-}
-.dl-stub-cost {
-  position: relative;
-  z-index: 1;
-  gap: 2px;
-  margin-top: auto;
-  flex-wrap: wrap;
-}
-.dl-stub-cost .dl-cost-chip {
-  height: 15px;
-  padding: 0 4px 0 2px;
-  gap: 1px;
-  border-width: 1px;
-  box-shadow: 0 1px 2px rgba(24, 15, 7, 0.4);
-}
-.dl-stub-cost .dl-cost-chip img { width: 10px; height: 10px; }
-.dl-stub-cost .dl-cost-num { font-size: 10px; }
+.dl-table .dl-stub { flex: 1 1 0; height: 82%; max-height: 92px; }
+.dl-stub .dl-slot-label { font-size: 10px; letter-spacing: 0; }
 .dl-empty { color: var(--dl-quiet); font-size: 12px; }
 
 .dl-sample {
@@ -646,73 +573,84 @@
   opacity: .5;
   transform: perspective(300px) rotateX(13deg);
 }
-.dl-easel {
-  grid-area: 1 / 1;
+.dl-sample:has(> .dl-inspection) > .dl-hardware { visibility: hidden; }
+.dl-inspection {
+  grid-area: 1 / 1 / 3 / -1;
   align-self: stretch;
-  display: flex;
-  width: 97%;
-  min-width: 0;
-  min-height: 0;
-  margin-inline: auto;
-  overflow: hidden;
-  background: #fff6e4;
-  border: 3px ridge #b08d5f;
-  border-radius: 5px;
-  box-shadow: 0 2px 5px #5d442d50;
-  transform-origin: bottom;
-  transition: transform .32s ease, opacity .23s;
-}
-.dl-easel-rise-enter-from,
-.dl-easel-rise-leave-to {
-  transform: translateY(35%) scaleY(.48);
-  opacity: 0;
-}
-.dl-easel-rise-leave-active { pointer-events: none; }
-.dl-sample-art { position: relative; width: 39%; flex: none; background-size: cover; background-position: center; }
-.dl-sample-art .dl-bonus { width: 20px; height: 20px; top: 4px; right: 4px; }
-.dl-specimen {
   display: grid;
-  flex: 1;
-  align-content: center;
-  gap: 2px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: clamp(6px, 1vw, 13px);
   min-width: 0;
-  padding: 2px 6px;
-}
-.dl-specimen-name { display: flex; align-items: center; gap: 4px; min-width: 0; line-height: 1.1; }
-.dl-specimen strong {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font: 700 13px/1.15 var(--dl-serif);
-}
-.dl-specimen .dl-fame { padding: 1px 4px; font-size: 10px; line-height: 1.1; }
-.dl-payment { display: grid; gap: 2px; font-size: 10px; line-height: 1.1; }
-.dl-payment-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 6px; }
-.dl-payment-compact .dl-shortage { grid-column: 1 / -1; }
-.dl-payment-row { display: flex; align-items: center; gap: 5px; min-height: 13px; }
-.dl-payment-row > :first-child { min-width: 5.5em; white-space: nowrap; color: var(--dl-quiet); }
-.dl-payment-row .dl-cost { justify-content: start; gap: 3px; font-size: 10px; flex-wrap: nowrap; }
-.dl-payment-row .dl-cost-chip {
-  height: 14px;
-  padding: 0 4px 0 2px;
-  gap: 1.5px;
-  border-width: 1px;
-  box-shadow: 0 1px 2px rgba(48, 34, 18, 0.14);
-}
-.dl-payment-row .dl-cost-chip img { width: 10px; height: 10px; }
-.dl-payment-row .dl-cost-num { font-size: 10px; }
-.dl-shortage { color: #813d2c; }
-.dl-shortage > :first-child { color: inherit; }
-.dl-easel-note {
   min-height: 0;
-  color: #76512f;
-  font-size: 10px;
-  line-height: 1.25;
-  white-space: normal;
 }
-.dl-reserve-payment { padding-bottom: 1px; }
-.dl-blind { text-align: center; }
+.dl-card-dock {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  container-type: size;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid #9f9e7c;
+  border-radius: 6px;
+  background: radial-gradient(ellipse at 42% 35%, #edf0da, #d6dbc2 74%, #b6baa1);
+  box-shadow: inset 0 2px 6px #424e3440, 0 1px #fbf5df;
+}
+.dl-table .dl-docked-card {
+  width: min(calc(100cqw - 10px), calc((100cqh - 12px) * var(--dl-card-ratio)));
+  aspect-ratio: var(--dl-card-ratio);
+}
+.dl-inspection-actions {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  padding-block: 2px;
+  overflow: auto;
+  text-align: left;
+}
+.dl-inspection-actions .dl-buttons { justify-content: flex-start; }
+.dl-inspection-actions .dl-buttons button { min-height: 34px; white-space: nowrap; }
+.dl-payment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 11px;
+  line-height: 1.15;
+}
+.dl-payment-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  max-width: 100%;
+  padding: 3px 5px;
+  border: 1px solid #b8ad8c;
+  border-radius: 4px;
+  background: #fff8e7a6;
+  color: #514432;
+}
+.dl-payment-gem { display: inline-flex; align-items: center; gap: 1px; font-weight: 600; }
+.dl-payment-gem img { width: 13px; height: 13px; object-fit: contain; }
+.dl-table .dl-dock-note {
+  color: #68482e;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.dl-table .dl-shortage { color: #873927; }
+.dl-table .dl-draft-badge {
+  justify-self: start;
+  padding: 2px 7px;
+  border: 1px solid #a7bdae;
+  border-radius: 999px;
+  background: #e1eadb;
+  color: #375649;
+  font-size: 10px;
+  line-height: 1.2;
+}
 .dl-pan { grid-area: 2 / 1; z-index: 1; position: relative; }
 .dl-pan-title { display: flex; justify-content: center; align-items: center; gap: 7px; }
 .dl-table .dl-pan-title h2 { font-size: 14px; }
@@ -807,14 +745,8 @@
   .dl-resources { gap: 1px; }
   .dl-board { grid-template-columns: minmax(0, 2.5fr) minmax(220px, 1fr); }
   .dl-shelf { grid-template-columns: 31px repeat(4, minmax(0, 1fr)); gap: 4px; padding-inline: 5px; }
-  .dl-card .dl-cost-medallions { gap: 3px; }
-  .dl-card .dl-cost-chip { height: 18px; padding: 1px 4px 1px 2px; gap: 1px; }
-  .dl-card .dl-cost-chip img { width: 12px; height: 12px; }
-  .dl-card .dl-cost-num { font-size: 11px; }
   .dl-workbench { grid-template-columns: minmax(147px, 1fr) minmax(327px, 2.2fr) minmax(143px, .85fr); }
-  .dl-sample-art { width: 27%; }
   .dl-inventory, .dl-reserves { padding-inline: 7px; }
-  .dl-stub .dl-stub-bonus { display: none; }
 }
 
 @media (min-width: 761px) and (max-height: 730px) {
@@ -850,41 +782,9 @@
   .dl-market { height: 285px; }
   .dl-shelf { grid-template-columns: 23px repeat(4, minmax(0, 1fr)); gap: 3px; padding: 4px 3px 5px; }
   .dl-shelf::after { height: 3px; left: 0; right: 0; }
-  .dl-table .dl-deck { border-width: 1px; font-size: 13px; }
-  .dl-deck small { font-size: 9px; }
-  .dl-table .dl-card { border-width: 1px; border-radius: 5px; }
-  .dl-art .dl-fame { top: 2px; left: 2px; padding: 1px 3px; font-size: 9px; }
-  .dl-art .dl-bonus { top: 2px; right: 2px; width: 16px; height: 16px; padding: 1px; }
-  .dl-card-footer { gap: 3px; padding: 12px 3px 4px; }
-  .dl-card-footer strong { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
-  .dl-card .dl-cost-medallions { gap: 3px; padding: 0 1px 1px; }
-  .dl-card .dl-cost-chip {
-    position: relative;
-    width: 16px;
-    height: 16px;
-    padding: 0;
-    gap: 0;
-    justify-content: center;
-    border-radius: 50%;
-    border-width: 1.25px;
-  }
-  .dl-card .dl-cost-chip img { width: 11px; height: 11px; }
-  .dl-card .dl-cost-num {
-    position: absolute;
-    right: -3px;
-    bottom: -3px;
-    min-width: 11px;
-    height: 11px;
-    padding: 0 2px;
-    border-radius: 999px;
-    display: grid;
-    place-items: center;
-    background: #fffbf1;
-    border: 1px solid var(--gem-ring);
-    font-size: 8.5px;
-    line-height: 1;
-    box-shadow: 0 1px 2px rgba(20, 14, 7, 0.45);
-  }
+  .dl-table .dl-deck, .dl-card-ghost.dl-deck { border-width: 1px; font-size: 13px; }
+  .dl-table .dl-deck small, .dl-card-ghost.dl-deck small { font-size: 9px; }
+  .dl-table .dl-card, .dl-card-ghost.dl-card { border-width: 1px; border-radius: 5px; }
   .dl-slot-label { font-size: 10px; letter-spacing: .08em; }
   .dl-cabinet { grid-template: minmax(0, 1fr) / 1fr 1.15fr; gap: 3px; min-height: 117px; padding: 3px; }
   .dl-cameos, .dl-jewels { padding: 4px; }
@@ -899,23 +799,15 @@
     grid-column: 1/-1;
     grid-row: 1;
     grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
-    min-height: 132px;
+    height: 138px;
     padding: 4px;
   }
-  .dl-sample:is(.dl-inspecting, :has(.dl-easel-rise-leave-active)) { min-height: 154px; }
-  .dl-sample:has(.dl-easel-note) { min-height: 174px; }
-  .dl-sample-art { width: 25%; }
-  .dl-specimen { padding: 2px 4px; gap: 2px; }
-  .dl-specimen-name { gap: 3px; }
-  .dl-specimen strong { font-size: 12px; }
-  .dl-payment { font-size: 10px; gap: 2px; }
-  .dl-payment-compact { grid-template-columns: minmax(0, 1fr); gap: 1px; }
-  .dl-payment-row { gap: 4px; }
-  .dl-payment-row > :first-child { min-width: 0; white-space: nowrap; }
-  .dl-payment-row .dl-cost-chip { height: 13px; padding: 0 3px 0 1.5px; gap: 1px; }
-  .dl-payment-row .dl-cost-chip img { width: 9px; height: 9px; }
-  .dl-payment-row .dl-cost-num { font-size: 9.5px; }
-  .dl-payment-row .dl-cost { font-size: 10px; gap: 2px; flex-wrap: nowrap; }
+  .dl-inspection { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); }
+  .dl-inspection-actions { gap: 4px; }
+  .dl-inspection-actions .dl-buttons button { min-height: 36px; }
+  .dl-payment { gap: 3px; }
+  .dl-payment-group { padding: 2px 4px; }
+  .dl-payment-gem img { width: 11px; height: 11px; }
   .dl-pan .dl-dish { height: 39px; }
   .dl-dish-gem { height: 30px; width: 35px; }
   .dl-table .dl-buttons button { padding: 5px; font-size: 12px; }
@@ -925,12 +817,7 @@
   .dl-resources img { width: 13px; height: 13px; }
   .dl-resource-label { font-size: 10px; }
   .dl-reserve-cards { gap: 2px; }
-  .dl-table .dl-stub { height: 48px; min-height: 44px; padding: 2px; }
-  .dl-stub .dl-fame { padding: 1px 2px; font-size: 9px; }
-  .dl-stub .dl-stub-bonus { width: 12px; height: 12px; }
-  .dl-stub-cost .dl-cost-chip { height: 13px; padding: 0 3px 0 1px; }
-  .dl-stub-cost .dl-cost-chip img { width: 9px; height: 9px; }
-  .dl-stub-cost .dl-cost-num { font-size: 9px; }
+  .dl-table .dl-stub { height: 59px; }
   .dl-table .dl-activity { min-height: 22px; }
   .dl-sheet {
     margin: auto auto 0;
@@ -942,8 +829,41 @@
   }
 }
 
-@media (max-width: 430px) {
-  .dl-reserve-cards:has(.dl-stub:nth-child(3)) .dl-stub .dl-stub-bonus { display: none; }
+@container (max-width: 145px) {
+  .dl-art .dl-fame { top: 3px; left: 3px; padding: 1px 3px; font-size: 10px; }
+  .dl-art .dl-bonus { top: 3px; right: 3px; width: 17px; height: 17px; padding: 1px; }
+  .dl-card-footer { gap: 2px; padding: 10px 3px 4px; }
+  .dl-card-footer strong { padding: 0; font-size: 11px; letter-spacing: 0; }
+  .dl-art .dl-cost-medallions { gap: 2px; }
+  .dl-art .dl-cost-chip { height: 15px; padding: 0 3px 0 1px; gap: 1px; border-width: 1px; }
+  .dl-art .dl-cost-chip img { width: 10px; height: 10px; }
+  .dl-art .dl-cost-num { font-size: 10px; }
+}
+@container (max-width: 102px) {
+  .dl-art .dl-fame { top: 2px; left: 2px; font-size: 9px; }
+  .dl-art .dl-bonus { top: 2px; right: 2px; width: 15px; height: 15px; }
+  .dl-card-footer { padding: 8px 3px 4px; }
+  .dl-card-footer strong { font-size: 10px; }
+  .dl-art .dl-cost-medallions { gap: 5px 3px; padding-bottom: 2px; }
+  .dl-art .dl-cost-chip { position: relative; width: 14px; height: 14px; padding: 0; justify-content: center; }
+  .dl-art .dl-cost-num {
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    min-width: 10px;
+    height: 10px;
+    padding: 0 1px;
+    border: 1px solid var(--gem-ring);
+    border-radius: 999px;
+    background: #fffbf1;
+    font-size: 8px;
+    line-height: 8px;
+    text-align: center;
+  }
+}
+@container (max-width: 50px) {
+  .dl-art .dl-fame { font-size: 8px; }
+  .dl-art .dl-bonus { width: 12px; height: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

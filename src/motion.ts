@@ -273,8 +273,6 @@ export function flyGemToTarget(
   return handle;
 }
 
-export const CARD_GLIDE_EASING = "cubic-bezier(0.22, 0.86, 0.24, 1)";
-
 export interface GlideCardOptions {
   duration?: number;
   direction?: "down" | "up";
