@@ -2,6 +2,7 @@
 import { computed, reactive, watch } from "vue";
 import { labels } from "./types";
 import type { ModelProvider, ProviderInfo, Room, Seat } from "./types";
+import "./daylight-lobby.css";
 
 const props = defineProps<{
   room: Room;
@@ -139,10 +140,6 @@ function setStrategy(seatIndex: number, strategy: string) {
   emit("send", { type: "set_seat_strategy", seatIndex, strategy });
 }
 
-function toggleOrders(checked: boolean) {
-  emit("send", { type: "set_orders", orders: checked });
-}
-
 function fillEmptySeats() {
   emit("send", { type: "fill_empty_seats_ai" });
 }
@@ -158,11 +155,10 @@ watch(
 </script>
 
 <template>
-  <main class="lobbyStage">
+  <main class="lobbyStage daylight-lobby">
     <!-- Top Room Control Bar -->
     <section class="roomHeaderBar panel">
       <div class="roomIdentity">
-        <span class="overline">PRIVATE TABLE · 4 席牌桌准备台</span>
         <div class="roomCodeRow">
           <h1>房间 <code class="roomCodeBadge">{{ room.code }}</code></h1>
           <button type="button" class="copyBtn" @click="emit('copy')">
@@ -175,15 +171,6 @@ watch(
       </div>
 
       <div class="roomControls">
-        <label class="ordersToggle" :class="{ readonly: !isHost }">
-          <input
-            type="checkbox"
-            :checked="room.orders"
-            :disabled="!isHost"
-            @change="toggleOrders(($event.target as HTMLInputElement).checked)"
-          />
-          <span>轮换商会订单</span>
-        </label>
         <button
           v-if="canConfigure"
           type="button"
@@ -226,7 +213,7 @@ watch(
         <!-- STATE 1: HUMAN SEATED -->
         <template v-if="seat.kind === 'human'">
           <div class="seatTop">
-            <span class="seatTag">SEAT 0{{ seat.seatIndex + 1 }}</span>
+            <span class="seatTag">席位 0{{ seat.seatIndex + 1 }}</span>
             <div class="seatBadges">
               <span v-if="seat.isHost" class="pill pill-gold">房主</span>
               <span v-if="seat.seatIndex === room.me" class="pill pill-me">你</span>
@@ -353,7 +340,7 @@ watch(
         <!-- STATE 2: AI SEATED & READY -->
         <template v-else-if="seat.kind === 'ai'">
           <div class="seatTop">
-            <span class="seatTag">SEAT 0{{ seat.seatIndex + 1 }}</span>
+            <span class="seatTag">席位 0{{ seat.seatIndex + 1 }}</span>
             <div class="seatBadges">
               <span class="pill" :class="`pill-${seat.provider}`">
                 {{ room.providers[seat.provider]?.label || labels[seat.provider] }}
@@ -462,7 +449,7 @@ watch(
         <!-- STATE 3: EMPTY SEAT -->
         <template v-else>
           <div class="seatTop">
-            <span class="seatTag">SEAT 0{{ seat.seatIndex + 1 }}</span>
+            <span class="seatTag">席位 0{{ seat.seatIndex + 1 }}</span>
             <span class="statusChip emptyChip">空位 · 等待好友加入</span>
           </div>
 
@@ -523,8 +510,7 @@ watch(
           </div>
 
           <div v-else class="emptyGuestState">
-            <span class="emptyCrest" aria-hidden="true">◇</span>
-            <p>空位 · 等待好友加入或由房主安排 AI</p>
+            <p>好友可通过邀请链接入座，房主也可安排 AI。</p>
           </div>
         </template>
       </article>
@@ -548,7 +534,7 @@ watch(
           </button>
           <button
             type="button"
-            class="gold startBtn"
+            class="startBtn"
             :disabled="!canStart"
             @click="emit('start')"
           >

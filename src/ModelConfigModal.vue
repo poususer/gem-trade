@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import type { ExternalProvider, ModelConfig, ProviderInfo } from "./types";
+import "./daylight-lobby.css";
 
 const props = defineProps<{
   open: boolean;
@@ -185,16 +186,17 @@ watch(
 </script>
 
 <template>
-  <div v-if="open" class="shade" @click.self="emit('close')">
+  <div v-if="open" class="shade daylight-config" @click.self="emit('close')">
     <section
       class="modal configModal"
       role="dialog"
       aria-modal="true"
       aria-labelledby="model-config-title"
     >
-      <button type="button" class="close" @click="emit('close')">关闭</button>
-      <span class="overline">MODEL ROUTING · LOCAL ONLY</span>
-      <h2 id="model-config-title">模型 API 配置</h2>
+      <div class="configTitlebar">
+        <h2 id="model-config-title">模型 API 配置</h2>
+        <button type="button" class="close" @click="emit('close')">关闭</button>
+      </div>
       <p class="configHint">
         仅本机回环访问可修改。API Key 仅保存在本机服务端，界面只显示脱敏标识；保存后候场席位模型列表立即生效。
       </p>
@@ -212,10 +214,7 @@ watch(
           >
             <template v-if="config.providers[id]">
               <div class="providerHead">
-                <div>
-                  <b>{{ providerTitles[id] }}</b>
-                  <span class="providerIdTag">{{ id }}</span>
-                </div>
+                <h3>{{ providerTitles[id] }}</h3>
                 <span class="badge" :class="config.providers[id].status">
                   {{ statusLabel(config.providers[id]) }}
                   <template v-if="config.providers[id].latencyMs != null">
@@ -341,7 +340,7 @@ watch(
             </button>
             <button
               type="button"
-              class="gold"
+              class="saveConfigBtn"
               :disabled="busy || refreshing"
               @click="saveAndRefresh"
             >

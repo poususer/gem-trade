@@ -39,8 +39,10 @@ export function sprite(url, source) {
   }
   function move(to, done) {
     cancelAnimationFrame(frame);
-    if (img.parentNode !== document.body) {
-      pose = { ...center(img.parentNode), angle: pose.angle };
+    if (img.parentNode && img.parentNode !== document.body && img.parentElement) {
+      pose = { ...center(img.parentElement), angle: pose.angle };
+      document.body.append(img);
+    } else if (!img.parentNode) {
       document.body.append(img);
     }
     img.style.maxWidth = "none";
@@ -51,17 +53,38 @@ export function sprite(url, source) {
     const from = { ...pose },
       rest = to.classList.contains("slot") ? 10 : 0,
       reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      const dest = center(to);
+      pose = { ...dest, angle: rest };
+      if (to.classList.contains("slot")) {
+        to.append(img);
+        Object.assign(img.style, {
+          position: "absolute",
+          left: "50%",
+          top: "50%",
+          width: "auto",
+          height: "100%",
+          maxWidth: "100%",
+          transform: "translate(-50%,-50%) rotate(" + rest + "deg)",
+        });
+      } else {
+        draw();
+      }
+      done?.();
+      return;
+    }
     const started = performance.now();
     const tick = (now) => {
-      const t = Math.min(1, Math.max(0, now - started) / (reduced ? 90 : 550)),
-        k = t * t * t * (10 + t * (-15 + 6 * t)),
-        lift = reduced ? 0 : (4 * t * (1 - t)) ** 3,
+      const t = Math.min(1, Math.max(0, now - started) / 440),
+        inv = 1 - t,
+        k = 1 - inv * inv * inv,
+        lift = Math.sin(Math.PI * t) * (1 - 0.35 * k),
         dest = center(to);
       pose = {
         x: from.x + (dest.x - from.x) * k,
-        y: from.y + (dest.y - from.y) * k - 38 * lift,
-        size: from.size + (dest.size - from.size) * k + 5 * lift,
-        angle: from.angle + (rest - from.angle) * k + 9 * lift,
+        y: from.y + (dest.y - from.y) * k - 30 * lift,
+        size: from.size + (dest.size - from.size) * k + 4 * lift,
+        angle: from.angle + (rest - from.angle) * k + 7 * lift,
       };
       draw();
       if (t < 1) {
