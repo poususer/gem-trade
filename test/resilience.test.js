@@ -167,6 +167,14 @@ test("房主发送旧订单开关会收到错误，候场与开局状态均无�
   assert.ok(!Object.hasOwn(started.game, "orders"));
 });
 
+test("进行中的对局不能被房主重置回候场", async (t) => {
+  const host = await create(t);
+  await host.command({ type: "fill_empty_seats_ai", provider: "builtin", model: "rule-bot" },
+    (frame) => frame.seats?.every((seat) => seat.kind !== "empty"));
+  await start(host);
+  assert.equal((await host.command({ type: "restart_game" }, error)).message, "对局尚未结束");
+});
+
 test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序加入", async (t) => {
   const host = await create(t);
   const initial = await host.state(() => true);

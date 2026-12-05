@@ -121,7 +121,6 @@ function playPartial(
 const ACTION_PITCHES = new Map<string, number[]>([
   ["buy", [392, 493.88, 587.33, 783.99]],
   ["goal", [440, 554.37, 659.25, 880]],
-  ["order", [440, 554.37, 659.25, 880]],
   ["reserve", [392, 523.25]],
   ["blind", [392, 523.25]],
   ["undo", [493.88, 392]],

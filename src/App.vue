@@ -1,18 +1,16 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
-import { arts, colors, tiers } from "./types";
-import type { Room, Card, Action, ModelChoice, Seat } from "./types";
-import GemCard from "./GemCard.vue";
-import GemTray from "./GemTray.vue";
+import type { Room, Action } from "./types";
+import DaylightTable from "./DaylightTable.vue";
+import GemStone from "./GemStone.vue";
 import LobbyView from "./LobbyView.vue";
 import ModelConfigModal from "./ModelConfigModal.vue";
-import { fly } from "./motion";
-import { unlock, sound } from "./audio";
+import { flyGemToTarget } from "./motion";
+import { unlock, sound, gemSound, setMuted } from "./audio";
 const room = ref<Room | null>(null),
   g = computed(() => room.value?.game),
   me = computed(() => room.value?.me ?? -1);
-const player = computed(() => g.value?.players[me.value]),
-  isHost = computed(() => room.value?.host === me.value),
+const isHost = computed(() => room.value?.host === me.value),
   isLocalClient = computed(() =>
     ["127.0.0.1", "localhost", "::1", "[::1]"].includes(
       location.hostname.toLowerCase(),
@@ -26,17 +24,13 @@ const error = ref(""),
   guide = ref(false),
   muted = ref(localStorage.getItem("atelier-muted") === "1"),
   pending = ref(false),
-  online = ref(false),
-  selected = ref<Card | null>(null);
+  online = ref(false);
 const configOpen = ref(false),
   configDenied = ref(false);
 const canConfigure = computed(
   () => isLocalClient.value && !configDenied.value,
 );
-const gemTray = ref<InstanceType<typeof GemTray> | null>(null);
-const logOpen = ref(false),
-  status = ref(""),
-  seatBox = ref<HTMLElement | null>(null);
+const status = ref("");
 const now = ref(Date.now());
 const hostStatus = computed(() => {
   const transfer = room.value?.hostTransfer;
@@ -55,24 +49,6 @@ onUnmounted(() => {
   clearTimeout(copyTimer);
 });
 
-const fault = computed(() => room.value?.aiFault);
-const rescueOptions = computed(() => room.value?.rescueModels.filter(
-  (choice) => choice.provider !== fault.value?.provider || choice.model !== fault.value?.model,
-) || []);
-const rescueChoice = ref("");
-const modelKey = ({ provider, model }: ModelChoice) => JSON.stringify([provider, model]);
-watch(() => [fault.value?.seq, fault.value?.provider, fault.value?.model].join(),
-  () => (rescueChoice.value = ""));
-const selectedModel = computed(() => rescueOptions.value.find(
-  (choice) => modelKey(choice) === rescueChoice.value,
-));
-function rescue(mode: "retry" | "switch" | "ruleTurn" | "ruleGame") {
-  const seat = fault.value?.seatIndex ?? room.value?.waitingSeat;
-  if (seat == null || !online.value || !isHost.value || room.value?.busy) return;
-  if (mode === "switch" && !selectedModel.value) return;
-  msg({ type: "rescue", mode, seat, seq: g.value?.seq,
-    ...(mode === "switch" ? selectedModel.value : {}) });
-}
 let ws: WebSocket | null = null,
   reconnect: ReturnType<typeof setTimeout>,
   manual = false;
@@ -99,6 +75,7 @@ function connect(frame: Record<string, unknown>) {
   ws = sock;
   sock.onopen = () => {
     online.value = true;
+    status.value = "";
     msg(frame);
   };
   sock.onmessage = (event) => {
@@ -135,34 +112,14 @@ function connect(frame: Record<string, unknown>) {
     }
     if (data.event === "state") {
       const old = g.value?.seq;
-      const last = data.game?.log.at(-1);
-      if (old !== undefined && data.game?.seq === old + 1 && last) {
-        const seat = seatBox.value?.children[last.seat];
-        if (last.type === "take") gemTray.value?.collect(last, seat);
-        else {
-          fly(last, seatBox.value);
-          if ((last.type === "reserve" || last.type === "blind") && g.value!.bank[5] > data.game.bank[5])
-            gemTray.value?.collect({seat:last.seat,cs:[5]}, seat);
-        }
-      }
       room.value = data;
       pending.value = false;
       error.value = "";
       if (old !== data.game?.seq) {
-        selected.value = null;
         const last = data.game?.log.at(-1);
-        if (old !== undefined && last) {
-          if (!muted.value) sound(last.type);
-          nextTick(() =>
-            seatBox.value?.children[last.seat]?.animate(
-              [
-                { filter: "brightness(1.7)", transform: "translateY(-3px)" },
-                { filter: "brightness(1)", transform: "translateY(0)" },
-              ],
-              { duration: 460 },
-            ),
-          );
-        }
+        // The table already voices the player's own gem picks.
+        if (old !== undefined && last && last.type !== "take" && !muted.value)
+          sound(last.type);
       }
     }
   };
@@ -204,6 +161,16 @@ function exitRoom() {
   joining.value = false;
   error.value = "";
 }
+// A finished game returns the room to the lobby; only the host may reset it.
+function restart() {
+  if (!online.value || pending.value) return;
+  if (!isHost.value) {
+    error.value = "等待房主再开一局";
+    return;
+  }
+  pending.value = true;
+  msg({ type: "restart_game" });
+}
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 async function copy() {
   clearTimeout(copyTimer);
@@ -227,9 +194,6 @@ async function copy() {
     hint.value = url;
   }
 }
-function seatName(seat?: Seat) {
-  return !seat || seat.kind === "empty" ? "空位" : seat.name;
-}
 function openConfig() {
   if (!canConfigure.value) return;
   configOpen.value = true;
@@ -247,87 +211,31 @@ function act(a?: Action) {
   if (a && online.value && !pending.value) {
     pending.value = true;
     msg({ type: "act", id: a.id, seq: g.value?.seq });
-    selected.value = null;
   }
-}
-const mySeatAway = computed(() => {
-  const seat = room.value?.seats[me.value];
-  return seat?.kind === "human" && seat.away === true;
-});
-const moves = computed(() =>
-  !online.value || room.value?.busy || fault.value || mySeatAway.value
-    ? []
-    : g.value?.actions || [],
-);
-const desc = computed(() => {
-  if (!online.value) return status.value || "正在连接";
-  if (!g.value) return "";
-  if (g.value.done)
-    return (
-      "胜者 · " +
-      g.value.winners.map((i) => seatName(room.value?.seats[i])).join("、")
-    );
-  if (fault.value) return fault.value.retrying ? "正在重试 AI 模型…" : "AI 行动暂停";
-  if (room.value?.waitingSeat != null)
-    return "等待 " + seatName(room.value.seats[room.value.waitingSeat]) + " 重连";
-  if (room.value?.busy)
-    return seatName(room.value.seats[g.value.turn]) + " 正在思考…";
-  if (g.value.turn !== me.value)
-    return "等待 " + seatName(room.value?.seats[g.value.turn]) + " 行动";
-  return g.value.phase === "return"
-    ? "选择归还的筹码"
-    : g.value.phase === "goal"
-      ? "选择一项组合奖励"
-      : "你的回合";
-});
-function req(cost: number[]) {
-  return cost
-    .map((n, c) => (n ? colors[c] + " " + n : ""))
-    .filter(Boolean)
-    .join(" · ");
 }
 function toggle() {
   unlock();
   muted.value = !muted.value;
-  localStorage.setItem("atelier-muted", muted.value ? "1" : "0");
+  setMuted(muted.value);
   if (!muted.value) sound("buy");
 }
-function target(type: string, id: string) {
-  return moves.value.find((a) => a.type === type && a.target === id);
+// The table emits the pick and plays the lift cue; the flight and landing cue live here.
+function flyPick(flight: { color: number; index: number; source: HTMLElement; destination: HTMLElement }) {
+  flyGemToTarget(flight.source, flight.destination, {
+    color: flight.color,
+    variant: "to-dish",
+    slotIndex: flight.index,
+    hideTargetUntilLand: true,
+    onLand: () => {
+      if (!muted.value) gemSound(flight.color, "land");
+    },
+  });
 }
-const demo: Card[] = [
-  {
-    id: "x",
-    name: "露台 · 切面镜",
-    tier: 0,
-    art: 0,
-    points: 0,
-    bonus: 0,
-    cost: [0, 1, 1, 1, 0],
-  },
-  {
-    id: "y",
-    name: "潮汐 · 珐琅匣",
-    tier: 1,
-    art: 1,
-    points: 3,
-    bonus: 1,
-    cost: [3, 0, 1, 1, 3],
-  },
-  {
-    id: "z",
-    name: "晨星 · 棱镜灯",
-    tier: 2,
-    art: 5,
-    points: 5,
-    bonus: -1,
-    cost: [2, 2, 0, 3, 5],
-  },
-];
+watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement>(".guide-modal .close")?.focus()));
 </script>
 <template>
   <div class="shell">
-    <header>
+    <header v-if="!g">
       <a href="#" @click.prevent="guide = false" class="brand"
         ><span class="crest">◇</span>琉光商会 <small>GEM ATELIER</small></a
       >
@@ -337,7 +245,7 @@ const demo: Card[] = [
         ><button @click="toggle">{{ muted ? "开启声音" : "声音已开" }}</button>
       </nav>
     </header>
-    <main v-if="!room">
+    <main v-if="!room" class="home">
       <section class="hero">
         <div class="heroText">
           <span class="overline">GEM ATELIER</span>
@@ -372,15 +280,13 @@ const demo: Card[] = [
           </form>
         </section>
         <section class="panel samples">
-          <h2>藏品牌览</h2>
-          <div class="samplecards">
-            <GemCard
-              v-for="c in demo"
-              :key="c.id"
-              :card="c"
-              @click="selected = c"
-            />
-          </div>
+          <h2>工坊速览</h2>
+          <ol class="steps">
+            <li><b>取石</b>每回合拿三种不同宝石，或在库存充足时同色取两枚。</li>
+            <li><b>购牌</b>用永久折扣与宝石付款，换取声望与新的折扣。</li>
+            <li><b>预留</b>把心仪的牌留在手边，还能得到一枚万能黄金。</li>
+            <li><b>声望</b>先达 15 分触发最后一轮，同分时购牌较少者胜。</li>
+          </ol>
         </section>
       </div>
     </main>
@@ -397,231 +303,55 @@ const demo: Card[] = [
       @send="msg"
       @start="startGame"
     />
-    <main v-else class="table">
-      <div class="tabletitle">
-        <div>
-          <span class="overline">GEM ATELIER / ROUND {{ g.round }}</span>
-          <h1>{{ desc }}</h1>
-          <p v-if="hostStatus" class="host-status" role="status">{{ hostStatus }}</p>
-        </div>
-        <button @click="logOpen = !logOpen">行动记录</button>
-      </div>
-      <section ref="seatBox" class="seats">
-        <article v-for="(s, i) in room.seats" :class="{ active: g.turn === i }">
-          <b
-            >{{ seatName(s) }}
-            <small>{{
-              i === me
-                ? "你"
-                : s.kind === "ai"
-                  ? "AI"
-                  : s.kind === "human" && s.away
-                    ? "托管"
-                    : s.kind === "human" && s.online
-                      ? "在线"
-                      : "离线"
-            }}</small></b
-          ><strong>{{ g.players[i].score }} <small>分</small></strong
-          ><small
-            >购牌 {{ g.players[i].bought }} · 预留
-            {{ g.players[i].reserve.length }}</small
-          ><span
-            class="inventory"
-            :title="'持有筹码 · ' + req(g.players[i].chips)"
-            ><span v-for="(n, c) in g.players[i].chips"
-              ><i class="dot" :class="'c' + c"></i>{{ n }}</span
-            ></span
-          ><small>折扣 {{ req(g.players[i].bonus) || "无" }}</small>
-        </article>
-      </section>
-      <section v-if="fault || room.waitingSeat !== null" class="rescue-notice" aria-label="牌局救援">
-        <div role="status">
-          <template v-if="fault">
-            <strong>{{ seatName(room.seats[fault.seatIndex]) }} 的 AI 行动暂停</strong>
-            <p>{{ room.providers[fault.provider]?.label || fault.provider }} · {{ fault.model }} · 连续失败 {{ fault.attempts }} 次</p>
-            <p class="rescue-reason">{{ fault.message }}</p>
-            <p v-if="fault.retrying">正在重试当前模型…</p>
-            <p v-else-if="isHost && fault.attempts >= 2" class="rescue-warning">建议切换到其他可用模型或交给规则 AI。</p>
-          </template>
-          <strong v-else>正在等待 {{ seatName(room.seats[room.waitingSeat!]) }} 重连</strong>
-          <p v-if="!isHost">{{ fault ? '等待房主处理' : '房主可请规则 AI 代打本回合' }}</p>
-        </div>
-        <div v-if="isHost" class="rescue-actions">
-          <template v-if="fault">
-            <button :disabled="room.busy || !online" @click="rescue('retry')">重试当前模型</button>
-            <select v-model="rescueChoice" :disabled="room.busy || !online" aria-label="可切换的模型">
-              <option value="" disabled>选择可用模型</option>
-              <option v-for="choice in rescueOptions" :key="modelKey(choice)" :value="modelKey(choice)">
-                {{ room.providers[choice.provider]?.label || choice.provider }} · {{ choice.model }}
-              </option>
-            </select>
-            <button :disabled="room.busy || !online || !selectedModel" @click="rescue('switch')">切换模型并继续</button>
-          </template>
-          <button :disabled="room.busy || !online" @click="rescue('ruleTurn')">规则 AI 代打本回合</button>
-          <button v-if="fault" :disabled="room.busy || !online" @click="rescue('ruleGame')">规则 AI 托管本席</button>
-        </div>
-      </section>
-      <div class="playgrid">
-        <section class="market">
-          <div class="row" v-for="(row, t) in g.market" :key="t">
-            <div class="deck">
-              <span>{{ ["Ⅰ", "Ⅱ", "Ⅲ"][t] }}</span><b>{{ tiers[t] }}</b
-              ><small>{{ g.decks[t] }} 张</small
-              ><button
-                :disabled="!moves.some((a) => a.type === 'blind' && a.t === t)"
-                @click="act(moves.find((a) => a.type === 'blind' && a.t === t))"
-              >
-                盲留
-              </button>
-            </div>
-            <template v-for="(card, i) in row" :key="card?.id || i"
-              ><GemCard
-                v-if="card"
-                :card="card"
-                :buyable="!!target('buy', card.id)"
-                @click="selected = card" />
-              <div v-else></div
-            ></template>
-          </div>
-        </section>
-        <aside>
-          <GemTray ref="gemTray" :game="g" :me="me" :moves="moves" :muted="muted" :locked="pending || !online" :turn-hint="desc" @take="act" />
-          <section class="panel">
-            <h2>商会印记</h2>
-            <div class="goal" v-for="o in g.goals">
-              <b>{{ o.name }} <small>+3</small></b
-              ><span>{{ req(o.cost) }}</span
-              ><button
-                v-if="target('goal', o.id)"
-                @click="act(target('goal', o.id))"
-              >
-                领取
-              </button>
-            </div>
-          </section>
-          <section v-if="g.orders.length" class="panel">
-            <h2>商会订单</h2>
-            <button
-              v-for="o in g.orders"
-              :disabled="!target('order', o.id)"
-              @click="act(target('order', o.id))"
-            >
-              {{ req(o.cost) }} · +{{ o.points }}分
-            </button>
-          </section>
-        </aside>
-      </div>
-      <section class="panel">
-        <h2>我的预留牌</h2>
-        <div class="samplecards" v-if="player?.reserve.length">
-          <template v-for="card in player.reserve"
-            ><GemCard v-if="card" :card="card" @click="selected = card"
-          /></template>
-        </div>
-        <p v-else>预留市场中的牌，或从任一牌堆盲留。</p>
-      </section>
-      <div class="toolbar">
-        <button
-          v-if="!g.done"
-          @click="msg({ type: mySeatAway ? 'back' : 'away' })"
-        >
-          {{
-            mySeatAway ? "收回席位" : "交给 AI 托管"
-          }}</button><button v-if="g.done" @click="exitRoom">返回大厅</button
-        ><button
-          v-for="a in moves.filter((x) => x.type === 'pass')"
-          @click="act(a)"
-        >
-          {{ a.label }}
-        </button>
-      </div>
-    </main>
-    <div
-      v-if="g?.phase === 'return' && g.turn === me && !mySeatAway"
-      class="shade"
+    <DaylightTable
+      v-else
+      :room="room"
+      :online="online"
+      :pending="pending"
+      :muted="muted"
+      :can-configure="canConfigure"
+      :connection-status="status"
+      :animate-picks="false"
+      @act="act"
+      @send="msg"
+      @open-config="openConfig"
+      @toggle-muted="toggle"
+      @restart="restart"
+      @exit="exitRoom"
+      @gem-picked="flyPick"
     >
-      <section class="modal">
-        <h2>归还筹码</h2>
-        <p>回合结束最多保留 10 枚。选择归还的颜色。</p>
-        <button v-for="a in moves" @click="act(a)">{{ a.label }}</button>
-      </section>
-    </div>
+      <template #bank-stone="{ color, count, disabled }">
+        <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />
+      </template>
+      <template #dish-stone="{ color, index }">
+        <GemStone :color="color" size="dish" :seed="index" />
+      </template>
+    </DaylightTable>
     <div
-      v-if="guide || selected || logOpen"
+      v-if="guide"
       class="shade"
-      @click.self="
-        guide = false;
-        selected = null;
-        logOpen = false;
-      "
+      @click.self="guide = false"
+      @keydown.esc="guide = false"
     >
-      <section class="modal">
-        <button
-          class="close"
-          @click="
-            guide = false;
-            selected = null;
-            logOpen = false;
-          "
-        >
-          关闭
-        </button>
-        <template v-if="guide"
-          ><span class="overline">RULEBOOK</span>
-          <h2>玩法指南</h2>
-          <p>
-            每回合执行一次行动。先达 15 分触发最后一轮，同分时购牌较少者胜。
-          </p>
-          <h3>拿取</h3>
-          <p>
-            选三种不同宝石各一枚，颜色不足时取所有可用颜色。库存至少四枚时，也可取两枚同色。回合末最多留十枚。
-          </p>
-          <h3>购买与预留</h3>
-          <p>
-            购买时先扣永久折扣，再用宝石和万能黄金付差额。预留一张明牌或盲抽，并在库存允许时获得一枚黄金。最多预留三张。
-          </p>
-          <h3>声望</h3>
-          <p>
-            卡面分值计入声望。达到印记的折扣组合可领取三分，每回合最多一个。开启订单时也可花一个回合交付指定宝石得分。
-          </p></template
-        >
-        <template v-else-if="selected"
-          ><div
-            class="detailart"
-            :style="{
-              backgroundImage: 'url(/art/' + arts[selected.art] + '.webp)',
-            }"
-          ></div>
-          <span class="overline">{{ tiers[selected.tier] }}</span>
-          <h2>{{ selected.name }}</h2>
-          <p>牌价　{{ req(selected.cost) }}</p>
-          <p>
-            收益　{{ selected.points }} 声望
-            <span v-if="selected.bonus >= 0">
-              · 永久{{ colors[selected.bonus] }}折扣</span
-            >
-          </p>
-          <div v-if="g" class="toolbar">
-            <button
-              class="gold"
-              :disabled="!target('buy', selected.id)"
-              @click="act(target('buy', selected.id))"
-            >
-              购买</button
-            ><button
-              :disabled="!target('reserve', selected.id)"
-              @click="act(target('reserve', selected.id))"
-            >
-              预留
-            </button>
-          </div></template
-        >
-        <template v-else
-          ><h2>行动记录</h2>
-          <p v-for="(x, i) in g?.log.slice().reverse()" :key="i">
-            第 {{ x.round }} 轮 · {{ seatName(room?.seats[x.seat]) }} · {{ x.label }}
-          </p></template
-        >
+      <section class="modal guide-modal" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+        <button class="close" @click="guide = false">关闭</button>
+        <span class="overline">RULEBOOK</span>
+        <h2 id="guide-title">玩法指南</h2>
+        <p>
+          每回合执行一次行动。先达 15 分触发最后一轮，同分时购牌较少者胜。
+        </p>
+        <h3>拿取</h3>
+        <p>
+          选三种不同宝石各一枚，颜色不足时取所有可用颜色。库存至少四枚时，也可取两枚同色。回合末最多留十枚。
+        </p>
+        <h3>购买与预留</h3>
+        <p>
+          购买时先扣永久折扣，再用宝石和万能黄金付差额。预留一张明牌或盲抽，并在库存允许时获得一枚黄金。最多预留三张。
+        </p>
+        <h3>声望</h3>
+        <p>
+          卡面分值计入声望。达到贵族门槛的永久折扣组合可领取三分，每回合最多一个。
+        </p>
       </section>
     </div>
     <ModelConfigModal

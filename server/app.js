@@ -274,11 +274,17 @@ function lobbyModel(provider, model, useDefaults = false) {
 
 const lobbyCommands = new Set([
   "assign_seat_ai", "clear_seat_ai", "fill_empty_seats_ai",
-  "set_human_offline_policy", "set_seat_strategy", "start_game",
+  "set_human_offline_policy", "set_seat_strategy", "start_game", "restart_game",
 ]);
 
 function lobbyCommand(r, i, m) {
   if (i !== r.host) throw Error("仅房主可操作");
+  if (m.type === "restart_game") {
+    if (!r.game?.done) throw Error("对局尚未结束");
+    r.game = null;
+    r.seats.forEach((_, seat) => r.seats[seat].kind === "human" && reclaimSeat(r, seat));
+    return;
+  }
   if (r.game) throw Error("房间已开局");
   switch (m.type) {
     case "assign_seat_ai": {

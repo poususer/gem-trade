@@ -331,7 +331,8 @@ async function pick(color: number, event: MouseEvent) {
   const destination = pan.value?.querySelector<HTMLElement>(`[data-dish-index="${index}"] .dl-dish-gem`);
   if (!destination || !source || !sourceRect || draft.value[index] !== color) return;
   emit("gem-picked", { color, index, source, destination, sourceRect });
-  if (!props.animatePicks || matchMedia("(prefers-reduced-motion: reduce)").matches ||
+  if (!props.animatePicks) return; // The parent owns the flight and its landing sound.
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches ||
       typeof destination.animate !== "function") {
     playPickSound(color, "land");
     return;
@@ -566,12 +567,12 @@ function changeControl() {
                 type="button"
                 class="dl-noble"
                 :class="{ 'dl-reserve-ready': noblePhase && actionFor('goal', goal.id) }"
-                :aria-label="goal.name + '，声望 ' + (goal.points ?? 3) + '，查看领取门槛'"
+                :aria-label="goal.name + '，声望 3，查看领取门槛'"
                 @click="openSheet({ kind: 'noble', goal })"
               >
                 <img class="dl-portrait" :src="nobleArt(goal)" alt="" />
                 <span class="dl-noble-name" :title="goal.name">{{ goal.name.replace(/之[印徽]$/, '') }}</span>
-                <span class="dl-fame">声望 {{ goal.points ?? 3 }}</span>
+                <span class="dl-fame">声望 3</span>
                 <span class="dl-cost">
                   <template v-for="(count, color) in goal.cost" :key="color">
                     <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" />{{ count }}</span>
@@ -712,7 +713,7 @@ function changeControl() {
                   class="dl-primary"
                   :disabled="!!actionBlock"
                   @click="act(action)"
-                >{{ goal.name }} · 声望 {{ goal.points ?? 3 }}</button>
+                >{{ goal.name }} · 声望 3</button>
               </div>
             </template>
             <p v-if="actionBlock" class="dl-hint" role="status">{{ actionBlock }}</p>
@@ -840,7 +841,7 @@ function changeControl() {
         </table>
       </template>
       <template v-else-if="sheet?.kind === 'noble'">
-        <h2 :id="sheetTitle">{{ sheet.goal.name }} <span class="dl-fame">声望 {{ sheet.goal.points ?? 3 }}</span></h2>
+        <h2 :id="sheetTitle">{{ sheet.goal.name }} <span class="dl-fame">声望 3</span></h2>
         <div class="dl-noble-detail">
           <img class="dl-portrait" :src="nobleArt(sheet.goal)" alt="" />
           <div>
