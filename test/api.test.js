@@ -5,13 +5,17 @@ import { handleModelConfigApi } from "../server/config-api.js";
 import {
   applyModelConfig,
   getModelConfigView,
+  refreshModels,
 } from "../server/models.js";
+
+const fixtureKey = "sk-ws-fixture";
+applyModelConfig({ bailian: { apiKey: fixtureKey } });
 
 async function startApi(remoteAddress) {
   const operations = {
     getModelConfigView,
     applyModelConfig: (patch, options) => applyModelConfig(patch, options),
-    refreshModels: async () => getModelConfigView(),
+    refreshModels: (provider) => provider === undefined ? getModelConfigView() : refreshModels(provider),
     broadcastAll() {},
   };
   const server = http.createServer(async (req, res) => {
@@ -80,12 +84,8 @@ test("本机回环可读写且响应不含明文 Key", async () => {
   try {
     const current = await request(api.base + "/api/model-config");
     assert.equal(current.status, 200);
-    const key = process.env.BAILIAN_API_KEY;
-    if (key) assert.ok(!JSON.stringify(current.body).includes(key));
-    assert.equal(
-      current.body.providers.bailian.keyHint,
-      key ? "sk-ws-***" : "",
-    );
+    assert.ok(!JSON.stringify(current.body).includes(fixtureKey));
+    assert.equal(current.body.providers.bailian.keyHint, "sk-ws-***");
 
     const providers = Object.fromEntries(
       Object.entries(current.body.providers).map(([id, provider]) => [
@@ -103,7 +103,7 @@ test("本机回环可读写且响应不含明文 Key", async () => {
     );
     assert.equal(saved.status, 200);
     assert.equal(saved.body.persisted, false);
-    if (key) assert.ok(!JSON.stringify(saved.body).includes(key));
+    assert.ok(!JSON.stringify(saved.body).includes(fixtureKey));
 
     const refreshed = await request(
       api.base + "/api/model-config/refresh",
@@ -135,6 +135,28 @@ test("跨站 Origin 或非 JSON 写请求返回 403", async () => {
       body: "{}",
     });
     assert.equal(response.status, 403);
+  } finally {
+    await api.close();
+  }
+});
+
+test("模型配置只公开百炼和 Ollama，并拒绝已移除的供应商", async () => {
+  const api = await startApi();
+  try {
+    const base = api.base + "/api/model-config";
+    const current = await request(base);
+    assert.equal(current.status, 200);
+    assert.deepEqual(Object.keys(current.body.providers).sort(), ["bailian", "ollama"]);
+    for (const provider of ["deepseek", "gpt", "builtin", "constructor"]) {
+      const saved = await request(base, json("PUT", { providers: {
+        bailian: { model: "must-not-change" },
+        [provider]: { model: "removed" },
+      } }, api.base));
+      const refreshed = await request(base + "/refresh", json("POST", { provider }, api.base));
+      assert.deepEqual(saved, { status: 400, body: { error: "未知模型供应商" } });
+      assert.deepEqual(refreshed, saved);
+    }
+    assert.deepEqual(await request(base), current);
   } finally {
     await api.close();
   }

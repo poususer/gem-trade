@@ -1,6 +1,6 @@
 # 琉光商会 · Gem Atelier
 
-四席浏览器策略桌游。房主分享邀请链接或房间码，开局时空席由指定的大模型补齐。四位真人可以直接开局。
+四席浏览器策略桌游。房主分享邀请链接或房间码，也可在候场时安排 AI 入座。四个席位全部入座后即可开局。
 
 ## 本机与局域网
 
@@ -15,9 +15,8 @@
 |供应商|配置|
 |---|---|
 |Docker Ollama|`OLLAMA_URL` 指向 Ollama 服务，本地默认 `http://127.0.0.1:11435`；`OLLAMA_MODEL` 填已下载的对话模型。服务端从 `/api/tags` 自动读取可用对话模型。|
-|百炼 API|`BAILIAN_BASE_URL`、`BAILIAN_API_KEY`、`BAILIAN_MODEL` 和 `BAILIAN_MODELS`。默认使用 `https://dashscope.aliyuncs.com/compatible-mode/v1`，也兼容 `DASHSCOPE_*` 变量名。|
-|DeepSeek|`DEEPSEEK_API_KEY` 和 `DEEPSEEK_MODEL`|
-|OpenAI GPT|`OPENAI_API_KEY` 和 `OPENAI_MODEL`|
+|百炼 API|`BAILIAN_BASE_URL`、`BAILIAN_API_KEY`、`BAILIAN_MODEL` 和 `BAILIAN_MODELS`。默认使用 `https://dashscope.aliyuncs.com/compatible-mode/v1` 和 `qwen4-max`，也兼容 `DASHSCOPE_*` 变量名。目录暂时不可用时仍可选择已保存的模型。|
+|内置规则 AI|无需配置、密钥或网络，可直接入座或用来救援暂停的回合。|
 
 页面右上角提供「模型配置」：可查看各供应商的连接状态和脱敏 Key，修改地址、默认模型、可选模型和 API Key（留空保留原 Key），并立即保存、检测连接。Ollama 模型列表会在刷新后写入席位选择；保存时可选择同时写回本机 `.env`。API Key 只在服务端使用，浏览器只会看到 `sk-ws-***` 这类脱敏提示。
 
@@ -30,7 +29,7 @@ docker start ollama
 curl http://127.0.0.1:11435/api/tags
 ```
 
-房主可按席位选供应商、具体模型和策略。真人席可选“等待真人”以关闭该席的模型托管。主动离席可立即托管，掉线则在轮到该席后等待 60 秒。重新连接后，正在处理的 AI 回合结束时交还席位。模型调用失败时保留局面，页面提供重试。
+房主选定供应商和模型时，AI 立即占用该席。空位才会接受新玩家，房主移出 AI 后可以让好友加入。真人席默认等待重连，房主也可设置断线满 60 秒后由指定 AI 接管。主动托管立即生效，真人重连取回原席并取消尚未完成的推理。模型调用失败时保留局面，房主可重试、切换模型或用规则 AI 接管。
 
 ## 游戏
 

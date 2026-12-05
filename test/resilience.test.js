@@ -21,6 +21,11 @@ before(async () => {
       res.end(JSON.stringify({ models: ["failing", "healthy", "slow"].map((name) => ({ name })) }));
       return;
     }
+    if (req.url === "/models") {
+      res.statusCode = 503;
+      res.end(JSON.stringify({ error: { message: "fixture catalog unavailable" } }));
+      return;
+    }
     const payload = JSON.parse(await Array.fromAsync(req).then((chunks) => Buffer.concat(chunks)));
     const board = JSON.parse(payload.messages[1].content);
     calls.push({ model: payload.model, seq: board.seq });
@@ -30,7 +35,8 @@ before(async () => {
       return;
     }
     if (payload.model === "slow") await handleSlow?.();
-    res.end(JSON.stringify({ message: { content: JSON.stringify({ action: board.actions[0][0] }) } }));
+    const message = { content: JSON.stringify({ action: board.actions[0][0] }) };
+    res.end(JSON.stringify(req.url === "/chat/completions" ? { choices: [{ message }] } : { message }));
   }).listen(0, "127.0.0.1");
   await once(modelServer, "listening");
 
@@ -45,6 +51,10 @@ before(async () => {
       PORT: "0",
       OLLAMA_URL: `http://127.0.0.1:${modelServer.address().port}`,
       OLLAMA_MODEL: "healthy",
+      BAILIAN_BASE_URL: `http://127.0.0.1:${modelServer.address().port}`,
+      BAILIAN_API_KEY: "fixture-bailian-key",
+      BAILIAN_MODEL: "cloud-healthy",
+      BAILIAN_MODELS: "cloud-healthy,cloud-backup",
       HOST_RECONNECT_GRACE_MS: String(grace),
       PLAYER_RECONNECT_GRACE_MS: "50",
     },
@@ -123,15 +133,111 @@ async function connect(t, frame) {
 const create = (t) => connect(t, { type: "create", name: "房主" });
 const joinRoom = (t, room, name = "客人") => connect(t, { type: "join", code: room.code, name });
 const resume = (t, player) => connect(t, { type: "resume", code: player.code, token: player.joined.token });
-const settings = (host, seat, provider = "builtin", model = "rule-bot") =>
-  host.command({ type: "settings", seat, provider, model, strategy: "自主判断" },
-    (frame) => frame.event === "state" && frame.seats[seat].profile.provider === provider && frame.seats[seat].profile.model === model);
-const start = (host) => host.command({ type: "start" }, (frame) => frame.event === "state" && frame.game);
+const assign = (host, seatIndex, provider = "builtin", model = "rule-bot") =>
+  host.command({ type: "assign_seat_ai", seatIndex, provider, model },
+    (frame) => frame.event === "state" && frame.seats[seatIndex].kind === "ai" &&
+      frame.seats[seatIndex].provider === provider && frame.seats[seatIndex].model === model);
+const offline = (host, seatIndex, provider, model) =>
+  host.command(
+    { type: "set_human_offline_policy", seatIndex, mode: provider ? "ai" : "wait", provider, model },
+    (frame) => frame.event === "state" && frame.seats[seatIndex].offlinePolicy?.mode ===
+      (provider ? "ai" : "wait"),
+  );
+const start = (host) => host.command({ type: "start_game" }, (frame) => frame.event === "state" && frame.game);
 const act = (player, frame) => player.send({ type: "act", seq: frame.game.seq, id: frame.game.actions[0].id });
 const faultState = (seat, attempts = 1) => (frame) =>
   frame.aiFault?.seatIndex === seat && frame.aiFault.attempts === attempts && !frame.aiFault.retrying;
 const rescue = (frame, mode, extra = {}) => ({
   type: "rescue", seat: frame.aiFault?.seatIndex ?? frame.waitingSeat, seq: frame.game.seq, mode, ...extra,
+});
+const error = (frame) => frame.event === "error";
+
+test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序加入", async (t) => {
+  const host = await create(t);
+  const initial = await host.state(() => true);
+  assert.deepEqual(initial.seats, [
+    { seatIndex: 0, kind: "human", name: "房主", online: true, isHost: true,
+      offlinePolicy: { mode: "wait" }, strategy: "自主判断" },
+    ...[1, 2, 3].map((seatIndex) => ({ seatIndex, kind: "empty" })),
+  ]);
+  assert.deepEqual(Object.keys(initial.providers).sort(), ["bailian", "builtin", "ollama"]);
+  assert.equal(initial.providers.bailian.status, "error");
+  assert.equal(initial.providers.bailian.available, true);
+  assert.equal((await host.command({ type: "start_game" }, error)).message, "四个席位全部入座后才能开局");
+
+  const cloud = await assign(host, 1, "bailian", "cloud-healthy");
+  assert.deepEqual(cloud.seats[1], {
+    seatIndex: 1, kind: "ai", ready: true, name: "cloud-healthy",
+    provider: "bailian", model: "cloud-healthy", strategy: "自主判断",
+  });
+  const guest = await joinRoom(t, host);
+  assert.equal((await guest.state(() => true)).me, 2);
+  assert.equal((await assign(host, 1)).seats[1].name, "rule-bot");
+  const assignment = { type: "assign_seat_ai", seatIndex: 1, provider: "builtin", model: "rule-bot" };
+  const policy = { type: "set_human_offline_policy", seatIndex: 2, mode: "ai", provider: "bailian", model: "cloud-backup" };
+  const clear = { type: "clear_seat_ai", seatIndex: 1 };
+  const fill = { type: "fill_empty_seats_ai", provider: "builtin", model: "rule-bot" };
+  for (const command of [assignment, policy, clear, fill, { type: "start_game" }])
+    assert.equal((await guest.command(command, error)).message, "仅房主可操作");
+  for (const provider of ["gpt", "deepseek", "constructor"])
+    assert.equal((await host.command({ ...assignment, provider }, error)).message, "未知模型供应商");
+  assert.equal((await host.command({ ...assignment, model: "not-in-list" }, error)).message, "请选择可用的模型");
+  assert.equal((await host.command({ ...assignment, seatIndex: "1" }, error)).message, "无效席位");
+  assert.equal((await host.command({ ...assignment, seatIndex: 2 }, error)).message, "真人席位不能被 AI 覆盖");
+  assert.equal((await host.command({ ...policy, seatIndex: 1 }, error)).message, "只有真人席位可以设置掉线策略");
+  assert.equal((await host.command({ ...clear, seatIndex: 2 }, error)).message, "该席位没有 AI");
+  const managed = await host.command(policy, (frame) => frame.seats?.[2].offlinePolicy?.mode === "ai");
+  assert.deepEqual(managed.seats[2].offlinePolicy, {
+    mode: "ai", provider: "bailian", model: "cloud-backup",
+  });
+  const waiting = await offline(host, 2);
+  assert.deepEqual(waiting.seats[2].offlinePolicy, { mode: "wait" });
+
+  const filled = await host.command(fill, (frame) => frame.seats?.every((seat) => seat.kind !== "empty"));
+  assert.deepEqual(filled.seats.map((seat) => seat.kind), ["human", "ai", "human", "ai"]);
+  assert.deepEqual(filled.seats[2], waiting.seats[2]);
+  assert.equal((await joinRoom(t, host)).joined.message, "房间席位已满，请先让房主移出一个 AI 席位");
+  const released = await host.command(clear, (frame) => frame.seats?.[1].kind === "empty");
+  assert.deepEqual(released.seats[1], { seatIndex: 1, kind: "empty" });
+  const admitted = await joinRoom(t, host, "新客人");
+  assert.equal((await admitted.state(() => true)).me, 1);
+  assert.equal((await start(host)).game.turn, 0);
+  for (const command of [assignment, policy, clear, fill])
+    assert.equal((await host.command(command, error)).message, "房间已开局");
+  assert.equal((await joinRoom(t, host)).joined.message, "房间已开局");
+});
+
+test("不指定模型时用健康模型填空并保留已就绪席位", async (t) => {
+  const host = await create(t);
+  const assigned = await assign(host, 2);
+  const filled = await host.command({ type: "fill_empty_seats_ai" },
+    (frame) => frame.seats?.every((seat) => seat.kind !== "empty"));
+  assert.deepEqual(filled.seats[2], assigned.seats[2]);
+  for (const index of [1, 3]) {
+    assert.equal(filled.seats[index].provider, "ollama");
+    assert.equal(filled.seats[index].model, "healthy");
+  }
+  await start(host);
+});
+
+test("百炼目录失败时仍可用已保存的百炼模型救援", async (t) => {
+  const host = await create(t);
+  await assign(host, 1, "ollama", "failing");
+  await assign(host, 2);
+  await assign(host, 3);
+  act(host, await start(host));
+  const paused = await host.state(faultState(1));
+  const selected = { provider: "bailian", model: "cloud-backup" };
+  assert.equal(paused.providers.bailian.status, "error");
+  assert.ok(paused.rescueModels.some((model) =>
+    model.provider === selected.provider && model.model === selected.model));
+  const mark = host.mark();
+  host.send(rescue(paused, "switch", selected));
+  const recovered = await host.state((frame) => frame.game.seq > paused.game.seq, mark);
+  assert.equal(recovered.aiFault, null);
+  assert.equal(recovered.seats[1].provider, selected.provider);
+  assert.equal(recovered.seats[1].name, selected.model);
+  assert.equal(recovered.game.log.at(-1).seat, 1);
 });
 
 test("原房主在宽限期内重连保住身份，主动离房立即交接", async (t) => {
@@ -144,7 +250,7 @@ test("原房主在宽限期内重连保住身份，主动离房立即交接", as
   const returned = await resume(t, host);
   await returned.state((frame) => frame.host === 0 && frame.hostTransfer === null);
   await delay(grace + 30);
-  await settings(returned, 2);
+  await assign(returned, 2);
   const mark = guest.mark();
   returned.send({ type: "leave" });
   await guest.state((frame) => frame.host === 1 && frame.hostTransfer === null, mark);
@@ -162,7 +268,7 @@ test("房主超时后按在线真人席位顺序交接，凭据只恢复原席�
   const state = await returned.state((frame) => frame.seats[0].online);
   assert.equal(state.me, 0);
   assert.equal(state.host, 1);
-  await settings(first, 3);
+  await assign(first, 3);
   await start(first);
   assert.equal((await joinRoom(t, host)).joined.event, "error");
 });
@@ -183,8 +289,8 @@ test("全桌离线超时后首名归来的客人接管房间", async (t) => {
 test("外部失败保留 seq，拒绝越权和过期救援，交接后可重试和热切", async (t) => {
   const host = await create(t);
   const guest = await joinRoom(t, host);
-  await settings(host, 2, "ollama", "failing");
-  await settings(host, 3);
+  await assign(host, 2, "ollama", "failing");
+  await assign(host, 3);
   act(host, await start(host));
   act(guest, await guest.state((frame) => frame.game?.turn === 1));
   const paused = await guest.state(faultState(2));
@@ -210,23 +316,23 @@ test("外部失败保留 seq，拒绝越权和过期救援，交接后可重试�
   guest.send(rescue(repeated, "switch", { provider: "ollama", model: "healthy" }));
   const played = await guest.state((frame) => frame.game.seq > paused.game.seq, mark);
   assert.equal(played.aiFault, null);
-  assert.equal(played.seats[2].profile.model, "healthy");
+  assert.equal(played.seats[2].model, "healthy");
   assert.equal(played.game.log.at(-1).seat, 2);
   assert.deepEqual(calls.at(-1), { model: "healthy", seq: paused.game.seq });
 });
 
 test("规则 AI 可只代打一个回合，也能持续托管纯 AI 席", async (t) => {
   const host = await create(t);
-  await settings(host, 1, "ollama", "failing");
-  await settings(host, 2);
-  await settings(host, 3);
+  await assign(host, 1, "ollama", "failing");
+  await assign(host, 2);
+  await assign(host, 3);
   act(host, await start(host));
   const first = await host.state(faultState(1));
   let mark = host.mark();
   host.send(rescue(first, "ruleTurn"));
   const once = await host.state((frame) => frame.game?.seq > first.game.seq, mark);
   assert.equal(once.aiFault, null);
-  assert.equal(once.seats[1].profile.model, "failing");
+  assert.equal(once.seats[1].model, "failing");
   assert.equal(once.game.log.at(-1).seat, 1);
   act(host, await host.state((frame) => frame.game?.round === 2 && frame.game.turn === 0));
   const second = await host.state((frame) => faultState(1)(frame) && frame.game.round === 2);
@@ -234,7 +340,7 @@ test("规则 AI 可只代打一个回合，也能持续托管纯 AI 席", async 
   const callCount = calls.length;
   host.send(rescue(second, "ruleGame"));
   const permanent = await host.state((frame) => frame.game?.seq > second.game.seq, mark);
-  assert.equal(permanent.seats[1].profile.model, "rule-bot");
+  assert.equal(permanent.seats[1].model, "rule-bot");
   assert.equal(permanent.game.log.at(-1).seat, 1);
   act(host, await host.state((frame) => frame.game?.round === 3 && frame.game.turn === 0));
   const next = await host.state((frame) => frame.game?.round === 3 && frame.game.turn === 2);
@@ -245,9 +351,9 @@ test("规则 AI 可只代打一个回合，也能持续托管纯 AI 席", async 
 test("等待离线真人可由规则 AI 走完一回合，重连后恢复真人控制", async (t) => {
   const host = await create(t);
   const guest = await joinRoom(t, host);
-  await settings(host, 1, "", "");
-  await settings(host, 2);
-  await settings(host, 3);
+  await offline(host, 1);
+  await assign(host, 2);
+  await assign(host, 3);
   const game = await start(host);
   await guest.disconnect();
   act(host, game);
@@ -255,7 +361,7 @@ test("等待离线真人可由规则 AI 走完一回合，重连后恢复真人�
   const mark = host.mark();
   host.send(rescue(waiting, "ruleTurn"));
   const advanced = await host.state((frame) => frame.game?.seq > waiting.game.seq, mark);
-  assert.equal(advanced.seats[1].profile.provider, "");
+  assert.deepEqual(advanced.seats[1].offlinePolicy, { mode: "wait" });
   assert.equal(advanced.waitingSeat, null);
   const returned = await resume(t, guest);
   act(host, await host.state((frame) => frame.game?.round === 2 && frame.game.turn === 0));
@@ -268,9 +374,9 @@ test("等待离线真人可由规则 AI 走完一回合，重连后恢复真人�
 test("断线真人托管失败后可切换模型，重连会取消尚未完成的推理", async (t) => {
   const host = await create(t);
   const guest = await joinRoom(t, host);
-  await settings(host, 1, "ollama", "failing");
-  await settings(host, 2, "ollama", "healthy");
-  await settings(host, 3);
+  await offline(host, 1, "ollama", "failing");
+  await assign(host, 2, "ollama", "healthy");
+  await assign(host, 3);
   const game = await start(host);
   await guest.disconnect();
   act(host, game);
@@ -299,9 +405,9 @@ test("断线真人托管失败后可切换模型，重连会取消尚未完成�
 test("断线真人可从剩余对局的规则托管拿回原席，规则 AI 也可从模型列表热切", async (t) => {
   const host = await create(t);
   const guest = await joinRoom(t, host);
-  await settings(host, 1, "ollama", "failing");
-  await settings(host, 2, "ollama", "failing");
-  await settings(host, 3);
+  await offline(host, 1, "ollama", "failing");
+  await assign(host, 2, "ollama", "failing");
+  await assign(host, 3);
   const game = await start(host);
   await guest.disconnect();
   act(host, game);
@@ -309,7 +415,7 @@ test("断线真人可从剩余对局的规则托管拿回原席，规则 AI 也�
   host.send(rescue(offlineFault, "ruleGame"));
   const botFault = await host.state(faultState(2));
   assert.equal(botFault.game.seq, offlineFault.game.seq + 1);
-  assert.equal(botFault.seats[1].profile.provider, "builtin");
+  assert.equal(botFault.seats[1].offlinePolicy.provider, "builtin");
   assert.equal(botFault.game.log.at(-1).seat, 1);
   const returned = await resume(t, guest);
   const reunited = await returned.state((frame) => frame.seats[1].online);
@@ -320,11 +426,11 @@ test("断线真人可从剩余对局的规则托管拿回原席，规则 AI 也�
   host.send(rescue(botFault, "switch", { provider: "builtin", model: "rule-bot" }));
   const switched = await host.state((frame) => frame.game?.seq > botFault.game.seq, mark);
   assert.equal(switched.aiFault, null);
-  assert.equal(switched.seats[2].profile.provider, "builtin");
+  assert.equal(switched.seats[2].provider, "builtin");
   assert.equal(switched.game.log.at(-1).seat, 2);
   act(host, await host.state((frame) => frame.game?.round === 2 && frame.game.turn === 0));
   const ownTurn = await returned.state((frame) => frame.game?.round === 2 && frame.game.turn === 1);
-  assert.equal(ownTurn.seats[1].bot, false);
+  assert.equal(ownTurn.seats[1].kind, "human");
   act(returned, ownTurn);
   await returned.state((frame) => frame.game.seq > ownTurn.game.seq);
 });

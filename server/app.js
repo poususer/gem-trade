@@ -7,14 +7,12 @@ import { createGame, play, view } from "./game.js";
 import {
   applyModelConfig,
   decide,
-  defaultProfile,
+  defaultModel,
   getModelConfigView,
   getProvidersView,
   getRescueModels,
-  isProfileUsable,
   redactModelError,
   refreshModels,
-  resolveModel,
   strategies,
 } from "./models.js";
 import { decideByRules, ruleBot } from "./rule-bot.js";
@@ -80,6 +78,7 @@ const send = (ws, data) => {
 function broadcast(r) {
   const providers = getProvidersView();
   const rescueModels = r.aiFault ? getRescueModels() : [];
+  const seats = r.seats.map((seat, seatIndex) => seatView(r, seat, seatIndex));
   r.seats.forEach((s, me) =>
     send(s.ws, {
       event: "state",
@@ -96,16 +95,24 @@ function broadcast(r) {
       orders: r.orders,
       providers,
       strategies,
-      seats: r.seats.map(({ name, ws, bot, away, profile }) => ({
-        name,
-        online: !!ws,
-        bot,
-        away,
-        profile,
-      })),
+      seats,
       game: r.game && view(r.game, me),
     }),
   );
+}
+
+function seatView(r, seat, seatIndex) {
+  const { kind, profile, strategy } = seat;
+  if (kind === "ai")
+    return { seatIndex, kind, ready: true, name: profile.model, ...profile, strategy };
+  if (kind === "human")
+    return {
+      seatIndex, kind, name: seat.name, online: Boolean(seat.ws), isHost: r.host === seatIndex,
+      offlinePolicy: profile ? { mode: "ai", ...profile } : { mode: "wait" },
+      strategy,
+      ...(r.game ? { away: seat.away } : {}),
+    };
+  return { seatIndex, kind };
 }
 function broadcastAll() {
   for (const room of rooms.values()) broadcast(room);
@@ -118,7 +125,7 @@ function clearHostTransfer(r) {
 
 function handOffHost(r) {
   clearHostTransfer(r);
-  const next = r.seats.findIndex((s) => !s.bot && s.ws?.readyState === 1);
+  const next = r.seats.findIndex((s) => s.kind === "human" && s.ws?.readyState === 1);
   r.hostGraceExpired = next < 0;
   if (next >= 0) {
     r.host = next;
@@ -139,7 +146,7 @@ function scheduleHostTransfer(r) {
 function waitingSeat(r) {
   if (!r.game || r.game.done || r.aiFault || r.inference) return null;
   const s = r.seats[r.game.turn];
-  return !s.bot && !s.ws && !s.profile.provider ? r.game.turn : null;
+  return s.kind === "human" && !s.ws && !s.profile ? r.game.turn : null;
 }
 
 function playRuleTurn(r) {
@@ -156,10 +163,10 @@ function runInference(r, profile, attempts = 0) {
   const { seq, turn: seatIndex } = r.game;
   const inference = { seatIndex, controller: new AbortController() };
   const active = () => r.inference === inference && r.game.seq === seq;
-  const model = resolveModel(profile);
+  const { model } = profile;
   r.inference = inference;
   broadcast(r);
-  decide(r.game, seatIndex, { ...profile, model }, inference.controller.signal)
+  decide(r.game, seatIndex, profile, inference.controller.signal)
     .then((id) => {
       if (!active()) return;
       play(r.game, id);
@@ -186,9 +193,8 @@ function tick(r) {
   if (!r.game || r.game.done || r.inference || r.aiFault || !r.seats.some((s) => s.ws))
     return;
   const s = r.seats[r.game.turn];
-  if (!s.bot && !s.away && s.ws) return;
-  if (!s.bot && !s.away) {
-    if (!s.profile.provider) return;
+  if (s.kind === "human" && !s.away) {
+    if (s.ws || !s.profile) return;
     const wait = s.deadline - Date.now();
     if (wait > 0) {
       r.timer = setTimeout(() => tick(r), wait);
@@ -196,8 +202,8 @@ function tick(r) {
     }
     s.away = true;
   }
-  if (!s.profile.provider || s.profile.provider === ruleBot.provider) playRuleTurn(r);
-  else runInference(r, s.profile);
+  if (!s.profile || s.profile.provider === ruleBot.provider) playRuleTurn(r);
+  else runInference(r, { ...s.profile, strategy: s.strategy });
 }
 
 function reclaimSeat(r, i) {
@@ -224,7 +230,7 @@ function rescue(r, i, m) {
   switch (m.mode) {
     case "retry":
       r.aiFault = { ...fault, retrying: true };
-      runInference(r, s.profile, fault.attempts);
+      runInference(r, { ...s.profile, strategy: s.strategy }, fault.attempts);
       break;
     case "switch": {
       const model = getRescueModels().find((option) =>
@@ -232,14 +238,14 @@ function rescue(r, i, m) {
         (option.provider !== fault.provider || option.model !== fault.model),
       );
       if (!model) throw Error("请选择已检测可用的其他模型");
-      s.profile = { ...s.profile, ...model };
+      s.profile = model;
       r.aiFault = null;
       if (model.provider === ruleBot.provider) playRuleTurn(r);
-      else runInference(r, s.profile);
+      else runInference(r, { ...s.profile, strategy: s.strategy });
       break;
     }
     case "ruleGame":
-      s.profile = { ...s.profile, ...ruleBot };
+      s.profile = ruleBot;
       playRuleTurn(r);
       break;
     case "ruleTurn":
@@ -249,16 +255,73 @@ function rescue(r, i, m) {
       throw Error("未知救援方式");
   }
 }
-function seat() {
-  return {
-    name: "空席",
-    profile: defaultProfile(),
-    ws: null,
-    token: null,
-    bot: false,
-    away: false,
-    deadline: null,
-  };
+function lobbySeat(r, seatIndex) {
+  if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= r.seats.length)
+    throw Error("无效席位");
+  return r.seats[seatIndex];
+}
+
+function lobbyModel(provider, model, useDefaults = false) {
+  if (useDefaults && provider === undefined && model === undefined) return defaultModel();
+  const providers = getProvidersView();
+  if (typeof provider !== "string" || !Object.hasOwn(providers, provider))
+    throw Error("未知模型供应商");
+  const choice = providers[provider];
+  if (useDefaults && model === undefined) model = choice.model;
+  if (!choice.available || !choice.models.includes(model))
+    throw Error("请选择可用的模型");
+  return { provider, model };
+}
+
+const lobbyCommands = new Set([
+  "assign_seat_ai", "clear_seat_ai", "fill_empty_seats_ai",
+  "set_human_offline_policy", "set_seat_strategy", "set_orders", "start_game",
+]);
+
+function lobbyCommand(r, i, m) {
+  if (i !== r.host) throw Error("仅房主可操作");
+  if (r.game) throw Error("房间已开局");
+  switch (m.type) {
+    case "assign_seat_ai": {
+      const seat = lobbySeat(r, m.seatIndex);
+      if (seat.kind === "human") throw Error("真人席位不能被 AI 覆盖");
+      const profile = lobbyModel(m.provider, m.model);
+      r.seats[m.seatIndex] = { kind: "ai", profile, strategy: seat.strategy ?? strategies[0] };
+      break;
+    }
+    case "clear_seat_ai":
+      if (lobbySeat(r, m.seatIndex).kind !== "ai") throw Error("该席位没有 AI");
+      r.seats[m.seatIndex] = { kind: "empty" };
+      break;
+    case "fill_empty_seats_ai": {
+      const profile = lobbyModel(m.provider, m.model, true);
+      r.seats = r.seats.map((seat) => seat.kind === "empty"
+        ? { kind: "ai", profile, strategy: strategies[0] }
+        : seat);
+      break;
+    }
+    case "set_human_offline_policy": {
+      const seat = lobbySeat(r, m.seatIndex);
+      if (seat.kind !== "human") throw Error("只有真人席位可以设置掉线策略");
+      if (m.mode !== "wait" && m.mode !== "ai") throw Error("无效掉线策略");
+      seat.profile = m.mode === "ai" ? lobbyModel(m.provider, m.model, true) : null;
+      break;
+    }
+    case "set_seat_strategy": {
+      const seat = lobbySeat(r, m.seatIndex);
+      if (seat.kind === "empty" || !strategies.includes(m.strategy)) throw Error("设置无效");
+      seat.strategy = m.strategy;
+      break;
+    }
+    case "set_orders":
+      if (typeof m.orders !== "boolean") throw Error("设置无效");
+      r.orders = m.orders;
+      break;
+    case "start_game":
+      if (r.seats.some((seat) => seat.kind === "empty")) throw Error("四个席位全部入座后才能开局");
+      r.game = createGame(r.orders);
+      break;
+  }
 }
 function bind(ws, r, i) {
   const s = r.seats[i],
@@ -304,7 +367,7 @@ sockets.on("connection", (ws, req) => {
           const code = randomBytes(5).toString("hex").toUpperCase();
           room = {
             code,
-            seats: Array.from({ length: 4 }, seat),
+            seats: Array.from({ length: 4 }, () => ({ kind: "empty" })),
             host: 0,
             orders: false,
             hostTransfer: null,
@@ -327,12 +390,18 @@ sockets.on("connection", (ws, req) => {
           }
           if (m.type === "resume") throw Error("席位已失效");
           if (m.type !== "join" || room.game) throw Error("房间已开局");
-          i = room.seats.findIndex((s) => !s.token);
-          if (i < 0) throw Error("席位已满");
+          i = room.seats.findIndex((s) => s.kind === "empty");
+          if (i < 0) throw Error(room.seats.some((s) => s.kind === "ai")
+            ? "房间席位已满，请先让房主移出一个 AI 席位"
+            : "房间席位已满");
         }
-        const s = room.seats[i];
-        s.name = String(m.name || "玩家").slice(0, 16);
-        s.token = randomBytes(24).toString("hex");
+        room.seats[i] = {
+          kind: "human",
+          name: String(m.name || "玩家").slice(0, 16),
+          token: randomBytes(24).toString("hex"),
+          strategy: strategies[0],
+          profile: null,
+        };
         bind(ws, room, i);
         return;
       }
@@ -340,46 +409,19 @@ sockets.on("connection", (ws, req) => {
         s = r.seats[i];
       if (s.ws !== ws) throw Error("席位已重连");
       if (m.type === "leave" && !r.game) {
-        r.seats[i] = seat();
+        r.seats[i] = { kind: "empty" };
         ws.room = null;
         if (r.host === i) {
           handOffHost(r);
-          if (r.hostGraceExpired) r.host = r.seats.findIndex((x) => x.token);
+          if (r.hostGraceExpired) r.host = r.seats.findIndex((seat) => seat.kind === "human");
         }
         broadcast(r);
         if (r.host < 0) rooms.delete(r.code);
         ws.close();
         return;
       }
-      if (m.type === "settings" && !r.game && i === r.host) {
-        const dest = r.seats[m.seat],
-          viewProviders = getProvidersView(),
-          provider = String(m.provider || "");
-        if (
-          !dest ||
-          !(Object.hasOwn(viewProviders, provider) || provider === "") ||
-          !strategies.includes(m.strategy)
-        )
-          throw Error("设置无效");
-        dest.profile = {
-          provider,
-          strategy: m.strategy,
-          model: provider
-            ? String(m.model || "").slice(0, 120) ||
-              viewProviders[provider].model
-            : "",
-        };
-        r.orders = !!m.orders;
-      } else if (m.type === "start" && !r.game && i === r.host) {
-        if (r.seats.some((s) => !s.token && !isProfileUsable(s.profile)))
-          throw Error("请为每个空席选择可用模型");
-        r.seats.forEach((s, i) => {
-          if (!s.token) {
-            s.bot = true;
-            s.name = ["玛瑙", "青玉", "月石", "琥珀"][i] + "商人";
-          }
-        });
-        r.game = createGame(r.orders);
+      if (lobbyCommands.has(m.type)) {
+        lobbyCommand(r, i, m);
       } else if (
         m.type === "act" &&
         r.game &&

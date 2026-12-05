@@ -47,10 +47,13 @@ export interface Game {
   goals: Goal[];
   orders: Goal[];
 }
+export type ExternalProvider = "bailian" | "ollama";
+export type ModelProvider = ExternalProvider | "builtin";
+
 export interface ProviderInfo {
-  id: string;
+  id: ModelProvider;
   label: string;
-  kind: "ollama" | "openai" | string;
+  kind: "ollama" | "openai" | "builtin";
   url: string;
   model: string;
   models: string[];
@@ -58,20 +61,41 @@ export interface ProviderInfo {
   configured: boolean;
   hasKey: boolean;
   keyHint: string;
-  status: "ok" | "error" | "unknown" | "unconfigured" | string;
+  status: "ok" | "error" | "unknown" | "unconfigured";
   message: string;
   latencyMs: number | null;
   checkedAt: string | null;
 }
 export interface ModelConfig {
-  providers: Record<string, ProviderInfo>;
+  providers: Record<ExternalProvider, ProviderInfo>;
   envIgnored: boolean;
   persisted?: boolean;
 }
 export interface ModelChoice {
-  provider: string;
+  provider: ModelProvider;
   model: string;
 }
+export type OfflinePolicy = { mode: "wait" } | ({ mode: "ai" } & ModelChoice);
+
+export type Seat =
+  | { seatIndex: number; kind: "empty" }
+  | {
+      seatIndex: number;
+      kind: "human";
+      name: string;
+      online: boolean;
+      isHost: boolean;
+      offlinePolicy: OfflinePolicy;
+      strategy: string;
+      away?: boolean;
+    }
+  | ({
+      seatIndex: number;
+      kind: "ai";
+      ready: true;
+      name: string;
+      strategy: string;
+    } & ModelChoice);
 export interface AiFault extends ModelChoice {
   seatIndex: number;
   seq: number;
@@ -92,15 +116,9 @@ export interface Room {
   waitingSeat: number | null;
   rescueModels: ModelChoice[];
   orders: boolean;
-  providers: Record<string, ProviderInfo>;
+  providers: Record<ModelProvider, ProviderInfo>;
   strategies: string[];
-  seats: {
-    name: string;
-    online: boolean;
-    away: boolean;
-    bot: boolean;
-    profile: { provider: string; strategy: string; model: string };
-  }[];
+  seats: Seat[];
   game: Game | null;
 }
 export const colors = ["红晶", "蓝晶", "翡翠", "月白", "紫晶", "黄金"];
@@ -116,8 +134,6 @@ export const tiers = ["工坊", "工艺", "珍品"];
 export const labels: Record<string, string> = {
   ollama: "Docker Ollama",
   bailian: "百炼 API",
-  gpt: "GPT",
-  deepseek: "DeepSeek",
   builtin: "内置规则 AI",
   "": "等待真人",
 };

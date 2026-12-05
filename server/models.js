@@ -13,11 +13,19 @@ const env = process.env;
 
 export const strategies = ["自主判断", "折扣优先", "抢分优先"];
 
+const bailianDefaults = [
+  "qwen4-max",
+  "glm-5.4",
+  "kimi-k3.1-pro",
+  "deepseek-v4.1-flash-1017",
+  "deepseek-v4.1-flash",
+  "qwen4-35b-a3b",
+  "qwen3.8-omni-flash",
+];
+
 const labels = {
   ollama: "Docker Ollama",
   bailian: "百炼 API",
-  deepseek: "DeepSeek",
-  gpt: "GPT",
   builtin: "内置规则 AI",
 };
 
@@ -47,6 +55,12 @@ function normalizeUrl(value, kind) {
 }
 
 function createConfigs() {
+  const bailianModels = splitModels(
+    env.BAILIAN_MODELS || env.DASHSCOPE_MODELS,
+    bailianDefaults,
+  );
+  const bailianModel = env.BAILIAN_MODEL || env.DASHSCOPE_MODEL || bailianModels[0];
+  if (!bailianModels.includes(bailianModel)) bailianModels.unshift(bailianModel);
   return {
     ollama: {
       kind: "ollama",
@@ -65,31 +79,9 @@ function createConfigs() {
           "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "openai",
       ),
-      model: env.BAILIAN_MODEL || env.DASHSCOPE_MODEL || "qwen-plus",
-      models: splitModels(
-        env.BAILIAN_MODELS ||
-          env.DASHSCOPE_MODELS ||
-          "qwen-plus,qwen3.5-plus,qwen3.6-plus,qwen3.7-plus,qwen-flash,kimi-k2.5,glm-5",
-      ),
+      model: bailianModel,
+      models: bailianModels,
       key: env.BAILIAN_API_KEY || env.DASHSCOPE_API_KEY || "",
-    },
-    deepseek: {
-      kind: "openai",
-      url: normalizeUrl("https://api.deepseek.com", "openai"),
-      model: env.DEEPSEEK_MODEL || "deepseek-flash",
-      models: splitModels(env.DEEPSEEK_MODELS, [
-        env.DEEPSEEK_MODEL || "deepseek-flash",
-      ]),
-      key: env.DEEPSEEK_API_KEY || "",
-    },
-    gpt: {
-      kind: "openai",
-      url: normalizeUrl("https://api.openai.com/v1", "openai"),
-      model: env.OPENAI_MODEL || "gpt-5-mini",
-      models: splitModels(env.OPENAI_MODELS, [
-        env.OPENAI_MODEL || "gpt-5-mini",
-      ]),
-      key: env.OPENAI_API_KEY || "",
     },
   };
 }
@@ -125,11 +117,10 @@ function setStatus(id, state, message, started = 0) {
 
 function isAvailable(id) {
   const config = configs[id];
-  if (!config) return false;
   if (config.kind === "ollama")
     return status[id].state === "ok" && config.models.length > 0;
-  if (!config.key) return false;
-  return status[id].state !== "error";
+  // 百炼的 /models 与推理接口独立，保留已配置的模型候选。
+  return Boolean(config.key) && config.models.length > 0;
 }
 
 function providerView(id) {
@@ -193,14 +184,16 @@ function normalizeModels(value) {
 }
 
 export function updateModelConfig(patch = {}) {
-  if (!patch || typeof patch !== "object") throw Error("模型配置格式无效");
-  const source =
-    patch.providers && typeof patch.providers === "object"
-      ? patch.providers
-      : patch;
-  for (const [id, config] of Object.entries(configs)) {
-    const next = source[id];
-    if (!next || typeof next !== "object") continue;
+  const source = patch?.providers ?? patch;
+  if (!source || typeof source !== "object" || Array.isArray(source))
+    throw Error("模型配置格式无效");
+  for (const [id, next] of Object.entries(source)) {
+    if (!Object.hasOwn(configs, id)) throw Error("未知模型供应商");
+    if (!next || typeof next !== "object" || Array.isArray(next))
+      throw Error("模型配置格式无效");
+  }
+  for (const [id, next] of Object.entries(source)) {
+    const config = configs[id];
     if ("url" in next) config.url = normalizeUrl(next.url, config.kind);
     if ("model" in next)
       config.model = String(next.model || "").trim().slice(0, 120);
@@ -230,10 +223,6 @@ export function persistModelConfig() {
     BAILIAN_API_KEY: configs.bailian.key,
     BAILIAN_MODEL: configs.bailian.model,
     BAILIAN_MODELS: configs.bailian.models.join(","),
-    DEEPSEEK_API_KEY: configs.deepseek.key,
-    DEEPSEEK_MODEL: configs.deepseek.model,
-    OPENAI_API_KEY: configs.gpt.key,
-    OPENAI_MODEL: configs.gpt.model,
   });
   return true;
 }
@@ -355,54 +344,32 @@ async function refreshProvider(id) {
 }
 
 export async function refreshModels(provider) {
-  const ids = provider ? [provider] : Object.keys(configs);
-  if (provider && !configs[provider]) throw Error("未知模型供应商");
+  if (provider !== undefined && (typeof provider !== "string" || !Object.hasOwn(configs, provider)))
+    throw Error("未知模型供应商");
+  const ids = provider === undefined ? Object.keys(configs) : [provider];
   await Promise.all(ids.map(refreshProvider));
   return getModelConfigView();
 }
 
 export const refreshLocalModel = () => refreshModels("ollama");
 
-export function resolveModel(profile) {
-  if (profile.provider === ruleBot.provider) return ruleBot.model;
-  const config = configs[profile.provider];
-  if (!config) return "";
-  const candidate = String(profile.model || "").trim();
-  if (
-    candidate &&
-    (config.models.includes(candidate) || candidate === config.model)
-  )
-    return candidate;
-  return config.model || config.models[0] || "";
-}
-
-export function defaultProfile() {
-  const provider =
-    Object.keys(configs).find((id) => isAvailable(id)) || ruleBot.provider;
-  return {
-    provider,
-    strategy: strategies[0],
-    model: resolveModel({ provider }),
-  };
-}
-
-export function isProfileUsable(profile) {
-  if (profile?.provider === ruleBot.provider) return true;
-  return Boolean(
-    profile?.provider &&
-      configs[profile.provider] &&
-      isAvailable(profile.provider),
-  );
+export function defaultModel() {
+  for (const [provider, config] of Object.entries(configs)) {
+    if (status[provider].state !== "ok" || !isAvailable(provider)) continue;
+    const model = [config.model, ...config.models].find((id) =>
+      config.models.includes(id) &&
+      (config.kind === "ollama" || config.catalog.includes(id) || config.catalog.includes(id + ":latest")),
+    );
+    if (model) return { provider, model };
+  }
+  return ruleBot;
 }
 
 export function getRescueModels() {
   return [
     ...Object.entries(configs).flatMap(([provider, config]) => {
-      if (status[provider].state !== "ok") return [];
-      return config.models
-        .filter((model) => config.kind === "ollama" ||
-          config.catalog?.some((id) => id === model || id === model + ":latest"))
-        .map((model) => ({ provider, model }));
+      if (!isAvailable(provider)) return [];
+      return config.models.map((model) => ({ provider, model }));
     }),
     ruleBot,
   ];
@@ -426,11 +393,11 @@ function extractAction(text) {
 
 export async function decide(game, seat, profile, signal) {
   if (profile.provider === ruleBot.provider) return decideByRules(game);
+  if (!Object.hasOwn(configs, profile.provider)) throw Error("未知模型供应商");
   const config = configs[profile.provider];
-  if (!config) throw Error("未知模型供应商");
   const board = view(game, seat),
     options = board.actions,
-    model = resolveModel(profile);
+    model = profile.model || config.model;
   const state = {
     ...board,
     actions: options.map((action) => [action.id, action.label]),
@@ -479,9 +446,7 @@ export async function decide(game, seat, profile, signal) {
               model,
               messages,
               stream: false,
-              ...(profile.provider === "bailian"
-                ? { enable_thinking: false }
-                : {}),
+              ...(model === "glm-5.4" ? {} : { enable_thinking: false }),
             },
       ),
     },

@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { maskSecret, parseEnv, upsertEnv } from "../server/env.js";
 import {
   applyModelConfig,
+  defaultModel,
   getModelConfigView,
+  getProvidersView,
+  getRescueModels,
+  refreshModels,
   updateModelConfig,
 } from "../server/models.js";
 
@@ -76,11 +80,11 @@ test("upsertEnv 保留其它行并更新允许的配置", () => {
 });
 
 test("persist 失败时回滚内存配置", () => {
-  const before = getModelConfigView().providers.gpt;
+  const before = getModelConfigView().providers.bailian;
   assert.throws(
     () =>
       applyModelConfig(
-        { gpt: { url: "http://127.0.0.1:9", model: "rollback-test" } },
+        { bailian: { url: "http://127.0.0.1:9", model: "rollback-test" } },
         {
           persist: true,
           persistFn: () => {
@@ -90,6 +94,25 @@ test("persist 失败时回滚内存配置", () => {
       ),
     /disk unavailable/,
   );
-  const after = getModelConfigView().providers.gpt;
+  const after = getModelConfigView().providers.bailian;
   assert.deepEqual(after, before);
+});
+
+test("百炼目录失败时仍保留已保存模型，默认补席可使用内置规则 AI", async (t) => {
+  const models = ["fixture-a", "fixture-b"];
+  applyModelConfig({
+    bailian: { model: models[0], models, apiKey: "fixture-config-key" },
+  });
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  const { providers } = await refreshModels();
+  assert.equal(providers.bailian.status, "error");
+  assert.match(providers.bailian.message, /HTTP 503/);
+  assert.equal(providers.bailian.available, true);
+  assert.deepEqual(providers.bailian.models, models);
+  assert.deepEqual(getProvidersView().bailian.models, models);
+  assert.deepEqual(defaultModel(), { provider: "builtin", model: "rule-bot" });
+  assert.deepEqual(getRescueModels(), [
+    ...models.map((model) => ({ provider: "bailian", model })),
+    { provider: "builtin", model: "rule-bot" },
+  ]);
 });

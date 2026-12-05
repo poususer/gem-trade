@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
-import { arts, colors, tiers, labels } from "./types";
-import type { Room, Card, Action, ModelChoice, ModelConfig, ProviderInfo } from "./types";
+import { arts, colors, tiers } from "./types";
+import type { Room, Card, Action, ModelChoice, Seat } from "./types";
 import GemCard from "./GemCard.vue";
 import GemTray from "./GemTray.vue";
+import LobbyView from "./LobbyView.vue";
+import ModelConfigModal from "./ModelConfigModal.vue";
 import { fly } from "./motion";
 import { unlock, sound } from "./audio";
 const room = ref<Room | null>(null),
@@ -27,15 +29,7 @@ const error = ref(""),
   online = ref(false),
   selected = ref<Card | null>(null);
 const configOpen = ref(false),
-  configPersist = ref(true),
-  configBusy = ref(false),
-  configMsg = ref(""),
-  configError = ref(""),
-  configDenied = ref(false),
-  config = ref<ModelConfig | null>(null),
-  configDraft = ref<
-    Record<string, { url: string; model: string; models: string; apiKey: string }>
-  >({});
+  configDenied = ref(false);
 const canConfigure = computed(
   () => isLocalClient.value && !configDenied.value,
 );
@@ -56,7 +50,10 @@ watch(() => room.value?.hostTransfer?.deadlineAt, (deadline) => {
   now.value = Date.now();
   if (deadline) countdown = setInterval(() => (now.value = Date.now()), 250);
 });
-onUnmounted(() => clearInterval(countdown));
+onUnmounted(() => {
+  clearInterval(countdown);
+  clearTimeout(copyTimer);
+});
 
 const fault = computed(() => room.value?.aiFault);
 const rescueOptions = computed(() => room.value?.rescueModels.filter(
@@ -207,7 +204,9 @@ function exitRoom() {
   joining.value = false;
   error.value = "";
 }
+let copyTimer: ReturnType<typeof setTimeout> | undefined;
 async function copy() {
+  clearTimeout(copyTimer);
   const origin = room.value?.inviteOrigin || location.origin;
   const url = new URL("/#" + room.value!.code, origin).href;
   if (
@@ -215,141 +214,34 @@ async function copy() {
     ["localhost", "127.0.0.1"].includes(location.hostname)
   ) {
     hint.value =
-      "请用电脑的局域网 IP 打开大厅，或在 .env 设置 INVITE_ORIGIN 后分享链接。";
+      "请用局域网 IP 打开大厅，或在 .env 设置 INVITE_ORIGIN 后分享链接";
     return;
   }
   try {
     await navigator.clipboard.writeText(url);
-    hint.value = "已复制房间链接";
+    hint.value = "已复制邀请链接";
+    copyTimer = setTimeout(() => {
+      if (hint.value === "已复制邀请链接") hint.value = "";
+    }, 3500);
   } catch {
     hint.value = url;
   }
 }
-function settings(
-  i: number,
-  provider: string,
-  strategy: string,
-  orders = room.value!.orders,
-  model = room.value!.seats[i]?.profile.model || "",
-) {
-  msg({ type: "settings", seat: i, provider, strategy, orders, model });
+function seatName(seat?: Seat) {
+  return !seat || seat.kind === "empty" ? "空位" : seat.name;
 }
-function setProvider(i: number, provider: string) {
-  const p = provider ? room.value?.providers[provider] : null;
-  settings(
-    i,
-    provider,
-    room.value!.seats[i].profile.strategy,
-    undefined,
-    p?.models[0] || p?.model || "",
-  );
-}
-function seatModels(provider: string) {
-  return provider ? room.value?.providers[provider]?.models || [] : [];
-}
-function seatModel(i: number) {
-  const s = room.value?.seats[i];
-  return s
-    ? s.profile.model || room.value?.providers[s.profile.provider]?.model || ""
-    : "";
-}
-async function loadConfig() {
-  configError.value = "";
-  configMsg.value = "";
-  try {
-    const response = await fetch("/api/model-config", { cache: "no-store" });
-    const data = await response.json().catch(() => ({}));
-    if (response.status === 403) {
-      configDenied.value = true;
-      configOpen.value = false;
-      error.value = data.error || "仅本机可查看或修改模型配置";
-      return;
-    }
-    if (!response.ok) throw Error(data.error || "读取模型配置失败");
-    applyConfig(data);
-  } catch (e) {
-    configError.value = e instanceof Error ? e.message : "读取模型配置失败";
-  }
-}
-function applyConfig(data: ModelConfig) {
-  config.value = data;
-  const draft: typeof configDraft.value = {};
-  for (const [id, p] of Object.entries(data.providers || {}))
-    draft[id] = {
-      url: p.url || "",
-      model: p.model || "",
-      models: (p.models || []).join(", "),
-      apiKey: "",
-    };
-  configDraft.value = draft;
-}
-async function openConfig() {
+function openConfig() {
   if (!canConfigure.value) return;
   configOpen.value = true;
-  await loadConfig();
 }
-function configPayload() {
-  const providers: Record<string, unknown> = {};
-  for (const [id, d] of Object.entries(configDraft.value)) {
-    const item: Record<string, unknown> = {
-      url: d.url.trim(),
-      model: d.model.trim(),
-    };
-    if (id !== "ollama") {
-      item.models = d.models
-        .split(/[,\n]/)
-        .map((model) => model.trim())
-        .filter(Boolean);
-      if (d.apiKey.trim()) item.apiKey = d.apiKey.trim();
-    }
-    providers[id] = item;
-  }
-  return providers;
+function handleConfigDenied(message: string) {
+  configDenied.value = true;
+  configOpen.value = false;
+  error.value = message;
 }
-async function saveConfig() {
-  if (configBusy.value) return;
-  configBusy.value = true;
-  configError.value = "";
-  configMsg.value = "正在保存并检测连接…";
-  try {
-    let response = await fetch("/api/model-config", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        providers: configPayload(),
-        persist: configPersist.value,
-      }),
-    });
-    let data = await response.json().catch(() => ({}));
-    if (response.status === 403) {
-      configDenied.value = true;
-      configOpen.value = false;
-      throw Error(data.error || "仅本机可修改模型配置");
-    }
-    if (!response.ok) throw Error(data.error || "保存模型配置失败");
-    response = await fetch("/api/model-config/refresh", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    });
-    data = await response.json().catch(() => ({}));
-    if (!response.ok) throw Error(data.error || "连接检测失败");
-    applyConfig(data);
-    configMsg.value = configPersist.value
-      ? "已保存到本机 .env，并完成连接检测"
-      : "已在当前服务生效，并完成连接检测";
-  } catch (e) {
-    configMsg.value = "";
-    configError.value = e instanceof Error ? e.message : "模型配置失败";
-  } finally {
-    configBusy.value = false;
-  }
-}
-function providerStatus(p: ProviderInfo) {
-  if (p.kind !== "ollama" && !p.hasKey) return "未配置 Key";
-  if (p.status === "ok") return "已连接";
-  if (p.status === "error") return "连接失败";
-  return "待检测";
+function startGame() {
+  unlock();
+  msg({ type: "start_game" });
 }
 function act(a?: Action) {
   if (a && online.value && !pending.value) {
@@ -358,8 +250,12 @@ function act(a?: Action) {
     selected.value = null;
   }
 }
+const mySeatAway = computed(() => {
+  const seat = room.value?.seats[me.value];
+  return seat?.kind === "human" && seat.away === true;
+});
 const moves = computed(() =>
-  !online.value || room.value?.busy || fault.value || room.value?.seats[me.value]?.away
+  !online.value || room.value?.busy || fault.value || mySeatAway.value
     ? []
     : g.value?.actions || [],
 );
@@ -369,15 +265,15 @@ const desc = computed(() => {
   if (g.value.done)
     return (
       "胜者 · " +
-      g.value.winners.map((i) => room.value!.seats[i].name).join("、")
+      g.value.winners.map((i) => seatName(room.value?.seats[i])).join("、")
     );
   if (fault.value) return fault.value.retrying ? "正在重试 AI 模型…" : "AI 行动暂停";
   if (room.value?.waitingSeat != null)
-    return "等待 " + room.value.seats[room.value.waitingSeat].name + " 重连";
+    return "等待 " + seatName(room.value.seats[room.value.waitingSeat]) + " 重连";
   if (room.value?.busy)
-    return room.value.seats[g.value.turn].name + " 正在思考…";
+    return seatName(room.value.seats[g.value.turn]) + " 正在思考…";
   if (g.value.turn !== me.value)
-    return "等待 " + room.value?.seats[g.value.turn].name + " 行动";
+    return "等待 " + seatName(room.value?.seats[g.value.turn]) + " 行动";
   return g.value.phase === "return"
     ? "选择归还的筹码"
     : g.value.phase === "goal"
@@ -488,142 +384,19 @@ const demo: Card[] = [
         </section>
       </div>
     </main>
-    <main v-else-if="!g" class="waiting">
-      <section class="hero compact">
-        <div class="heroText">
-          <span class="overline">PRIVATE TABLE</span>
-          <h1>工坊会客厅</h1>
-          <p>
-            房间 {{ room.code }} ·
-            {{ room.seats.filter((s) => s.online).length }} / 4 人入座
-          </p>
-        </div>
-      </section>
-      <div class="toolbar">
-        <button @click="copy">复制邀请链接</button><span>{{ hint }}</span
-        ><button @click="exitRoom">离开房间</button>
-      </div>
-      <p v-if="hostStatus" class="host-status" role="status">{{ hostStatus }}</p>
-      <div class="providerStrip">
-        <span
-          v-for="(p, k) in room.providers"
-          :key="k"
-          class="providerPill"
-          :class="{ ok: p.available, bad: p.status === 'error' }"
-        >
-          <b>{{ p.label || labels[k] }}</b>
-          {{
-            p.available
-              ? " · " + p.models.length + " 个模型"
-              : " · " + providerStatus(p)
-          }}
-        </span>
-        <button v-if="canConfigure" @click="openConfig">修改模型配置</button>
-      </div>
-      <section class="setupgrid">
-        <article class="panel" v-for="(s, i) in room.seats" :key="i">
-          <span class="overline">SEAT 0{{ i + 1 }}</span>
-          <h2>
-            {{
-              s.online
-                ? s.name
-                : s.name === "空席"
-                  ? "等待入座"
-                  : s.name + " · 离线"
-            }}
-          </h2>
-          <label
-            >{{ s.online ? "托管模型" : "补位模型"
-            }}<select
-              :disabled="!isHost"
-              :value="s.profile.provider"
-              @change="
-                setProvider(i, ($event.target as HTMLSelectElement).value)
-              "
-            >
-              <option value="">等待真人</option>
-              <option
-                v-for="(p, k) in room.providers"
-                :key="k"
-                :value="k"
-                :disabled="!p.available"
-              >
-                {{ p.label || labels[k] }} · {{ p.model
-                }}{{ p.available ? "" : "（未配置）" }}
-              </option>
-            </select></label
-          ><label v-if="s.profile.provider"
-            >模型<select
-              :disabled="!isHost"
-              :value="seatModel(i)"
-              @change="
-                settings(
-                  i,
-                  s.profile.provider,
-                  s.profile.strategy,
-                  undefined,
-                  ($event.target as HTMLSelectElement).value,
-                )
-              "
-            >
-              <option
-                v-for="m in seatModels(s.profile.provider)"
-                :key="m"
-                :value="m"
-              >
-                {{ m }}
-              </option>
-              <option
-                v-if="!seatModels(s.profile.provider).includes(seatModel(i))"
-                :value="seatModel(i)"
-              >
-                {{ seatModel(i) }}
-              </option>
-            </select></label
-          ><label
-            >策略<select
-              :disabled="!isHost"
-              :value="s.profile.strategy"
-              @change="
-                settings(
-                  i,
-                  s.profile.provider,
-                  ($event.target as HTMLSelectElement).value,
-                )
-              "
-            >
-              <option v-for="st in room.strategies">{{ st }}</option>
-            </select></label
-          >
-        </article>
-      </section>
-      <div class="toolbar">
-        <label class="check"
-          ><input
-            type="checkbox"
-            :checked="room.orders"
-            :disabled="!isHost"
-            @change="
-              settings(
-                me,
-                room.seats[me].profile.provider,
-                room.seats[me].profile.strategy,
-                ($event.target as HTMLInputElement).checked,
-              )
-            "
-          />开启轮换商会订单</label
-        ><button
-          class="gold"
-          v-if="isHost"
-          @click="
-            unlock();
-            msg({ type: 'start' });
-          "
-        >
-          开始对局</button
-        ><span v-else>等待房主开局</span>
-      </div>
-    </main>
+    <LobbyView
+      v-else-if="!g"
+      :room="room"
+      :is-host="isHost"
+      :can-configure="canConfigure"
+      :host-status="hostStatus"
+      :copy-hint="hint"
+      @copy="copy"
+      @exit="exitRoom"
+      @open-config="openConfig"
+      @send="msg"
+      @start="startGame"
+    />
     <main v-else class="table">
       <div class="tabletitle">
         <div>
@@ -636,15 +409,15 @@ const demo: Card[] = [
       <section ref="seatBox" class="seats">
         <article v-for="(s, i) in room.seats" :class="{ active: g.turn === i }">
           <b
-            >{{ s.name }}
+            >{{ seatName(s) }}
             <small>{{
               i === me
                 ? "你"
-                : s.bot
+                : s.kind === "ai"
                   ? "AI"
-                  : s.away
+                  : s.kind === "human" && s.away
                     ? "托管"
-                    : s.online
+                    : s.kind === "human" && s.online
                       ? "在线"
                       : "离线"
             }}</small></b
@@ -664,13 +437,13 @@ const demo: Card[] = [
       <section v-if="fault || room.waitingSeat !== null" class="rescue-notice" aria-label="牌局救援">
         <div role="status">
           <template v-if="fault">
-            <strong>{{ room.seats[fault.seatIndex].name }} 的 AI 行动暂停</strong>
+            <strong>{{ seatName(room.seats[fault.seatIndex]) }} 的 AI 行动暂停</strong>
             <p>{{ room.providers[fault.provider]?.label || fault.provider }} · {{ fault.model }} · 连续失败 {{ fault.attempts }} 次</p>
             <p class="rescue-reason">{{ fault.message }}</p>
             <p v-if="fault.retrying">正在重试当前模型…</p>
             <p v-else-if="isHost && fault.attempts >= 2" class="rescue-warning">建议切换到其他可用模型或交给规则 AI。</p>
           </template>
-          <strong v-else>正在等待 {{ room.seats[room.waitingSeat!].name }} 重连</strong>
+          <strong v-else>正在等待 {{ seatName(room.seats[room.waitingSeat!]) }} 重连</strong>
           <p v-if="!isHost">{{ fault ? '等待房主处理' : '房主可请规则 AI 代打本回合' }}</p>
         </div>
         <div v-if="isHost" class="rescue-actions">
@@ -750,10 +523,10 @@ const demo: Card[] = [
       <div class="toolbar">
         <button
           v-if="!g.done"
-          @click="msg({ type: room.seats[me].away ? 'back' : 'away' })"
+          @click="msg({ type: mySeatAway ? 'back' : 'away' })"
         >
           {{
-            room.seats[me].away ? "收回席位" : "交给 AI 托管"
+            mySeatAway ? "收回席位" : "交给 AI 托管"
           }}</button><button v-if="g.done" @click="exitRoom">返回大厅</button
         ><button
           v-for="a in moves.filter((x) => x.type === 'pass')"
@@ -764,7 +537,7 @@ const demo: Card[] = [
       </div>
     </main>
     <div
-      v-if="g?.phase === 'return' && g.turn === me && !room?.seats[me].away"
+      v-if="g?.phase === 'return' && g.turn === me && !mySeatAway"
       class="shade"
     >
       <section class="modal">
@@ -846,89 +619,16 @@ const demo: Card[] = [
         <template v-else
           ><h2>行动记录</h2>
           <p v-for="(x, i) in g?.log.slice().reverse()" :key="i">
-            第 {{ x.round }} 轮 · {{ room?.seats[x.seat].name }} · {{ x.label }}
+            第 {{ x.round }} 轮 · {{ seatName(room?.seats[x.seat]) }} · {{ x.label }}
           </p></template
         >
       </section>
     </div>
-    <div v-if="configOpen" class="shade" @click.self="configOpen = false">
-      <section class="modal configModal">
-        <button class="close" @click="configOpen = false">关闭</button>
-        <span class="overline">MODEL ROUTING</span>
-        <h2>模型配置</h2>
-        <p class="configHint">
-          API Key 只保存在服务端，浏览器仅读取脱敏状态。Ollama 模型列表会自动从 Docker Ollama 刷新。
-        </p>
-        <div v-if="configError" class="configError">{{ configError }}</div>
-        <div v-if="configMsg" class="configMsg">{{ configMsg }}</div>
-        <div class="configbar">
-          <label class="check"
-            ><input type="checkbox" v-model="configPersist" />同时写入本机
-            .env（已被 git 忽略）</label
-          ><button
-            class="gold"
-            :disabled="configBusy || !config"
-            @click="saveConfig"
-          >
-            {{ configBusy ? "检测中…" : "保存并检测" }}
-          </button>
-        </div>
-        <div v-if="!config" class="configLoading">正在读取模型配置…</div>
-        <div v-else class="configgrid">
-          <article
-            v-for="(p, id) in config.providers"
-            v-show="configDraft[id]"
-            :key="id"
-            class="providerCard"
-          >
-            <div class="providerHead">
-              <b>{{ p.label }}</b
-              ><span class="badge" :class="p.status">{{
-                providerStatus(p)
-              }}</span>
-            </div>
-            <p class="providerMeta">
-              {{ p.message
-              }}<span v-if="p.latencyMs"> · {{ p.latencyMs }} ms</span>
-            </p>
-            <label
-              >服务地址<input
-                v-model="configDraft[id].url"
-                spellcheck="false"
-            /></label>
-            <label
-              >默认模型<input
-                v-model="configDraft[id].model"
-                spellcheck="false"
-            /></label>
-            <label v-if="id !== 'ollama'"
-              >可选模型<input
-                v-model="configDraft[id].models"
-                placeholder="逗号分隔"
-                spellcheck="false"
-            /></label>
-            <label v-if="id !== 'ollama'"
-              >API Key<input
-                v-model="configDraft[id].apiKey"
-                type="password"
-                autocomplete="off"
-                :placeholder="
-                  p.hasKey
-                    ? '留空保留已配置 Key（' + p.keyHint + '）'
-                    : '输入 API Key'
-                "
-            /></label>
-            <p v-if="id === 'ollama'" class="providerHint">
-              地址示例：http://127.0.0.1:11435，模型来自 /api/tags。
-            </p>
-            <div class="modelchips">
-              <span v-for="m in p.models" :key="m">{{ m }}</span>
-              <span v-if="!p.models.length" class="empty">暂无模型</span>
-            </div>
-          </article>
-        </div>
-      </section>
-    </div>
+    <ModelConfigModal
+      :open="configOpen"
+      @close="configOpen = false"
+      @denied="handleConfigDenied"
+    />
     <div class="toast" v-if="error" role="alert">
       {{ error }} <button @click="error = ''">关闭</button>
     </div>

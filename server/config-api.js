@@ -91,11 +91,13 @@ export async function handleModelConfigApi(req, res, path, operations) {
       (req.method === "PUT" || req.method === "POST")
     ) {
       const body = await readJson(req);
-      const config = operations.applyModelConfig(body.providers || body, {
-        persist: body.persist === true,
-      });
+      if (!body || typeof body !== "object" || Array.isArray(body))
+        throw Error("模型配置格式无效");
+      const { persist, ...patch } = body;
+      const persisted = persist === true;
+      const config = operations.applyModelConfig(patch, { persist: persisted });
       operations.broadcastAll();
-      sendJson(res, 200, { ...config, persisted: body.persist === true });
+      sendJson(res, 200, { ...config, persisted });
       return;
     }
     if (
@@ -103,7 +105,7 @@ export async function handleModelConfigApi(req, res, path, operations) {
       req.method === "POST"
     ) {
       const body = await readJson(req);
-      const config = await operations.refreshModels(body.provider || undefined);
+      const config = await operations.refreshModels(body.provider);
       operations.broadcastAll();
       sendJson(res, 200, config);
       return;
