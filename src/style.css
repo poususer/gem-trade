@@ -597,10 +597,47 @@ aside .panel {
 .goal small {
   color: var(--gold);
 }
-.tray,
-.notice {
+.tray {
   margin: 10px 0;
   color: var(--gold);
+}
+.host-status {
+  margin: 6px 0;
+  color: var(--gold);
+  font-size: 0.875rem;
+}
+.rescue-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--gold);
+  background: #1b2923;
+  border-radius: 8px;
+}
+.rescue-notice p {
+  margin: 3px 0 0;
+  font-size: 0.875rem;
+}
+.rescue-reason {
+  overflow-wrap: anywhere;
+}
+.rescue-warning {
+  color: var(--gold);
+  font-weight: 700;
+}
+.rescue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rescue-actions select {
+  width: auto;
+  max-width: 100%;
 }
 .shade {
   position: fixed;

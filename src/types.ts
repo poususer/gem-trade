@@ -68,13 +68,29 @@ export interface ModelConfig {
   envIgnored: boolean;
   persisted?: boolean;
 }
+export interface ModelChoice {
+  provider: string;
+  model: string;
+}
+export interface AiFault extends ModelChoice {
+  seatIndex: number;
+  seq: number;
+  message: string;
+  failedAt: number;
+  attempts: number;
+  retrying: boolean;
+}
 export interface Room {
   inviteOrigin: string;
   code: string;
   host: number;
   me: number;
   busy: boolean;
-  error: string;
+  hostTransfer: { pending: boolean; deadlineAt: number; fromSeat: number } | null;
+  hostNotice: string;
+  aiFault: AiFault | null;
+  waitingSeat: number | null;
+  rescueModels: ModelChoice[];
   orders: boolean;
   providers: Record<string, ProviderInfo>;
   strategies: string[];
@@ -102,5 +118,6 @@ export const labels: Record<string, string> = {
   bailian: "百炼 API",
   gpt: "GPT",
   deepseek: "DeepSeek",
+  builtin: "内置规则 AI",
   "": "等待真人",
 };

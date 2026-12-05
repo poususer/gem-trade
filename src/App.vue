@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from "vue";
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
 import { arts, colors, tiers, labels } from "./types";
-import type { Room, Card, Action, ModelConfig, ProviderInfo } from "./types";
+import type { Room, Card, Action, ModelChoice, ModelConfig, ProviderInfo } from "./types";
 import GemCard from "./GemCard.vue";
 import GemTray from "./GemTray.vue";
 import { fly } from "./motion";
@@ -43,6 +43,39 @@ const gemTray = ref<InstanceType<typeof GemTray> | null>(null);
 const logOpen = ref(false),
   status = ref(""),
   seatBox = ref<HTMLElement | null>(null);
+const now = ref(Date.now());
+const hostStatus = computed(() => {
+  const transfer = room.value?.hostTransfer;
+  if (!transfer?.pending) return room.value?.hostNotice || "";
+  const seconds = Math.max(0, Math.ceil((transfer.deadlineAt - now.value) / 1000));
+  return `房主已离线，${seconds} 秒后自动移交房主`;
+});
+let countdown: ReturnType<typeof setInterval>;
+watch(() => room.value?.hostTransfer?.deadlineAt, (deadline) => {
+  clearInterval(countdown);
+  now.value = Date.now();
+  if (deadline) countdown = setInterval(() => (now.value = Date.now()), 250);
+});
+onUnmounted(() => clearInterval(countdown));
+
+const fault = computed(() => room.value?.aiFault);
+const rescueOptions = computed(() => room.value?.rescueModels.filter(
+  (choice) => choice.provider !== fault.value?.provider || choice.model !== fault.value?.model,
+) || []);
+const rescueChoice = ref("");
+const modelKey = ({ provider, model }: ModelChoice) => JSON.stringify([provider, model]);
+watch(() => [fault.value?.seq, fault.value?.provider, fault.value?.model].join(),
+  () => (rescueChoice.value = ""));
+const selectedModel = computed(() => rescueOptions.value.find(
+  (choice) => modelKey(choice) === rescueChoice.value,
+));
+function rescue(mode: "retry" | "switch" | "ruleTurn" | "ruleGame") {
+  const seat = fault.value?.seatIndex ?? room.value?.waitingSeat;
+  if (seat == null || !online.value || !isHost.value || room.value?.busy) return;
+  if (mode === "switch" && !selectedModel.value) return;
+  msg({ type: "rescue", mode, seat, seq: g.value?.seq,
+    ...(mode === "switch" ? selectedModel.value : {}) });
+}
 let ws: WebSocket | null = null,
   reconnect: ReturnType<typeof setTimeout>,
   manual = false;
@@ -326,7 +359,7 @@ function act(a?: Action) {
   }
 }
 const moves = computed(() =>
-  !online.value || room.value?.busy || room.value?.seats[me.value]?.away
+  !online.value || room.value?.busy || fault.value || room.value?.seats[me.value]?.away
     ? []
     : g.value?.actions || [],
 );
@@ -338,6 +371,9 @@ const desc = computed(() => {
       "胜者 · " +
       g.value.winners.map((i) => room.value!.seats[i].name).join("、")
     );
+  if (fault.value) return fault.value.retrying ? "正在重试 AI 模型…" : "AI 行动暂停";
+  if (room.value?.waitingSeat != null)
+    return "等待 " + room.value.seats[room.value.waitingSeat].name + " 重连";
   if (room.value?.busy)
     return room.value.seats[g.value.turn].name + " 正在思考…";
   if (g.value.turn !== me.value)
@@ -467,6 +503,7 @@ const demo: Card[] = [
         <button @click="copy">复制邀请链接</button><span>{{ hint }}</span
         ><button @click="exitRoom">离开房间</button>
       </div>
+      <p v-if="hostStatus" class="host-status" role="status">{{ hostStatus }}</p>
       <div class="providerStrip">
         <span
           v-for="(p, k) in room.providers"
@@ -511,7 +548,7 @@ const demo: Card[] = [
                 :value="k"
                 :disabled="!p.available"
               >
-                {{ labels[k] }} · {{ p.model
+                {{ p.label || labels[k] }} · {{ p.model
                 }}{{ p.available ? "" : "（未配置）" }}
               </option>
             </select></label
@@ -592,6 +629,7 @@ const demo: Card[] = [
         <div>
           <span class="overline">GEM ATELIER / ROUND {{ g.round }}</span>
           <h1>{{ desc }}</h1>
+          <p v-if="hostStatus" class="host-status" role="status">{{ hostStatus }}</p>
         </div>
         <button @click="logOpen = !logOpen">行动记录</button>
       </div>
@@ -623,10 +661,33 @@ const demo: Card[] = [
           ><small>折扣 {{ req(g.players[i].bonus) || "无" }}</small>
         </article>
       </section>
-      <div v-if="room.error" class="notice">
-        {{ room.error }}
-        <button @click="msg({ type: 'retry' })">重新请求</button>
-      </div>
+      <section v-if="fault || room.waitingSeat !== null" class="rescue-notice" aria-label="牌局救援">
+        <div role="status">
+          <template v-if="fault">
+            <strong>{{ room.seats[fault.seatIndex].name }} 的 AI 行动暂停</strong>
+            <p>{{ room.providers[fault.provider]?.label || fault.provider }} · {{ fault.model }} · 连续失败 {{ fault.attempts }} 次</p>
+            <p class="rescue-reason">{{ fault.message }}</p>
+            <p v-if="fault.retrying">正在重试当前模型…</p>
+            <p v-else-if="isHost && fault.attempts >= 2" class="rescue-warning">建议切换到其他可用模型或交给规则 AI。</p>
+          </template>
+          <strong v-else>正在等待 {{ room.seats[room.waitingSeat!].name }} 重连</strong>
+          <p v-if="!isHost">{{ fault ? '等待房主处理' : '房主可请规则 AI 代打本回合' }}</p>
+        </div>
+        <div v-if="isHost" class="rescue-actions">
+          <template v-if="fault">
+            <button :disabled="room.busy || !online" @click="rescue('retry')">重试当前模型</button>
+            <select v-model="rescueChoice" :disabled="room.busy || !online" aria-label="可切换的模型">
+              <option value="" disabled>选择可用模型</option>
+              <option v-for="choice in rescueOptions" :key="modelKey(choice)" :value="modelKey(choice)">
+                {{ room.providers[choice.provider]?.label || choice.provider }} · {{ choice.model }}
+              </option>
+            </select>
+            <button :disabled="room.busy || !online || !selectedModel" @click="rescue('switch')">切换模型并继续</button>
+          </template>
+          <button :disabled="room.busy || !online" @click="rescue('ruleTurn')">规则 AI 代打本回合</button>
+          <button v-if="fault" :disabled="room.busy || !online" @click="rescue('ruleGame')">规则 AI 托管本席</button>
+        </div>
+      </section>
       <div class="playgrid">
         <section class="market">
           <div class="row" v-for="(row, t) in g.market" :key="t">

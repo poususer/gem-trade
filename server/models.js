@@ -1,4 +1,5 @@
 import { view } from "./game.js";
+import { decideByRules, ruleBot } from "./rule-bot.js";
 import {
   envFile,
   envIsIgnored,
@@ -17,6 +18,7 @@ const labels = {
   bailian: "百炼 API",
   deepseek: "DeepSeek",
   gpt: "GPT",
+  builtin: "内置规则 AI",
 };
 
 function splitModels(value, fallback = []) {
@@ -105,7 +107,7 @@ const status = Object.fromEntries(
   ]),
 );
 
-function redact(value) {
+export function redactModelError(value) {
   let text = String(value ?? "");
   for (const config of Object.values(configs))
     if (config.key) text = text.split(config.key).join("***");
@@ -115,7 +117,7 @@ function redact(value) {
 function setStatus(id, state, message, started = 0) {
   status[id] = {
     state,
-    message: redact(message),
+    message: redactModelError(message),
     checkedAt: new Date().toISOString(),
     latencyMs: started ? Date.now() - started : null,
   };
@@ -151,15 +153,37 @@ function providerView(id) {
   };
 }
 
-export function getProvidersView() {
+function externalProvidersView() {
   return Object.fromEntries(
     Object.keys(configs).map((id) => [id, providerView(id)]),
   );
 }
 
+export function getProvidersView() {
+  return {
+    ...externalProvidersView(),
+    builtin: {
+      id: "builtin",
+      label: labels.builtin,
+      kind: "builtin",
+      url: "",
+      model: ruleBot.model,
+      models: [ruleBot.model],
+      available: true,
+      configured: true,
+      hasKey: false,
+      keyHint: "",
+      status: "ok",
+      message: "可用",
+      latencyMs: null,
+      checkedAt: null,
+    },
+  };
+}
+
 export function getModelConfigView() {
   return {
-    providers: getProvidersView(),
+    providers: externalProvidersView(),
     envIgnored: envIsIgnored(),
   };
 }
@@ -253,7 +277,7 @@ async function httpError(response) {
     const data = JSON.parse(text);
     detail = data?.error?.message || data?.message || text;
   } catch {}
-  return Error(`HTTP ${response.status}${detail ? "：" + redact(detail) : ""}`);
+  return Error(`HTTP ${response.status}${detail ? "：" + redactModelError(detail) : ""}`);
 }
 
 async function refreshProvider(id) {
@@ -309,6 +333,7 @@ async function refreshProvider(id) {
     const catalog = [
       ...new Set((data.data || []).map((item) => item.id).filter(Boolean)),
     ];
+    config.catalog = catalog;
     if (!config.models.length && catalog.length) config.models = catalog;
     if (config.model && !config.models.includes(config.model))
       config.models = [config.model, ...config.models];
@@ -338,7 +363,8 @@ export async function refreshModels(provider) {
 
 export const refreshLocalModel = () => refreshModels("ollama");
 
-function resolveModel(profile) {
+export function resolveModel(profile) {
+  if (profile.provider === ruleBot.provider) return ruleBot.model;
   const config = configs[profile.provider];
   if (!config) return "";
   const candidate = String(profile.model || "").trim();
@@ -352,7 +378,7 @@ function resolveModel(profile) {
 
 export function defaultProfile() {
   const provider =
-    Object.keys(configs).find((id) => isAvailable(id)) || "ollama";
+    Object.keys(configs).find((id) => isAvailable(id)) || ruleBot.provider;
   return {
     provider,
     strategy: strategies[0],
@@ -361,11 +387,25 @@ export function defaultProfile() {
 }
 
 export function isProfileUsable(profile) {
+  if (profile?.provider === ruleBot.provider) return true;
   return Boolean(
     profile?.provider &&
       configs[profile.provider] &&
       isAvailable(profile.provider),
   );
+}
+
+export function getRescueModels() {
+  return [
+    ...Object.entries(configs).flatMap(([provider, config]) => {
+      if (status[provider].state !== "ok") return [];
+      return config.models
+        .filter((model) => config.kind === "ollama" ||
+          config.catalog?.some((id) => id === model || id === model + ":latest"))
+        .map((model) => ({ provider, model }));
+    }),
+    ruleBot,
+  ];
 }
 
 function extractAction(text) {
@@ -384,7 +424,8 @@ function extractAction(text) {
   return "";
 }
 
-export async function decide(game, seat, profile) {
+export async function decide(game, seat, profile, signal) {
+  if (profile.provider === ruleBot.provider) return decideByRules(game);
   const config = configs[profile.provider];
   if (!config) throw Error("未知模型供应商");
   const board = view(game, seat),
@@ -414,11 +455,12 @@ export async function decide(game, seat, profile) {
     { role: "user", content: JSON.stringify(state) },
   ];
   const local = config.kind === "ollama";
+  const timeout = AbortSignal.timeout(120000);
   const response = await fetch(
     local ? config.url + "/api/chat" : config.url + "/chat/completions",
     {
       method: "POST",
-      signal: AbortSignal.timeout(120000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: {
         "Content-Type": "application/json",
         ...(config.key ? { Authorization: "Bearer " + config.key } : {}),
