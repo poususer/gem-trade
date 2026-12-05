@@ -273,53 +273,187 @@ export function flyGemToTarget(
   return handle;
 }
 
-export function flyGemsBatch(
-  flights: readonly { from: GemFlightSource; to: GemFlightSource; options?: FlyGemOptions }[],
-  staggerMs = 65,
-): GemFlightHandle[] {
-  return flights.map(({ from, to, options }, index) =>
-    flyGemToTarget(from, to, {
-      ...options,
-      delay: (options?.delay ?? 0) + index * staggerMs,
-    }),
-  );
+export const CARD_GLIDE_EASING = "cubic-bezier(0.22, 0.86, 0.24, 1)";
+
+export interface GlideCardOptions {
+  duration?: number;
+  direction?: "down" | "up";
+  hideTarget?: HTMLElement | null;
+  onArrive?: () => void;
 }
 
-export function fly(
-  event: { seat: number; type: string; cs?: number[]; target?: string },
-  seats: HTMLElement | null,
-) {
-  if (!seats || prefersReducedMotion()) return;
-  const end = seats.children[event.seat]?.getBoundingClientRect();
-  if (!end || !event.target || !["buy", "reserve"].includes(event.type)) return;
-  const id = CSS.escape(event.target);
-  const source = document.querySelector(`[data-card="${id}"], [data-card-id="${id}"]`);
-  if (!source) return;
-  const from = source.getBoundingClientRect();
-  const item = source.cloneNode(true) as HTMLElement;
-  if (typeof item.animate !== "function") return;
-  item.setAttribute("aria-hidden", "true");
-  item.inert = true;
-  Object.assign(item.style, {
-    position: "fixed",
-    pointerEvents: "none",
-    left: `${from.x}px`,
-    top: `${from.y}px`,
-    width: `${from.width}px`,
-    height: `${from.height}px`,
-    zIndex: "7",
-    margin: "0",
-    animation: "none",
+export interface CardGlideHandle {
+  finished: Promise<void>;
+  cancel: () => void;
+}
+
+function cardGlideEase(progress: number): number {
+  if (progress <= 0 || progress >= 1) return progress;
+  let lower = 0;
+  let upper = 1;
+  for (let step = 0; step < 15; step++) {
+    const t = (lower + upper) / 2;
+    const inv = 1 - t;
+    const x = 3 * inv * inv * t * 0.22 + 3 * inv * t * t * 0.24 + t ** 3;
+    if (x < progress) lower = t;
+    else upper = t;
+  }
+  const t = (lower + upper) / 2;
+  const inv = 1 - t;
+  return 3 * inv * inv * t * 0.86 + 3 * inv * t * t + t ** 3;
+}
+
+function normalizeBox(rect: RectLike | null | undefined) {
+  if (!rect) return null;
+  const left = rect.left ?? rect.x ?? 0;
+  const top = rect.top ?? rect.y ?? 0;
+  const { width, height } = rect;
+  if (
+    !Number.isFinite(left) ||
+    !Number.isFinite(top) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return null;
+  }
+  return {
+    left,
+    top,
+    width,
+    height,
+    cx: left + width / 2,
+    cy: top + height / 2,
+  };
+}
+
+/**
+ * Smoothly glide a floating card clone between two viewport rects (FLIP).
+ * Respects prefers-reduced-motion, returns a cancelable handle, and guarantees
+ * the floating DOM node is removed and hidden target restored on settle/cancel/error.
+ */
+export function glideCardBetween(
+  fromRect: RectLike,
+  toRect: RectLike,
+  cloneEl: HTMLElement,
+  options: GlideCardOptions = {},
+): CardGlideHandle {
+  const from = normalizeBox(fromRect);
+  const to = normalizeBox(toRect);
+  const duration = options.duration ?? 350;
+  const direction = options.direction ?? "down";
+  const media =
+    typeof window !== "undefined" ? window.matchMedia?.(REDUCED_MOTION) : undefined;
+
+  let resolveFinished!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    resolveFinished = resolve;
   });
-  document.body.append(item);
-  const dx = end.x + end.width / 2 - from.x - from.width / 2;
-  const dy = end.y + end.height / 2 - from.y - from.height / 2;
-  const animation = item.animate(
-    [
-      { transform: "translate(0, 0) scale(1)", opacity: 0.95 },
-      { transform: `translate(${dx}px, ${dy}px) scale(.3)`, opacity: 0 },
-    ],
-    { duration: 480, easing: DAYLIGHT_GEM_EASING, fill: "both" },
-  );
-  animation.onfinish = animation.oncancel = () => item.remove();
+  let settled = false;
+  let frame = 0;
+  let restoreTarget: (() => void) | undefined;
+
+  function settle(arrived: boolean) {
+    if (settled) return;
+    settled = true;
+    if (frame) cancelAnimationFrame(frame);
+    media?.removeEventListener?.("change", handleMotionChange);
+    cloneEl.remove();
+    restoreTarget?.();
+    resolveFinished();
+    if (arrived) options.onArrive?.();
+  }
+
+  function handleMotionChange(event: MediaQueryListEvent) {
+    if (event.matches) settle(true);
+  }
+
+  const handle: CardGlideHandle = {
+    finished,
+    cancel: () => settle(false),
+  };
+
+  if (
+    typeof document === "undefined" ||
+    media?.matches ||
+    !from ||
+    !to ||
+    !Number.isFinite(duration) ||
+    duration <= 0
+  ) {
+    cloneEl.remove();
+    queueMicrotask(() => settle(true));
+    return handle;
+  }
+
+  try {
+    if (options.hideTarget instanceof HTMLElement) {
+      restoreTarget = hideTarget(options.hideTarget);
+    }
+    media?.addEventListener?.("change", handleMotionChange);
+
+    cloneEl.dataset.cardGlide = "";
+    cloneEl.setAttribute("aria-hidden", "true");
+    cloneEl.inert = true;
+    Object.assign(cloneEl.style, {
+      position: "fixed",
+      left: "0",
+      top: "0",
+      margin: "0",
+      zIndex: "18",
+      pointerEvents: "none",
+      boxSizing: "border-box",
+      transformOrigin: "center center",
+      willChange: "transform, width, height",
+      transition: "none",
+      animation: "none",
+    });
+
+    const arcLift = direction === "up" ? 14 : 10;
+    const peakTilt = direction === "up" ? 1.5 : -1.8;
+
+    const draw = (progress: number) => {
+      const t = cardGlideEase(progress);
+      const lift = 4 * t * (1 - t);
+      const cx = from.cx + (to.cx - from.cx) * t;
+      const cy = from.cy + (to.cy - from.cy) * t - arcLift * lift;
+      const width = from.width + (to.width - from.width) * t;
+      const height = from.height + (to.height - from.height) * t;
+      const scale = 1 + 0.045 * lift;
+      const tilt = peakTilt * Math.sin(progress * Math.PI);
+      const blur = Math.round(6 + 22 * lift);
+      const spreadY = Math.round(3 + 14 * lift);
+      const shadowAlpha = (0.18 + 0.16 * lift).toFixed(2);
+
+      cloneEl.style.width = `${width}px`;
+      cloneEl.style.height = `${height}px`;
+      cloneEl.style.transform = `translate3d(${cx - width / 2}px, ${cy - height / 2}px, 0) scale(${scale.toFixed(4)}) rotate(${tilt.toFixed(2)}deg)`;
+      cloneEl.style.boxShadow = `0 ${spreadY}px ${blur}px rgba(42, 28, 14, ${shadowAlpha}), 0 2px 6px rgba(42, 28, 14, 0.16)`;
+    };
+
+    draw(0);
+    document.body.append(cloneEl);
+
+    const startedAt = performance.now();
+    const tick = (now: number) => {
+      if (settled) return;
+      try {
+        const progress = Math.min(1, Math.max(0, (now - startedAt) / duration));
+        if (media?.matches || progress >= 1) {
+          settle(true);
+          return;
+        }
+        draw(progress);
+        frame = requestAnimationFrame(tick);
+      } catch {
+        settle(false);
+      }
+    };
+    frame = requestAnimationFrame(tick);
+  } catch {
+    settle(false);
+  }
+
+  return handle;
 }

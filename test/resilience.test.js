@@ -57,6 +57,7 @@ before(async () => {
       BAILIAN_MODELS: "cloud-healthy,cloud-backup",
       HOST_RECONNECT_GRACE_MS: String(grace),
       PLAYER_RECONNECT_GRACE_MS: "50",
+      AI_TURN_DELAY_MS: "5",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -456,4 +457,56 @@ test("断线真人可从剩余对局的规则托管拿回原席，规则 AI 也�
   assert.equal(ownTurn.seats[1].kind, "human");
   act(returned, ownTurn);
   await returned.state((frame) => frame.game.seq > ownTurn.game.seq);
+});
+
+test("终局后仅房主可发起 restart_game，返回候场并保留席位配置且清空 hostNotice", async (t) => {
+  const originalHost = await create(t);
+  const guest = await joinRoom(t, originalHost, "接任房主");
+  await offline(originalHost, 1, "bailian", "cloud-backup");
+  await assign(originalHost, 2, "ollama", "healthy");
+  await originalHost.command(
+    { type: "set_seat_strategy", seatIndex: 2, strategy: "抢分优先" },
+    (frame) => frame.event === "state" && frame.seats[2].strategy === "抢分优先",
+  );
+  await assign(originalHost, 3);
+
+  await originalHost.disconnect();
+  const handedOff = await guest.state((frame) => frame.host === 1 && Boolean(frame.hostNotice));
+  assert.match(handedOff.hostNotice, /接任房主.*房主/);
+  const returned = await resume(t, originalHost);
+  await returned.state((frame) => frame.seats[0].online && frame.host === 1);
+
+  await start(guest);
+  returned.send({ type: "away" });
+  guest.send({ type: "away" });
+  const finished = await guest.state((frame) => frame.game?.done === true);
+  assert.ok(finished.game.winners.length >= 1);
+  assert.match(finished.hostNotice, /接任房主.*房主/);
+
+  assert.equal((await returned.command({ type: "restart_game" }, error)).message, "仅房主可操作");
+
+  const restarted = await guest.command(
+    { type: "restart_game" },
+    (frame) => frame.event === "state" && frame.game === null,
+  );
+  assert.equal(restarted.game, null);
+  assert.equal(restarted.host, 1);
+  assert.equal(restarted.hostNotice, "");
+  assert.equal(restarted.seats[0].kind, "human");
+  assert.equal(restarted.seats[0].name, "房主");
+  assert.equal(restarted.seats[0].away, undefined);
+  assert.equal(restarted.seats[1].kind, "human");
+  assert.equal(restarted.seats[1].isHost, true);
+  assert.deepEqual(restarted.seats[1].offlinePolicy, {
+    mode: "ai",
+    provider: "bailian",
+    model: "cloud-backup",
+  });
+  assert.equal(restarted.seats[2].kind, "ai");
+  assert.equal(restarted.seats[2].provider, "ollama");
+  assert.equal(restarted.seats[2].model, "healthy");
+  assert.equal(restarted.seats[2].strategy, "抢分优先");
+  assert.equal(restarted.seats[3].kind, "ai");
+  assert.equal(restarted.seats[3].provider, "builtin");
+  assert.equal(restarted.seats[3].model, "rule-bot");
 });

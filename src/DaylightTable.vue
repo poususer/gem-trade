@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
-import { gemSound, unlock } from "./audio";
+import { cardSound, gemSound, unlock } from "./audio";
 import DaylightResources from "./DaylightResources.vue";
+import { glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import { colors, labels, type Action, type Card, type Goal, type ModelChoice, type Player, type Room, type Seat } from "./types";
 import "./daylight-table.css";
 
@@ -239,20 +240,141 @@ const easelReserveNote = computed(() => {
   return selectedReserveBlock.value;
 });
 
-function inspect(card: Card, kind: "market" | "reserve") {
+const tableRoot = ref<HTMLElement | null>(null);
+const easelRef = ref<HTMLElement | null>(null);
+const cardGliding = ref(false);
+let activeCardGlide: CardGlideHandle | null = null;
+let glideToken = 0;
+
+function playCardSound(phase: "lift" | "place") {
+  if (!props.muted && typeof AudioContext !== "undefined") {
+    if (phase === "lift") unlock();
+    cardSound(phase, { muted: props.muted });
+  }
+}
+
+function cancelCardGlide() {
+  glideToken++;
+  activeCardGlide?.cancel();
+  activeCardGlide = null;
+  cardGliding.value = false;
+}
+
+function findCardSlot(kind: "market" | "reserve", id: string) {
+  const key = `${kind}:${id}`;
+  return tableRoot.value?.querySelector<HTMLElement>(`[data-card-slot="${CSS.escape(key)}"]`) ?? null;
+}
+
+function buildCardClone(sourceEl: HTMLElement) {
+  const clone = sourceEl.cloneNode(true) as HTMLElement;
+  clone.classList.remove("dl-inspected-slot", "dl-selected");
+  clone.classList.add("dl-card-ghost");
+  clone.querySelectorAll(".dl-slot-label").forEach((el) => el.remove());
+  return clone;
+}
+
+async function inspect(card: Card, kind: "market" | "reserve", event?: MouseEvent) {
+  if (inspection.value?.kind === kind && inspection.value.id === card.id) {
+    takeMode(true);
+    return;
+  }
+  cancelCardGlide();
+  const sourceEl = (event?.currentTarget as HTMLElement | null) ?? findCardSlot(kind, card.id);
+  const fromRect = sourceEl?.getBoundingClientRect();
+  const canAnimate = !!sourceEl && !!fromRect && fromRect.width > 0 && fromRect.height > 0 &&
+    !prefersReducedMotion() && !returnPhase.value && !noblePhase.value;
+  const clone = canAnimate && sourceEl ? buildCardClone(sourceEl) : null;
+
+  if (clone) cardGliding.value = true;
   inspection.value = { kind, id: card.id };
   if (kind === "reserve") reserveMode.value = false;
   hint.value = "";
+  playCardSound("lift");
+
+  if (!clone || !fromRect) {
+    cardGliding.value = false;
+    return;
+  }
+
+  const token = ++glideToken;
+  await nextTick();
+  if (token !== glideToken || inspection.value?.kind !== kind || inspection.value.id !== card.id) {
+    clone.remove();
+    cardGliding.value = false;
+    return;
+  }
+  const targetEl = easelRef.value;
+  const toRect = targetEl?.getBoundingClientRect();
+  if (!targetEl || !toRect || toRect.width <= 0 || toRect.height <= 0) {
+    clone.remove();
+    cardGliding.value = false;
+    return;
+  }
+  activeCardGlide = glideCardBetween(fromRect, toRect, clone, {
+    duration: 350,
+    direction: "down",
+    hideTarget: targetEl,
+    onArrive: () => {
+      if (token === glideToken) {
+        activeCardGlide = null;
+        cardGliding.value = false;
+        playCardSound("place");
+      }
+    },
+  });
 }
 
-function takeMode() {
+function takeMode(animateReturn = true) {
+  const prev = inspection.value;
+  const easelEl = easelRef.value;
+  const shouldGlideBack =
+    animateReturn &&
+    !!prev &&
+    prev.kind !== "blind" &&
+    !!easelEl &&
+    !prefersReducedMotion() &&
+    !returnPhase.value &&
+    !noblePhase.value;
+
+  const fromRect = shouldGlideBack ? easelEl.getBoundingClientRect() : null;
+  const slotEl = shouldGlideBack ? findCardSlot(prev.kind, prev.id) : null;
+  const toRect = slotEl?.getBoundingClientRect() ?? null;
+  const clone = shouldGlideBack && slotEl ? buildCardClone(slotEl) : null;
+
+  cancelCardGlide();
+  if (clone && slotEl && fromRect && fromRect.width > 0 && toRect && toRect.width > 0) {
+    cardGliding.value = true;
+  }
   inspection.value = null;
   reserveMode.value = false;
   hint.value = "";
+
+  if (clone && slotEl && fromRect && fromRect.width > 0 && toRect && toRect.width > 0) {
+    playCardSound("lift");
+    const token = ++glideToken;
+    activeCardGlide = glideCardBetween(fromRect, toRect, clone, {
+      duration: 330,
+      direction: "up",
+      hideTarget: slotEl,
+      onArrive: () => {
+        if (token === glideToken) {
+          activeCardGlide = null;
+          cardGliding.value = false;
+          playCardSound("place");
+        }
+      },
+    });
+  } else {
+    clone?.remove();
+    cardGliding.value = false;
+  }
 }
 
 function enterReserve(keepCard = false) {
-  if (!keepCard) inspection.value = null;
+  if (!keepCard) {
+    cancelCardGlide();
+    inspection.value = null;
+  }
   reserveMode.value = true;
   hint.value = "";
 }
@@ -262,6 +384,7 @@ function inspectDeck(tier: number) {
     hint.value = reserveBlock.value || "点金锭进入预留，再选牌堆盲留。";
     return;
   }
+  cancelCardGlide();
   inspection.value = { kind: "blind", tier };
   hint.value = "";
 }
@@ -317,7 +440,7 @@ async function pick(color: number, event: MouseEvent) {
     return;
   }
   if (returnPhase.value || noblePhase.value) return;
-  takeMode();
+  takeMode(false);
   if (!canPick(color)) {
     hint.value = pickBlock(color);
     return;
@@ -369,11 +492,21 @@ function undo(index: number) {
 
 watch([() => props.room.code, () => props.room.me, () => game.value?.seq], () => {
   cancelFlights();
+  cancelCardGlide();
   draft.value = [];
-  takeMode();
+  takeMode(false);
+});
+watch(selectedCard, (card) => {
+  if (!card && inspection.value && inspection.value.kind !== "blind") {
+    cancelCardGlide();
+    inspection.value = null;
+  }
 });
 watch([() => props.online, () => props.pending, isAway, fault], () => { hint.value = ""; });
-onBeforeUnmount(cancelFlights);
+onBeforeUnmount(() => {
+  cancelFlights();
+  cancelCardGlide();
+});
 
 const menu = ref<HTMLDetailsElement | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -417,7 +550,7 @@ function changeControl() {
 </script>
 
 <template>
-  <div v-if="game && player" class="dl-table">
+  <div v-if="game && player" ref="tableRoot" class="dl-table">
     <header class="dl-head">
       <h1>琉光商会</h1>
       <span class="dl-collection">日光橱窗</span>
@@ -526,11 +659,16 @@ function changeControl() {
                     v-if="card"
                     type="button"
                     class="dl-card"
-                    :class="{ 'dl-affordable': canAfford(card), 'dl-selected': selectedCard?.id === card.id }"
+                    :data-card-slot="'market:' + card.id"
+                    :class="{
+                      'dl-affordable': canAfford(card),
+                      'dl-selected': selectedCard?.id === card.id,
+                      'dl-inspected-slot': inspection?.kind === 'market' && selectedCard?.id === card.id,
+                    }"
                     :aria-pressed="selectedCard?.id === card.id"
                     :aria-label="card.name + '，声望 ' + card.points + '，原价 ' + (costText(card.cost) || '免费') +
                       (card.bonus >= 0 ? '，永久' + colors[card.bonus] + '折扣' : '')"
-                    @click="inspect(card, 'market')"
+                    @click="inspect(card, 'market', $event)"
                   >
                     <span class="dl-art" :style="{ backgroundImage: 'url(' + cardArt(card) + ')' }">
                       <span class="dl-fame">声望 {{ card.points }}</span>
@@ -541,14 +679,29 @@ function changeControl() {
                         :title="'永久' + colors[card.bonus] + '折扣'"
                         alt=""
                       />
-                      <strong :title="card.name">{{ card.name }}</strong>
+                      <span class="dl-card-footer">
+                        <strong :title="card.name">{{ card.name }}</strong>
+                        <span class="dl-cost dl-cost-medallions">
+                          <template v-for="(count, color) in card.cost" :key="color">
+                            <span
+                              v-if="count"
+                              class="dl-cost-chip"
+                              :data-gem="color"
+                              :title="colors[color] + ' ' + count"
+                            >
+                              <img :src="gemImages[color]" :alt="colors[color]" />
+                              <em class="dl-cost-num">{{ count }}</em>
+                            </span>
+                          </template>
+                          <span v-if="!sum(card.cost)" class="dl-cost-free">免费</span>
+                        </span>
+                      </span>
                     </span>
-                    <span class="dl-cost">
-                      <template v-for="(count, color) in card.cost" :key="color">
-                        <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" />{{ count }}</span>
-                      </template>
-                      <span v-if="!sum(card.cost)">免费</span>
-                    </span>
+                    <span
+                      v-if="inspection?.kind === 'market' && selectedCard?.id === card.id"
+                      class="dl-slot-label"
+                      aria-hidden="true"
+                    >检视中</span>
                   </button>
                   <span v-else class="dl-vacancy" aria-hidden="true"></span>
                 </template>
@@ -624,10 +777,18 @@ function changeControl() {
 
         <section class="dl-sample" :class="{ 'dl-inspecting': inspecting && !returnPhase && !noblePhase }">
           <span class="dl-hardware" aria-hidden="true"></span>
-          <Transition name="dl-easel-rise">
-          <div v-if="inspecting && !returnPhase && !noblePhase" class="dl-easel">
+          <Transition :name="cardGliding ? '' : 'dl-easel-rise'">
+          <div v-if="inspecting && !returnPhase && !noblePhase" ref="easelRef" class="dl-easel">
             <template v-if="selectedCard && payment">
-              <span class="dl-sample-art" :style="{ backgroundImage: 'url(' + cardArt(selectedCard) + ')' }"></span>
+              <span class="dl-sample-art" :style="{ backgroundImage: 'url(' + cardArt(selectedCard) + ')' }">
+                <img
+                  v-if="selectedCard.bonus >= 0"
+                  class="dl-bonus"
+                  :src="gemImages[selectedCard.bonus]"
+                  :title="'永久' + colors[selectedCard.bonus] + '折扣'"
+                  alt=""
+                />
+              </span>
               <div class="dl-specimen">
                 <div class="dl-specimen-name"><strong :title="selectedCard.name">{{ selectedCard.name }}</strong><span class="dl-fame">声望 {{ selectedCard.points }}</span></div>
                 <div
@@ -642,9 +803,12 @@ function changeControl() {
                     { label: '需付彩石', counts: payment.stones },
                   ]" :key="row.label" class="dl-payment-row">
                     <span>{{ row.label }}</span>
-                    <span class="dl-cost">
+                    <span class="dl-cost dl-cost-medallions">
                       <template v-for="(count, color) in row.counts" :key="color">
-                        <span v-if="count"><img :src="gemImages[color]" :alt="colors[color]" />{{ count }}</span>
+                        <span v-if="count" class="dl-cost-chip" :data-gem="color" :title="colors[color] + ' ' + count">
+                          <img :src="gemImages[color]" :alt="colors[color]" />
+                          <em class="dl-cost-num">{{ count }}</em>
+                        </span>
                       </template>
                       <span v-if="!sum(row.counts)">无</span>
                     </span>
@@ -655,9 +819,12 @@ function changeControl() {
                   </div>
                   <div v-if="payment.missing" class="dl-payment-row dl-shortage">
                     <span>还差 {{ payment.missing }} 枚</span>
-                    <span class="dl-cost" :aria-label="'可从以下色缺中补足：' + costText(payment.gaps)">
+                    <span class="dl-cost dl-cost-medallions" :aria-label="'可从以下色缺中补足：' + costText(payment.gaps)">
                       <template v-for="(count, color) in payment.gaps" :key="color">
-                        <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" />{{ count }}</span>
+                        <span v-if="count" class="dl-cost-chip" :data-gem="color" :title="colors[color] + ' ' + count">
+                          <img :src="gemImages[color]" :alt="colors[color]" />
+                          <em class="dl-cost-num">{{ count }}</em>
+                        </span>
                       </template>
                     </span>
                   </div>
@@ -665,9 +832,12 @@ function changeControl() {
                 <div v-else class="dl-payment dl-reserve-payment" aria-label="原价">
                   <div class="dl-payment-row">
                     <span>原价</span>
-                    <span class="dl-cost">
+                    <span class="dl-cost dl-cost-medallions">
                       <template v-for="(count, color) in selectedCard.cost" :key="color">
-                        <span v-if="count"><img :src="gemImages[color]" :alt="colors[color]" />{{ count }}</span>
+                        <span v-if="count" class="dl-cost-chip" :data-gem="color" :title="colors[color] + ' ' + count">
+                          <img :src="gemImages[color]" :alt="colors[color]" />
+                          <em class="dl-cost-num">{{ count }}</em>
+                        </span>
                       </template>
                       <span v-if="!sum(selectedCard.cost)">免费</span>
                     </span>
@@ -744,7 +914,7 @@ function changeControl() {
             </div>
             <div class="dl-controls">
               <div class="dl-buttons">
-                <button v-if="inspecting || reserveMode" type="button" @click="takeMode">返回取石</button>
+                <button v-if="inspecting || reserveMode" type="button" @click="takeMode(true)">返回取石</button>
                 <template v-if="reserveMode">
                   <button
                     v-if="inspecting"
@@ -794,14 +964,34 @@ function changeControl() {
                 v-if="card"
                 type="button"
                 class="dl-stub"
-                :class="{ 'dl-affordable': canAfford(card), 'dl-selected': selectedCard?.id === card.id }"
+                :data-card-slot="'reserve:' + card.id"
+                :class="{
+                  'dl-affordable': canAfford(card),
+                  'dl-selected': selectedCard?.id === card.id,
+                  'dl-inspected-slot': inspection?.kind === 'reserve' && selectedCard?.id === card.id,
+                }"
                 :style="{ backgroundImage: 'url(' + cardArt(card) + ')' }"
                 :aria-pressed="selectedCard?.id === card.id"
                 :aria-label="card.name + '，声望 ' + card.points + '，原价 ' + (costText(card.cost) || '免费')"
-                @click="inspect(card, 'reserve')"
+                @click="inspect(card, 'reserve', $event)"
               >
-                <span class="dl-fame">声望 {{ card.points }}</span>
-                <img v-if="card.bonus >= 0" :src="gemImages[card.bonus]" :alt="'永久' + colors[card.bonus] + '折扣'" />
+                <span class="dl-stub-top">
+                  <span class="dl-fame">声望 {{ card.points }}</span>
+                  <img v-if="card.bonus >= 0" class="dl-stub-bonus" :src="gemImages[card.bonus]" :alt="'永久' + colors[card.bonus] + '折扣'" />
+                </span>
+                <span class="dl-cost dl-cost-medallions dl-stub-cost">
+                  <template v-for="(count, color) in card.cost" :key="color">
+                    <span v-if="count" class="dl-cost-chip" :data-gem="color" :title="colors[color] + ' ' + count">
+                      <img :src="gemImages[color]" :alt="colors[color]" />
+                      <em class="dl-cost-num">{{ count }}</em>
+                    </span>
+                  </template>
+                </span>
+                <span
+                  v-if="inspection?.kind === 'reserve' && selectedCard?.id === card.id"
+                  class="dl-slot-label"
+                  aria-hidden="true"
+                >检视中</span>
               </button>
             </template>
             <small v-if="!reserved.length" class="dl-empty">暂无预留</small>
@@ -895,8 +1085,15 @@ function changeControl() {
         </table>
         <div class="dl-buttons dl-result-actions">
           <button type="button" @click="emit('exit')">返回大厅</button>
-          <button type="button" class="dl-primary" :disabled="!online || pending" @click="emit('restart')">再开一局</button>
+          <button
+            type="button"
+            class="dl-primary"
+            :disabled="!online || pending || !isHost"
+            :title="!isHost ? '等待房主重开' : undefined"
+            @click="emit('restart')"
+          >再开一局</button>
         </div>
+        <p v-if="!isHost" class="dl-result-note" role="status">等待房主重开</p>
       </template>
     </dialog>
   </div>

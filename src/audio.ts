@@ -7,6 +7,7 @@ let ctx: AudioContext | undefined;
 let masterFilter: BiquadFilterNode | undefined;
 let mix: DynamicsCompressorNode | undefined;
 let tap: AudioBuffer | undefined;
+let paperSlide: AudioBuffer | undefined;
 let sessionMuted = false;
 
 export interface SoundOptions {
@@ -77,6 +78,21 @@ export function unlock(): void {
             Math.exp(-t * 95) *
             (Math.sin(t * 760) + 0.42 * Math.sin(t * 1920)) +
           0.055 * (Math.random() * 2 - 1) * Math.exp(-t * 185);
+      }
+
+      paperSlide = ctx.createBuffer(
+        1,
+        Math.ceil(ctx.sampleRate * 0.095),
+        ctx.sampleRate,
+      );
+      const brush = paperSlide.getChannelData(0);
+      let prev = 0;
+      for (let i = 0; i < brush.length; i++) {
+        const t = i / brush.length;
+        const env = Math.sin(Math.PI * t) ** 1.35;
+        const white = Math.random() * 2 - 1;
+        prev = prev * 0.62 + white * 0.38;
+        brush[i] = prev * env * 0.42;
       }
     }
     if (ctx.state === "suspended") {
@@ -192,4 +208,37 @@ export function gemSound(
   playPartial(at, 178, 0.052, 0.072, "sine");
   playPartial(at, pitch, 0.054, 0.32, "triangle");
   playPartial(at, pitch * 2.48, 0.014, 0.14, "sine");
+}
+
+export type CardSoundPhase = "lift" | "place";
+
+export function cardSound(
+  phase: CardSoundPhase,
+  options?: SoundOptions,
+): void {
+  if (shouldSkipSound(options)) return;
+  if (!ctx || !masterFilter || !paperSlide || ctx.state !== "running") return;
+
+  const at = ctx.currentTime;
+  const source = ctx.createBufferSource();
+  const filter = ctx.createBiquadFilter();
+  const gain = ctx.createGain();
+
+  source.buffer = paperSlide;
+  source.playbackRate.value = phase === "lift" ? 1.12 : 0.92;
+
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(phase === "lift" ? 1420 : 980, at);
+  filter.Q.value = 1.45;
+
+  gain.gain.setValueAtTime(0.0001, at);
+  gain.gain.exponentialRampToValueAtTime(phase === "lift" ? 0.045 : 0.036, at + 0.018);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.092);
+
+  source.connect(filter).connect(gain).connect(masterFilter);
+  source.start(at);
+
+  if (phase === "place") {
+    playTapImpulse(at + 0.025, 0.86, 0.24);
+  }
 }

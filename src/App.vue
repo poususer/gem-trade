@@ -31,21 +31,7 @@ const canConfigure = computed(
   () => isLocalClient.value && !configDenied.value,
 );
 const status = ref("");
-const now = ref(Date.now());
-const hostStatus = computed(() => {
-  const transfer = room.value?.hostTransfer;
-  if (!transfer?.pending) return room.value?.hostNotice || "";
-  const seconds = Math.max(0, Math.ceil((transfer.deadlineAt - now.value) / 1000));
-  return `房主已离线，${seconds} 秒后自动移交房主`;
-});
-let countdown: ReturnType<typeof setInterval>;
-watch(() => room.value?.hostTransfer?.deadlineAt, (deadline) => {
-  clearInterval(countdown);
-  now.value = Date.now();
-  if (deadline) countdown = setInterval(() => (now.value = Date.now()), 250);
-});
 onUnmounted(() => {
-  clearInterval(countdown);
   clearTimeout(copyTimer);
 });
 
@@ -295,7 +281,6 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :room="room"
       :is-host="isHost"
       :can-configure="canConfigure"
-      :host-status="hostStatus"
       :copy-hint="hint"
       @copy="copy"
       @exit="exitRoom"

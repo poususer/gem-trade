@@ -29,6 +29,7 @@ function timeoutSetting(name, fallback) {
 }
 const hostGraceMs = timeoutSetting("HOST_RECONNECT_GRACE_MS", 15000);
 const awayGraceMs = timeoutSetting("PLAYER_RECONNECT_GRACE_MS", 60000);
+const aiTurnDelayMs = timeoutSetting("AI_TURN_DELAY_MS", 400);
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -155,7 +156,7 @@ function playRuleTurn(r) {
   } while (!r.game.done && r.game.turn === seat);
   r.aiFault = null;
   broadcast(r);
-  r.timer = setTimeout(() => tick(r), 400);
+  r.timer = setTimeout(() => tick(r), aiTurnDelayMs);
 }
 
 function runInference(r, profile, attempts = 0) {
@@ -183,7 +184,7 @@ function runInference(r, profile, attempts = 0) {
       if (r.inference !== inference) return;
       r.inference = null;
       broadcast(r);
-      r.timer = setTimeout(() => tick(r), 400);
+      r.timer = setTimeout(() => tick(r), aiTurnDelayMs);
     });
 }
 
@@ -282,6 +283,7 @@ function lobbyCommand(r, i, m) {
   if (m.type === "restart_game") {
     if (!r.game?.done) throw Error("对局尚未结束");
     r.game = null;
+    r.hostNotice = "";
     r.seats.forEach((_, seat) => r.seats[seat].kind === "human" && reclaimSeat(r, seat));
     return;
   }

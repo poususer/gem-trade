@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { labels } from "./types";
 import type { ModelProvider, ProviderInfo, Room, Seat } from "./types";
 import "./daylight-lobby.css";
@@ -8,9 +8,30 @@ const props = defineProps<{
   room: Room;
   isHost: boolean;
   canConfigure: boolean;
-  hostStatus: string;
   copyHint: string;
 }>();
+
+const now = ref(Date.now());
+const deadline = computed(() =>
+  props.room.hostTransfer?.pending ? props.room.hostTransfer.deadlineAt : null,
+);
+const hostStatus = computed(() =>
+  deadline.value == null
+    ? props.room.hostNotice
+    : `房主已离线，${Math.max(0, Math.ceil((deadline.value - now.value) / 1000))} 秒后自动移交房主`,
+);
+watch(
+  deadline,
+  (time, _, onCleanup) => {
+    now.value = Date.now();
+    if (time == null) return;
+    const timer = setInterval(() => {
+      now.value = Date.now();
+    }, 250);
+    onCleanup(() => clearInterval(timer));
+  },
+  { immediate: true },
+);
 
 const emit = defineEmits<{
   copy: [];
