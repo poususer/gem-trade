@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
+
 export const colors = ["红", "蓝", "绿", "白", "紫", "金"];
 const zero = () => Array(6).fill(0);
 const total = (a) => a.reduce((x, y) => x + y, 0);
+const transitionLimit = 32;
 const choose = (items, n) =>
   n === 0
     ? [[]]
@@ -57,6 +60,31 @@ function deck(tier, rng) {
     rng,
   );
 }
+function recordTransition(g, seat, kind, moves) {
+  const seq = g.seq;
+  g.transitions.push({
+    gameId: g.gameId,
+    seq,
+    seat,
+    kind,
+    moves: moves.map((move, index) => ({ id: `${seq}:${index}`, ...move })),
+  });
+  if (g.transitions.length > transitionLimit)
+    g.transitions.splice(0, g.transitions.length - transitionLimit);
+}
+function projectMove(move, viewerSeat, eventSeat) {
+  const piece = move.blind && viewerSeat !== eventSeat && move.piece.kind === "card"
+    ? { kind: "cardBack", tier: move.piece.card.tier }
+    : move.piece;
+  return {
+    id: move.id,
+    from: move.from,
+    to: move.to,
+    piece,
+    variant: move.variant,
+    ...(move.phase === undefined ? {} : { phase: move.phase }),
+  };
+}
 export function createGame(rng = Math.random) {
   const decks = [0, 1, 2].map((t) => deck(t, rng));
   const goals = shuffle(
@@ -70,6 +98,7 @@ export function createGame(rng = Math.random) {
     rng,
   ).slice(0, 5);
   return {
+    gameId: randomUUID(),
     players: Array.from({ length: 4 }, () => ({
       chips: zero(),
       bonus: zero(),
@@ -90,6 +119,7 @@ export function createGame(rng = Math.random) {
     winners: [],
     log: [],
     seq: 0,
+    transitions: [],
   };
 }
 export function actions(g) {
@@ -154,29 +184,41 @@ function advance(g) {
   }
   g.phase = "act";
 }
-export function play(g, id) {
+export function play(g, seatOrId, actionId) {
+  const id = actionId === undefined ? seatOrId : actionId;
+  if (actionId !== undefined && seatOrId !== g.turn)
+    throw Error("该动作当前不可用");
   const a = actions(g).find((x) => x.id === id);
   if (!a) throw Error("该动作当前不可用");
-  const p = g.players[g.turn];
+  const seat = g.turn;
+  const p = g.players[seat];
   const transfer = (c, n) => {
     p.chips[c] += n;
     g.bank[c] -= n;
   };
-  let card;
+  let card, source, blind = false, reserveSlot, reserveGold = false, claimedGoal;
   if (a.type === "buy" || a.type === "reserve") {
     for (let t = 0; t < 3; t++) {
       const row = g.market[t],
         i = row.findIndex((x) => x?.id === a.target);
       if (i >= 0) {
         card = row[i];
+        source = { type: "market", tier: t, slot: i };
         row[i] = g.decks[t].pop() ?? null;
+        source.refilledCard = row[i];
         break;
       }
     }
     if (!card) {
       const i = p.reserve.findIndex((x) => x.id === a.target);
+      if (i < 0) throw Error("该动作当前不可用");
       [card] = p.reserve.splice(i, 1);
+      source = { type: "reserve", reserveSlot: i };
     }
+  } else if (a.type === "blind") {
+    card = g.decks[a.t].pop();
+    source = { type: "deck", tier: a.t };
+    blind = true;
   }
   if (a.type === "take") a.cs.forEach((c) => transfer(c, 1));
   if (a.type === "buy") {
@@ -186,12 +228,16 @@ export function play(g, id) {
     if (card.bonus >= 0) p.bonus[card.bonus]++;
   }
   if (a.type === "reserve" || a.type === "blind") {
-    p.reserve.push(card ?? g.decks[a.t].pop());
-    if (g.bank[5]) transfer(5, 1);
+    reserveSlot = p.reserve.length;
+    p.reserve.push(card);
+    if (g.bank[5]) {
+      transfer(5, 1);
+      reserveGold = true;
+    }
   }
   if (a.type === "return") transfer(a.c, -1);
   g.log.push({
-    seat: g.turn,
+    seat,
     label: a.label,
     type: a.type,
     round: g.round,
@@ -200,9 +246,100 @@ export function play(g, id) {
   });
   if (g.log.length > 60) g.log.shift();
   g.seq++;
+  const moves = [];
+  let kind = a.type;
+  if (a.type === "take") {
+    const counts = new Map();
+    a.cs.forEach((c) => counts.set(c, (counts.get(c) ?? 0) + 1));
+    for (const [c, count] of counts)
+      moves.push({
+        from: `bank:${c}`,
+        to: `seat:${seat}:wallet:${c}`,
+        piece: { kind: "gem", color: c, count },
+        variant: "taken",
+        phase: "primary",
+      });
+  } else if (a.type === "buy") {
+    const from = source.type === "market"
+      ? `market:${source.tier}:${source.slot}`
+      : `seat:${seat}:reserve:${source.reserveSlot}`;
+    const to = card.bonus >= 0
+      ? `seat:${seat}:bonus:${card.bonus}`
+      : `seat:${seat}:collection`;
+    moves.push({
+      from,
+      to,
+      piece: { kind: "card", card },
+      variant: "buyCard",
+      phase: "primary",
+    });
+    a.pay.forEach((count, c) => {
+      if (count)
+        moves.push({
+          from: `seat:${seat}:wallet:${c}`,
+          to: `bank:${c}`,
+          piece: { kind: "gem", color: c, count },
+          variant: "paid",
+          phase: "primary",
+        });
+    });
+    if (source.type === "market" && source.refilledCard)
+      moves.push({
+        from: `deck:${source.tier}`,
+        to: `market:${source.tier}:${source.slot}`,
+        piece: { kind: "card", card: source.refilledCard },
+        variant: "refill",
+        phase: "refill",
+      });
+  } else if (a.type === "reserve" || a.type === "blind") {
+    kind = "reserve";
+    moves.push({
+      from: blind ? `deck:${source.tier}` : `market:${source.tier}:${source.slot}`,
+      to: `seat:${seat}:reserve:${reserveSlot}`,
+      piece: { kind: "card", card },
+      variant: "reserveCard",
+      phase: "primary",
+      blind,
+      reserveSlot,
+    });
+    if (reserveGold)
+      moves.push({
+        from: "bank:5",
+        to: `seat:${seat}:wallet:5`,
+        piece: { kind: "gem", color: 5, count: 1 },
+        variant: "reserveGold",
+        phase: "primary",
+      });
+    if (!blind && source.refilledCard)
+      moves.push({
+        from: `deck:${source.tier}`,
+        to: `market:${source.tier}:${source.slot}`,
+        piece: { kind: "card", card: source.refilledCard },
+        variant: "refill",
+        phase: "refill",
+      });
+  } else if (a.type === "return") {
+    moves.push({
+      from: `seat:${seat}:wallet:${a.c}`,
+      to: `bank:${a.c}`,
+      piece: { kind: "gem", color: a.c, count: 1 },
+      variant: "returned",
+      phase: "primary",
+    });
+  } else if (a.type === "goal") {
+    claimedGoal = g.goals.find((goal) => goal.id === a.target);
+    moves.push({
+      from: `noble:${claimedGoal.id}`,
+      to: `seat:${seat}:honors`,
+      piece: { kind: "noble", goal: claimedGoal },
+      variant: "noble",
+      phase: "primary",
+    });
+  }
+  if (moves.length) recordTransition(g, seat, kind, moves);
   if (g.phase === "act") g.passes = a.type === "pass" ? g.passes + 1 : 0;
   if (a.type === "goal") {
-    const i = g.goals.findIndex((o) => o.id === a.target);
+    const i = g.goals.indexOf(claimedGoal);
     p.honors.push(g.goals.splice(i, 1)[0].name);
     p.score += 3;
     advance(g);
@@ -219,10 +356,14 @@ export function play(g, id) {
   advance(g);
 }
 export function view(g, seat) {
-  const { decks, ...rest } = g;
+  const { decks, transitions = [], ...rest } = g;
   return {
     ...rest,
     decks: decks.map((d) => d.length),
+    transitions: transitions.map((event) => ({
+      ...event,
+      moves: event.moves.map((move) => projectMove(move, seat, event.seat)),
+    })),
     players: g.players.map((p, i) => ({
       ...p,
       reserve: i === seat ? p.reserve : p.reserve.map(() => null),

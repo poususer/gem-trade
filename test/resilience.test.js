@@ -508,6 +508,32 @@ test("断线真人可从剩余对局的规则托管拿回原席，规则 AI 也�
   await returned.state((frame) => frame.game.seq > ownTurn.game.seq);
 });
 
+test("WebSocket 广播按接收席裁剪盲留牌面", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2);
+  await assign(host, 3);
+  const started = await start(host);
+  const blind = started.game.actions.find((action) => action.type === "blind");
+  assert.ok(blind);
+
+  const hostMark = host.mark();
+  const guestMark = guest.mark();
+  host.send({ type: "act", seq: started.game.seq, id: blind.id });
+  const [hostState, guestState] = await Promise.all([
+    host.state((frame) => frame.game?.seq === 1, hostMark),
+    guest.state((frame) => frame.game?.seq === 1, guestMark),
+  ]);
+  const hiddenId = hostState.game.transitions[0].moves[0].piece.card.id;
+  assert.equal(hostState.game.players[0].reserve[0].id, hiddenId);
+  assert.deepEqual(guestState.game.players[0].reserve, [null]);
+  assert.deepEqual(guestState.game.transitions[0].moves[0].piece, {
+    kind: "cardBack",
+    tier: blind.t,
+  });
+  assert.ok(!JSON.stringify(guestState).includes(hiddenId));
+});
+
 test("终局后仅房主可发起 restart_game，返回候场并保留席位配置且清空 hostNotice", async (t) => {
   const originalHost = await create(t);
   const guest = await joinRoom(t, originalHost, "接任房主");
@@ -525,10 +551,13 @@ test("终局后仅房主可发起 restart_game，返回候场并保留席位配�
   const returned = await resume(t, originalHost);
   await returned.state((frame) => frame.seats[0].online && frame.host === 1);
 
-  await start(guest);
+  const started = await start(guest);
+  assert.match(started.game.gameId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(started.game.transitions, []);
   returned.send({ type: "away" });
   guest.send({ type: "away" });
   const finished = await guest.state((frame) => frame.game?.done === true);
+  const originalGameId = finished.game.gameId;
   assert.ok(finished.game.winners.length >= 1);
   assert.match(finished.hostNotice, /接任房主.*房主/);
 
@@ -558,4 +587,8 @@ test("终局后仅房主可发起 restart_game，返回候场并保留席位配�
   assert.equal(restarted.seats[3].kind, "ai");
   assert.equal(restarted.seats[3].provider, "builtin");
   assert.equal(restarted.seats[3].model, "rule-bot");
+
+  const replayed = await start(guest);
+  assert.notEqual(replayed.game.gameId, originalGameId);
+  assert.deepEqual(replayed.game.transitions, []);
 });
