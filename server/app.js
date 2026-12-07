@@ -15,7 +15,7 @@ import {
   refreshModels,
   strategies,
 } from "./models.js";
-import { decideByRules, ruleBot } from "./rule-bot.js";
+import { decideByRules, ruleBot, ruleBotSeatName } from "./rule-bot.js";
 import { handleModelConfigApi } from "./config-api.js";
 const root = resolve("dist"),
   rooms = new Map(),
@@ -104,7 +104,7 @@ function broadcast(r) {
 function seatView(r, seat, seatIndex) {
   const { kind, profile, strategy } = seat;
   if (kind === "ai")
-    return { seatIndex, kind, ready: true, name: profile.model, ...profile, strategy };
+    return { seatIndex, kind, ready: true, ...profile, name: seat.name || profile.model, strategy };
   if (kind === "human")
     return {
       seatIndex, kind, name: seat.name, online: Boolean(seat.ws), isHost: r.host === seatIndex,
@@ -238,16 +238,26 @@ function rescue(r, i, m) {
         (option.provider !== fault.provider || option.model !== fault.model),
       );
       if (!model) throw Error("请选择已检测可用的其他模型");
+      const keepRuleName = s.profile?.provider === ruleBot.provider &&
+        model.provider === ruleBot.provider;
       s.profile = model;
+      if (s.kind === "ai")
+        s.name = model.provider === ruleBot.provider
+          ? ruleBotSeatName(r.seats, m.seat, keepRuleName)
+          : model.model;
       r.aiFault = null;
       if (model.provider === ruleBot.provider) playRuleTurn(r);
       else runInference(r, { ...s.profile, strategy: s.strategy });
       break;
     }
-    case "ruleGame":
+    case "ruleGame": {
+      const keepRuleName = s.profile?.provider === ruleBot.provider;
       s.profile = ruleBot;
+      if (s.kind === "ai")
+        s.name = ruleBotSeatName(r.seats, m.seat, keepRuleName);
       playRuleTurn(r);
       break;
+    }
     case "ruleTurn":
       playRuleTurn(r);
       break;
@@ -274,9 +284,24 @@ function lobbyModel(provider, model, useDefaults = false) {
 }
 
 function fillEmptySeats(seats, profile) {
-  return seats.map((seat) => seat.kind === "empty"
-    ? { kind: "ai", profile, strategy: strategies[0] }
-    : seat);
+  const filled = new Set();
+  const next = seats.map((seat, index) => {
+    if (seat.kind !== "empty") return seat;
+    filled.add(index);
+    return { kind: "ai", profile, name: profile.model, strategy: strategies[0] };
+  });
+  for (const index of filled)
+    next[index].name = profile.provider === ruleBot.provider
+      ? ruleBotSeatName(next, index)
+      : profile.model;
+  return next;
+}
+
+function refreshRuleBotNames(seats) {
+  seats.forEach((seat, index) => {
+    if (seat.kind === "ai" && seat.profile?.provider === ruleBot.provider)
+      seat.name = ruleBotSeatName(seats, index, true);
+  });
 }
 
 const lobbyCommands = new Set([
@@ -300,7 +325,15 @@ function lobbyCommand(r, i, m) {
       const seat = lobbySeat(r, m.seatIndex);
       if (seat.kind === "human") throw Error("真人席位不能被 AI 覆盖");
       const profile = lobbyModel(m.provider, m.model);
-      r.seats[m.seatIndex] = { kind: "ai", profile, strategy: seat.strategy ?? strategies[0] };
+      const keepRuleName = seat.kind === "ai" && seat.profile?.provider === ruleBot.provider;
+      const next = {
+        kind: "ai", profile,
+        name: seat.kind === "ai" && keepRuleName ? seat.name : profile.model,
+        strategy: seat.strategy ?? strategies[0],
+      };
+      r.seats[m.seatIndex] = next;
+      if (profile.provider === ruleBot.provider)
+        next.name = ruleBotSeatName(r.seats, m.seatIndex, keepRuleName);
       break;
     }
     case "clear_seat_ai":
@@ -424,6 +457,7 @@ sockets.on("connection", (ws, req) => {
           strategy: strategies[0],
           profile: null,
         };
+        refreshRuleBotNames(room.seats);
         bind(ws, room, i);
         return;
       }

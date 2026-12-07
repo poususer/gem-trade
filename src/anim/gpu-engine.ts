@@ -1,4 +1,20 @@
-import * as JewelsModule from "../gems/jewels";
+import {
+  AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  DynamicDrawUsage,
+  Mesh,
+  OrthographicCamera,
+  PlaneGeometry,
+  Points,
+  Scene,
+  ShaderMaterial,
+  WebGLRenderer,
+} from "three";
+import { GEM_PALETTE, mesh as createGemMesh } from "../gems/gem-model.js";
+import { gemWebglContextCount } from "../gems/webgl-state.js";
 import { defaultGemPose, normalizeGemColor } from "../gems/visuals";
 import type {
   AnchorBox,
@@ -8,19 +24,6 @@ import type {
   TransitionEvent,
   TransitionMove,
 } from "./types";
-
-interface JewelsRuntime {
-  THREE: any;
-  GEM_PALETTE: number[][];
-  gemWebglContextCount: () => number;
-  mesh: (index: number) => any;
-}
-
-const jewels = JewelsModule as unknown as JewelsRuntime;
-const THREE: any = jewels.THREE;
-const GEM_PALETTE = jewels.GEM_PALETTE;
-const gemWebglContextCount = jewels.gemWebglContextCount;
-const createGemMesh = jewels.mesh;
 
 export type GpuPresetId = "daylight" | "gala";
 
@@ -446,7 +449,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
   private options: GpuEngineOptions;
   private preset: GpuTransitionPreset = { ...DEFAULT_PRESET };
   private gemEase: (t: number) => number = easingFor(DEFAULT_PRESET.gemEasing);
-  private rippleColor = new THREE.Color(DEFAULT_PRESET.rippleColor);
+  private rippleColor = new Color(DEFAULT_PRESET.rippleColor);
   private host: HTMLElement | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private renderer: any = null;
@@ -806,7 +809,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     if (this.renderer) return;
     let renderer: any = null;
     try {
-      renderer = new THREE.WebGLRenderer({
+      renderer = new WebGLRenderer({
         canvas: this.canvas,
         alpha: true,
         antialias: true,
@@ -847,8 +850,8 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
 
   private setupScene() {
     if (!this.renderer || !this.gl) throw new Error("renderer not ready");
-    const scene = new THREE.Scene();
-    const camera = new THREE.OrthographicCamera(
+    const scene = new Scene();
+    const camera = new OrthographicCamera(
       0,
       this.width,
       0,
@@ -873,7 +876,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
 
   private setupParticles() {
     if (!this.scene) return;
-    const geometry = new THREE.BufferGeometry();
+    const geometry = new BufferGeometry();
     const attributes: Array<[string, number]> = [
       ["position", 3],
       ["hue", 3],
@@ -884,14 +887,14 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     for (const [name, itemSize] of attributes) {
       geometry.setAttribute(
         name,
-        new THREE.BufferAttribute(
+        new BufferAttribute(
           new Float32Array(PARTICLE_CAPACITY * itemSize),
           itemSize,
-        ).setUsage(THREE.DynamicDrawUsage),
+        ).setUsage(DynamicDrawUsage),
       );
     }
     geometry.setDrawRange(0, 0);
-    const material = new THREE.ShaderMaterial({
+    const material = new ShaderMaterial({
       uniforms: { dpr: { value: this.dpr } },
       vertexShader: particleVertex,
       fragmentShader: particleFragment,
@@ -899,7 +902,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       depthWrite: false,
       depthTest: false,
     });
-    const points = new THREE.Points(geometry, material);
+    const points = new Points(geometry, material);
     points.frustumCulled = false;
     points.renderOrder = 3;
     points.visible = false;
@@ -910,38 +913,38 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
 
   private setupTrail() {
     if (!this.scene) return;
-    const geometry = new THREE.BufferGeometry();
+    const geometry = new BufferGeometry();
     this.trailPositions = new Float32Array(TRAIL_MAX_VERTICES * 3);
     this.trailColors = new Float32Array(TRAIL_MAX_VERTICES * 3);
     this.trailAlphas = new Float32Array(TRAIL_MAX_VERTICES);
     geometry.setAttribute(
       "position",
-      new THREE.BufferAttribute(this.trailPositions, 3).setUsage(
-        THREE.DynamicDrawUsage,
+      new BufferAttribute(this.trailPositions, 3).setUsage(
+        DynamicDrawUsage,
       ),
     );
     geometry.setAttribute(
       "aColor",
-      new THREE.BufferAttribute(this.trailColors, 3).setUsage(
-        THREE.DynamicDrawUsage,
+      new BufferAttribute(this.trailColors, 3).setUsage(
+        DynamicDrawUsage,
       ),
     );
     geometry.setAttribute(
       "aAlpha",
-      new THREE.BufferAttribute(this.trailAlphas, 1).setUsage(
-        THREE.DynamicDrawUsage,
+      new BufferAttribute(this.trailAlphas, 1).setUsage(
+        DynamicDrawUsage,
       ),
     );
     geometry.setDrawRange(0, 0);
-    const material = new THREE.ShaderMaterial({
+    const material = new ShaderMaterial({
       vertexShader: trailVertex,
       fragmentShader: trailFragment,
       transparent: true,
       depthWrite: false,
       depthTest: false,
-      side: THREE.DoubleSide,
+      side: DoubleSide,
     });
-    const mesh = new THREE.Mesh(geometry, material);
+    const mesh = new Mesh(geometry, material);
     mesh.frustumCulled = false;
     mesh.renderOrder = 2;
     this.trailGeometry = geometry;
@@ -958,11 +961,11 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
 
   private setupRipples() {
     if (!this.scene) return;
-    const geometry = new THREE.PlaneGeometry(1, 1);
+    const geometry = new PlaneGeometry(1, 1);
     for (let i = 0; i < RIPPLE_COUNT; i += 1) {
-      const material = new THREE.ShaderMaterial({
+      const material = new ShaderMaterial({
         uniforms: {
-          uColor: { value: new THREE.Color(this.rippleColor) },
+          uColor: { value: new Color(this.rippleColor) },
           uOpacity: { value: 0 },
         },
         vertexShader: rippleVertex,
@@ -970,9 +973,9 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
         transparent: true,
         depthWrite: false,
         depthTest: false,
-        blending: THREE.AdditiveBlending,
+        blending: AdditiveBlending,
       });
-      const mesh = new THREE.Mesh(geometry, material);
+      const mesh = new Mesh(geometry, material);
       mesh.visible = false;
       mesh.frustumCulled = false;
       mesh.renderOrder = 0;
