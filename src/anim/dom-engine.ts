@@ -689,13 +689,13 @@ class DomTransitionEngine implements DomTransitionEngineController {
     const stagger = compressed
       ? 35
       : ctx.localGesture
-        ? 0
+        ? 50
         : ctx.isOpponent
           ? preset.id === "gala"
             ? 125
             : 115
           : preset.staggerMs * (preset.id === "gala" ? 1.12 : 1);
-    const baseDelay = ctx.localGesture ? 0 : ordinal * stagger;
+    const baseDelay = ordinal * stagger;
     const flights: Promise<void>[] = [];
 
     for (let index = 0; index < spriteCount; index++) {
@@ -1095,7 +1095,7 @@ class DomTransitionEngine implements DomTransitionEngineController {
     const duration =
       ctx.durationOverrideMs ??
       (ctx.compressed ? 220 : ctx.localGesture ? 280 : ctx.isOpponent ? 330 : 300);
-    const delay = ctx.localGesture ? 0 : ordinal * (ctx.compressed ? 25 : 70);
+    const delay = ordinal * (ctx.compressed ? 25 : ctx.localGesture ? 48 : 70);
     if (delay > 0) {
       await session.wait(delay);
       if (session.cancelled) return;
@@ -1129,17 +1129,17 @@ class DomTransitionEngine implements DomTransitionEngineController {
             transform: `translate3d(${startX - width / 2}px, ${startY - height / 2}px, 0) scale(0.92)`,
           },
           {
-            offset: 0.22,
+            offset: 0.25,
             opacity: 0.92,
-            transform: `translate3d(${lerp(startX, target.cx, 0.28) - width / 2}px, ${
-              lerp(startY, target.cy, 0.28) - height / 2
+            transform: `translate3d(${lerp(startX, target.cx, 0.24) - width / 2}px, ${
+              lerp(startY, target.cy, 0.24) - height / 2
             }px, 0) scale(1)`,
           },
           {
             offset: 0.78,
             opacity: 0.92,
-            transform: `translate3d(${lerp(startX, target.cx, 0.86) - width / 2}px, ${
-              lerp(startY, target.cy, 0.86) - height / 2
+            transform: `translate3d(${lerp(startX, target.cx, 0.84) - width / 2}px, ${
+              lerp(startY, target.cy, 0.84) - height / 2
             }px, 0) scale(1)`,
           },
           {
@@ -1150,7 +1150,7 @@ class DomTransitionEngine implements DomTransitionEngineController {
         ],
         {
           duration,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          easing: "cubic-bezier(0.36, 0.08, 0.24, 1)",
           fill: "both",
         },
       ),

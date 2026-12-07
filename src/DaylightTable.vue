@@ -5,10 +5,10 @@ import DaylightCardFace from "./DaylightCardFace.vue";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import RivalVelvetMat from "./RivalVelvetMat.vue";
 import WorkshopTray from "./WorkshopTray.vue";
-import { glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
+import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import { colors, labels, type Action, type Card, type Goal, type ModelChoice, type Player, type Room, type Seat } from "./types";
 import { ANIMATION_STYLES, type AnimationStyleId } from "./anim";
-import { measureAnchorElement } from "./anim/anchors";
+import { measureAnchorElement, rectToAnchorBox } from "./anim/anchors";
 import type { AnchorBox, TransitionEvent } from "./anim/types";
 import "./daylight-table.css";
 
@@ -55,6 +55,7 @@ const emit = defineEmits<{
   exit: [];
   "gem-picked": [flight: PickFlight];
   "gem-returned": [flight: ReturnFlight];
+  "gems-cleared": [flights: ReturnFlight[]];
   "set-animation-style": [style: AnimationStyleId];
 }>();
 defineSlots<{
@@ -258,16 +259,42 @@ const dockNotes = computed(() => {
 const tableRoot = ref<HTMLElement | null>(null);
 const dockCard = ref<HTMLElement | null>(null);
 const dockRatio = ref(1);
-const returningSlot = ref<string | null>(null);
-let activeCardGlide: CardGlideHandle | null = null;
-let glideToken = 0;
+const isReducedMotion = computed(() => props.animationStyle === "reduced" || prefersReducedMotion());
+
+type ActiveCardFlight = {
+  key: string;
+  direction: "down" | "up" | "fade-out";
+  clone: HTMLElement;
+  handle: CardGlideHandle;
+  token: number;
+};
+
+const returningSlots = ref<string[]>([]);
+const activeCardFlights = new Map<string, ActiveCardFlight>();
+let flightSeq = 0;
+let inspectSeq = 0;
 
 function slotKey(target: Inspection) {
   return target.kind === "blind" ? `blind:${target.tier}` : `${target.kind}:${target.id}`;
 }
 
 const activeSlot = computed(() => inspection.value ? slotKey(inspection.value) : null);
-const carvedSlot = computed(() => activeSlot.value ?? returningSlot.value);
+
+function isSlotCarved(key: string) {
+  return activeSlot.value === key || returningSlots.value.includes(key);
+}
+
+function addReturningSlot(key: string) {
+  if (!returningSlots.value.includes(key)) {
+    returningSlots.value = [...returningSlots.value, key];
+  }
+}
+
+function removeReturningSlot(key: string) {
+  if (returningSlots.value.includes(key)) {
+    returningSlots.value = returningSlots.value.filter((item) => item !== key);
+  }
+}
 
 function playCardSound(phase: "lift" | "place") {
   if (!props.muted && typeof AudioContext !== "undefined") {
@@ -276,11 +303,77 @@ function playCardSound(phase: "lift" | "place") {
   }
 }
 
+function cloneCardForGlide(source: HTMLElement): HTMLElement {
+  const clone = source.cloneNode(true) as HTMLElement;
+  clone.classList.remove("dl-inspected-slot");
+  clone.classList.add("dl-card-ghost");
+  clone.removeAttribute("data-card-slot");
+  clone.removeAttribute("data-fly-anchor");
+  clone.removeAttribute("aria-pressed");
+  clone.removeAttribute("style");
+  clone.querySelector(".dl-slot-label")?.remove();
+  return clone;
+}
+
+function hijackFlight(key: string): { rect: DOMRect; clone: HTMLElement } | null {
+  const existing = activeCardFlights.get(key);
+  if (!existing) return null;
+  const rect = existing.handle.getCurrentRect();
+  const clone = rect && rect.width > 0 && rect.height > 0 ? cloneCardForGlide(existing.clone) : null;
+  activeCardFlights.delete(key);
+  existing.handle.cancel();
+  removeReturningSlot(key);
+  return rect && clone ? { rect, clone } : null;
+}
+
 function cancelCardGlide() {
-  glideToken++;
-  activeCardGlide?.cancel();
-  activeCardGlide = null;
-  returningSlot.value = null;
+  inspectSeq++;
+  for (const [key, flight] of [...activeCardFlights.entries()]) {
+    activeCardFlights.delete(key);
+    flight.handle.cancel();
+  }
+  returningSlots.value = [];
+}
+
+function launchCardFlight(
+  key: string,
+  fromRect: DOMRect,
+  toRect: DOMRect,
+  clone: HTMLElement,
+  options: {
+    direction: "down" | "up" | "fade-out";
+    duration?: number;
+    delay?: number;
+    zIndex?: number;
+    hideTarget?: HTMLElement | null;
+    onArrive?: () => void;
+  },
+) {
+  const existing = activeCardFlights.get(key);
+  if (existing) {
+    activeCardFlights.delete(key);
+    existing.handle.cancel();
+  }
+  const token = ++flightSeq;
+  const handle = glideCardBetween(fromRect, toRect, clone, {
+    ...options,
+    slotKey: key,
+    reducedMotion: isReducedMotion.value,
+  });
+  activeCardFlights.set(key, {
+    key,
+    direction: options.direction,
+    clone,
+    handle,
+    token,
+  });
+  void handle.finished.finally(() => {
+    const current = activeCardFlights.get(key);
+    if (current?.token === token) {
+      activeCardFlights.delete(key);
+      removeReturningSlot(key);
+    }
+  });
 }
 
 function findCardSlot(key: string) {
@@ -298,82 +391,139 @@ watch(activeSlot, (key, _, onCleanup) => {
   onCleanup(() => observer.disconnect());
 });
 
-async function moveCard(
-  source: HTMLElement | null,
-  destination: () => HTMLElement | null,
-  changeSelection: () => void,
-  direction: "down" | "up",
-) {
-  cancelCardGlide();
-  const token = glideToken;
-  const isReduced = props.animationStyle === "reduced" || prefersReducedMotion();
-  const canAnimate = !returnPhase.value && !noblePhase.value;
-  let clone: HTMLElement | undefined;
-  try {
-    const from = canAnimate && source ? source.getBoundingClientRect() : null;
-    if (from && source) {
-      clone = source.cloneNode(true) as HTMLElement;
-      clone.classList.remove("dl-inspected-slot");
-      clone.classList.add("dl-card-ghost");
-      clone.removeAttribute("data-card-slot");
-      clone.removeAttribute("data-fly-anchor");
-      clone.removeAttribute("aria-pressed");
-      clone.querySelector(".dl-slot-label")?.remove();
-    }
-    changeSelection();
-    playCardSound("lift");
-    if (!clone || !from) {
-      playCardSound("place");
-      return;
-    }
-    await nextTick();
-    if (token !== glideToken) return;
-    const target = destination();
-    if (!target) return;
-    activeCardGlide = glideCardBetween(from, target.getBoundingClientRect(), clone, {
-      duration: isReduced ? 280 : direction === "down" ? 350 : 330,
-      direction,
-      reducedMotion: isReduced,
-      hideTarget: direction === "down" ? target : null,
-      onArrive: () => playCardSound("place"),
-    });
-    await activeCardGlide.finished;
-  } finally {
-    clone?.remove();
-    if (token === glideToken) {
-      activeCardGlide = null;
-      returningSlot.value = null;
-    }
-  }
-}
-
 function inspect(target: Inspection, event: MouseEvent) {
   if (returnPhase.value || noblePhase.value) return;
-  if (activeSlot.value === slotKey(target)) {
+  const nextKey = slotKey(target);
+  if (activeSlot.value === nextKey) {
     takeMode(true);
     return;
   }
-  const source = event.currentTarget as HTMLElement;
-  const { width, height } = source.getBoundingClientRect();
-  dockRatio.value = width > 0 && height > 0 ? width / height : 1;
+
+  const prevKey = activeSlot.value;
+  const sourceEl = event.currentTarget as HTMLElement;
+  const naturalRect = sourceEl.getBoundingClientRect();
+  dockRatio.value = naturalRect.width > 0 && naturalRect.height > 0 ? naturalRect.width / naturalRect.height : 1;
+
+  // Single DOM read pass before mutating Vue state.
+  const hijackedNext = hijackFlight(nextKey);
+  const fromNextRect = hijackedNext?.rect ?? naturalRect;
+  const nextClone = hijackedNext?.clone ?? (naturalRect.width > 0 && naturalRect.height > 0 ? cloneCardForGlide(sourceEl) : null);
+
+  let prevCapture: { rect: DOMRect; clone: HTMLElement; toRect: DOMRect } | null = null;
+  if (prevKey) {
+    const hijackedPrev = hijackFlight(prevKey);
+    const prevFromRect = hijackedPrev?.rect ?? dockCard.value?.getBoundingClientRect() ?? null;
+    const prevClone = hijackedPrev?.clone ?? (dockCard.value ? cloneCardForGlide(dockCard.value) : null);
+    const prevDestRect = findCardSlot(prevKey)?.getBoundingClientRect() ?? null;
+    if (
+      prevFromRect &&
+      prevFromRect.width > 0 &&
+      prevFromRect.height > 0 &&
+      prevClone &&
+      prevDestRect &&
+      prevDestRect.width > 0 &&
+      prevDestRect.height > 0
+    ) {
+      prevCapture = { rect: prevFromRect, clone: prevClone, toRect: prevDestRect };
+    }
+  }
+
   cancelFlights();
-  void moveCard(source, () => dockCard.value, () => {
-    inspection.value = target;
-    if (target.kind === "reserve") reserveMode.value = false;
-    hint.value = "";
-  }, "down");
+  if (prevKey && prevCapture) addReturningSlot(prevKey);
+  inspection.value = target;
+  if (target.kind === "reserve") reserveMode.value = false;
+  hint.value = "";
+  playCardSound("lift");
+
+  // Launch outgoing card A return immediately (destination slot is already mounted).
+  if (prevKey && prevCapture) {
+    launchCardFlight(prevKey, prevCapture.rect, prevCapture.toRect, prevCapture.clone, {
+      direction: "up",
+      duration: isReducedMotion.value ? 290 : 370,
+      delay: 0,
+      zIndex: 18,
+    });
+  }
+
+  const mySeq = ++inspectSeq;
+  if (!nextClone || fromNextRect.width <= 0 || fromNextRect.height <= 0) {
+    playCardSound("place");
+    return;
+  }
+
+  void nextTick().then(() => {
+    if (mySeq !== inspectSeq || activeSlot.value !== nextKey) {
+      nextClone.remove();
+      return;
+    }
+    const targetEl = dockCard.value;
+    if (!targetEl) {
+      nextClone.remove();
+      playCardSound("place");
+      return;
+    }
+    const toRect = targetEl.getBoundingClientRect();
+    if (toRect.width <= 0 || toRect.height <= 0) {
+      nextClone.remove();
+      playCardSound("place");
+      return;
+    }
+    launchCardFlight(nextKey, fromNextRect, toRect, nextClone, {
+      direction: "down",
+      duration: isReducedMotion.value ? 300 : 390,
+      delay: prevKey ? 35 : 0,
+      zIndex: 22,
+      hideTarget: targetEl,
+      onArrive: () => playCardSound("place"),
+    });
+  });
 }
 
-function takeMode(animateReturn = true) {
+function takeMode(animateReturn = true, fadeOut = false) {
   const key = activeSlot.value;
-  if (animateReturn && key && dockCard.value) {
-    void moveCard(dockCard.value, () => findCardSlot(key), () => {
-      returningSlot.value = key;
+  inspectSeq++;
+  if ((animateReturn || fadeOut) && key) {
+    const hijacked = hijackFlight(key);
+    const fromRect = hijacked?.rect ?? dockCard.value?.getBoundingClientRect() ?? null;
+    const clone = hijacked?.clone ?? (dockCard.value ? cloneCardForGlide(dockCard.value) : null);
+
+    if (fadeOut) {
       inspection.value = null;
       reserveMode.value = false;
       hint.value = "";
-    }, "up");
-    return;
+      if (fromRect && fromRect.width > 0 && fromRect.height > 0 && clone) {
+        launchCardFlight(key, fromRect, fromRect, clone, {
+          direction: "fade-out",
+          duration: isReducedMotion.value ? 180 : 220,
+          zIndex: 20,
+        });
+      }
+      return;
+    }
+
+    const toRect = findCardSlot(key)?.getBoundingClientRect() ?? null;
+    if (
+      fromRect &&
+      fromRect.width > 0 &&
+      fromRect.height > 0 &&
+      clone &&
+      toRect &&
+      toRect.width > 0 &&
+      toRect.height > 0
+    ) {
+      addReturningSlot(key);
+      inspection.value = null;
+      reserveMode.value = false;
+      hint.value = "";
+      playCardSound("lift");
+      launchCardFlight(key, fromRect, toRect, clone, {
+        direction: "up",
+        duration: isReducedMotion.value ? 290 : 370,
+        zIndex: 18,
+        onArrive: () => playCardSound("place"),
+      });
+      return;
+    }
   }
   cancelCardGlide();
   inspection.value = null;
@@ -382,7 +532,7 @@ function takeMode(animateReturn = true) {
 }
 
 function enterReserve(keepCard = false) {
-  if (!keepCard) takeMode(false);
+  if (!keepCard) takeMode(true);
   reserveMode.value = true;
   hint.value = "";
 }
@@ -395,7 +545,10 @@ function inspectDeck(tier: number, event: MouseEvent) {
   inspect({ kind: "blind", tier }, event);
 }
 
-const draft = ref<number[]>([]);
+type DraftGem = { id: number; color: number };
+let draftGemSeq = 0;
+const draftItems = ref<DraftGem[]>([]);
+const draft = computed(() => draftItems.value.map((item) => item.color));
 const pan = ref<HTMLElement | null>(null);
 const draftCount = (color: number) => draft.value.filter((picked) => picked === color).length;
 const bankCount = (color: number) => Math.max(0, (game.value?.bank[color] ?? 0) - draftCount(color));
@@ -501,26 +654,69 @@ function triggerDishLanding(dishButton: HTMLElement | null, color: number) {
   }
 }
 
+function captureDishRects(excludeId?: number): Map<number, DOMRect> {
+  const rects = new Map<number, DOMRect>();
+  if (!pan.value) return rects;
+  const buttons = pan.value.querySelectorAll<HTMLElement>("button[data-dish-id]");
+  for (let i = 0; i < buttons.length; i++) {
+    const btn = buttons[i];
+    const id = Number(btn.dataset.dishId);
+    if (!Number.isFinite(id) || id === excludeId) continue;
+    const rect = btn.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) rects.set(id, rect);
+  }
+  return rects;
+}
+
+function animateDishFlip(prevRects: Map<number, DOMRect>) {
+  if (!pan.value || prevRects.size === 0) return;
+  const buttons = pan.value.querySelectorAll<HTMLElement>("button[data-dish-id]");
+  const reduced = isReducedMotion.value;
+  for (let i = 0; i < buttons.length; i++) {
+    const btn = buttons[i];
+    const id = Number(btn.dataset.dishId);
+    const prev = prevRects.get(id);
+    if (!prev || typeof btn.animate !== "function") continue;
+    const next = btn.getBoundingClientRect();
+    const dx = prev.left - next.left;
+    const dy = prev.top - next.top;
+    if (Math.hypot(dx, dy) < 0.5) continue;
+    btn.animate(
+      [
+        { transform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)` },
+        { transform: "translate3d(0, 0, 0)" },
+      ],
+      {
+        duration: reduced ? 190 : 260,
+        easing: CARD_GLIDE_EASING,
+      },
+    );
+  }
+}
+
 async function pick(color: number, event: MouseEvent) {
   if (color === GOLD) {
     enterReserve();
     return;
   }
   if (returnPhase.value || noblePhase.value) return;
-  takeMode(false);
+  takeMode(true);
   if (!canPick(color)) {
     hint.value = pickBlock(color);
     return;
   }
   const source = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(".dl-bank-gem");
   const sourceRect = source?.getBoundingClientRect();
-  const index = draft.value.length;
-  draft.value.push(color);
+  const prevDishRects = captureDishRects();
+  const id = ++draftGemSeq;
+  const index = draftItems.value.length;
+  draftItems.value.push({ id, color });
   playPickSound(color, "lift");
   await nextTick();
-  const dishButton = pan.value?.querySelector<HTMLElement>(`[data-dish-index="${index}"]`) ?? null;
+  animateDishFlip(prevDishRects);
+  const dishButton = pan.value?.querySelector<HTMLElement>(`[data-dish-id="${id}"]`) ?? null;
   const destination = dishButton?.querySelector<HTMLElement>(".dl-dish-gem") ?? null;
-  if (!destination || !source || !sourceRect || draft.value[index] !== color) return;
+  if (!destination || !source || !sourceRect || draftItems.value[index]?.id !== id) return;
 
   let revealed = false;
   const reveal = () => {
@@ -543,9 +739,7 @@ async function pick(color: number, event: MouseEvent) {
 
   emit("gem-picked", { color, index, source, destination, sourceRect, onLand });
   if (!props.animatePicks) return; // The parent owns the flight and its landing cue.
-  if (props.animationStyle === "reduced" ||
-      matchMedia("(prefers-reduced-motion: reduce)").matches ||
-      typeof destination.animate !== "function") {
+  if (isReducedMotion.value || typeof destination.animate !== "function") {
     onLand();
     return;
   }
@@ -555,9 +749,9 @@ async function pick(color: number, event: MouseEvent) {
   const y = sourceRect.top + sourceRect.height / 2 - to.top - to.height / 2;
   const scale = Math.max(0.8, sourceRect.height / Math.max(to.height, 1));
   const flight = destination.animate([
-    { transform: `translate(${x}px, ${y}px) scale(${scale})` },
-    { transform: "translate(0, 0) scale(1)" },
-  ], { duration: 360, easing: "cubic-bezier(.21,.7,.23,1)" });
+    { transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})` },
+    { transform: "translate3d(0, 0, 0) scale(1)" },
+  ], { duration: 370, easing: CARD_GLIDE_EASING });
   pickFlights.set(destination, flight);
   flight.onfinish = () => {
     pickFlights.delete(destination);
@@ -573,32 +767,96 @@ function cancelFlights() {
   dishRipples.clear();
 }
 
-function undo(index: number) {
+async function undo(index: number) {
   if (props.pending) return;
-  const color = draft.value[index];
-  if (color == null) return;
-  const dishGem = pan.value?.querySelector<HTMLElement>(`[data-dish-index="${index}"] .dl-dish-gem`);
+  const entry = draftItems.value[index];
+  if (!entry) return;
+  const { id, color } = entry;
+  const dishGem = pan.value?.querySelector<HTMLElement>(`[data-dish-id="${id}"] .dl-dish-gem`);
   const sourceRect = dishGem?.getBoundingClientRect();
   const bankGem = tableRoot.value?.querySelector<HTMLElement>(`[data-bank-color="${color}"] .dl-bank-gem`);
+  const prevDishRects = captureDishRects(id);
   cancelFlights();
-  draft.value.splice(index, 1);
+  draftItems.value.splice(index, 1);
   hint.value = "";
   playPickSound(color, "return");
   if (sourceRect && sourceRect.width > 0 && bankGem) {
     emit("gem-returned", { color, index, sourceRect, destination: bankGem });
   }
+  await nextTick();
+  animateDishFlip(prevDishRects);
 }
 
-watch([() => props.room.code, () => props.room.me, () => game.value?.seq], () => {
+function clearDraft() {
+  if (props.pending || !draftItems.value.length) return;
+  const flights: ReturnFlight[] = [];
+  draftItems.value.forEach((entry, index) => {
+    const dishGem = pan.value?.querySelector<HTMLElement>(`[data-dish-id="${entry.id}"] .dl-dish-gem`);
+    const sourceRect = dishGem?.getBoundingClientRect();
+    const bankGem = tableRoot.value?.querySelector<HTMLElement>(`[data-bank-color="${entry.color}"] .dl-bank-gem`);
+    if (sourceRect && sourceRect.width > 0 && bankGem) {
+      flights.push({ color: entry.color, index, sourceRect, destination: bankGem });
+    }
+  });
+  const firstColor = draftItems.value[0]?.color ?? 0;
   cancelFlights();
-  draft.value = [];
-  takeMode(false);
-});
-watch(selectedCard, (card) => {
-  if (!card && inspection.value && inspection.value.kind !== "blind") {
-    takeMode(false);
+  draftItems.value = [];
+  hint.value = "";
+  playPickSound(firstColor, "return");
+  if (flights.length === 1) {
+    emit("gem-returned", flights[0]);
+  } else if (flights.length > 1) {
+    emit("gems-cleared", flights);
   }
-});
+}
+
+watch(
+  [() => props.room.code, () => props.room.me, () => game.value?.gameId],
+  () => {
+    cancelFlights();
+    draftItems.value = [];
+    if (inspection.value) takeMode(false, true);
+    else cancelCardGlide();
+  },
+  { flush: "pre" },
+);
+watch(
+  () => game.value?.seq,
+  (nextSeq, prevSeq) => {
+    if (nextSeq === prevSeq) return;
+    cancelFlights();
+    draftItems.value = [];
+    const actor = game.value?.log.at(-1)?.seat;
+    if (actor === props.room.me) {
+      takeMode(false, false);
+      return;
+    }
+    if (returnPhase.value || noblePhase.value || game.value?.done) {
+      takeMode(true);
+      return;
+    }
+    if (inspection.value) {
+      const target = inspection.value;
+      const stillPresent =
+        target.kind === "blind"
+          ? (game.value?.decks[target.tier] ?? 0) > 0
+          : (target.kind === "market" ? game.value?.market.flat() : reserved.value)?.some(
+              (card) => card?.id === target.id,
+            ) ?? false;
+      if (!stillPresent) takeMode(false, true);
+    }
+  },
+  { flush: "pre" },
+);
+watch(
+  selectedCard,
+  (card) => {
+    if (!card && inspection.value && inspection.value.kind !== "blind") {
+      takeMode(false, true);
+    }
+  },
+  { flush: "pre" },
+);
 watch([() => props.online, () => props.pending, isAway, fault], () => { hint.value = ""; });
 onMounted(() => {
   document.addEventListener("visibilitychange", cancelCardGlide);
@@ -609,12 +867,15 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", cancelCardGlide);
   window.removeEventListener("resize", cancelCardGlide);
   window.removeEventListener("scroll", cancelCardGlide);
+  clearTimeout(closeTimer);
   cancelFlights();
   cancelCardGlide();
 });
 
 const menu = ref<HTMLDetailsElement | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
+const dialogClosing = ref(false);
+let closeTimer: ReturnType<typeof setTimeout> | undefined;
 const lastTrigger = ref<HTMLElement | null>(null);
 const sheet = ref<Sheet | null>(null);
 const sheetTitle = `${useId()}-daylight-sheet`;
@@ -631,6 +892,8 @@ const rankings = computed(() => {
 });
 
 function openSheet(content: Sheet) {
+  clearTimeout(closeTimer);
+  dialogClosing.value = false;
   if (document.activeElement instanceof HTMLElement && !dialog.value?.contains(document.activeElement)) {
     lastTrigger.value = document.activeElement;
   }
@@ -642,10 +905,24 @@ function openSheet(content: Sheet) {
 }
 
 function closeSheet() {
-  dialog.value?.close();
+  const el = dialog.value;
+  if (!el || !el.open) {
+    sheet.value = null;
+    return;
+  }
+  if (dialogClosing.value) return;
+  dialogClosing.value = true;
+  clearTimeout(closeTimer);
+  const duration = isReducedMotion.value ? 140 : 175;
+  closeTimer = setTimeout(() => {
+    dialogClosing.value = false;
+    if (el.open) el.close();
+  }, duration);
 }
 
 function onDialogClose() {
+  clearTimeout(closeTimer);
+  dialogClosing.value = false;
   sheet.value = null;
   const trigger = lastTrigger.value;
   lastTrigger.value = null;
@@ -664,12 +941,12 @@ function onDialogClick(event: MouseEvent) {
     event.clientY < rect.top ||
     event.clientY > rect.bottom
   ) {
-    el.close();
+    closeSheet();
   }
 }
 watch(() => game.value?.done, (done) => {
   if (done) openSheet({ kind: "results" });
-  else if (sheet.value?.kind === "results") dialog.value?.close();
+  else if (sheet.value?.kind === "results") closeSheet();
 }, { immediate: true });
 
 function menuAction(event: "open-config" | "toggle-muted") {
@@ -723,15 +1000,25 @@ function captureTransitionSources(events: readonly TransitionEvent[]) {
       }
 
       if (
-        event.kind === "buy" &&
-        move.piece.kind === "card" &&
-        selectedCard.value?.id === move.piece.card.id &&
+        (event.kind === "buy" || event.kind === "reserve") &&
+        move.phase !== "refill" &&
+        (move.piece.kind === "card" || move.piece.kind === "cardBack") &&
         dockCard.value
       ) {
-        const box = measureAnchorElement(dockCard.value);
-        if (box) {
-          sourceOverrides.set("dock:card", box);
-          return [{ ...move, from: "dock:card" }];
+        const matchesSelected =
+          move.piece.kind === "card" && selectedCard.value?.id === move.piece.card.id;
+        const matchesBlind =
+          event.kind === "reserve" &&
+          blindTier.value != null &&
+          move.from === `deck:${blindTier.value}`;
+        if (matchesSelected || matchesBlind) {
+          const box =
+            measureAnchorElement(dockCard.value) ??
+            rectToAnchorBox(dockCard.value.getBoundingClientRect(), dockCard.value);
+          if (box) {
+            sourceOverrides.set("dock:card", box);
+            return [{ ...move, from: "dock:card" }];
+          }
         }
       }
       return [move];
@@ -745,7 +1032,7 @@ defineExpose({ captureTransitionSources });
 </script>
 
 <template>
-  <div v-if="game && player" ref="tableRoot" class="dl-table">
+  <div v-if="game && player" ref="tableRoot" class="dl-table" :class="{ 'dl-reduced-motion': isReducedMotion }">
     <header class="dl-head">
       <h1>琉光商会</h1>
       <span class="dl-collection">日光橱窗</span>
@@ -858,12 +1145,12 @@ defineExpose({ captureTransitionSources });
                 :data-tier="tier"
                 :class="{
                   'dl-reserve-ready': reserveMode && !reserveBlock && game.decks[tier],
-                  'dl-inspected-slot': carvedSlot === 'blind:' + tier,
+                  'dl-inspected-slot': isSlotCarved('blind:' + tier),
                 }"
                 @click="inspectDeck(tier, $event)"
               >
                 <span class="dl-deck-face">{{ grades[tier] }}<small>余 {{ game.decks[tier] }}</small></span>
-                <span v-if="carvedSlot === 'blind:' + tier" class="dl-slot-label" aria-hidden="true">检视中</span>
+                <span v-if="isSlotCarved('blind:' + tier)" class="dl-slot-label" aria-hidden="true">检视中</span>
               </button>
               <template v-for="index in shownSlots" :key="index">
                 <template v-for="card in [game.market[tier]?.[index]]" :key="card?.id ?? index">
@@ -875,7 +1162,7 @@ defineExpose({ captureTransitionSources });
                     :data-fly-anchor="'market:' + tier + ':' + index"
                     :class="{
                       'dl-affordable': canAfford(card),
-                      'dl-inspected-slot': carvedSlot === 'market:' + card.id,
+                      'dl-inspected-slot': isSlotCarved('market:' + card.id),
                     }"
                     :aria-pressed="selectedCard?.id === card.id"
                     :aria-label="card.name + '，声望 ' + card.points + '，原价 ' + (costText(card.cost) || '免费') +
@@ -883,7 +1170,7 @@ defineExpose({ captureTransitionSources });
                     @click="inspect({ kind: 'market', id: card.id }, $event)"
                   >
                     <DaylightCardFace :card="card" :art-url="cardArt(card)" :gem-images="gemImages" />
-                    <span v-if="carvedSlot === 'market:' + card.id" class="dl-slot-label" aria-hidden="true">已取下检视</span>
+                    <span v-if="isSlotCarved('market:' + card.id)" class="dl-slot-label" aria-hidden="true">已取下检视</span>
                   </button>
                   <span
                     v-else
@@ -1073,18 +1360,19 @@ defineExpose({ captureTransitionSources });
               </div>
               <div ref="pan" class="dl-dish">
                 <button
-                  v-for="(color, index) in draft"
-                  :key="index"
+                  v-for="(entry, index) in draftItems"
+                  :key="entry.id"
                   type="button"
+                  :data-dish-id="entry.id"
                   :data-dish-index="index"
                   :data-fly-anchor="'dish:' + index"
                   :disabled="pending"
-                  :aria-label="'撤回' + colors[color]"
+                  :aria-label="'撤回' + colors[entry.color]"
                   @click="undo(index)"
                 >
                   <span class="dl-dish-gem">
-                    <slot name="dish-stone" :color="color" :index="index">
-                      <img :src="gemImages[color]" alt="" draggable="false" />
+                    <slot name="dish-stone" :color="entry.color" :index="index">
+                      <img :src="gemImages[entry.color]" alt="" draggable="false" />
                     </slot>
                   </span>
                 </button>
@@ -1104,6 +1392,7 @@ defineExpose({ captureTransitionSources });
                 <button v-if="reserveMode" type="button" @click="takeMode(true)">返回取石</button>
                 <template v-else>
                   <button type="button" class="dl-primary" :disabled="!!mainActionBlock || !takeChoice" @click="act(takeChoice)">确认拿取</button>
+                  <button v-if="draft.length" type="button" :disabled="pending" @click="clearDraft">清空</button>
                   <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">跳过回合</button>
                 </template>
               </div>
@@ -1131,14 +1420,14 @@ defineExpose({ captureTransitionSources });
                 :data-fly-anchor="'seat:' + room.me + ':reserve:' + slot"
                 :class="{
                   'dl-affordable': canAfford(reserved[slot]!),
-                  'dl-inspected-slot': carvedSlot === 'reserve:' + reserved[slot]!.id,
+                  'dl-inspected-slot': isSlotCarved('reserve:' + reserved[slot]!.id),
                 }"
                 :aria-pressed="selectedCard?.id === reserved[slot]!.id"
                 :aria-label="reserved[slot]!.name + '，声望 ' + reserved[slot]!.points + '，原价 ' + (costText(reserved[slot]!.cost) || '免费')"
                 @click="inspect({ kind: 'reserve', id: reserved[slot]!.id }, $event)"
               >
                 <DaylightCardFace :card="reserved[slot]!" :art-url="cardArt(reserved[slot]!)" :gem-images="gemImages" />
-                <span v-if="carvedSlot === 'reserve:' + reserved[slot]!.id" class="dl-slot-label" aria-hidden="true">已取下检视</span>
+                <span v-if="isSlotCarved('reserve:' + reserved[slot]!.id)" class="dl-slot-label" aria-hidden="true">已取下检视</span>
               </button>
               <span
                 v-else
@@ -1163,12 +1452,13 @@ defineExpose({ captureTransitionSources });
     <dialog
       ref="dialog"
       class="dl-sheet"
-      :class="{ 'dl-sheet-velvet': sheet?.kind === 'compare' }"
+      :class="{ 'dl-sheet-velvet': sheet?.kind === 'compare', 'dl-sheet-closing': dialogClosing }"
       :aria-labelledby="sheetTitle"
       @click="onDialogClick"
+      @cancel.prevent="closeSheet"
       @close="onDialogClose"
     >
-      <form v-if="sheet?.kind !== 'compare'" method="dialog" class="dl-sheet-close"><button aria-label="关闭">关闭 ×</button></form>
+      <form v-if="sheet?.kind !== 'compare'" method="dialog" class="dl-sheet-close" @submit.prevent="closeSheet"><button aria-label="关闭">关闭 ×</button></form>
       <RivalVelvetMat
         v-if="sheet?.kind === 'compare'"
         :rivals="rivals"
@@ -1178,6 +1468,7 @@ defineExpose({ captureTransitionSources });
         :seat-status="(s) => seatStatus(room.seats[s])"
         :gem-images="gemImages"
         :title-id="sheetTitle"
+        :reduced-motion="isReducedMotion"
         @select-seat="(s) => (sheet = { kind: 'compare', seat: s })"
         @close="closeSheet"
       />

@@ -50,28 +50,39 @@ export interface GemFlightHandle {
   cancel: () => void;
 }
 
-export const DAYLIGHT_GEM_EASING = "cubic-bezier(0.21, 0.7, 0.23, 1)";
+export const DAYLIGHT_GEM_EASING = "cubic-bezier(0.36, 0.08, 0.24, 1)";
+export const CARD_GLIDE_EASING = "cubic-bezier(0.38, 0.04, 0.22, 1)";
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
 export function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.(REDUCED_MOTION).matches;
 }
 
-function daylightEase(progress: number): number {
-  if (progress <= 0 || progress >= 1) return progress;
-  // Invert the Bezier x coordinate, then read y at the same parameter.
+function cubicBezierSample(
+  progress: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  if (progress <= 0) return 0;
+  if (progress >= 1) return 1;
   let lower = 0;
   let upper = 1;
-  for (let step = 0; step < 15; step++) {
+  for (let step = 0; step < 18; step++) {
     const t = (lower + upper) / 2;
     const inv = 1 - t;
-    const x = 3 * inv * inv * t * 0.21 + 3 * inv * t * t * 0.23 + t ** 3;
+    const x = 3 * inv * inv * t * x1 + 3 * inv * t * t * x2 + t ** 3;
     if (x < progress) lower = t;
     else upper = t;
   }
   const t = (lower + upper) / 2;
   const inv = 1 - t;
-  return 3 * inv * inv * t * 0.7 + 3 * inv * t * t + t ** 3;
+  return 3 * inv * inv * t * y1 + 3 * inv * t * t * y2 + t ** 3;
+}
+
+function daylightEase(progress: number): number {
+  return cubicBezierSample(progress, 0.36, 0.08, 0.24, 1);
 }
 
 function isElement(target: GemFlightSource): target is Element {
@@ -275,8 +286,11 @@ export function flyGemToTarget(
 
 export interface GlideCardOptions {
   duration?: number;
-  direction?: "down" | "up";
+  delay?: number;
+  direction?: "down" | "up" | "fade-out";
   reducedMotion?: boolean;
+  zIndex?: number;
+  slotKey?: string;
   hideTarget?: HTMLElement | null;
   onArrive?: () => void;
 }
@@ -284,22 +298,11 @@ export interface GlideCardOptions {
 export interface CardGlideHandle {
   finished: Promise<void>;
   cancel: () => void;
+  getCurrentRect: () => DOMRect | null;
 }
 
-function cardGlideEase(progress: number): number {
-  if (progress <= 0 || progress >= 1) return progress;
-  let lower = 0;
-  let upper = 1;
-  for (let step = 0; step < 15; step++) {
-    const t = (lower + upper) / 2;
-    const inv = 1 - t;
-    const x = 3 * inv * inv * t * 0.22 + 3 * inv * t * t * 0.24 + t ** 3;
-    if (x < progress) lower = t;
-    else upper = t;
-  }
-  const t = (lower + upper) / 2;
-  const inv = 1 - t;
-  return 3 * inv * inv * t * 0.86 + 3 * inv * t * t + t ** 3;
+export function cardGlideEase(progress: number): number {
+  return cubicBezierSample(progress, 0.38, 0.04, 0.22, 1);
 }
 
 function normalizeBox(rect: RectLike | null | undefined) {
@@ -329,8 +332,9 @@ function normalizeBox(rect: RectLike | null | undefined) {
 
 /**
  * Smoothly glide a floating card clone between two viewport rects (FLIP).
- * Respects prefers-reduced-motion, returns a cancelable handle, and guarantees
- * the floating DOM node is removed and hidden target restored on settle/cancel/error.
+ * Pure GPU composited (transform + opacity only), gentle-start easing,
+ * respects prefers-reduced-motion, returns a cancelable handle with live rect
+ * query for mid-flight interruption, and guarantees cleanup on settle/cancel.
  */
 export function glideCardBetween(
   fromRect: RectLike,
@@ -340,8 +344,11 @@ export function glideCardBetween(
 ): CardGlideHandle {
   const from = normalizeBox(fromRect);
   const to = normalizeBox(toRect);
-  const duration = options.duration ?? 350;
   const direction = options.direction ?? "down";
+  const delay = Math.max(0, Number.isFinite(options.delay) ? Number(options.delay) : 0);
+  const duration =
+    options.duration ??
+    (direction === "fade-out" ? 220 : direction === "down" ? 390 : 370);
   const media =
     typeof window !== "undefined" ? window.matchMedia?.(REDUCED_MOTION) : undefined;
 
@@ -350,14 +357,14 @@ export function glideCardBetween(
     resolveFinished = resolve;
   });
   let settled = false;
-  let frame = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let waapi: Animation | null = null;
   let restoreTarget: (() => void) | undefined;
 
   function settle(arrived: boolean) {
     if (settled) return;
     settled = true;
-    if (frame) cancelAnimationFrame(frame);
+    clearTimeout(timer);
     if (waapi) {
       try {
         waapi.cancel();
@@ -380,6 +387,7 @@ export function glideCardBetween(
   const handle: CardGlideHandle = {
     finished,
     cancel: () => settle(false),
+    getCurrentRect: () => (cloneEl.isConnected ? cloneEl.getBoundingClientRect() : null),
   };
 
   if (
@@ -402,60 +410,61 @@ export function glideCardBetween(
     }
     if (!reduced) media?.addEventListener?.("change", handleMotionChange);
 
-    cloneEl.dataset.cardGlide = "";
+    cloneEl.dataset.cardGlide = direction;
+    if (options.slotKey) cloneEl.dataset.cardGlideKey = options.slotKey;
     cloneEl.setAttribute("aria-hidden", "true");
     cloneEl.inert = true;
+
+    const baseWidth = direction === "fade-out" ? from.width : to.width;
+    const baseHeight = direction === "fade-out" ? from.height : to.height;
+    const baseZIndex = String(options.zIndex ?? (direction === "down" ? 22 : 18));
+
     Object.assign(cloneEl.style, {
       position: "fixed",
       left: "0",
       top: "0",
+      width: `${baseWidth}px`,
+      height: `${baseHeight}px`,
       margin: "0",
-      zIndex: "18",
+      zIndex: baseZIndex,
       pointerEvents: "none",
       boxSizing: "border-box",
+      contain: "layout style paint",
       transformOrigin: "center center",
-      willChange: "transform, width, height, opacity",
+      willChange: "transform, opacity",
       transition: "none",
       animation: "none",
+      boxShadow: reduced
+        ? "0 4px 12px rgba(42, 28, 14, 0.18)"
+        : "0 10px 22px rgba(42, 28, 14, 0.24), 0 2px 6px rgba(42, 28, 14, 0.14)",
     });
 
-    if (reduced) {
-      const reducedDuration = Math.max(240, Math.min(340, duration));
-      const scaleX = from.width / Math.max(to.width, 1);
-      const scaleY = from.height / Math.max(to.height, 1);
-      const dx = to.cx - from.cx;
-      const dy = to.cy - from.cy;
-      const dist = Math.hypot(dx, dy);
-      const maxGlide = 200;
-      const ratio = dist > maxGlide ? maxGlide / dist : 1;
-      const startX = to.cx - dx * ratio;
-      const startY = to.cy - dy * ratio;
-      cloneEl.style.width = `${to.width}px`;
-      cloneEl.style.height = `${to.height}px`;
-      cloneEl.style.boxShadow = "0 4px 12px rgba(42, 28, 14, 0.2)";
+    if (direction === "fade-out") {
+      const fadeDuration = reduced ? Math.min(200, duration) : duration;
+      const startTx = from.cx - baseWidth / 2;
+      const startTy = from.cy - baseHeight / 2;
+      cloneEl.style.transform = `translate3d(${startTx}px, ${startTy}px, 0) scale(1)`;
       document.body.append(cloneEl);
       if (typeof cloneEl.animate === "function") {
         waapi = cloneEl.animate(
           [
             {
               offset: 0,
-              opacity: 0.15,
-              transform: `translate3d(${startX - to.width / 2}px, ${startY - to.height / 2}px, 0) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`,
-            },
-            {
-              offset: 0.25,
-              opacity: 0.92,
-              transform: `translate3d(${(startX + (to.cx - startX) * 0.32) - to.width / 2}px, ${(startY + (to.cy - startY) * 0.32) - to.height / 2}px, 0) scale(${(scaleX + (1 - scaleX) * 0.35).toFixed(4)}, ${(scaleY + (1 - scaleY) * 0.35).toFixed(4)})`,
+              opacity: 1,
+              transform: `translate3d(${startTx}px, ${startTy}px, 0) scale(1)`,
             },
             {
               offset: 1,
-              opacity: 0.98,
-              transform: `translate3d(${to.cx - to.width / 2}px, ${to.cy - to.height / 2}px, 0) scale(1, 1)`,
+              opacity: 0,
+              transform: reduced
+                ? `translate3d(${startTx}px, ${startTy}px, 0) scale(1)`
+                : `translate3d(${startTx}px, ${startTy + 6}px, 0) scale(0.94)`,
             },
           ],
           {
-            duration: reducedDuration,
-            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            duration: fadeDuration,
+            delay,
+            easing: CARD_GLIDE_EASING,
             fill: "both",
           },
         );
@@ -463,53 +472,104 @@ export function glideCardBetween(
           () => settle(true),
           () => settle(false),
         );
-        return handle;
+      } else {
+        timer = setTimeout(() => settle(true), fadeDuration + delay);
       }
-      setTimeout(() => settle(true), reducedDuration);
       return handle;
     }
 
-    const arcLift = direction === "up" ? 14 : 10;
-    const peakTilt = direction === "up" ? 1.5 : -1.8;
+    const scaleX0 = from.width / Math.max(baseWidth, 1);
+    const scaleY0 = from.height / Math.max(baseHeight, 1);
 
-    const draw = (progress: number) => {
-      const t = cardGlideEase(progress);
+    if (reduced) {
+      const reducedDuration = Math.max(260, Math.min(320, duration));
+      const dx = to.cx - from.cx;
+      const dy = to.cy - from.cy;
+      const dist = Math.hypot(dx, dy);
+      const maxGlide = 220;
+      const ratio = dist > maxGlide ? maxGlide / dist : 1;
+      const startX = to.cx - dx * ratio;
+      const startY = to.cy - dy * ratio;
+      const startTransform = `translate3d(${(startX - baseWidth / 2).toFixed(2)}px, ${(startY - baseHeight / 2).toFixed(2)}px, 0) scale(${scaleX0.toFixed(4)}, ${scaleY0.toFixed(4)})`;
+      cloneEl.style.transform = startTransform;
+      cloneEl.style.opacity = "0.22";
+      document.body.append(cloneEl);
+      if (typeof cloneEl.animate === "function") {
+        waapi = cloneEl.animate(
+          [
+            {
+              offset: 0,
+              opacity: 0.22,
+              transform: startTransform,
+            },
+            {
+              offset: 0.28,
+              opacity: 0.94,
+              transform: `translate3d(${(startX + (to.cx - startX) * 0.26 - baseWidth / 2).toFixed(2)}px, ${(startY + (to.cy - startY) * 0.26 - baseHeight / 2).toFixed(2)}px, 0) scale(${(scaleX0 + (1 - scaleX0) * 0.28).toFixed(4)}, ${(scaleY0 + (1 - scaleY0) * 0.28).toFixed(4)})`,
+            },
+            {
+              offset: 1,
+              opacity: 1,
+              transform: `translate3d(${(to.cx - baseWidth / 2).toFixed(2)}px, ${(to.cy - baseHeight / 2).toFixed(2)}px, 0) scale(1, 1)`,
+            },
+          ],
+          {
+            duration: reducedDuration,
+            delay,
+            easing: CARD_GLIDE_EASING,
+            fill: "both",
+          },
+        );
+        waapi.finished.then(
+          () => settle(true),
+          () => settle(false),
+        );
+      } else {
+        timer = setTimeout(() => settle(true), reducedDuration + delay);
+      }
+      return handle;
+    }
+
+    const arcLift = direction === "up" ? 13 : 9;
+    const peakTilt = direction === "up" ? 1.4 : -1.6;
+    const steps = 24;
+    const frames: Keyframe[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const raw = i / steps;
+      const t = cardGlideEase(raw);
       const lift = 4 * t * (1 - t);
       const cx = from.cx + (to.cx - from.cx) * t;
       const cy = from.cy + (to.cy - from.cy) * t - arcLift * lift;
-      const width = from.width + (to.width - from.width) * t;
-      const height = from.height + (to.height - from.height) * t;
-      const scale = 1 + 0.045 * lift;
-      const tilt = peakTilt * Math.sin(progress * Math.PI);
-      const blur = Math.round(6 + 22 * lift);
-      const spreadY = Math.round(3 + 14 * lift);
-      const shadowAlpha = (0.18 + 0.16 * lift).toFixed(2);
+      const boost = 1 + 0.036 * lift;
+      const sx = (scaleX0 + (1 - scaleX0) * t) * boost;
+      const sy = (scaleY0 + (1 - scaleY0) * t) * boost;
+      const tilt = peakTilt * Math.sin(raw * Math.PI);
+      frames.push({
+        offset: raw,
+        opacity: 1,
+        transform: `translate3d(${(cx - baseWidth / 2).toFixed(2)}px, ${(cy - baseHeight / 2).toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)}) rotate(${tilt.toFixed(2)}deg)`,
+      });
+    }
 
-      cloneEl.style.width = `${width}px`;
-      cloneEl.style.height = `${height}px`;
-      cloneEl.style.transform = `translate3d(${cx - width / 2}px, ${cy - height / 2}px, 0) scale(${scale.toFixed(4)}) rotate(${tilt.toFixed(2)}deg)`;
-      cloneEl.style.boxShadow = `0 ${spreadY}px ${blur}px rgba(42, 28, 14, ${shadowAlpha}), 0 2px 6px rgba(42, 28, 14, 0.16)`;
-    };
-
-    draw(0);
+    cloneEl.style.transform = String(frames[0].transform);
     document.body.append(cloneEl);
 
-    const startedAt = performance.now();
-    const tick = (now: number) => {
-      if (settled) return;
-      try {
-        const progress = Math.min(1, Math.max(0, (now - startedAt) / duration));
-        if (media?.matches || progress >= 1) {
-          settle(true);
-          return;
-        }
-        draw(progress);
-        frame = requestAnimationFrame(tick);
-      } catch {
-        settle(false);
-      }
-    };
-    frame = requestAnimationFrame(tick);
+    if (typeof cloneEl.animate === "function") {
+      waapi = cloneEl.animate(frames, {
+        duration,
+        delay,
+        easing: "linear",
+        fill: "both",
+      });
+      waapi.finished.then(
+        () => settle(true),
+        () => settle(false),
+      );
+      // Safety net in case WAAPI never resolves in headless/backgrounded tabs.
+      timer = setTimeout(() => settle(true), duration + delay + 350);
+    } else {
+      timer = setTimeout(() => settle(true), duration + delay);
+    }
   } catch {
     settle(false);
   }

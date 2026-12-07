@@ -157,8 +157,8 @@ const DEFAULT_PRESET: GpuTransitionPreset = {
   refillDelayMs: 180,
   staggerMs: 62,
   arcLiftPx: 165,
-  gemEasing: "cubic-bezier(0.2, 0.7, 0.2, 1)",
-  cardEasing: "cubic-bezier(0.2, 0.7, 0.2, 1)",
+  gemEasing: "cubic-bezier(0.36, 0.08, 0.24, 1)",
+  cardEasing: "cubic-bezier(0.36, 0.08, 0.24, 1)",
   trailStyle: "soft-gold",
   rippleColor: "#f2d59a",
   cardFlip3D: true,
@@ -603,7 +603,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     const stagger = Math.max(
       0,
       context.localGesture
-        ? 0
+        ? 50
         : context.compressed
           ? 35
           : context.isOpponent

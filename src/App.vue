@@ -401,7 +401,47 @@ function flyReturn(flight: {
   void stage.playLocal(event, {
     sourceOverrides,
     snapshotRects,
-    durationOverrideMs: animationStyle.value === "reduced" ? 260 : animationStyle.value === "gala" ? 340 : 320,
+    durationOverrideMs: animationStyle.value === "reduced" ? 270 : animationStyle.value === "gala" ? 350 : 330,
+  });
+}
+
+function flyClear(flights: {
+  color: number;
+  index: number;
+  sourceRect: DOMRect;
+  destination: HTMLElement;
+}[]) {
+  const stage = tableStage.value;
+  if (!stage || !g.value || !flights.length) return;
+  const sourceOverrides = new Map<string, AnchorBox>();
+  const snapshotRects = new Map<string, AnchorBox>();
+  const seq = --localGestureSeq;
+  const moves = flights.map((flight, order) => {
+    const fromKey = `dish:${flight.index}`;
+    const toKey = `bank:${flight.color}`;
+    const sourceBox = rectToAnchorBox(flight.sourceRect);
+    const targetBox = rectToAnchorBox(flight.destination.getBoundingClientRect(), flight.destination);
+    if (sourceBox) sourceOverrides.set(fromKey, sourceBox);
+    if (targetBox) snapshotRects.set(toKey, targetBox);
+    return {
+      id: `local:clear:${seq}:${order}`,
+      from: fromKey,
+      to: toKey,
+      piece: { kind: "gem" as const, color: flight.color, count: 1 },
+      variant: "returned" as const,
+    };
+  });
+  const event: TransitionEvent = {
+    gameId: g.value.gameId,
+    seq,
+    seat: me.value,
+    kind: "return",
+    moves,
+  };
+  void stage.playLocal(event, {
+    sourceOverrides,
+    snapshotRects,
+    durationOverrideMs: animationStyle.value === "reduced" ? 270 : animationStyle.value === "gala" ? 350 : 330,
   });
 }
 watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement>(".guide-modal .close")?.focus()));
@@ -498,6 +538,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @exit="exitRoom"
       @gem-picked="flyPick"
       @gem-returned="flyReturn"
+      @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
     >
       <template #bank-stone="{ color, count, disabled }">

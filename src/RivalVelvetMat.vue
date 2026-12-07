@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { colors, type Player } from "./types";
 
 const props = defineProps<{
@@ -10,6 +10,7 @@ const props = defineProps<{
   seatStatus: (seat: number) => string;
   gemImages: readonly string[];
   titleId: string;
+  reducedMotion?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -22,6 +23,21 @@ const reserveSlots = [0, 1, 2] as const;
 const noblePrefixes = ["雕金师", "琉璃师", "镶嵌师", "星图师", "珠宝师"];
 
 const comparedColor = ref<number | null>(null);
+const slideDirection = ref<"left" | "right">("left");
+
+watch(
+  () => props.activeSeat,
+  (nextSeat, prevSeat) => {
+    if (prevSeat == null || nextSeat === prevSeat) return;
+    const prevIdx = props.rivals.findIndex((r) => r.seat === prevSeat);
+    const nextIdx = props.rivals.findIndex((r) => r.seat === nextSeat);
+    slideDirection.value = nextIdx >= prevIdx ? "left" : "right";
+  },
+);
+
+const matTransitionName = computed(() =>
+  props.reducedMotion ? "dl-mat-fade" : `dl-mat-slide-${slideDirection.value}`,
+);
 
 const current = computed(
   () => props.rivals.find((r) => r.seat === props.activeSeat) ?? props.rivals[0],
@@ -108,7 +124,9 @@ function honorCameo(honorName: string, index: number) {
       >关闭 ×</button>
     </header>
 
-    <div class="dl-mat-banner" role="group" aria-label="声望与筹码态势">
+    <Transition :name="matTransitionName" mode="out-in">
+      <div :key="current.seat" class="dl-mat-body">
+        <div class="dl-mat-banner" role="group" aria-label="声望与筹码态势">
       <div class="dl-mat-flags">
         <span class="dl-flag-me">你 <b>{{ mePlayer.score }}</b> 声望</span>
         <span class="dl-flag-sep" aria-hidden="true">/</span>
@@ -240,5 +258,7 @@ function honorCameo(honorName: string, index: number) {
         </div>
       </div>
     </footer>
+      </div>
+    </Transition>
   </div>
 </template>
