@@ -100,15 +100,38 @@ test("manifest.json 记录了 23 条音效的母带校验结果", () => {
   assert.equal(manifest.sampleRate, 44100);
   assert.equal(manifest.allZeroClip, true);
   assert.equal(manifest.sounds.length, 23);
+
+  // 分层母带红线：微交互压低峰值与响度，高光时刻峰值保持 -1.8 ~ -1.5 dBFS
+  const peakRanges = {
+    micro: [-7.0, -6.0],
+    core: [-2.0, -1.2],
+    highlight: [-1.8, -1.5],
+  };
+  const microRms = [-23.0, -21.0];
+
   for (const entry of manifest.sounds) {
     assert.equal(entry.clippedSamples, 0, `${entry.file} 存在削波`);
     assert.ok(
-      entry.peakDbfs >= -2.0 && entry.peakDbfs <= -1.2,
-      `${entry.file} 峰值 ${entry.peakDbfs} dBFS 越出母带红线`,
+      entry.limiterShaveDb <= 2.5,
+      `${entry.file} 限幅量 ${entry.limiterShaveDb} dB 超过 2.5 dB 上限（会压紧动态）`,
     );
+    const [lo, hi] = peakRanges[entry.tier];
+    assert.ok(
+      entry.peakDbfs >= lo && entry.peakDbfs <= hi,
+      `${entry.file}（${entry.tier}）峰值 ${entry.peakDbfs} dBFS 越出 ${lo} ~ ${hi}`,
+    );
+    if (entry.tier === "micro") {
+      assert.ok(
+        entry.rmsDbfs >= microRms[0] && entry.rmsDbfs <= microRms[1],
+        `${entry.file} 微交互 RMS ${entry.rmsDbfs} dBFS 应在 ${microRms[0]} ~ ${microRms[1]}`,
+      );
+    }
     assert.ok(Number.isFinite(entry.rmsDbfs) && entry.rmsDbfs < 0);
     assert.ok(fs.existsSync(path.join(sfxDir, entry.file)));
   }
+
+  const micro = manifest.sounds.filter((entry) => entry.tier === "micro").map((entry) => entry.file);
+  assert.deepEqual(micro.sort(), ["card-flip.wav", "card-glide-down.wav", "card-glide-up.wav", "velvet-mat.wav"]);
 });
 
 test("6 色宝石材质映射与颜色索引顺序一致", () => {

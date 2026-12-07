@@ -17,17 +17,18 @@
       "frames": 12348,
       "bytes": 24740,
       "peakDbfs": -1.6,
-      "rmsDbfs": -14.035,
+      "rmsDbfs": -16.355,
       "clippedSamples": 0,
       "file": "gem-ruby.wav",
-      "note": "红宝石选/落盘：刚玉晶体模态",
+      "note": "红宝石选/落盘：刚玉晶体模态 + 丝绒木盘落座",
       "tier": "core",
       "targetRmsDbfs": -14.0,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.24,
         "wet": 0.14
       },
-      "limiterShaveDb": 5.0,
+      "limiterShaveDb": 2.5,
       "seed": 101
     },
     {
@@ -44,6 +45,7 @@
       "note": "蓝宝石选/落盘：澄澈清冽高透晶体",
       "tier": "core",
       "targetRmsDbfs": -14.0,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.24,
         "wet": 0.14
@@ -59,17 +61,18 @@
       "frames": 13230,
       "bytes": 26504,
       "peakDbfs": -1.6,
-      "rmsDbfs": -13.94,
+      "rmsDbfs": -14.565,
       "clippedSamples": 0,
       "file": "gem-emerald.wav",
       "note": "祖母绿选/落盘：温润圆厚绿柱石",
       "tier": "core",
       "targetRmsDbfs": -14.0,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.24,
         "wet": 0.14
       },
-      "limiterShaveDb": 4.0,
+      "limiterShaveDb": 2.5,
       "seed": 103
     },
     {
@@ -80,17 +83,18 @@
       "frames": 14112,
       "bytes": 28268,
       "peakDbfs": -1.6,
-      "rmsDbfs": -13.392,
+      "rmsDbfs": -16.264,
       "clippedSamples": 0,
       "file": "gem-diamond.wav",
-      "note": "钻石选/落盘：璀璨高泛音微闪",
+      "note": "钻石选/落盘：晶莹高泛音微闪（5kHz 以上衰减 4dB）",
       "tier": "core",
       "targetRmsDbfs": -13.5,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.26,
         "wet": 0.15
       },
-      "limiterShaveDb": 5.0,
+      "limiterShaveDb": 2.5,
       "seed": 104
     },
     {
@@ -101,17 +105,18 @@
       "frames": 11466,
       "bytes": 22976,
       "peakDbfs": -1.6,
-      "rmsDbfs": -14.147,
+      "rmsDbfs": -14.388,
       "clippedSamples": 0,
       "file": "gem-onyx.wav",
       "note": "黑玛瑙选/落盘：深沉厚实黑瓷",
       "tier": "core",
       "targetRmsDbfs": -14.0,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.22,
         "wet": 0.13
       },
-      "limiterShaveDb": 3.0,
+      "limiterShaveDb": 2.5,
       "seed": 105
     },
     {
@@ -121,18 +126,19 @@
       "sampleWidth": 2,
       "frames": 18522,
       "bytes": 37088,
-      "peakDbfs": -1.6,
-      "rmsDbfs": -13.925,
+      "peakDbfs": -1.7,
+      "rmsDbfs": -16.839,
       "clippedSamples": 0,
       "file": "gem-gold.wav",
       "note": "黄金锭选/获：黄铜金锭金属共鸣",
       "tier": "core",
       "targetRmsDbfs": -13.5,
+      "targetPeakDbfs": -1.7,
       "reverb": {
         "rt60": 0.32,
         "wet": 0.16
       },
-      "limiterShaveDb": 8.0,
+      "limiterShaveDb": 2.5,
       "seed": 106
     },
     {
@@ -149,6 +155,7 @@
       "note": "单颗撤回放回银行：下行双微音",
       "tier": "core",
       "targetRmsDbfs": -15.0,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.22,
         "wet": 0.13
@@ -164,17 +171,18 @@
       "frames": 16758,
       "bytes": 33560,
       "peakDbfs": -1.6,
-      "rmsDbfs": -14.898,
+      "rmsDbfs": -15.427,
       "clippedSamples": 0,
       "file": "dish-clear.wav",
       "note": "清空称量盘：三声错峰滚落连响",
       "tier": "core",
       "targetRmsDbfs": -15.0,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.24,
         "wet": 0.14
       },
-      "limiterShaveDb": 4.0,
+      "limiterShaveDb": 2.5,
       "seed": 108
     },
     {
@@ -185,17 +193,18 @@
       "frames": 18522,
       "bytes": 37088,
       "peakDbfs": -1.6,
-      "rmsDbfs": -13.762,
+      "rmsDbfs": -13.408,
       "clippedSamples": 0,
       "file": "take-confirm.wav",
       "note": "确认拿取：木匣落袋 + 宝石清响 + 和弦泛音",
       "tier": "core",
       "targetRmsDbfs": -13.5,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.28,
         "wet": 0.16
       },
-      "limiterShaveDb": 0.0,
+      "limiterShaveDb": 0.5,
       "seed": 109
     },
     {
@@ -205,13 +214,14 @@
       "sampleWidth": 2,
       "frames": 14112,
       "bytes": 28268,
-      "peakDbfs": -1.6,
-      "rmsDbfs": -18.149,
+      "peakDbfs": -6.9,
+      "rmsDbfs": -21.347,
       "clippedSamples": 0,
       "file": "card-glide-down.wav",
-      "note": "点牌滑入工作台：丝绒摩擦 + 纸拍",
+      "note": "点牌滑入工作台：温润丝绒摩擦 + 木台轻触",
       "tier": "micro",
-      "targetRmsDbfs": -18.0,
+      "targetRmsDbfs": -22.0,
+      "targetPeakDbfs": -6.9,
       "reverb": {
         "rt60": 0.22,
         "wet": 0.12
@@ -226,13 +236,14 @@
       "sampleWidth": 2,
       "frames": 12348,
       "bytes": 24740,
-      "peakDbfs": -1.6,
-      "rmsDbfs": -18.301,
+      "peakDbfs": -6.9,
+      "rmsDbfs": -22.019,
       "clippedSamples": 0,
       "file": "card-glide-up.wav",
       "note": "卡牌退回展区：略上扬回滑摩擦",
       "tier": "micro",
-      "targetRmsDbfs": -19.0,
+      "targetRmsDbfs": -22.5,
+      "targetPeakDbfs": -6.9,
       "reverb": {
         "rt60": 0.22,
         "wet": 0.12
@@ -247,18 +258,19 @@
       "sampleWidth": 2,
       "frames": 9702,
       "bytes": 19448,
-      "peakDbfs": -1.6,
-      "rmsDbfs": -17.814,
+      "peakDbfs": -6.9,
+      "rmsDbfs": -21.456,
       "clippedSamples": 0,
       "file": "card-flip.wav",
       "note": "补牌翻面：唰-啪翻牌落槽",
       "tier": "micro",
-      "targetRmsDbfs": -17.5,
+      "targetRmsDbfs": -21.5,
+      "targetPeakDbfs": -6.9,
       "reverb": {
         "rt60": 0.22,
         "wet": 0.12
       },
-      "limiterShaveDb": 3.0,
+      "limiterShaveDb": 1.0,
       "seed": 112
     },
     {
@@ -269,17 +281,18 @@
       "frames": 21168,
       "bytes": 42380,
       "peakDbfs": -1.6,
-      "rmsDbfs": -13.326,
+      "rmsDbfs": -13.507,
       "clippedSamples": 0,
       "file": "buy-tier1.wav",
       "note": "购买 1 级牌：小铜铃双音 + 纸牌落定",
       "tier": "core",
       "targetRmsDbfs": -13.5,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.3,
         "wet": 0.16
       },
-      "limiterShaveDb": 2.0,
+      "limiterShaveDb": 1.5,
       "seed": 113
     },
     {
@@ -289,18 +302,19 @@
       "sampleWidth": 2,
       "frames": 28665,
       "bytes": 57374,
-      "peakDbfs": -1.6,
-      "rmsDbfs": -11.89,
+      "peakDbfs": -1.7,
+      "rmsDbfs": -12.222,
       "clippedSamples": 0,
       "file": "buy-tier2.wav",
       "note": "购买 2 级牌：三和弦钟琴/竖琴 + 木匣镶嵌",
       "tier": "highlight",
       "targetRmsDbfs": -12.0,
+      "targetPeakDbfs": -1.7,
       "reverb": {
         "rt60": 0.36,
         "wet": 0.18
       },
-      "limiterShaveDb": 3.0,
+      "limiterShaveDb": 2.5,
       "seed": 114
     },
     {
@@ -310,18 +324,19 @@
       "sampleWidth": 2,
       "frames": 46305,
       "bytes": 185264,
-      "peakDbfs": -1.6,
-      "rmsDbfs": -11.971,
+      "peakDbfs": -1.7,
+      "rmsDbfs": -13.861,
       "clippedSamples": 0,
       "file": "buy-tier3.wav",
       "note": "购买 3 级大牌：立体声鎏金大琶音",
       "tier": "highlight",
       "targetRmsDbfs": -11.5,
+      "targetPeakDbfs": -1.7,
       "reverb": {
         "rt60": 0.44,
         "wet": 0.22
       },
-      "limiterShaveDb": 8.0,
+      "limiterShaveDb": 2.5,
       "seed": 115
     },
     {
@@ -332,17 +347,18 @@
       "frames": 19845,
       "bytes": 39734,
       "peakDbfs": -1.6,
-      "rmsDbfs": -14.16,
+      "rmsDbfs": -15.831,
       "clippedSamples": 0,
       "file": "reserve-card.wav",
       "note": "预留明牌：纸牌抽滑 + 黄铜锁扣 + 金锭微鸣",
       "tier": "core",
       "targetRmsDbfs": -14.0,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.26,
         "wet": 0.14
       },
-      "limiterShaveDb": 6.0,
+      "limiterShaveDb": 2.5,
       "seed": 116
     },
     {
@@ -353,12 +369,13 @@
       "frames": 22932,
       "bytes": 45908,
       "peakDbfs": -1.6,
-      "rmsDbfs": -14.229,
+      "rmsDbfs": -14.535,
       "clippedSamples": 0,
       "file": "reserve-blind.wav",
       "note": "牌堆盲留：丝绒纸抽 + 悬留和声尾韵",
       "tier": "core",
       "targetRmsDbfs": -14.5,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.36,
         "wet": 0.2
@@ -380,6 +397,7 @@
       "note": "超额归还宝石：下行退还玉石声",
       "tier": "core",
       "targetRmsDbfs": -15.0,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.24,
         "wet": 0.14
@@ -394,18 +412,19 @@
       "sampleWidth": 2,
       "frames": 59535,
       "bytes": 238184,
-      "peakDbfs": -1.6,
-      "rmsDbfs": -11.858,
+      "peakDbfs": -1.7,
+      "rmsDbfs": -13.776,
       "clippedSamples": 0,
       "file": "noble-visit.wav",
       "note": "贵族造访：竖琴上行琶音 + 风铃 + 火漆落印",
       "tier": "highlight",
       "targetRmsDbfs": -11.5,
+      "targetPeakDbfs": -1.7,
       "reverb": {
         "rt60": 0.45,
         "wet": 0.23
       },
-      "limiterShaveDb": 8.0,
+      "limiterShaveDb": 2.5,
       "seed": 119
     },
     {
@@ -416,17 +435,18 @@
       "frames": 19845,
       "bytes": 39734,
       "peakDbfs": -1.6,
-      "rmsDbfs": -13.636,
+      "rmsDbfs": -13.774,
       "clippedSamples": 0,
       "file": "turn-mine.wav",
       "note": "轮到我的回合：木琴 + 水晶铃两音",
       "tier": "core",
       "targetRmsDbfs": -13.5,
+      "targetPeakDbfs": -1.6,
       "reverb": {
         "rt60": 0.3,
         "wet": 0.17
       },
-      "limiterShaveDb": 3.0,
+      "limiterShaveDb": 2.5,
       "seed": 120
     },
     {
@@ -436,13 +456,14 @@
       "sampleWidth": 2,
       "frames": 8820,
       "bytes": 17684,
-      "peakDbfs": -1.6,
-      "rmsDbfs": -17.079,
+      "peakDbfs": -6.9,
+      "rmsDbfs": -21.519,
       "clippedSamples": 0,
       "file": "velvet-mat.wav",
       "note": "对手绒布盘开合：丝绒轻擦 + 木托盘微滑",
       "tier": "micro",
-      "targetRmsDbfs": -18.5,
+      "targetRmsDbfs": -22.5,
+      "targetPeakDbfs": -6.9,
       "reverb": {
         "rt60": 0.22,
         "wet": 0.12
@@ -457,18 +478,19 @@
       "sampleWidth": 2,
       "frames": 74970,
       "bytes": 299924,
-      "peakDbfs": -1.6,
-      "rmsDbfs": -11.438,
+      "peakDbfs": -1.7,
+      "rmsDbfs": -13.04,
       "clippedSamples": 0,
       "file": "victory-fanfare.wav",
       "note": "终局胜利：竖琴 + 钟琴大调收束和弦进行",
       "tier": "highlight",
       "targetRmsDbfs": -11.5,
+      "targetPeakDbfs": -1.7,
       "reverb": {
         "rt60": 0.45,
         "wet": 0.24
       },
-      "limiterShaveDb": 8.0,
+      "limiterShaveDb": 2.5,
       "seed": 122
     },
     {
@@ -478,18 +500,19 @@
       "sampleWidth": 2,
       "frames": 50715,
       "bytes": 202904,
-      "peakDbfs": -1.6,
-      "rmsDbfs": -11.994,
+      "peakDbfs": -1.7,
+      "rmsDbfs": -12.758,
       "clippedSamples": 0,
       "file": "game-end.wav",
       "note": "终局收官：温润余韵落幕和弦",
       "tier": "highlight",
       "targetRmsDbfs": -11.8,
+      "targetPeakDbfs": -1.7,
       "reverb": {
         "rt60": 0.42,
         "wet": 0.22
       },
-      "limiterShaveDb": 4.0,
+      "limiterShaveDb": 2.5,
       "seed": 123
     }
   ]

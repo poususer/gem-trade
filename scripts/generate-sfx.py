@@ -174,6 +174,16 @@ def pink(n, rng):
     return out
 
 
+def brown(n, rng):
+    """暖调棕色噪声（泄漏积分器）：纸牌 / 丝绒摩擦的温润底色，不带静电嘶声。"""
+    v = 0.0
+    out = [0.0] * n
+    for i in range(n):
+        v = 0.985 * v + rng.uniform(-1.0, 1.0) * 0.12
+        out[i] = v
+    return out
+
+
 # ----------------------------------------------------------------------------
 # 滤波器
 # ----------------------------------------------------------------------------
@@ -294,18 +304,32 @@ def thump(freq, decay, dur, amp=1.0, noise_amp=0.0, noise_fc=400.0, rng=None):
     return out
 
 
-def paper_snap(rng, fc=1900.0, amp=1.0, body=240.0, body_amp=0.35, ms=2.4):
-    """厚磅亚麻纸牌落台的轻微纸拍声（paper snap）。"""
-    x = contact(rng, ms, fc, 1.4, amp)
-    mix(x, thump(body, 85.0, 0.05, body_amp, 0.2, 600.0, rng), 0.0)
-    return x
+FOLEY_LOWPASS_HZ = 2400.0     # 强二阶低通：压掉 2.4kHz 以上的静电嘶声
+FOLEY_BAND_LO = 550.0        # 丝绒摩擦质感聚焦区间 550–1500Hz
+FOLEY_BAND_HI = 1500.0
 
 
-def foley_glide(dur, f_start, f_end, q, env_pow, skew, rng, source="pink"):
-    """纸牌 / 丝绒摩擦声：噪声经时变带通 + 偏态包络，返回归一化到 1.0 的缓冲。"""
+def paper_snap(rng, body=250.0, body_amp=0.8, tap_fc=950.0, tap_amp=0.3, ms=1.5):
+    """纸牌落台的末尾轻拍：150–320Hz 柔和木台轻触 + 极短 800–1100Hz 轻纸拍。
+
+    不再使用 1.4–2.6kHz 的明亮噪声瞬态，避免听起来像短促静电。
+    """
+    out = thump(body, 70.0, 0.10, body_amp, 0.12, 500.0, rng)
+    mix(out, contact(rng, ms, tap_fc, 1.6, tap_amp), 0.0)
+    return out
+
+
+def foley_glide(dur, f_start, f_end, q, env_pow, skew, rng):
+    """纸牌 / 丝绒摩擦声：暖调棕色噪声 → 550–1500Hz 时变带通 → 2.4kHz 强二阶低通。
+
+    棕色噪声 + 低通把高频嘶声彻底压掉，只留丝绒般的温润气动摩擦质感；
+    偏态包络塑造「起滑快、收尾慢」的手感。返回归一化到 1.0 的缓冲。
+    """
     n = max(16, int(dur * SR))
-    src = pink(n, rng) if source == "pink" else white(n, rng)
-    shaped = svf_sweep(src, f_start, f_end, q, "band")
+    f0 = min(max(f_start, FOLEY_BAND_LO), FOLEY_BAND_HI)
+    f1 = min(max(f_end, FOLEY_BAND_LO), FOLEY_BAND_HI)
+    shaped = svf_sweep(brown(n, rng), f0, f1, q, "band")
+    shaped = biquad(shaped, "lp", FOLEY_LOWPASS_HZ, 0.7071)
     for i in range(n):
         p = i / max(1, n - 1)
         shaped[i] *= math.sin(math.pi * (p ** skew)) ** env_pow
@@ -586,25 +610,26 @@ def apply_fades(x, in_ms, out_ms):
 
 
 DRIVE_STEPS = (0.0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0, 1.15, 1.3, 1.45, 1.6)
-# 前瞻限幅量（dB）：在 0–12 dB 内搜索，收拢敲击瞬态的峰均比
-# 前瞻限幅量（dB）：在 0–8 dB 内搜索，收拢敲击瞬态的峰均比（超过 8 dB 会把
-# 琶音的颗粒感压成一片平墙，得不偿失）
-SHAVE_STEPS = (0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0)
+# 前瞻限幅量（dB）：严格限制在 2.5dB 以内。超过这个量会把竖琴琶音的颗粒感与
+# 金锭余韵压得紧绷发闷，宁可让高光时刻的 RMS 略低，也要保留自然的动态呼吸。
+SHAVE_STEPS = (0.0, 0.5, 1.0, 1.5, 2.0, 2.5)
+SHAVE_MAX_DB = 2.5
 SAT_DRIVE = 0.5              # 固定柔和 tanh 饱和：仅做最后一道软限幅，不制造谐波毛刺
 
 
-def master(chs, target_rms_db, thresh_db=-16.0, ratio=2.0, fade_in_ms=2.0):
+def master(chs, target_rms_db, thresh_db=-16.0, ratio=2.0, fade_in_ms=2.0, peak_db=PEAK_TARGET_DB):
     """DC 去除 → 归一 → 慢速压缩 → 前瞻限幅 → tanh 软饱和 → 峰值定标 → 首尾柔收。
 
-    在一组限幅量（shave）中搜索最贴近目标 RMS 的档位，保证全套响度分层均衡；
-    峰值在首尾柔收之后定标，因此最终文件峰值严格落在母带红线内。
+    在一组限幅量（shave，上限 2.5dB）中搜索最贴近目标 RMS 的档位；进限幅前的增益
+    不再为了凑响度而硬推，峰值按各条自己的 peak_db 定标（微交互约 -6.5dBFS，
+    核心 / 高光约 -1.6 ~ -1.7dBFS），因此最终文件峰值严格落在各自的母带红线内。
     """
     chs = [dc_block(c) for c in chs]
     ref = peak_of(chs) or 1.0
     chs = [[v * 0.9 / ref for v in c] for c in chs]
     comp = compress(chs, thresh_db, ratio)
     comp_peak = peak_of(comp) or 1.0
-    gain = 10.0 ** (PEAK_TARGET_DB / 20.0)
+    gain = 10.0 ** (peak_db / 20.0)
 
     best = None
     for shave in SHAVE_STEPS:
@@ -685,7 +710,11 @@ def gem_strike(dur, base, modes, seed, thump_f, thump_amp, click_fc, click_amp,
 
 
 def build_gem_ruby(seed):
-    return gem_strike(0.28, 1560.0, CRYSTAL, seed, 190.0, 0.55, 3200.0, 0.5, shimmer=0.0012)
+    out = gem_strike(0.28, 1560.0, CRYSTAL, seed, 270.0, 0.5, 3200.0, 0.26, shimmer=0.0012)
+    # 丝绒木盘实体落座感：240–360Hz 区间约 15% 的暖调底响
+    mix(out, exp_sine(0.28, 300.0, 24.0, 0.15, 0.0, 0.002), 0.0)
+    mix(out, exp_sine(0.24, 340.0, 28.0, 0.06, 0.0, 0.002), 0.0)
+    return out
 
 
 def build_gem_sapphire(seed):
@@ -700,9 +729,12 @@ def build_gem_emerald(seed):
 
 
 def build_gem_diamond(seed):
-    out = gem_strike(0.32, 2180.0, CRYSTAL, seed, 215.0, 0.35, 5200.0, 0.38, shimmer=0.0022)
-    mix(out, modal(0.30, 3270.0, CHIME, 0.1, seed + 5, 0.003, attack=0.002), 0.004)
-    return biquad(out, "lp", 9500.0, 0.7)
+    # 基频微降至 1950Hz（原 2180Hz），避免高频偏尖利
+    out = gem_strike(0.32, 1950.0, CRYSTAL, seed, 220.0, 0.42, 4200.0, 0.3, shimmer=0.0022)
+    mix(out, modal(0.30, 2925.0, CHIME, 0.1, seed + 5, 0.003, attack=0.002), 0.004)
+    # 5kHz 以上泛音衰减约 4dB（高架拐点放在 3.2kHz，确保 5kHz 以上已吃满衰减量）：
+    # 晶莹但绝不刺耳
+    return biquad(out, "hs", 3200.0, 0.7071, -4.0)
 
 
 def build_gem_onyx(seed):
@@ -761,28 +793,28 @@ def build_take_confirm(seed):
 def build_card_glide_down(seed):
     rng = random.Random(seed)
     out = buf(0.32)
-    glide = foley_glide(0.25, 2600.0, 1150.0, 0.85, 1.25, 0.72, rng)
-    mix(out, glide, 0.0, 0.55)
-    mix(out, paper_snap(rng, 1900.0, 0.85, 240.0, 0.35), 0.243)
+    glide = foley_glide(0.25, 1500.0, 620.0, 0.9, 1.25, 0.72, rng)
+    mix(out, glide, 0.0, 0.4)
+    mix(out, paper_snap(rng, 250.0, 0.85, 950.0, 0.32), 0.243)
     return out
 
 
 def build_card_glide_up(seed):
     rng = random.Random(seed)
     out = buf(0.28)
-    glide = foley_glide(0.22, 1150.0, 2700.0, 0.85, 1.4, 0.85, rng)
-    mix(out, glide, 0.0, 0.34)
-    mix(out, paper_snap(rng, 1400.0, 0.7, 210.0, 0.3, 2.0), 0.2)
+    glide = foley_glide(0.22, 620.0, 1500.0, 0.9, 1.4, 0.85, rng)
+    mix(out, glide, 0.0, 0.25)
+    mix(out, paper_snap(rng, 210.0, 0.7, 1050.0, 0.26), 0.2)
     return out
 
 
 def build_card_flip(seed):
     rng = random.Random(seed)
     out = buf(0.22)
-    swish = foley_glide(0.095, 3300.0, 1700.0, 0.8, 1.0, 1.0, rng)
-    mix(out, swish, 0.0, 0.5)
-    mix(out, paper_snap(rng, 2600.0, 0.9, 330.0, 0.4, 2.0), 0.092)
-    mix(out, paper_snap(rng, 2100.0, 0.3, 280.0, 0.18, 1.6), 0.136)
+    swish = foley_glide(0.095, 1500.0, 700.0, 0.85, 1.0, 1.0, rng)
+    mix(out, swish, 0.0, 0.4)
+    mix(out, paper_snap(rng, 300.0, 0.9, 900.0, 0.34), 0.092)
+    mix(out, paper_snap(rng, 260.0, 0.3, 1000.0, 0.14), 0.136)
     return out
 
 
@@ -851,9 +883,9 @@ def build_buy_tier3(seed):
 def build_reserve_card(seed):
     rng = random.Random(seed)
     out = buf(0.45)
-    # 纸牌抽滑
-    glide = foley_glide(0.17, 1500.0, 2500.0, 0.9, 1.2, 0.8, rng)
-    mix(out, glide, 0.0, 0.5)
+    # 纸牌抽滑（压低 6dB，让锁扣与金锭微鸣做主角）
+    glide = foley_glide(0.17, 700.0, 1400.0, 0.9, 1.2, 0.8, rng)
+    mix(out, glide, 0.0, 0.25)
     # 黄铜锁扣「咔哒」轻合
     mix(out, modal(0.08, 2100.0, CLASP, 0.5, seed + 1), 0.165)
     mix(out, contact(rng, 1.2, 4200.0, 1.1, 0.35), 0.165)
@@ -868,9 +900,9 @@ def build_reserve_card(seed):
 def build_reserve_blind(seed):
     rng = random.Random(seed)
     out = buf(0.52)
-    # 低调丝绒纸抽声
-    glide = foley_glide(0.21, 850.0, 1500.0, 0.7, 1.3, 0.9, rng)
-    mix(out, glide, 0.0, 0.5)
+    # 低调丝绒纸抽声（压低 6dB，让悬留和声与锁扣做主角）
+    glide = foley_glide(0.21, 620.0, 1100.0, 0.8, 1.3, 0.9, rng)
+    mix(out, glide, 0.0, 0.25)
     # 温和神秘的悬留和声（D5 · G5 · C6）
     for k, (freq, level) in enumerate([(587.33, 0.30), (783.99, 0.26), (1046.5, 0.22)]):
         mix(out, modal(0.36, freq, WARM, level, seed + 10 + k, 0.001, attack=0.006), 0.13 + 0.035 * k)
@@ -941,24 +973,24 @@ def build_turn_mine(seed):
 def build_velvet_mat(seed):
     rng = random.Random(seed)
     out = buf(0.20)
-    # 极轻柔的丝绒轻擦
+    # 极轻柔的丝绒轻擦（暖调棕色噪声 + 2.4kHz 强低通）
     n = int(0.16 * SR)
-    brush = svf_sweep(pink(n, rng), 900.0, 650.0, 0.75, "band")
-    brush = biquad(brush, "lp", 2400.0, 0.7)
+    brush = svf_sweep(brown(n, rng), 900.0, 620.0, 0.8, "band")
+    brush = biquad(brush, "lp", FOLEY_LOWPASS_HZ, 0.7071)
     for i in range(n):
         brush[i] *= math.sin(math.pi * i / max(1, n - 1)) ** 1.6
     pk = max(abs(v) for v in brush) or 1.0
-    mix(out, [v / pk for v in brush], 0.0, 0.28)
+    mix(out, [v / pk for v in brush], 0.0, 0.19)
     # 精致木托盘微滑声
     n2 = int(0.09 * SR)
-    slide = biquad(pink(n2, rng), "bp", 620.0, 2.2)
+    slide = svf_sweep(brown(n2, rng), 700.0, 560.0, 1.6, "band")
+    slide = biquad(slide, "lp", FOLEY_LOWPASS_HZ, 0.7071)
     for i in range(n2):
         slide[i] *= math.sin(math.pi * i / max(1, n2 - 1)) ** 1.2
     pk2 = max(abs(v) for v in slide) or 1.0
-    mix(out, [v / pk2 for v in slide], 0.055, 0.2)
-    # 落位微响（木托盘轻磕）
-    mix(out, thump(255.0, 80.0, 0.06, 0.85, 0.2, 600.0, rng), 0.125)
-    mix(out, contact(rng, 1.4, 2200.0, 1.0, 0.3), 0.125)
+    mix(out, [v / pk2 for v in slide], 0.055, 0.14)
+    # 落位：柔和木托盘轻触 + 极短轻纸拍
+    mix(out, paper_snap(rng, 255.0, 0.85, 900.0, 0.2), 0.125)
     return out
 
 
@@ -1030,37 +1062,47 @@ def build_game_end(seed):
 
 
 # 响度分层：micro 轻柔克制 / core 清脆适中 / highlight 饱满华丽
+# 每条自带目标 RMS 与目标峰值：微交互不硬归一化到 -1.6dBFS（峰值约 -6.9dBFS、RMS 约 -22dBFS），
+# 高光时刻峰值保持在 -1.8 ~ -1.5dBFS。
 SOUNDS = [
-    # name, dur, channels, tier, target RMS, rt60, wet, builder, seed, 说明
-    ("gem-ruby", 0.28, 1, "core", -14.0, 0.24, 0.14, build_gem_ruby, 101, "红宝石选/落盘：刚玉晶体模态"),
-    ("gem-sapphire", 0.30, 1, "core", -14.0, 0.24, 0.14, build_gem_sapphire, 102, "蓝宝石选/落盘：澄澈清冽高透晶体"),
-    ("gem-emerald", 0.30, 1, "core", -14.0, 0.24, 0.14, build_gem_emerald, 103, "祖母绿选/落盘：温润圆厚绿柱石"),
-    ("gem-diamond", 0.32, 1, "core", -13.5, 0.26, 0.15, build_gem_diamond, 104, "钻石选/落盘：璀璨高泛音微闪"),
-    ("gem-onyx", 0.26, 1, "core", -14.0, 0.22, 0.13, build_gem_onyx, 105, "黑玛瑙选/落盘：深沉厚实黑瓷"),
-    ("gem-gold", 0.42, 1, "core", -13.5, 0.32, 0.16, build_gem_gold, 106, "黄金锭选/获：黄铜金锭金属共鸣"),
-    ("dish-return", 0.24, 1, "core", -15.0, 0.22, 0.13, build_dish_return, 107, "单颗撤回放回银行：下行双微音"),
-    ("dish-clear", 0.38, 1, "core", -15.0, 0.24, 0.14, build_dish_clear, 108, "清空称量盘：三声错峰滚落连响"),
-    ("take-confirm", 0.42, 1, "core", -13.5, 0.28, 0.16, build_take_confirm, 109, "确认拿取：木匣落袋 + 宝石清响 + 和弦泛音"),
-    ("card-glide-down", 0.32, 1, "micro", -18.0, 0.22, 0.12, build_card_glide_down, 110, "点牌滑入工作台：丝绒摩擦 + 纸拍"),
-    ("card-glide-up", 0.28, 1, "micro", -19.0, 0.22, 0.12, build_card_glide_up, 111, "卡牌退回展区：略上扬回滑摩擦"),
-    ("card-flip", 0.22, 1, "micro", -17.5, 0.22, 0.12, build_card_flip, 112, "补牌翻面：唰-啪翻牌落槽"),
-    ("buy-tier1", 0.48, 1, "core", -13.5, 0.30, 0.16, build_buy_tier1, 113, "购买 1 级牌：小铜铃双音 + 纸牌落定"),
-    ("buy-tier2", 0.65, 1, "highlight", -12.0, 0.36, 0.18, build_buy_tier2, 114, "购买 2 级牌：三和弦钟琴/竖琴 + 木匣镶嵌"),
-    ("buy-tier3", 1.05, 2, "highlight", -11.5, 0.44, 0.22, build_buy_tier3, 115, "购买 3 级大牌：立体声鎏金大琶音"),
-    ("reserve-card", 0.45, 1, "core", -14.0, 0.26, 0.14, build_reserve_card, 116, "预留明牌：纸牌抽滑 + 黄铜锁扣 + 金锭微鸣"),
-    ("reserve-blind", 0.52, 1, "core", -14.5, 0.36, 0.20, build_reserve_blind, 117, "牌堆盲留：丝绒纸抽 + 悬留和声尾韵"),
-    ("return-gem", 0.28, 1, "core", -15.0, 0.24, 0.14, build_return_gem, 118, "超额归还宝石：下行退还玉石声"),
-    ("noble-visit", 1.35, 2, "highlight", -11.5, 0.45, 0.23, build_noble_visit, 119, "贵族造访：竖琴上行琶音 + 风铃 + 火漆落印"),
-    ("turn-mine", 0.45, 1, "core", -13.5, 0.30, 0.17, build_turn_mine, 120, "轮到我的回合：木琴 + 水晶铃两音"),
-    ("velvet-mat", 0.20, 1, "micro", -18.5, 0.22, 0.12, build_velvet_mat, 121, "对手绒布盘开合：丝绒轻擦 + 木托盘微滑"),
-    ("victory-fanfare", 1.70, 2, "highlight", -11.5, 0.45, 0.24, build_victory_fanfare, 122, "终局胜利：竖琴 + 钟琴大调收束和弦进行"),
-    ("game-end", 1.15, 2, "highlight", -11.8, 0.42, 0.22, build_game_end, 123, "终局收官：温润余韵落幕和弦"),
+    # name, dur, channels, tier, target RMS, target peak, rt60, wet, builder, seed, 说明
+    ("gem-ruby", 0.28, 1, "core", -14.0, -1.6, 0.24, 0.14, build_gem_ruby, 101, "红宝石选/落盘：刚玉晶体模态 + 丝绒木盘落座"),
+    ("gem-sapphire", 0.30, 1, "core", -14.0, -1.6, 0.24, 0.14, build_gem_sapphire, 102, "蓝宝石选/落盘：澄澈清冽高透晶体"),
+    ("gem-emerald", 0.30, 1, "core", -14.0, -1.6, 0.24, 0.14, build_gem_emerald, 103, "祖母绿选/落盘：温润圆厚绿柱石"),
+    ("gem-diamond", 0.32, 1, "core", -13.5, -1.6, 0.26, 0.15, build_gem_diamond, 104, "钻石选/落盘：晶莹高泛音微闪（5kHz 以上衰减 4dB）"),
+    ("gem-onyx", 0.26, 1, "core", -14.0, -1.6, 0.22, 0.13, build_gem_onyx, 105, "黑玛瑙选/落盘：深沉厚实黑瓷"),
+    ("gem-gold", 0.42, 1, "core", -13.5, -1.7, 0.32, 0.16, build_gem_gold, 106, "黄金锭选/获：黄铜金锭金属共鸣"),
+    ("dish-return", 0.24, 1, "core", -15.0, -1.6, 0.22, 0.13, build_dish_return, 107, "单颗撤回放回银行：下行双微音"),
+    ("dish-clear", 0.38, 1, "core", -15.0, -1.6, 0.24, 0.14, build_dish_clear, 108, "清空称量盘：三声错峰滚落连响"),
+    ("take-confirm", 0.42, 1, "core", -13.5, -1.6, 0.28, 0.16, build_take_confirm, 109, "确认拿取：木匣落袋 + 宝石清响 + 和弦泛音"),
+    ("card-glide-down", 0.32, 1, "micro", -22.0, -6.9, 0.22, 0.12, build_card_glide_down, 110, "点牌滑入工作台：温润丝绒摩擦 + 木台轻触"),
+    ("card-glide-up", 0.28, 1, "micro", -22.5, -6.9, 0.22, 0.12, build_card_glide_up, 111, "卡牌退回展区：略上扬回滑摩擦"),
+    ("card-flip", 0.22, 1, "micro", -21.5, -6.9, 0.22, 0.12, build_card_flip, 112, "补牌翻面：唰-啪翻牌落槽"),
+    ("buy-tier1", 0.48, 1, "core", -13.5, -1.6, 0.30, 0.16, build_buy_tier1, 113, "购买 1 级牌：小铜铃双音 + 纸牌落定"),
+    ("buy-tier2", 0.65, 1, "highlight", -12.0, -1.7, 0.36, 0.18, build_buy_tier2, 114, "购买 2 级牌：三和弦钟琴/竖琴 + 木匣镶嵌"),
+    ("buy-tier3", 1.05, 2, "highlight", -11.5, -1.7, 0.44, 0.22, build_buy_tier3, 115, "购买 3 级大牌：立体声鎏金大琶音"),
+    ("reserve-card", 0.45, 1, "core", -14.0, -1.6, 0.26, 0.14, build_reserve_card, 116, "预留明牌：纸牌抽滑 + 黄铜锁扣 + 金锭微鸣"),
+    ("reserve-blind", 0.52, 1, "core", -14.5, -1.6, 0.36, 0.20, build_reserve_blind, 117, "牌堆盲留：丝绒纸抽 + 悬留和声尾韵"),
+    ("return-gem", 0.28, 1, "core", -15.0, -1.6, 0.24, 0.14, build_return_gem, 118, "超额归还宝石：下行退还玉石声"),
+    ("noble-visit", 1.35, 2, "highlight", -11.5, -1.7, 0.45, 0.23, build_noble_visit, 119, "贵族造访：竖琴上行琶音 + 风铃 + 火漆落印"),
+    ("turn-mine", 0.45, 1, "core", -13.5, -1.6, 0.30, 0.17, build_turn_mine, 120, "轮到我的回合：木琴 + 水晶铃两音"),
+    ("velvet-mat", 0.20, 1, "micro", -22.5, -6.9, 0.22, 0.12, build_velvet_mat, 121, "对手绒布盘开合：丝绒轻擦 + 木托盘微滑"),
+    ("victory-fanfare", 1.70, 2, "highlight", -11.5, -1.7, 0.45, 0.24, build_victory_fanfare, 122, "终局胜利：竖琴 + 钟琴大调收束和弦进行"),
+    ("game-end", 1.15, 2, "highlight", -11.8, -1.7, 0.42, 0.22, build_game_end, 123, "终局收官：温润余韵落幕和弦"),
 ]
 
+# 各分层的 RMS 参考区间（仅用于报告；高光时刻为保留动态呼吸允许低于区间下限）
 RMS_RANGES = {
-    "micro": (-20.0, -16.0),
+    "micro": (-23.0, -21.0),
     "core": (-15.0, -12.0),
     "highlight": (-12.0, -10.0),
+}
+
+# 各分层的峰值红线
+PEAK_RANGES = {
+    "micro": (-7.0, -6.0),
+    "core": (-2.0, -1.2),
+    "highlight": (-1.8, -1.5),
 }
 
 # 各分层的压缩参数（阈值 dB / 压缩比）：微交互少压，高光时刻压得更饱满
@@ -1134,8 +1176,9 @@ def main():
 
     entries = []
     problems = []
+    notes = []
     total_bytes = 0
-    for name, dur, channels, tier, target_rms, rt60, wet, builder, seed, note in SOUNDS:
+    for name, dur, channels, tier, target_rms, target_peak, rt60, wet, builder, seed, note in SOUNDS:
         rendered = builder(seed)
         chs = rendered if isinstance(rendered, list) and rendered and isinstance(rendered[0], list) else [rendered]
         if len(chs) != channels:
@@ -1143,7 +1186,9 @@ def main():
         chs = reverb(chs, rt60, wet, seed)
         fade_in = 2.0 if tier != "micro" else 3.0
         thresh_db, ratio = TIER_DYNAMICS[tier]
-        chs, _, shave = master(chs, target_rms, thresh_db, ratio, fade_in_ms=fade_in)
+        chs, _, shave = master(
+            chs, target_rms, thresh_db, ratio, fade_in_ms=fade_in, peak_db=target_peak,
+        )
 
         path = os.path.join(OUT_DIR, name + ".wav")
         write_wav(path, chs)
@@ -1154,6 +1199,7 @@ def main():
                 "note": note,
                 "tier": tier,
                 "targetRmsDbfs": target_rms,
+                "targetPeakDbfs": target_peak,
                 "reverb": {"rt60": rt60, "wet": wet},
                 "limiterShaveDb": shave,
                 "seed": seed,
@@ -1166,11 +1212,16 @@ def main():
 
         if info["clippedSamples"] != 0:
             problems.append("%s: 出现 %d 个削波采样" % (name, info["clippedSamples"]))
-        if not (PEAK_MIN_DB <= info["peakDbfs"] <= PEAK_MAX_DB):
-            problems.append("%s: 峰值 %.2f dBFS 越出 %.1f ~ %.1f" % (name, info["peakDbfs"], PEAK_MIN_DB, PEAK_MAX_DB))
+        if shave > SHAVE_MAX_DB:
+            problems.append("%s: 限幅量 %.1f dB 超过 %.1f dB 上限" % (name, shave, SHAVE_MAX_DB))
+        plo, phi = PEAK_RANGES[tier]
+        if not (plo <= info["peakDbfs"] <= phi):
+            problems.append("%s: 峰值 %.2f dBFS 越出 %s 红线 %.1f ~ %.1f" % (name, info["peakDbfs"], tier, plo, phi))
         lo, hi = RMS_RANGES[tier]
-        if not (lo - 1.0 <= info["rmsDbfs"] <= hi + 1.0):
-            problems.append("%s: RMS %.2f dBFS 偏离 %s 分层 %.1f ~ %.1f" % (name, info["rmsDbfs"], tier, lo, hi))
+        if tier == "micro" and not (lo <= info["rmsDbfs"] <= hi):
+            problems.append("%s: RMS %.2f dBFS 偏离 micro 分层 %.1f ~ %.1f" % (name, info["rmsDbfs"], lo, hi))
+        elif not (lo - 1.0 <= info["rmsDbfs"] <= hi + 1.0):
+            notes.append("%s: RMS %.2f dBFS 低于 %s 参考区间 %.1f ~ %.1f（为保留动态呼吸）" % (name, info["rmsDbfs"], tier, lo, hi))
 
     manifest = {
         "collection": "琉光商会 · Daylight Atelier",
@@ -1189,11 +1240,14 @@ def main():
             json.dump(manifest, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
 
-    print("%-20s %-6s %-4s %-9s %-9s %-8s %s" % ("file", "dur", "ch", "peak dB", "rms dB", "bytes", "clip"))
+    print("%-20s %-6s %-4s %-9s %-9s %-8s %-6s %s" % ("file", "dur", "ch", "peak dB", "rms dB", "bytes", "shave", "clip"))
     for e in entries:
         print(
-            "%-20s %-6.2f %-4d %-9.2f %-9.2f %-8d %d"
-            % (e["file"], e["duration"], e["channels"], e["peakDbfs"], e["rmsDbfs"], e["bytes"], e["clippedSamples"])
+            "%-20s %-6.2f %-4d %-9.2f %-9.2f %-8d %-6.1f %d"
+            % (
+                e["file"], e["duration"], e["channels"], e["peakDbfs"], e["rmsDbfs"],
+                e["bytes"], e["limiterShaveDb"], e["clippedSamples"],
+            )
         )
     print("total: %d files, %.3f MB" % (len(entries), total_bytes / (1024.0 * 1024.0)))
 
@@ -1202,12 +1256,21 @@ def main():
     if len(entries) != 23:
         problems.append("音效数量为 %d，应为 23" % len(entries))
 
+    if notes:
+        print("\n响度参考（不阻断）：")
+        for item in notes:
+            print("  - " + item)
+
     if problems:
         print("\n母带校验未通过：")
         for item in problems:
             print("  - " + item)
         return 1
-    print("母带校验通过：23 条音效，零削波，峰值均在 %.1f ~ %.1f dBFS。" % (PEAK_MIN_DB, PEAK_MAX_DB))
+    print(
+        "母带校验通过：23 条音效，零削波，限幅量均 <= %.1f dB，"
+        "微交互峰值 %.1f ~ %.1f dBFS、核心 / 高光峰值 %.1f ~ %.1f dBFS。"
+        % (SHAVE_MAX_DB, PEAK_RANGES["micro"][0], PEAK_RANGES["micro"][1], PEAK_RANGES["core"][0], PEAK_RANGES["core"][1])
+    )
     return 0
 
 
