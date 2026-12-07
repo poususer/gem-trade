@@ -29,7 +29,9 @@ body:has(.daylight-lobby) {
 }
 
 .shell:has(> .daylight-lobby) {
-  max-width: 1220px;
+  --lobby-margin: clamp(16px, 4vw, 48px);
+  max-width: 1136px;
+  padding-inline: var(--lobby-margin);
 }
 
 .shell:has(> .daylight-lobby) > header {
@@ -37,8 +39,6 @@ body:has(.daylight-lobby) {
   height: auto;
   margin-bottom: clamp(12px, 2vw, 22px);
   padding: 10px 0;
-  flex-wrap: wrap;
-  gap: 10px;
   border-color: var(--day-border);
 }
 
@@ -59,7 +59,6 @@ body:has(.daylight-lobby) {
 }
 
 :is(.daylight-lobby, .daylight-config) :is(button, input, select, textarea),
-.daylight-lobby .apiTabs button,
 .shell:has(> .daylight-lobby) > header button {
   border-color: var(--day-border);
   background: var(--day-paper);
@@ -87,15 +86,15 @@ body:has(.daylight-lobby) {
 
 .daylight-lobby {
   --muted: var(--day-muted);
-  gap: 12px;
-  padding: clamp(10px, 1.7vw, 20px);
+  gap: 14px;
+  padding: 18px;
   border: 1px solid var(--day-edge);
   border-radius: 12px;
   background: var(--day-wood);
   box-shadow: var(--day-inlay);
 }
 
-.daylight-lobby :is(.roomHeaderBar, .launchBar, .seatCard),
+.daylight-lobby :is(.roomHeaderBar, .launchBar, .invitation),
 .daylight-config .providerCard {
   min-width: 0;
   border: 1px solid var(--day-border);
@@ -105,13 +104,12 @@ body:has(.daylight-lobby) {
 }
 
 .daylight-lobby :is(.roomHeaderBar, .launchBar) {
-  padding: 14px 18px;
-  gap: 10px 18px;
+  padding: 12px 18px;
+  gap: 10px 16px;
 }
 
 .daylight-lobby .roomCodeRow h1 {
-  flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 8px;
   color: var(--day-ink);
   font: 700 clamp(20px, 3vw, 27px) var(--day-serif);
 }
@@ -122,12 +120,18 @@ body:has(.daylight-lobby) {
   background: var(--day-plum-paper);
 }
 
-.daylight-lobby :is(.copyFeedback, .configTrigger, .subtleBtn, .fillAiBtn) {
+.daylight-lobby .copyFeedback {
+  flex: 1 0 100%;
+  margin: 0;
   color: var(--day-jade);
+  user-select: text;
 }
 
 .daylight-lobby .hostBanner {
-  border: 1px solid var(--day-border);
+  position: sticky;
+  top: env(safe-area-inset-top);
+  z-index: 4;
+  border-color: var(--day-border);
   border-inline-start: 4px solid var(--day-edge);
   border-radius: 5px 9px;
   padding: 10px 13px;
@@ -143,46 +147,131 @@ body:has(.daylight-lobby) {
 
 .daylight-lobby :is(.hostBannerDot, .summaryDot) {
   background: #9a6938;
-  box-shadow: none;
 }
 
 .daylight-lobby .seatTableGrid {
-  gap: 12px;
+  align-items: start;
+  gap: 14px;
 }
 
-.daylight-lobby .seatCard {
-  min-height: 198px;
-  padding: clamp(12px, 1.6vw, 20px);
-  gap: 12px;
-}
-
-.daylight-lobby .seat-me {
+.daylight-lobby .invitation.seat-me {
   border-color: #718f7d;
   box-shadow: inset 0 0 0 3px #e5eee1, 0 3px 8px #71482020;
 }
 
-.daylight-lobby .seat-offline {
+.daylight-lobby .invitation.seat-offline {
   border-color: #ac725e;
-  opacity: 1;
 }
 
-.daylight-lobby .seat-ai {
+.daylight-lobby .invitation.seat-ai {
   background: linear-gradient(125deg, #fffef5, #edf0e2);
 }
 
-.daylight-lobby .seat-empty {
+.daylight-lobby .invitation.seat-empty {
   border-style: dashed;
   box-shadow: inset 0 0 0 3px #fff8e7d9;
 }
 
-.daylight-lobby .seatTag {
+.invitation-face {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 114px;
+  padding: 12px 58px 12px 20px;
+}
+
+.invitation-identity {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.invitation-identity h2,
+.invitation-identity .invitation-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+}
+
+.invitation-identity h2 {
+  color: var(--day-ink);
+  font: 700 22px / 1.12 var(--day-serif);
+}
+
+.invitation-identity .model-name {
+  font-size: 18px;
+  font-family: Consolas, "Microsoft YaHei", monospace;
+}
+
+.invitation-summary {
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.daylight-lobby .seatAvatar {
+  width: 50px;
+  height: 50px;
+  border-color: var(--day-border);
+  box-shadow: inset 0 0 0 2px #fff7e4;
+  font-family: var(--day-serif);
+}
+
+.daylight-lobby .humanAvatar {
+  background: var(--day-plum-paper);
+  color: var(--day-plum);
+}
+
+.daylight-lobby .aiAvatar {
+  background: var(--day-jade-paper);
+  color: var(--day-jade);
+}
+
+.daylight-lobby .invitation-gear {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset-block-start: 9px;
+  inset-inline-end: 9px;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
   color: var(--day-muted);
-  font: 700 13px var(--day-serif);
-  letter-spacing: 0.08em;
+  font-size: 18px;
+}
+
+.invitation-empty {
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 8px 12px;
+  text-align: center;
+}
+
+.invitation-empty p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.daylight-lobby .invite-ai {
+  min-height: 38px;
+  padding: 3px 16px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--day-jade);
+  font: 700 17px var(--day-serif);
+}
+
+.empty-seat-title {
+  color: var(--day-muted);
+  font: 700 16px var(--day-serif);
 }
 
 .daylight-lobby :is(.pill, .statusChip),
-.daylight-lobby .statusChip.emptyChip,
 .daylight-config .badge {
   border-color: var(--day-border);
   background: var(--day-cream);
@@ -208,15 +297,12 @@ body:has(.daylight-lobby) {
   color: var(--day-paper);
 }
 
-.daylight-lobby .statusChip.online i,
-.daylight-lobby .summaryDot.ready {
+.daylight-lobby :is(.statusChip.online i, .summaryDot.ready) {
   background: var(--day-jade-hover);
-  box-shadow: none;
 }
 
 .daylight-lobby .statusChip.ready i {
   background: #bbdbbe;
-  box-shadow: none;
 }
 
 .daylight-lobby :is(.statusChip.offline, .dangerGhostBtn),
@@ -226,107 +312,133 @@ body:has(.daylight-lobby) {
   background: var(--day-clay-paper);
 }
 
-.daylight-lobby .statusChip.offline i {
-  background: var(--day-clay);
-}
-
 .daylight-lobby .dangerGhostBtn:hover:enabled {
-  background: #f4dcd1;
   border-color: var(--day-clay);
   color: var(--day-clay);
+  background: #f4dcd1;
 }
 
-.daylight-lobby .seatTitleBlock h2,
-.daylight-config :is(.configTitlebar h2, .providerHead h3) {
-  color: var(--day-ink);
-  font-family: var(--day-serif);
-}
-
-.daylight-lobby .seatTitleBlock .modelTitle {
-  font-family: Consolas, "Microsoft YaHei", monospace;
-}
-
-.daylight-lobby .seatAvatar {
-  border: 1px solid var(--day-border);
-  box-shadow: inset 0 0 0 2px #fff7e4;
-  font-family: var(--day-serif);
-}
-
-.daylight-lobby .humanAvatar {
-  background: var(--day-plum-paper);
-  color: var(--day-plum);
-}
-
-.daylight-lobby .aiAvatar {
-  background: var(--day-jade-paper);
-  color: var(--day-jade);
-}
-
-.daylight-lobby :is(.seatMetaSection, .seatFooterAi),
-.daylight-config .modelchipsWrap {
-  border-color: #d7c7ac;
-}
-
-.daylight-lobby :is(.metaValue, .launchSummary) {
-  color: var(--day-ink);
-  overflow-wrap: anywhere;
-}
-
-.daylight-lobby :is(.emptyPrompt, .emptyGuestState p, .emptyModelNote) {
-  color: var(--day-muted);
-}
-
-.daylight-lobby .emptyPickerArea {
-  align-content: start;
-}
-
-.daylight-lobby :is(.segmentedMini, .inlineSwitcher),
-.daylight-config .configbar {
-  border-color: var(--day-border);
-  background: var(--day-cream);
-}
-
-.daylight-lobby .segmentedMini {
-  max-width: 100%;
-}
-
-.daylight-lobby .segmentedMini button {
-  background: transparent;
-}
-
-.daylight-lobby .segmentedMini button:hover:enabled {
-  background: var(--day-jade-paper);
-  color: var(--day-jade);
-}
-
-.daylight-lobby .apiTabs button {
+.invitation-details {
+  display: grid;
+  gap: 12px;
+  margin: 0 12px;
+  padding: 12px 4px 16px;
+  border-top: 1px solid #d7c7ac;
   min-width: 0;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
-.daylight-lobby .apiTabs button small {
+.seat-reveal-enter-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.seat-reveal-enter-from {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.invitation-actions,
+.invitation-setting,
+.invitation-unavailable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.invitation-setting select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid;
+  border-radius: 6px;
+}
+
+.invitation-label {
+  font-weight: 700;
+}
+
+.current-model {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.invitation-picker {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.invitation-providers,
+.invitation-models {
+  display: grid;
+  gap: 6px;
+}
+
+.invitation-providers {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.invitation-models {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
+  max-height: 220px;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.daylight-lobby .invitation-details button,
+.daylight-lobby :is(.inviteFriends, .leaveBtn, .copyBtn) {
+  font-size: 13px;
+}
+
+.daylight-lobby .invitation-details button {
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+
+.daylight-lobby .invitation-actions button {
+  min-height: 42px;
+}
+
+.daylight-lobby .invitation-providers button {
+  border-radius: 20px;
+  font-weight: 600;
+}
+
+.invitation-providers small {
+  display: block;
+  margin-top: 2px;
+  color: var(--day-muted);
+  font-weight: 400;
+}
+
+.daylight-lobby .invitation-providers .unavailable {
+  background: #f4ebd8;
   color: var(--day-muted);
 }
 
-.daylight-lobby :is(.apiTabs button.active, .segmentedMini button.active, .modelOption.current),
+.daylight-lobby :is(.invitation-details button[aria-pressed="true"], .invitation-models .current, .copyBtn),
 .daylight-config :is(.chipBtn.active, .configMsg) {
   border-color: #829f8b;
   background: var(--day-jade-paper);
   color: var(--day-jade);
 }
 
-.daylight-lobby .apiTabs button.active small {
-  color: var(--day-jade);
+.daylight-lobby .copyBtn {
+  min-height: 40px;
+  font-weight: 700;
 }
 
-.daylight-lobby .compactSelect,
-.daylight-lobby :is(.modelOption, .builtinSeatBtn),
-.daylight-config .chipBtn {
-  max-width: 100%;
-  overflow-wrap: anywhere;
+.daylight-lobby .startBtn {
+  min-height: 52px;
 }
 
-.daylight-lobby :is(.startBtn, .builtinSeatBtn):enabled,
+.daylight-lobby :is(.startBtn, .rule-seat):enabled,
 .daylight-config .saveConfigBtn:enabled {
   color: var(--day-paper);
   border-color: var(--day-jade);
@@ -334,10 +446,29 @@ body:has(.daylight-lobby) {
   font-weight: 700;
 }
 
-.daylight-lobby :is(.startBtn, .builtinSeatBtn):hover:enabled,
+.daylight-lobby :is(.startBtn, .rule-seat):hover:enabled,
 .daylight-config .saveConfigBtn:hover:enabled {
   border-color: var(--day-jade-hover);
   background: var(--day-jade-hover);
+}
+
+.daylight-config :is(.configTitlebar h2, .providerHead h3) {
+  color: var(--day-ink);
+  font-family: var(--day-serif);
+}
+
+.daylight-config .modelchipsWrap {
+  border-color: #d7c7ac;
+}
+
+.daylight-config .configbar {
+  border-color: var(--day-border);
+  background: var(--day-cream);
+}
+
+.daylight-config .chipBtn {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .shade.daylight-config {
@@ -415,31 +546,133 @@ body:has(.daylight-lobby) {
   border: 1px solid #829f8b;
 }
 
-@media (max-width: 900px) {
-  .daylight-lobby .apiTabs button {
-    padding-inline: 7px;
-  }
 
+@media (max-width: 900px) {
   .daylight-config .configgrid {
     gap: 10px;
   }
 }
 
 @media (max-width: 600px) {
-  .daylight-lobby :is(.roomHeaderBar, .launchBar) {
-    padding: 12px;
+  .shell:has(> .daylight-lobby) {
+    --lobby-dock-height: calc(86px + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--lobby-dock-height) + 14px);
   }
 
-  .daylight-lobby .seatCard {
-    min-height: 0;
+  .daylight-lobby {
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
   }
 
-  .daylight-lobby .apiTabs {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .daylight-lobby .roomHeaderBar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .daylight-lobby .roomCodeRow {
+    display: contents;
+  }
+
+  .daylight-lobby :is(.roomCodeRow h1, .copyFeedback) {
+    grid-column: 1 / -1;
+  }
+
+  .daylight-lobby .seatTableGrid {
+    gap: 10px;
+  }
+
+  .invitation-face {
+    min-height: 74px;
+    padding: 5px 52px 5px 10px;
+    gap: 10px;
+  }
+
+  .invitation-empty {
+    padding-inline: 8px;
+    gap: 2px;
+  }
+
+  .invitation-identity {
+    gap: 3px;
+  }
+
+  .invitation-identity h2 {
+    font-size: 18px;
+  }
+
+  .invitation-identity .model-name {
+    font-size: 16px;
+  }
+
+  .daylight-lobby .seatAvatar {
+    width: 38px;
+    height: 38px;
+    font-size: 15px;
+  }
+
+  .daylight-lobby .invitation-gear {
+    width: 42px;
+    height: 42px;
+    inset-block-start: 4px;
+    inset-inline-end: 4px;
+  }
+
+  .daylight-lobby .seatBadges {
+    gap: 4px;
+  }
+
+  .daylight-lobby :is(.pill, .statusChip) {
+    padding: 1px 6px;
+    font-size: 10px;
+  }
+
+  .daylight-lobby .statusChip i {
+    width: 5px;
+    height: 5px;
+  }
+
+  .daylight-lobby .launchBar {
+    position: fixed;
+    z-index: 5;
+    inset: auto 0 0;
+    padding: 6px var(--lobby-margin) calc(6px + env(safe-area-inset-bottom));
+    gap: 4px;
+    border: 0;
+    border-top: 1px solid var(--day-border);
+    border-radius: 0;
+    box-shadow: 0 -4px 16px #71482020;
+  }
+
+  .daylight-lobby .launchSummary {
+    font-size: 12px;
+  }
+
+  .daylight-lobby .guestWaitText {
+    font-size: 12px;
+  }
+
+  .daylight-lobby .launchActions {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .daylight-lobby :is(.inviteFriends, .startBtn) {
+    min-width: 0;
+    min-height: 56px;
+    padding: 4px 8px;
   }
 
   .daylight-lobby .startBtn {
-    min-width: 0;
+    flex: 2 1 0;
+  }
+
+  .shell:has(> .daylight-lobby) .toast {
+    bottom: calc(var(--lobby-dock-height) + 6px);
   }
 
   .daylight-config {

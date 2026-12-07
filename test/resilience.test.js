@@ -244,6 +244,55 @@ test("不指定模型时用健康模型填空并保留已就绪席位", async (t
   await start(host);
 });
 
+test("房主快开在同一帧补规则 AI 并开局，保留已有真人和外部 AI", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2, "bailian", "cloud-backup");
+  const lineup = await host.state((frame) => frame.seats[2].model === "cloud-backup");
+  const started = await host.command(
+    { type: "quick_start_rule_ai", expectedEmptySeats: [3] },
+    (frame) => frame.event === "state" || error(frame),
+  );
+  assert.equal(started.game.turn, 0);
+  assert.deepEqual(started.seats.slice(0, 3).map(({ away, ...seat }) => seat), lineup.seats.slice(0, 3));
+  assert.deepEqual(started.seats[3], {
+    seatIndex: 3, kind: "ai", ready: true, name: "rule-bot",
+    provider: "builtin", model: "rule-bot", strategy: "自主判断",
+  });
+  assert.deepEqual((await guest.state((frame) => frame.game)).seats, started.seats);
+  assert.equal((await host.command({ type: "quick_start_rule_ai" }, error)).message, "房间已开局");
+});
+
+test("客人不能快开，房主看到的空席被新客人占用时须重新确认", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  const frame = { type: "quick_start_rule_ai", expectedEmptySeats: [2, 3] };
+  assert.equal((await guest.command(frame, error)).message, "仅房主可操作");
+
+  const newcomer = await joinRoom(t, host, "迟来的客人");
+  assert.equal((await newcomer.state(() => true)).me, 2);
+  const current = await host.state((state) => state.seats[2].name === "迟来的客人");
+  const afterJoin = newcomer.mark();
+  assert.equal((await host.command(frame, error)).message, "席位有变化，已更新阵容，请确认后再开局");
+  const refreshed = await newcomer.state(() => true, afterJoin);
+  assert.equal(refreshed.game, null);
+  assert.deepEqual(refreshed.seats, current.seats);
+  assert.equal(refreshed.seats[3].kind, "empty");
+
+  const started = await host.command({ ...frame, expectedEmptySeats: [3] }, (state) => state.game);
+  assert.equal(started.seats[2].name, "迟来的客人");
+  assert.equal(started.seats[3].model, "rule-bot");
+});
+
+test("快开允许省略预期空席并始终使用规则 AI", async (t) => {
+  const host = await create(t);
+  await host.state(() => true);
+  const started = await host.command({ type: "quick_start_rule_ai" }, (frame) => frame.game);
+  assert.equal(started.game.turn, 0);
+  assert.deepEqual(started.seats.slice(1).map(({ provider, model }) => [provider, model]),
+    Array.from({ length: 3 }, () => ["builtin", "rule-bot"]));
+});
+
 test("百炼目录失败时仍可用已保存的百炼模型救援", async (t) => {
   const host = await create(t);
   await assign(host, 1, "ollama", "failing");

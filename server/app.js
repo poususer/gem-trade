@@ -273,9 +273,16 @@ function lobbyModel(provider, model, useDefaults = false) {
   return { provider, model };
 }
 
+function fillEmptySeats(seats, profile) {
+  return seats.map((seat) => seat.kind === "empty"
+    ? { kind: "ai", profile, strategy: strategies[0] }
+    : seat);
+}
+
 const lobbyCommands = new Set([
   "assign_seat_ai", "clear_seat_ai", "fill_empty_seats_ai",
   "set_human_offline_policy", "set_seat_strategy", "start_game", "restart_game",
+  "quick_start_rule_ai",
 ]);
 
 function lobbyCommand(r, i, m) {
@@ -302,9 +309,22 @@ function lobbyCommand(r, i, m) {
       break;
     case "fill_empty_seats_ai": {
       const profile = lobbyModel(m.provider, m.model, true);
-      r.seats = r.seats.map((seat) => seat.kind === "empty"
-        ? { kind: "ai", profile, strategy: strategies[0] }
-        : seat);
+      r.seats = fillEmptySeats(r.seats, profile);
+      break;
+    }
+    case "quick_start_rule_ai": {
+      if (m.expectedEmptySeats !== undefined) {
+        const expected = m.expectedEmptySeats;
+        const emptySeats = r.seats.flatMap((seat, index) => seat.kind === "empty" ? [index] : []);
+        if (!Array.isArray(expected) || expected.length !== emptySeats.length ||
+            !emptySeats.every((index) => expected.includes(index))) {
+          broadcast(r);
+          throw Error("席位有变化，已更新阵容，请确认后再开局");
+        }
+      }
+      const game = createGame();
+      r.seats = fillEmptySeats(r.seats, ruleBot);
+      r.game = game;
       break;
     }
     case "set_human_offline_policy": {
