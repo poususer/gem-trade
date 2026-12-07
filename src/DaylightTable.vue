@@ -22,6 +22,13 @@ type PickFlight = {
   source: HTMLElement;
   destination: HTMLElement;
   sourceRect: DOMRect;
+  onLand: () => void;
+};
+type ReturnFlight = {
+  color: number;
+  index: number;
+  sourceRect: DOMRect;
+  destination: HTMLElement;
 };
 type Inspection = { kind: "market" | "reserve"; id: string } | { kind: "blind"; tier: number };
 type Sheet = { kind: "compare"; seat: number } | { kind: "noble"; goal: Goal } |
@@ -47,6 +54,7 @@ const emit = defineEmits<{
   restart: [];
   exit: [];
   "gem-picked": [flight: PickFlight];
+  "gem-returned": [flight: ReturnFlight];
   "set-animation-style": [style: AnimationStyleId];
 }>();
 defineSlots<{
@@ -152,6 +160,7 @@ function actionFor(type: string, target: string) {
 
 function act(action?: Action) {
   if (!actionBlock.value && action && moves.value.some(({ id }) => id === action.id)) {
+    revealPendingDishGems();
     emit("act", action);
   }
 }
@@ -297,7 +306,8 @@ async function moveCard(
 ) {
   cancelCardGlide();
   const token = glideToken;
-  const canAnimate = !prefersReducedMotion() && !returnPhase.value && !noblePhase.value;
+  const isReduced = props.animationStyle === "reduced" || prefersReducedMotion();
+  const canAnimate = !returnPhase.value && !noblePhase.value;
   let clone: HTMLElement | undefined;
   try {
     const from = canAnimate && source ? source.getBoundingClientRect() : null;
@@ -321,8 +331,9 @@ async function moveCard(
     const target = destination();
     if (!target) return;
     activeCardGlide = glideCardBetween(from, target.getBoundingClientRect(), clone, {
-      duration: direction === "down" ? 350 : 330,
+      duration: isReduced ? 280 : direction === "down" ? 350 : 330,
       direction,
+      reducedMotion: isReduced,
       hideTarget: direction === "down" ? target : null,
       onArrive: () => playCardSound("place"),
     });
@@ -421,11 +432,72 @@ function pickBlock(color: number) {
   return takeGuide.value;
 }
 
+const GEM_TINTS = ["#e04b63", "#4a88e0", "#3fb98c", "#cfe0f4", "#b07ae0", "#f0c451"] as const;
 const pickFlights = new Map<HTMLElement, Animation>();
+const pendingDishReveals = new Set<() => void>();
+const dishRipples = new Set<HTMLElement>();
+
 function playPickSound(color: number, phase: "lift" | "land" | "return") {
   if (!props.muted && typeof AudioContext !== "undefined") {
     if (phase !== "land") unlock();
     gemSound(color, phase);
+  }
+}
+
+function revealPendingDishGems() {
+  for (const reveal of [...pendingDishReveals]) reveal();
+  pendingDishReveals.clear();
+}
+
+function triggerDishLanding(dishButton: HTMLElement | null, color: number) {
+  if (!dishButton || !dishButton.isConnected) return;
+  const reduced = props.animationStyle === "reduced" || prefersReducedMotion();
+  const tint = GEM_TINTS[color] ?? GEM_TINTS[0];
+
+  if (!reduced && typeof dishButton.animate === "function") {
+    dishButton.animate(
+      [
+        { offset: 0, transform: "translateY(0) scale(1)" },
+        { offset: 0.28, transform: "translateY(3px) scale(0.88)" },
+        { offset: 0.65, transform: "translateY(-2px) scale(1.08)" },
+        { offset: 1, transform: "translateY(0) scale(1)" },
+      ],
+      { duration: 280, easing: "cubic-bezier(0.34, 1.56, 0.64, 1)" },
+    );
+  }
+
+  const ring = document.createElement("span");
+  ring.className = `dl-dish-ripple${reduced ? " dl-dish-ripple--soft" : ""}`;
+  ring.setAttribute("aria-hidden", "true");
+  ring.style.setProperty("--dl-ripple-tint", tint);
+  dishButton.append(ring);
+  dishRipples.add(ring);
+  const cleanup = () => {
+    ring.remove();
+    dishRipples.delete(ring);
+  };
+  if (typeof ring.animate === "function") {
+    const anim = ring.animate(
+      reduced
+        ? [
+            { offset: 0, opacity: 0, transform: "translate(-50%, -50%) scale(0.7)" },
+            { offset: 0.35, opacity: 0.85, transform: "translate(-50%, -50%) scale(1.05)" },
+            { offset: 1, opacity: 0, transform: "translate(-50%, -50%) scale(1.22)" },
+          ]
+        : [
+            { offset: 0, opacity: 0, transform: "translate(-50%, -50%) scale(0.4)" },
+            { offset: 0.22, opacity: 0.92, transform: "translate(-50%, -50%) scale(0.86)" },
+            { offset: 1, opacity: 0, transform: "translate(-50%, -50%) scale(1.55)" },
+          ],
+      {
+        duration: reduced ? 300 : 420,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "both",
+      },
+    );
+    anim.finished.catch(() => undefined).finally(cleanup);
+  } else {
+    setTimeout(cleanup, 360);
   }
 }
 
@@ -446,15 +518,38 @@ async function pick(color: number, event: MouseEvent) {
   draft.value.push(color);
   playPickSound(color, "lift");
   await nextTick();
-  const destination = pan.value?.querySelector<HTMLElement>(`[data-dish-index="${index}"] .dl-dish-gem`);
+  const dishButton = pan.value?.querySelector<HTMLElement>(`[data-dish-index="${index}"]`) ?? null;
+  const destination = dishButton?.querySelector<HTMLElement>(".dl-dish-gem") ?? null;
   if (!destination || !source || !sourceRect || draft.value[index] !== color) return;
-  emit("gem-picked", { color, index, source, destination, sourceRect });
-  if (!props.animatePicks) return; // The parent owns the flight and its landing sound.
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches ||
-      typeof destination.animate !== "function") {
+
+  let revealed = false;
+  const reveal = () => {
+    if (revealed) return;
+    revealed = true;
+    pendingDishReveals.delete(reveal);
+    destination.style.visibility = "";
+  };
+  destination.style.visibility = "hidden";
+  pendingDishReveals.add(reveal);
+
+  let landed = false;
+  const onLand = () => {
+    reveal();
+    if (landed) return;
+    landed = true;
+    triggerDishLanding(dishButton, color);
     playPickSound(color, "land");
+  };
+
+  emit("gem-picked", { color, index, source, destination, sourceRect, onLand });
+  if (!props.animatePicks) return; // The parent owns the flight and its landing cue.
+  if (props.animationStyle === "reduced" ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      typeof destination.animate !== "function") {
+    onLand();
     return;
   }
+  reveal();
   const to = destination.getBoundingClientRect();
   const x = sourceRect.left + sourceRect.width / 2 - to.left - to.width / 2;
   const y = sourceRect.top + sourceRect.height / 2 - to.top - to.height / 2;
@@ -462,27 +557,36 @@ async function pick(color: number, event: MouseEvent) {
   const flight = destination.animate([
     { transform: `translate(${x}px, ${y}px) scale(${scale})` },
     { transform: "translate(0, 0) scale(1)" },
-  ], { duration: 400, easing: "cubic-bezier(.21,.7,.23,1)" });
+  ], { duration: 360, easing: "cubic-bezier(.21,.7,.23,1)" });
   pickFlights.set(destination, flight);
   flight.onfinish = () => {
     pickFlights.delete(destination);
-    playPickSound(color, "land");
+    onLand();
   };
 }
 
 function cancelFlights() {
+  revealPendingDishGems();
   for (const flight of pickFlights.values()) flight.cancel();
   pickFlights.clear();
+  for (const ring of [...dishRipples]) ring.remove();
+  dishRipples.clear();
 }
 
 function undo(index: number) {
   if (props.pending) return;
   const color = draft.value[index];
   if (color == null) return;
+  const dishGem = pan.value?.querySelector<HTMLElement>(`[data-dish-index="${index}"] .dl-dish-gem`);
+  const sourceRect = dishGem?.getBoundingClientRect();
+  const bankGem = tableRoot.value?.querySelector<HTMLElement>(`[data-bank-color="${color}"] .dl-bank-gem`);
   cancelFlights();
   draft.value.splice(index, 1);
   hint.value = "";
   playPickSound(color, "return");
+  if (sourceRect && sourceRect.width > 0 && bankGem) {
+    emit("gem-returned", { color, index, sourceRect, destination: bankGem });
+  }
 }
 
 watch([() => props.room.code, () => props.room.me, () => game.value?.seq], () => {

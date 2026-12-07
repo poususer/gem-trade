@@ -590,16 +590,25 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       reduced ||
       !moves.some(isGemMove)
     ) {
-      return this.delegateFull(event, context);
+      return this.delegateFull(
+        event,
+        reduced && context.reducedMotion !== true
+          ? { ...context, reducedMotion: true }
+          : context,
+      );
     }
 
     const batch = this.createBatch();
     const now = performance.now();
     const stagger = Math.max(
       0,
-      context.compressed
-        ? Math.min(10, this.preset.staggerMs)
-        : this.preset.staggerMs,
+      context.localGesture
+        ? 0
+        : context.compressed
+          ? 35
+          : context.isOpponent
+            ? 120
+            : this.preset.staggerMs,
     );
     moves.forEach((move, index) => {
       const fromRect = this.resolveSourceRect(move, context, index);
@@ -1179,9 +1188,15 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     const count = moveCount(move);
     const shown = Math.min(count, ctx.compressed ? 4 : 8);
     const compressed = ctx.compressed === true;
-    const duration = compressed
-      ? clamp(this.preset.gemDurationMs * 0.2, 110, 150)
-      : Math.max(80, this.preset.gemDurationMs);
+    const duration =
+      ctx.durationOverrideMs ??
+      (compressed
+        ? 260
+        : ctx.localGesture
+          ? 350
+          : ctx.isOpponent
+            ? 680
+            : Math.max(80, Math.min(540, this.preset.gemDurationMs)));
     const tracker: MoveTracker = {
       move,
       event,
@@ -1198,18 +1213,24 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     batch.remaining += 1;
     const dx = to.x - from.x;
     const distance = Math.hypot(dx, to.y - from.y);
-    const lift = clamp(
-      Math.min(
-        this.preset.arcLiftPx,
-        Math.max(18, distance * 0.26),
-      ),
-      18,
-      240,
-    );
-    const drift = ((this.flightSeq % 3) - 1) * (compressed ? 5 : 14);
+    const lift = ctx.localGesture
+      ? clamp(distance * 0.22, 20, 92)
+      : clamp(
+          Math.min(
+            this.preset.arcLiftPx,
+            Math.max(18, distance * 0.26),
+          ),
+          18,
+          240,
+        );
+    const drift = ((this.flightSeq % 3) - 1) * (compressed ? 5 : ctx.localGesture ? 8 : 14);
     const perGem = compressed
-      ? 6
-      : Math.min(48, Math.max(18, this.preset.staggerMs * 0.55));
+      ? 35
+      : ctx.localGesture
+        ? 0
+        : ctx.isOpponent
+          ? 105
+          : Math.min(56, Math.max(24, this.preset.staggerMs * 0.65));
     for (let i = 0; i < shown; i += 1) {
       const flightStart = startAt + i * perGem;
       this.flights.push({

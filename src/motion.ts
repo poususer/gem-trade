@@ -276,6 +276,7 @@ export function flyGemToTarget(
 export interface GlideCardOptions {
   duration?: number;
   direction?: "down" | "up";
+  reducedMotion?: boolean;
   hideTarget?: HTMLElement | null;
   onArrive?: () => void;
 }
@@ -350,12 +351,21 @@ export function glideCardBetween(
   });
   let settled = false;
   let frame = 0;
+  let waapi: Animation | null = null;
   let restoreTarget: (() => void) | undefined;
 
   function settle(arrived: boolean) {
     if (settled) return;
     settled = true;
     if (frame) cancelAnimationFrame(frame);
+    if (waapi) {
+      try {
+        waapi.cancel();
+      } catch {
+        // Ignore cleanup races.
+      }
+      waapi = null;
+    }
     media?.removeEventListener?.("change", handleMotionChange);
     cloneEl.remove();
     restoreTarget?.();
@@ -374,7 +384,6 @@ export function glideCardBetween(
 
   if (
     typeof document === "undefined" ||
-    media?.matches ||
     !from ||
     !to ||
     !Number.isFinite(duration) ||
@@ -385,11 +394,13 @@ export function glideCardBetween(
     return handle;
   }
 
+  const reduced = options.reducedMotion === true || media?.matches === true;
+
   try {
     if (options.hideTarget instanceof HTMLElement) {
       restoreTarget = hideTarget(options.hideTarget);
     }
-    media?.addEventListener?.("change", handleMotionChange);
+    if (!reduced) media?.addEventListener?.("change", handleMotionChange);
 
     cloneEl.dataset.cardGlide = "";
     cloneEl.setAttribute("aria-hidden", "true");
@@ -403,10 +414,60 @@ export function glideCardBetween(
       pointerEvents: "none",
       boxSizing: "border-box",
       transformOrigin: "center center",
-      willChange: "transform, width, height",
+      willChange: "transform, width, height, opacity",
       transition: "none",
       animation: "none",
     });
+
+    if (reduced) {
+      const reducedDuration = Math.max(240, Math.min(340, duration));
+      const scaleX = from.width / Math.max(to.width, 1);
+      const scaleY = from.height / Math.max(to.height, 1);
+      const dx = to.cx - from.cx;
+      const dy = to.cy - from.cy;
+      const dist = Math.hypot(dx, dy);
+      const maxGlide = 200;
+      const ratio = dist > maxGlide ? maxGlide / dist : 1;
+      const startX = to.cx - dx * ratio;
+      const startY = to.cy - dy * ratio;
+      cloneEl.style.width = `${to.width}px`;
+      cloneEl.style.height = `${to.height}px`;
+      cloneEl.style.boxShadow = "0 4px 12px rgba(42, 28, 14, 0.2)";
+      document.body.append(cloneEl);
+      if (typeof cloneEl.animate === "function") {
+        waapi = cloneEl.animate(
+          [
+            {
+              offset: 0,
+              opacity: 0.15,
+              transform: `translate3d(${startX - to.width / 2}px, ${startY - to.height / 2}px, 0) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`,
+            },
+            {
+              offset: 0.25,
+              opacity: 0.92,
+              transform: `translate3d(${(startX + (to.cx - startX) * 0.32) - to.width / 2}px, ${(startY + (to.cy - startY) * 0.32) - to.height / 2}px, 0) scale(${(scaleX + (1 - scaleX) * 0.35).toFixed(4)}, ${(scaleY + (1 - scaleY) * 0.35).toFixed(4)})`,
+            },
+            {
+              offset: 1,
+              opacity: 0.98,
+              transform: `translate3d(${to.cx - to.width / 2}px, ${to.cy - to.height / 2}px, 0) scale(1, 1)`,
+            },
+          ],
+          {
+            duration: reducedDuration,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "both",
+          },
+        );
+        waapi.finished.then(
+          () => settle(true),
+          () => settle(false),
+        );
+        return handle;
+      }
+      setTimeout(() => settle(true), reducedDuration);
+      return handle;
+    }
 
     const arcLift = direction === "up" ? 14 : 10;
     const peakTilt = direction === "up" ? 1.5 : -1.8;

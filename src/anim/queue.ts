@@ -12,14 +12,20 @@ export interface TransitionQueueOptions {
   resolveAnchor?: (id: string, snapshot?: Map<string, AnchorBox>) => AnchorBox | null;
   /** Maximum seq gap before treating as reconnect/ring-buffer overflow and skipping replay. Default: 16 */
   maxSeqGap?: number;
-  /** Estimated backlog threshold (ms) above which compressed playback activates. Default: 800 */
+  /** Minimum queued events (including current) before backlog compression may activate. Default: 5 */
+  compressionMinPending?: number;
+  /** Estimated backlog threshold (ms) above which compressed playback activates. Default: 4200 */
   compressionThresholdMs?: number;
+  /** Breathing pause (ms) inserted between consecutive queued events (especially AI turns). Default: 240 */
+  opponentPauseMs?: number;
+  /** Dynamic local seat getter to distinguish opponent/AI moves from local player moves. */
+  getLocalSeat?: () => number | null;
   /** Dynamic reduced-motion predicate checked before each event plays. */
   isReducedMotion?: () => boolean;
   /** Optional error hook; queue always isolates playback errors so game state is never blocked. */
   onError?: (error: unknown, event: TransitionEvent) => void;
   /** Fired once when a fresh event starts playing, before engine work begins. */
-  onEventStart?: (event: TransitionEvent) => void;
+  onEventStart?: (event: TransitionEvent, ctx: PlaybackContext) => void;
   /** Automatically cancel active/queued flights on viewport resize or page hide. Default: true */
   autoCancelOnViewportChange?: boolean;
 }
@@ -28,6 +34,7 @@ export interface EnqueueOptions {
   sourceOverrides?: Map<string, AnchorBox>;
   snapshotRects?: Map<string, AnchorBox>;
   reducedMotion?: boolean;
+  isOpponent?: boolean;
   onArrive?: (move: TransitionMove, target: AnchorBox) => void;
 }
 
@@ -37,7 +44,7 @@ interface QueuedEvent {
   estimatedMs: number;
 }
 
-export function estimateEventDurationMs(event: TransitionEvent): number {
+export function estimateEventDurationMs(event: TransitionEvent, isOpponent = false): number {
   let primaryMs = 0;
   let hasRefill = false;
   let hasAfter = false;
@@ -55,18 +62,18 @@ export function estimateEventDurationMs(event: TransitionEvent): number {
     }
     if (move.piece.kind === "gem") {
       primaryGemMoves += move.piece.count > 1 ? 2 : 1;
-      primaryMs = Math.max(primaryMs, 420);
+      primaryMs = Math.max(primaryMs, isOpponent ? 660 : 500);
     } else if (move.piece.kind === "noble") {
-      primaryMs = Math.max(primaryMs, 520);
+      primaryMs = Math.max(primaryMs, isOpponent ? 680 : 560);
     } else {
-      primaryMs = Math.max(primaryMs, 500);
+      primaryMs = Math.max(primaryMs, isOpponent ? 720 : 560);
     }
   }
 
-  const staggerExtra = Math.max(0, primaryGemMoves - 1) * 65;
+  const staggerExtra = Math.max(0, primaryGemMoves - 1) * (isOpponent ? 115 : 65);
   let total = Math.max(320, primaryMs + staggerExtra);
-  if (hasRefill) total += 160;
-  if (hasAfter) total += 240;
+  if (hasRefill) total += 220;
+  if (hasAfter) total += 260;
   return total;
 }
 
@@ -74,10 +81,13 @@ export class TransitionQueue {
   private engine: TransitionEngine | null;
   private resolveAnchor: (id: string, snapshot?: Map<string, AnchorBox>) => AnchorBox | null;
   private readonly maxSeqGap: number;
+  private readonly compressionMinPending: number;
   private readonly compressionThresholdMs: number;
+  private readonly opponentPauseMs: number;
+  private readonly getLocalSeat?: () => number | null;
   private readonly isReducedMotion?: () => boolean;
   private readonly onError?: (error: unknown, event: TransitionEvent) => void;
-  private readonly onEventStart?: (event: TransitionEvent) => void;
+  private readonly onEventStart?: (event: TransitionEvent, ctx: PlaybackContext) => void;
   private readonly autoCancelOnViewportChange: boolean;
   private readonly handleWindowResize = (): void => {
     if (this.running || this.pending.length > 0) this.cancelAll();
@@ -93,13 +103,19 @@ export class TransitionQueue {
   private activeEstimatedRemainingMs = 0;
   private activeStartedAt = 0;
   private generation = 0;
+  private compressionCount = 0;
+  private pauseTimer: ReturnType<typeof setTimeout> | null = null;
+  private pauseResolve: (() => void) | null = null;
   private idleResolvers: Array<() => void> = [];
 
   constructor(options: TransitionQueueOptions = {}) {
     this.engine = options.engine ?? null;
     this.resolveAnchor = options.resolveAnchor ?? createAnchorResolver();
     this.maxSeqGap = Math.max(1, options.maxSeqGap ?? 16);
-    this.compressionThresholdMs = Math.max(100, options.compressionThresholdMs ?? 800);
+    this.compressionMinPending = Math.max(2, options.compressionMinPending ?? 5);
+    this.compressionThresholdMs = Math.max(400, options.compressionThresholdMs ?? 4200);
+    this.opponentPauseMs = Math.max(0, options.opponentPauseMs ?? 240);
+    this.getLocalSeat = options.getLocalSeat;
     this.isReducedMotion = options.isReducedMotion;
     this.onError = options.onError;
     this.onEventStart = options.onEventStart;
@@ -134,6 +150,10 @@ export class TransitionQueue {
 
   isPlaying(): boolean {
     return this.running;
+  }
+
+  getCompressionCount(): number {
+    return this.compressionCount;
   }
 
   whenIdle(): Promise<void> {
@@ -219,13 +239,15 @@ export class TransitionQueue {
 
     // Deduplicate within the incoming batch itself
     let cursor = highestKnownSeq;
+    const localSeat = this.getLocalSeat?.() ?? null;
     for (const event of fresh) {
       if (event.seq <= cursor) continue;
       cursor = event.seq;
+      const isOpponent = options.isOpponent ?? (localSeat !== null && event.seat !== localSeat);
       this.pending.push({
         event,
-        options,
-        estimatedMs: estimateEventDurationMs(event),
+        options: { ...options, isOpponent },
+        estimatedMs: estimateEventDurationMs(event, isOpponent),
       });
     }
 
@@ -243,6 +265,15 @@ export class TransitionQueue {
     this.running = false;
     this.activeEstimatedRemainingMs = 0;
     this.activeStartedAt = 0;
+    if (this.pauseTimer !== null) {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
+    if (this.pauseResolve) {
+      const resolve = this.pauseResolve;
+      this.pauseResolve = null;
+      resolve();
+    }
     this.safeCancelEngine();
     this.flushIdle();
   }
@@ -296,9 +327,15 @@ export class TransitionQueue {
           continue;
         }
 
+        const queuedTotal = this.pending.length + 1;
         const backlogMs = this.estimateBacklogMs(item.estimatedMs);
-        const compressed = backlogMs > this.compressionThresholdMs;
+        const compressed =
+          queuedTotal >= this.compressionMinPending &&
+          backlogMs > this.compressionThresholdMs;
+        if (compressed) this.compressionCount++;
         const reducedMotion = options.reducedMotion ?? this.isReducedMotion?.() ?? false;
+        const localSeat = this.getLocalSeat?.() ?? null;
+        const isOpponent = options.isOpponent ?? (localSeat !== null && event.seat !== localSeat);
 
         const ctx: PlaybackContext = {
           resolveAnchor: this.resolveAnchor,
@@ -306,15 +343,16 @@ export class TransitionQueue {
           snapshotRects: options.snapshotRects,
           compressed,
           reducedMotion,
+          isOpponent,
           onArrive: options.onArrive,
         };
 
         this.activeStartedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-        this.activeEstimatedRemainingMs = compressed ? 150 : item.estimatedMs;
+        this.activeEstimatedRemainingMs = compressed ? 280 : item.estimatedMs;
 
         try {
           try {
-            this.onEventStart?.(event);
+            this.onEventStart?.(event, ctx);
           } catch {
             // Sound and diagnostics hooks never block state or presentation.
           }
@@ -333,6 +371,21 @@ export class TransitionQueue {
             this.activeStartedAt = 0;
           }
         }
+
+        if (
+          myGen === this.generation &&
+          this.pending.length > 0 &&
+          !compressed &&
+          this.opponentPauseMs > 0
+        ) {
+          const nextIsOpponent = this.pending[0]?.options.isOpponent === true;
+          if (isOpponent || nextIsOpponent) {
+            const pause = reducedMotion
+              ? Math.min(140, this.opponentPauseMs)
+              : this.opponentPauseMs;
+            await this.waitPause(pause, myGen);
+          }
+        }
       }
     } finally {
       if (myGen === this.generation) {
@@ -342,6 +395,18 @@ export class TransitionQueue {
         this.flushIdle();
       }
     }
+  }
+
+  private waitPause(ms: number, expectedGen: number): Promise<void> {
+    if (ms <= 0 || expectedGen !== this.generation) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      this.pauseResolve = resolve;
+      this.pauseTimer = setTimeout(() => {
+        this.pauseTimer = null;
+        this.pauseResolve = null;
+        resolve();
+      }, ms);
+    });
   }
 
   private safeCancelEngine(): void {

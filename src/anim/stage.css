@@ -520,17 +520,27 @@
   transform: translate(-50%, -50%) rotate(-45deg);
 }
 
-/* 减弱动效 / 落点数字提示 */
+/* 减弱动效 / 柔光起止脉冲与温和短距淡移 */
 .a3-pulse {
   position: absolute;
   z-index: 4;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0 7%, var(--a3-tint) 30%, transparent 68%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0 10%, var(--a3-tint) 36%, transparent 72%);
   opacity: 0;
   transform: translate(-50%, -50%);
-  filter: blur(1px);
+  filter: blur(0.6px);
   will-change: transform, opacity;
   pointer-events: none;
+}
+
+.a3-pulse--origin {
+  border: 1.5px solid var(--a3-tint);
+  box-shadow: 0 0 12px var(--a3-tint);
+}
+
+.a3-pulse--target {
+  border: 2px solid var(--a3-tint);
+  box-shadow: inset 0 0 10px var(--a3-tint), 0 0 16px var(--a3-tint);
 }
 
 .a3-pulse__label {
@@ -546,6 +556,101 @@
   font: 600 10px/1.15 var(--dl-serif);
   white-space: nowrap;
   box-shadow: 0 2px 7px rgba(54, 36, 18, 0.22);
+}
+
+.a3-reduced-glide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-reduced-glide--gem {
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 253, 245, 0.72) 0 38%, transparent 74%);
+  box-shadow: 0 0 12px var(--a3-tint);
+}
+
+.a3-reduced-glide--gem img {
+  width: 82%;
+  height: 82%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 4px rgba(36, 24, 14, 0.26));
+}
+
+.a3-reduced-glide--card {
+  border: 1.5px solid #e7c989;
+  border-radius: 6px;
+  background: linear-gradient(145deg, rgba(255, 251, 240, 0.96), rgba(242, 229, 200, 0.94));
+  box-shadow: 0 4px 12px rgba(42, 28, 16, 0.26), 0 0 10px rgba(240, 198, 114, 0.42);
+  overflow: hidden;
+}
+
+.a3-reduced-glide--noble {
+  border-radius: 12px;
+  box-shadow: 0 0 14px rgba(198, 137, 251, 0.56);
+}
+
+/* 对手/AI 起终点高亮与动作胶囊 */
+.a3-origin-glow {
+  position: absolute;
+  z-index: 2;
+  border: 2px solid var(--a3-tint);
+  border-radius: 10px;
+  background: radial-gradient(circle, rgba(255, 252, 240, 0.36) 0 28%, transparent 74%);
+  box-shadow: 0 0 14px var(--a3-tint), inset 0 0 10px var(--a3-tint);
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-seat-glow {
+  position: absolute;
+  z-index: 2;
+  border: 2px solid var(--a3-tint);
+  border-radius: 10px;
+  box-shadow: 0 0 16px var(--a3-tint), inset 0 0 12px rgba(255, 243, 206, 0.45);
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-seat-pill {
+  position: absolute;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  padding: 3px 9px;
+  border: 1.5px solid var(--a3-tint);
+  border-radius: 999px;
+  background: rgba(255, 251, 241, 0.97);
+  color: #3d2e1e;
+  font: 600 11px/1.2 var(--dl-serif);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 12px rgba(45, 31, 14, 0.26), 0 0 8px rgba(240, 198, 114, 0.35);
+  transform: translate(-50%, 0);
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-seat-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--a3-tint);
+  flex: none;
 }
 
 /* 手机隐藏色回退徽记旁的微气泡 */

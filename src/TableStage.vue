@@ -7,12 +7,14 @@ import {
   type AnimationStyleId,
   type AtelierAnimationStage,
   type PlayAnimationOptions,
+  type PlayLocalOptions,
 } from "./anim";
 import type { TransitionEvent } from "./types";
 
 const props = defineProps<{
   gameId: string;
   styleId: AnimationStyleId;
+  localSeat?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -35,6 +37,7 @@ onMounted(() => {
   if (!host.value) return;
   stage = createAtelierAnimationStage(host.value, {
     initialStyle: props.styleId,
+    getLocalSeat: () => props.localSeat ?? null,
     onStyleChange: (style) => emit("set-style", style),
     onStatusChange: (status) => emit("status", status),
     onEventStart: (event) => emit("event", event),
@@ -62,6 +65,7 @@ onMounted(() => {
       webglContexts: 0,
       playing: false,
       queued: 0,
+      compressionCount: 0,
       oldestParticleAge: 0,
       shortestParticleLife: 0,
       lastDeltaSeconds: 0,
@@ -109,6 +113,9 @@ defineExpose({
       moves: event.moves.map((move) => ({ ...move })),
     }));
     stage?.play(events, options);
+  },
+  playLocal(event: TransitionEvent, options?: PlayLocalOptions) {
+    return stage?.playLocal(event, options) ?? Promise.resolve();
   },
   syncState(gameId: string | null, seq: number) {
     stage?.syncState(gameId, seq);

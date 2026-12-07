@@ -40,6 +40,10 @@ interface FlightPath {
   angle: (t: number) => number;
 }
 
+export interface DomTransitionEngineController extends TransitionEngine {
+  showOpponentHighlight(event: TransitionEvent, ctx: PlaybackContext): void;
+  showOriginGlow(box: AnchorBox, piece: TransitionPiece, durationMs?: number): void;
+}
 interface DomTransitionEngineOptions {
   preset?: MotionPreset;
   zIndex?: number;
@@ -145,6 +149,7 @@ function createFlightPath(
   preset: MotionPreset,
   ordinal: number,
   refill: boolean,
+  localGesture = false,
 ): FlightPath {
   const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 900;
   const start = { x: source.cx, y: source.cy };
@@ -152,8 +157,13 @@ function createFlightPath(
   const dx = end.x - start.x;
   const dy = end.y - start.y;
   const distance = Math.hypot(dx, dy);
-  const liftCeiling = Math.min(preset.arcLiftPx, viewportHeight * 0.32);
-  const lift = distance < 8 ? 0 : clamp(distance * (refill ? 0.18 : 0.29), 22, liftCeiling);
+  const liftCeiling = localGesture
+    ? Math.min(preset.id === "gala" ? 86 : 62, viewportHeight * 0.2)
+    : Math.min(preset.arcLiftPx, viewportHeight * 0.32);
+  const lift =
+    distance < 8
+      ? 0
+      : clamp(distance * (refill ? 0.18 : localGesture ? 0.22 : 0.29), 20, liftCeiling);
   const drift = ((ordinal % 3) - 1) * (preset.trailStyle === "prismatic-spark" ? 17 : 9);
   const baseY = Math.min(start.y, end.y);
   const control1 = {
@@ -337,7 +347,7 @@ class FlightSession {
   }
 }
 
-class DomTransitionEngine implements TransitionEngine {
+class DomTransitionEngine implements DomTransitionEngineController {
   readonly id = "a3-dom";
 
   private preset: MotionPreset;
@@ -379,6 +389,138 @@ class DomTransitionEngine implements TransitionEngine {
 
   setPreset(preset: MotionPreset): void {
     this.preset = preset;
+  }
+
+  showOriginGlow(box: AnchorBox, piece: TransitionPiece, durationMs = 460): void {
+    if (!this.layer) return;
+    const normalized = normalizeBox(box);
+    if (!normalized) return;
+    const tint = tintOf(piece);
+    const glow = makeElement("div", "a3-origin-glow");
+    glow.style.left = `${normalized.cx}px`;
+    glow.style.top = `${normalized.cy}px`;
+    glow.style.width = `${clamp(normalized.width + 10, 32, 170)}px`;
+    glow.style.height = `${clamp(normalized.height + 10, 32, 220)}px`;
+    glow.style.setProperty("--a3-tint", tint);
+    this.layer.append(glow);
+    this.ambientNodes.add(glow);
+    const animation = glow.animate(
+      [
+        { offset: 0, opacity: 0, transform: "translate(-50%, -50%) scale(0.88)" },
+        { offset: 0.22, opacity: 0.92, transform: "translate(-50%, -50%) scale(1.03)" },
+        { offset: 0.72, opacity: 0.56, transform: "translate(-50%, -50%) scale(1.06)" },
+        { offset: 1, opacity: 0, transform: "translate(-50%, -50%) scale(1.1)" },
+      ],
+      {
+        duration: durationMs,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "both",
+      },
+    );
+    this.trackAmbientAnimation(animation, glow);
+  }
+
+  showOpponentHighlight(event: TransitionEvent, ctx: PlaybackContext): void {
+    if (!this.layer || !ctx.isOpponent || typeof window === "undefined") return;
+    const badgeBox = normalizeBox(ctx.resolveAnchor(`seat:${event.seat}:badge`, ctx.snapshotRects));
+    if (!badgeBox) return;
+    const seatEl = badgeBox.element?.closest<HTMLElement>(".dl-seat") ?? badgeBox.element;
+    const seatRect = seatEl ? seatEl.getBoundingClientRect() : null;
+    const primaryPiece = event.moves[0]?.piece;
+    const tint = primaryPiece ? tintOf(primaryPiece) : CARD_TINT;
+
+    if (seatRect && seatRect.width > 10 && seatRect.height > 10) {
+      const seatGlow = makeElement("div", "a3-seat-glow");
+      seatGlow.style.left = `${seatRect.left - 2}px`;
+      seatGlow.style.top = `${seatRect.top - 2}px`;
+      seatGlow.style.width = `${seatRect.width + 4}px`;
+      seatGlow.style.height = `${seatRect.height + 4}px`;
+      seatGlow.style.setProperty("--a3-tint", tint);
+      this.layer.append(seatGlow);
+      this.ambientNodes.add(seatGlow);
+      const glowAnim = seatGlow.animate(
+        [
+          { offset: 0, opacity: 0 },
+          { offset: 0.18, opacity: 0.92 },
+          { offset: 0.74, opacity: 0.68 },
+          { offset: 1, opacity: 0 },
+        ],
+        {
+          duration: ctx.reducedMotion ? 560 : 980,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "both",
+        },
+      );
+      this.trackAmbientAnimation(glowAnim, seatGlow);
+    }
+
+    const summary = this.summarizeEvent(event);
+    if (!summary) return;
+    const pill = makeElement("div", "a3-seat-pill");
+    pill.style.setProperty("--a3-tint", tint);
+    const centerX = seatRect ? seatRect.left + seatRect.width / 2 : badgeBox.cx;
+    const topY = seatRect ? seatRect.bottom + 4 : badgeBox.top + badgeBox.height + 4;
+    pill.style.left = `${clamp(centerX, 76, window.innerWidth - 76)}px`;
+    pill.style.top = `${clamp(topY, 8, window.innerHeight - 36)}px`;
+    pill.append(makeSpan("a3-seat-pill__dot"), makeSpan("", summary));
+    this.layer.append(pill);
+    this.ambientNodes.add(pill);
+    const pillAnim = pill.animate(
+      [
+        { offset: 0, opacity: 0, transform: "translate(-50%, -4px) scale(0.94)" },
+        { offset: 0.14, opacity: 1, transform: "translate(-50%, 0) scale(1)" },
+        { offset: 0.82, opacity: 1, transform: "translate(-50%, 0) scale(1)" },
+        { offset: 1, opacity: 0, transform: "translate(-50%, 3px) scale(0.98)" },
+      ],
+      {
+        duration: ctx.reducedMotion ? 760 : 1120,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "both",
+      },
+    );
+    this.trackAmbientAnimation(pillAnim, pill);
+  }
+
+  private summarizeEvent(event: TransitionEvent): string {
+    if (event.kind === "take") {
+      const names = event.moves
+        .filter((m) => m.piece.kind === "gem")
+        .map((m) => {
+          const p = m.piece as Extract<TransitionPiece, { kind: "gem" }>;
+          const label = GEM_NAMES[gemColorOf(p)];
+          return p.count > 1 ? `${label}×${p.count}` : label;
+        });
+      return names.length ? `拿取 ${names.join(" · ")}` : "拿取宝石";
+    }
+    if (event.kind === "buy") {
+      const cardMove = event.moves.find((m) => m.piece.kind === "card");
+      if (cardMove && cardMove.piece.kind === "card") {
+        return `购买 ${cardMove.piece.card.name}`;
+      }
+      return "购买发展牌";
+    }
+    if (event.kind === "reserve") {
+      const cardMove = event.moves.find((m) => m.piece.kind === "card");
+      if (cardMove && cardMove.piece.kind === "card") {
+        return `预留 ${cardMove.piece.card.name}`;
+      }
+      return "盲留发展牌";
+    }
+    if (event.kind === "return") {
+      const gemMove = event.moves.find((m) => m.piece.kind === "gem");
+      if (gemMove && gemMove.piece.kind === "gem") {
+        return `归还 ${GEM_NAMES[gemColorOf(gemMove.piece)]}`;
+      }
+      return "归还筹码";
+    }
+    if (event.kind === "goal") {
+      const nobleMove = event.moves.find((m) => m.piece.kind === "noble");
+      if (nobleMove && nobleMove.piece.kind === "noble") {
+        return `贵族 ${nobleMove.piece.goal.name}`;
+      }
+      return "贵族造访";
+    }
+    return "";
   }
 
   playEvent(event: TransitionEvent, ctx: PlaybackContext): Promise<void> {
@@ -467,9 +609,13 @@ class DomTransitionEngine implements TransitionEngine {
     const start = source ?? target;
 
     if (ctx.reducedMotion) {
-      await this.playReducedMove(session, move, start, target, ctx);
+      await this.playReducedMove(session, move, start, target, ordinal, ctx);
       if (!session.cancelled) this.notifyArrive(ctx, move, target);
       return;
+    }
+
+    if (ctx.isOpponent && source && move.phase !== "refill") {
+      this.showOriginGlow(source, move.piece, ctx.compressed ? 280 : 480);
     }
 
     let arrived = false;
@@ -525,8 +671,31 @@ class DomTransitionEngine implements TransitionEngine {
     const singleSprite = compressed || total > 4;
     const spriteCount = singleSprite ? 1 : total;
     const countPerSprite = singleSprite ? total : 1;
-    const duration = compressed ? 138 : preset.gemDurationMs;
-    const stagger = compressed ? 0 : preset.staggerMs * (preset.id === "gala" ? 1.12 : 1);
+    const duration =
+      ctx.durationOverrideMs ??
+      (compressed
+        ? 260
+        : ctx.localGesture
+          ? preset.id === "gala"
+            ? 365
+            : 340
+          : ctx.isOpponent
+            ? preset.id === "gala"
+              ? 680
+              : 640
+            : preset.id === "gala"
+              ? 540
+              : 490);
+    const stagger = compressed
+      ? 35
+      : ctx.localGesture
+        ? 0
+        : ctx.isOpponent
+          ? preset.id === "gala"
+            ? 125
+            : 115
+          : preset.staggerMs * (preset.id === "gala" ? 1.12 : 1);
+    const baseDelay = ctx.localGesture ? 0 : ordinal * stagger;
     const flights: Promise<void>[] = [];
 
     for (let index = 0; index < spriteCount; index++) {
@@ -541,7 +710,7 @@ class DomTransitionEngine implements TransitionEngine {
           preset,
           ctx,
           duration,
-          index * stagger,
+          baseDelay + index * stagger,
           countPerSprite,
         ),
       );
@@ -591,7 +760,7 @@ class DomTransitionEngine implements TransitionEngine {
     this.layer.append(group);
     session.trackNode(group);
 
-    const path = createFlightPath(source, target, preset, ordinal, false);
+    const path = createFlightPath(source, target, preset, ordinal, false, ctx.localGesture === true);
     const easing = resolveEasing(preset.gemEasing);
     const steps = 20;
     const frames = this.buildPathFrames(path, easing, endSize, endSize, {
@@ -656,7 +825,21 @@ class DomTransitionEngine implements TransitionEngine {
     if (!this.layer || session.cancelled) return false;
     const refill = move.variant === "refill" || move.phase === "refill";
     const compressed = ctx.compressed === true;
-    const duration = compressed ? 150 : preset.cardDurationMs;
+    const duration =
+      ctx.durationOverrideMs ??
+      (compressed
+        ? 280
+        : ctx.isOpponent
+          ? refill
+            ? 560
+            : preset.id === "gala"
+              ? 750
+              : 710
+          : refill
+            ? 500
+            : preset.id === "gala"
+              ? 590
+              : 540);
     let baseWidth: number;
     let baseHeight: number;
     let startScale: number;
@@ -819,7 +1002,11 @@ class DomTransitionEngine implements TransitionEngine {
   ): Promise<boolean> {
     if (!this.layer || session.cancelled) return false;
     const compressed = ctx.compressed === true;
-    const duration = compressed ? 150 : Math.round(preset.cardDurationMs * 0.94);
+    const duration = compressed
+      ? 280
+      : ctx.isOpponent
+        ? 700
+        : Math.round(preset.cardDurationMs * 0.94);
     const baseWidth = clamp(Math.min(source.width * 1.15, 78), 46, 80);
     const baseHeight = baseWidth * 1.25;
     const startScale = clamp(
@@ -850,7 +1037,7 @@ class DomTransitionEngine implements TransitionEngine {
     this.layer.append(group);
     session.trackNode(group);
 
-    const path = createFlightPath(source, target, preset, ordinal, false);
+    const path = createFlightPath(source, target, preset, ordinal, false, ctx.localGesture === true);
     const easing = resolveEasing(preset.cardEasing);
     const steps = 22;
     const frames = this.buildPathFrames(path, easing, baseWidth, baseHeight, {
@@ -900,14 +1087,144 @@ class DomTransitionEngine implements TransitionEngine {
     move: TransitionMove,
     source: AnchorBox,
     target: AnchorBox,
+    ordinal: number,
     ctx: PlaybackContext,
   ): Promise<void> {
+    if (!this.layer || session.cancelled) return;
     const tint = tintOf(move.piece);
-    this.spawnPulse(source, tint, null);
-    this.spawnPulse(target, tint, shortLabelOf(move.piece));
-    await session.wait(ctx.compressed ? 90 : 150);
+    const duration =
+      ctx.durationOverrideMs ??
+      (ctx.compressed ? 220 : ctx.localGesture ? 280 : ctx.isOpponent ? 330 : 300);
+    const delay = ctx.localGesture ? 0 : ordinal * (ctx.compressed ? 25 : 70);
+    if (delay > 0) {
+      await session.wait(delay);
+      if (session.cancelled) return;
+    }
+
+    this.spawnPulse(source, tint, null, "origin", Math.max(260, duration));
+
+    const dx = target.cx - source.cx;
+    const dy = target.cy - source.cy;
+    const distance = Math.hypot(dx, dy);
+    // Keep motion gentle and low-vertigo: straight soft fade-glide with zero arc or 3D spin.
+    const maxGlidePx = 220;
+    const glideRatio = distance > maxGlidePx ? maxGlidePx / distance : 1;
+    const startX = target.cx - dx * glideRatio;
+    const startY = target.cy - dy * glideRatio;
+
+    const token = this.buildReducedToken(move, source, target, tint);
+    const width = token.width;
+    const height = token.height;
+    const glide = token.node;
+    glide.style.transform = `translate3d(${startX - width / 2}px, ${startY - height / 2}px, 0) scale(0.92)`;
+    this.layer.append(glide);
+    session.trackNode(glide);
+
+    const animation = session.track(
+      glide.animate(
+        [
+          {
+            offset: 0,
+            opacity: 0,
+            transform: `translate3d(${startX - width / 2}px, ${startY - height / 2}px, 0) scale(0.92)`,
+          },
+          {
+            offset: 0.22,
+            opacity: 0.92,
+            transform: `translate3d(${lerp(startX, target.cx, 0.28) - width / 2}px, ${
+              lerp(startY, target.cy, 0.28) - height / 2
+            }px, 0) scale(1)`,
+          },
+          {
+            offset: 0.78,
+            opacity: 0.92,
+            transform: `translate3d(${lerp(startX, target.cx, 0.86) - width / 2}px, ${
+              lerp(startY, target.cy, 0.86) - height / 2
+            }px, 0) scale(1)`,
+          },
+          {
+            offset: 1,
+            opacity: 0,
+            transform: `translate3d(${target.cx - width / 2}px, ${target.cy - height / 2}px, 0) scale(0.97)`,
+          },
+        ],
+        {
+          duration,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "both",
+        },
+      ),
+    );
+
+    await this.awaitPlayback(session, animation, duration, 0);
     if (session.cancelled) return;
+    glide.remove();
+    session.untrackNode(glide);
+
+    this.spawnPulse(
+      target,
+      tint,
+      ctx.localGesture ? null : shortLabelOf(move.piece),
+      "target",
+      Math.max(280, duration),
+    );
     if (target.fallback) this.showFallbackBubble(target, move);
+  }
+
+  private buildReducedToken(
+    move: TransitionMove,
+    source: AnchorBox,
+    target: AnchorBox,
+    tint: string,
+  ): { node: HTMLDivElement; width: number; height: number } {
+    if (move.piece.kind === "gem") {
+      const size = clamp(Math.min(target.width, target.height) * 0.92, 24, 46);
+      const node = makeElement("div", "a3-reduced-glide a3-reduced-glide--gem");
+      node.style.width = `${size}px`;
+      node.style.height = `${size}px`;
+      node.style.setProperty("--a3-tint", tint);
+      const img = makeElement("img");
+      img.src = gemImage(gemColorOf(move.piece));
+      img.alt = "";
+      img.draggable = false;
+      node.append(img);
+      if (move.piece.count > 1) {
+        node.append(makeSpan("a3-count", `×${Math.trunc(move.piece.count)}`));
+      }
+      return { node, width: size, height: size };
+    }
+
+    if (move.piece.kind === "noble") {
+      const width = 48;
+      const height = 58;
+      const node = makeElement("div", "a3-reduced-glide a3-reduced-glide--noble");
+      node.style.width = `${width}px`;
+      node.style.height = `${height}px`;
+      node.style.setProperty("--a3-tint", tint);
+      node.style.setProperty("--a3-noble-w", `${width}px`);
+      const noble = makeElement("div", "a3-noble");
+      const cameo = makeElement("img", "a3-noble__cameo");
+      cameo.src = this.noblePortraitFrom(source) ?? nobleArtUrl(move.piece.goal.id);
+      cameo.alt = "";
+      cameo.draggable = false;
+      noble.append(cameo, makeSpan("a3-noble__name", move.piece.goal.name));
+      node.append(noble);
+      return { node, width, height };
+    }
+
+    const width = clamp(Math.min(source.width || 68, 72), 48, 74);
+    const height = Math.round(width * 1.32);
+    const node = makeElement("div", "a3-reduced-glide a3-reduced-glide--card");
+    node.style.width = `${width}px`;
+    node.style.height = `${height}px`;
+    node.style.setProperty("--a3-tint", tint);
+    node.style.setProperty("--a3-card-w", `${width}px`);
+    if (move.piece.kind === "card") {
+      node.append(this.cloneFace(source) ?? this.buildCardFace(move.piece.card, move.from));
+    } else {
+      node.append(this.buildCardBack(move.piece.tier));
+    }
+    return { node, width, height };
   }
 
   private buildPathFrames(
@@ -1152,10 +1469,16 @@ class DomTransitionEngine implements TransitionEngine {
     }
   }
 
-  private spawnPulse(target: AnchorBox, tint: string, label: string | null): void {
+  private spawnPulse(
+    target: AnchorBox,
+    tint: string,
+    label: string | null,
+    role: "origin" | "target" = "target",
+    duration = 300,
+  ): void {
     if (!this.layer) return;
-    const size = clamp(Math.max(target.width, target.height) * 1.25, 26, 82);
-    const pulse = makeElement("div", "a3-pulse");
+    const size = clamp(Math.max(target.width, target.height) * 1.28, 28, 86);
+    const pulse = makeElement("div", `a3-pulse a3-pulse--${role}`);
     pulse.style.left = `${target.cx}px`;
     pulse.style.top = `${target.cy}px`;
     pulse.style.width = `${size}px`;
@@ -1166,12 +1489,12 @@ class DomTransitionEngine implements TransitionEngine {
     this.ambientNodes.add(pulse);
     const animation = pulse.animate(
       [
-        { offset: 0, opacity: 0, transform: "translate(-50%, -50%) scale(0.55)" },
-        { offset: 0.28, opacity: 0.92, transform: "translate(-50%, -50%) scale(0.95)" },
-        { offset: 0.68, opacity: 0.5, transform: "translate(-50%, -50%) scale(1.08)" },
+        { offset: 0, opacity: 0, transform: "translate(-50%, -50%) scale(0.68)" },
+        { offset: 0.28, opacity: 0.94, transform: "translate(-50%, -50%) scale(1)" },
+        { offset: 0.7, opacity: 0.52, transform: "translate(-50%, -50%) scale(1.1)" },
         { offset: 1, opacity: 0, transform: "translate(-50%, -50%) scale(1.18)" },
       ],
-      { duration: 270, easing: "cubic-bezier(0.2, 0.72, 0.3, 1)", fill: "both" },
+      { duration, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
     );
     this.trackAmbientAnimation(animation, pulse);
   }
@@ -1392,7 +1715,7 @@ class DomTransitionEngine implements TransitionEngine {
 
 export function createDomTransitionEngine(
   options: DomTransitionEngineOptions = {},
-): TransitionEngine {
+): DomTransitionEngineController {
   return new DomTransitionEngine(options);
 }
 

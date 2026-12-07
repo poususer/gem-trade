@@ -1,5 +1,8 @@
 import { captureAnchorSnapshot, createAnchorResolver } from "./anchors";
-import { createDomTransitionEngine } from "./dom-engine";
+import {
+  createDomTransitionEngine,
+  type DomTransitionEngineController,
+} from "./dom-engine";
 import {
   createGpuTransitionEngine,
   type GpuEngineStats,
@@ -47,6 +50,7 @@ export interface AnimationStageStats {
   webglContexts: number;
   playing: boolean;
   queued: number;
+  compressionCount: number;
   oldestParticleAge: number;
   shortestParticleLife: number;
   lastDeltaSeconds: number;
@@ -54,6 +58,7 @@ export interface AnimationStageStats {
 
 export interface AnimationStageOptions {
   initialStyle?: AnimationStyleId;
+  getLocalSeat?: () => number | null;
   onStyleChange?: (style: AnimationStyleId) => void;
   onStatusChange?: (status: AnimationStatus) => void;
   onEventStart?: (event: TransitionEvent) => void;
@@ -62,6 +67,10 @@ export interface AnimationStageOptions {
 }
 
 export interface PlayAnimationOptions extends EnqueueOptions {}
+
+export interface PlayLocalOptions extends EnqueueOptions {
+  durationOverrideMs?: number;
+}
 
 const DEFAULT_ANIMATION_STYLE: AnimationStyleId = "gpu";
 const STYLE_IDS = new Set<AnimationStyleId>(
@@ -105,11 +114,13 @@ function domPresetFor(style: AnimationStyleId): MotionPreset {
 export class AtelierAnimationStage {
   private readonly host: HTMLElement;
   private readonly options: AnimationStageOptions;
-  private readonly domEngine: TransitionEngine;
+  private readonly domEngine: DomTransitionEngineController;
   private readonly gpuEngine: GpuTransitionEngine;
   private readonly queue: TransitionQueue;
+  private readonly resolveAnchor: (id: string, snapshot?: Map<string, AnchorBox>) => AnchorBox | null;
   private style: AnimationStyleId;
   private contextLost = false;
+  private activeLocalCount = 0;
   private disposed = false;
 
   constructor(host: HTMLElement, options: AnimationStageOptions = {}) {
@@ -118,6 +129,7 @@ export class AtelierAnimationStage {
     this.style = normalizeAnimationStyle(
       options.initialStyle ?? readStoredStyle(),
     );
+    this.resolveAnchor = createAnchorResolver(() => this.host.ownerDocument);
 
     this.domEngine = createDomTransitionEngine({
       preset: domPresetFor(this.style),
@@ -142,11 +154,30 @@ export class AtelierAnimationStage {
     this.gpuEngine.mount(host);
     this.queue = new TransitionQueue({
       engine: this.style === "gpu" ? this.gpuEngine : this.domEngine,
-      resolveAnchor: createAnchorResolver(() => this.host.ownerDocument),
+      resolveAnchor: this.resolveAnchor,
+      getLocalSeat: options.getLocalSeat,
       isReducedMotion: () => this.style === "reduced",
-      onEventStart: (event) => this.options.onEventStart?.(event),
+      onEventStart: (event, ctx) => {
+        this.options.onEventStart?.(event);
+        if (ctx.isOpponent) {
+          this.domEngine.showOpponentHighlight(event, ctx);
+          if (this.style === "gpu" && !ctx.reducedMotion) {
+            for (const move of event.moves) {
+              if (move.piece.kind === "gem" && move.phase !== "refill") {
+                const box =
+                  ctx.sourceOverrides?.get(move.from) ??
+                  ctx.snapshotRects?.get(move.from) ??
+                  ctx.resolveAnchor(move.from, ctx.snapshotRects);
+                if (box) this.domEngine.showOriginGlow(box, move.piece, ctx.compressed ? 280 : 480);
+              }
+            }
+          }
+        }
+      },
       onError: (error, event) => this.options.onError?.(error, event),
-      compressionThresholdMs: 800,
+      compressionMinPending: 5,
+      compressionThresholdMs: 4200,
+      opponentPauseMs: 240,
     });
     this.applyStyle(this.style);
   }
@@ -196,6 +227,32 @@ export class AtelierAnimationStage {
     });
   }
 
+  playLocal(
+    event: TransitionEvent,
+    options: PlayLocalOptions = {},
+  ): Promise<void> {
+    if (this.disposed || !event?.moves?.length) return Promise.resolve();
+    const engine = this.style === "gpu" ? this.gpuEngine : this.domEngine;
+    const reducedMotion = options.reducedMotion ?? this.style === "reduced";
+    this.activeLocalCount++;
+    return engine
+      .playEvent(event, {
+        resolveAnchor: this.resolveAnchor,
+        sourceOverrides: options.sourceOverrides,
+        snapshotRects: options.snapshotRects,
+        compressed: false,
+        reducedMotion,
+        isOpponent: false,
+        localGesture: true,
+        durationOverrideMs: options.durationOverrideMs,
+        onArrive: options.onArrive,
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.activeLocalCount = Math.max(0, this.activeLocalCount - 1);
+      });
+  }
+
   captureSnapshot(root: ParentNode = document): Map<string, AnchorBox> {
     return captureAnchorSnapshot(root);
   }
@@ -230,8 +287,9 @@ export class AtelierAnimationStage {
       residualSprites,
       rafRunning: gpu.rafRunning,
       webglContexts: gpu.webglContexts,
-      playing: this.queue.isPlaying(),
+      playing: this.queue.isPlaying() || this.activeLocalCount > 0,
       queued: this.queue.getPendingCount(),
+      compressionCount: this.queue.getCompressionCount(),
       oldestParticleAge: gpu.oldestParticleAge,
       shortestParticleLife: gpu.shortestParticleLife,
       lastDeltaSeconds: gpu.lastDeltaSeconds,
@@ -254,7 +312,7 @@ export class AtelierAnimationStage {
       style === "gpu" ? galaPreset : preset,
     );
     this.queue.setEngine(style === "gpu" ? this.gpuEngine : this.domEngine);
-    if (style !== "reduced" && style !== "gpu") this.queue.cancelAll();
+    this.queue.cancelAll();
   }
 
   private notifyStatus(message: string): void {

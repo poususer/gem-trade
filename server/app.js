@@ -29,7 +29,7 @@ function timeoutSetting(name, fallback) {
 }
 const hostGraceMs = timeoutSetting("HOST_RECONNECT_GRACE_MS", 15000);
 const awayGraceMs = timeoutSetting("PLAYER_RECONNECT_GRACE_MS", 60000);
-const aiTurnDelayMs = timeoutSetting("AI_TURN_DELAY_MS", 400);
+const aiTurnDelayMs = timeoutSetting("AI_TURN_DELAY_MS", 1150);
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -442,6 +442,7 @@ sockets.on("connection", (ws, req) => {
         ws.close();
         return;
       }
+      let humanActed = false;
       if (lobbyCommands.has(m.type)) {
         lobbyCommand(r, i, m);
       } else if (
@@ -454,6 +455,7 @@ sockets.on("connection", (ws, req) => {
         m.seq === r.game.seq
       ) {
         play(r.game, m.id);
+        humanActed = true;
       } else if (m.type === "away" && r.game && !r.game.done) {
         s.away = true;
       } else if (m.type === "back" && r.game && !r.game.done) {
@@ -463,7 +465,13 @@ sockets.on("connection", (ws, req) => {
         return;
       } else throw Error("当前无法执行该操作");
       broadcast(r);
-      tick(r);
+      if (humanActed && aiTurnDelayMs > 0 && r.game && !r.game.done) {
+        clearTimeout(r.timer);
+        const leadInMs = Math.max(1, Math.round(aiTurnDelayMs * 0.72));
+        r.timer = setTimeout(() => tick(r), leadInMs);
+      } else {
+        tick(r);
+      }
     } catch (e) {
       send(ws, { event: "error", message: e.message });
     }

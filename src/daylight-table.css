@@ -1230,12 +1230,33 @@
 }
 .dl-dish-fallback-anchors > span { opacity: 0; }
 .dl-table .dl-dish button {
+  position: relative;
   display: grid;
   place-items: center;
   border: 0;
   border-radius: 50%;
   background: transparent;
   padding: 0;
+  overflow: visible;
+}
+.dl-dish-ripple {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  width: 48px;
+  height: 36px;
+  border: 2px solid var(--dl-ripple-tint, #f0c451);
+  border-radius: 50%;
+  box-shadow:
+    0 0 10px var(--dl-ripple-tint, #f0c451),
+    inset 0 0 8px var(--dl-ripple-tint, #f0c451);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.dl-dish-ripple--soft {
+  border-width: 1.5px;
+  box-shadow: 0 0 8px var(--dl-ripple-tint, #f0c451);
 }
 .dl-dish-gem { display: block; width: 49px; height: 37px; filter: drop-shadow(0 2px 1px #51645070); }
 .dl-controls { grid-area: 1 / 2 / 3; align-self: center; text-align: center; }

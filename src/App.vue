@@ -6,16 +6,16 @@ import GemStone from "./GemStone.vue";
 import LobbyView from "./LobbyView.vue";
 import ModelConfigModal from "./ModelConfigModal.vue";
 import TableStage from "./TableStage.vue";
-import { flyGemToTarget } from "./motion";
-import { unlock, sound, gemSound, setMuted } from "./audio";
+import { unlock, sound, setMuted } from "./audio";
 import {
   normalizeAnimationStyle,
   readAnimationStyle,
   type AnimationStatus,
   type AnimationStyleId,
   type PlayAnimationOptions,
+  type PlayLocalOptions,
 } from "./anim";
-import { captureAnchorSnapshot } from "./anim/anchors";
+import { captureAnchorSnapshot, rectToAnchorBox } from "./anim/anchors";
 import type { AnchorBox } from "./anim/types";
 const room = ref<Room | null>(null),
   g = computed(() => room.value?.game),
@@ -47,6 +47,7 @@ const animationContextLost = ref(false);
 const animationStatus = ref("");
 const tableStage = ref<{
   play(events: TransitionEvent | readonly TransitionEvent[], options?: PlayAnimationOptions): void;
+  playLocal(event: TransitionEvent, options?: PlayLocalOptions): Promise<void>;
   syncState(gameId: string | null, seq: number): void;
   clear(): void;
   whenIdle(): Promise<void>;
@@ -312,16 +313,95 @@ function handleAnimationStatus(next: AnimationStatus) {
 function playTransitionSound(event: TransitionEvent) {
   if (!muted.value) sound(event.kind);
 }
-// The table emits the pick and plays the lift cue; the flight and landing cue live here.
-function flyPick(flight: { color: number; index: number; source: HTMLElement; destination: HTMLElement }) {
-  flyGemToTarget(flight.source, flight.destination, {
-    color: flight.color,
-    variant: "to-dish",
-    slotIndex: flight.index,
-    hideTargetUntilLand: true,
-    onLand: () => {
-      if (!muted.value) gemSound(flight.color, "land");
-    },
+let localGestureSeq = 0;
+// Local bank <-> weighing dish flights run through the active TableStage engine (GPU / Daylight / Gala / Reduced).
+function flyPick(flight: {
+  color: number;
+  index: number;
+  source: HTMLElement;
+  destination: HTMLElement;
+  sourceRect: DOMRect;
+  onLand: () => void;
+}) {
+  const stage = tableStage.value;
+  if (!stage || !g.value) {
+    flight.onLand();
+    return;
+  }
+  const fromKey = `bank:${flight.color}`;
+  const toKey = `dish:${flight.index}`;
+  const sourceBox = rectToAnchorBox(flight.sourceRect, flight.source);
+  const targetBox = rectToAnchorBox(flight.destination.getBoundingClientRect(), flight.destination);
+  const sourceOverrides = new Map<string, AnchorBox>();
+  const snapshotRects = new Map<string, AnchorBox>();
+  if (sourceBox) sourceOverrides.set(fromKey, sourceBox);
+  if (targetBox) snapshotRects.set(toKey, targetBox);
+  const event: TransitionEvent = {
+    gameId: g.value.gameId,
+    seq: --localGestureSeq,
+    seat: me.value,
+    kind: "take",
+    moves: [
+      {
+        id: `local:pick:${localGestureSeq}`,
+        from: fromKey,
+        to: toKey,
+        piece: { kind: "gem", color: flight.color, count: 1 },
+        variant: "taken",
+      },
+    ],
+  };
+  let landed = false;
+  const finishLand = () => {
+    if (landed) return;
+    landed = true;
+    flight.onLand();
+  };
+  void stage
+    .playLocal(event, {
+      sourceOverrides,
+      snapshotRects,
+      durationOverrideMs: animationStyle.value === "reduced" ? 280 : animationStyle.value === "gala" ? 370 : 350,
+      onArrive: finishLand,
+    })
+    .finally(finishLand);
+}
+
+function flyReturn(flight: {
+  color: number;
+  index: number;
+  sourceRect: DOMRect;
+  destination: HTMLElement;
+}) {
+  const stage = tableStage.value;
+  if (!stage || !g.value) return;
+  const fromKey = `dish:${flight.index}`;
+  const toKey = `bank:${flight.color}`;
+  const sourceBox = rectToAnchorBox(flight.sourceRect);
+  const targetBox = rectToAnchorBox(flight.destination.getBoundingClientRect(), flight.destination);
+  const sourceOverrides = new Map<string, AnchorBox>();
+  const snapshotRects = new Map<string, AnchorBox>();
+  if (sourceBox) sourceOverrides.set(fromKey, sourceBox);
+  if (targetBox) snapshotRects.set(toKey, targetBox);
+  const event: TransitionEvent = {
+    gameId: g.value.gameId,
+    seq: --localGestureSeq,
+    seat: me.value,
+    kind: "return",
+    moves: [
+      {
+        id: `local:return:${localGestureSeq}`,
+        from: fromKey,
+        to: toKey,
+        piece: { kind: "gem", color: flight.color, count: 1 },
+        variant: "returned",
+      },
+    ],
+  };
+  void stage.playLocal(event, {
+    sourceOverrides,
+    snapshotRects,
+    durationOverrideMs: animationStyle.value === "reduced" ? 260 : animationStyle.value === "gala" ? 340 : 320,
   });
 }
 watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement>(".guide-modal .close")?.focus()));
@@ -417,6 +497,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @restart="restart"
       @exit="exitRoom"
       @gem-picked="flyPick"
+      @gem-returned="flyReturn"
       @set-animation-style="changeAnimationStyle"
     >
       <template #bank-stone="{ color, count, disabled }">
@@ -431,6 +512,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       ref="tableStage"
       :game-id="g.gameId"
       :style-id="animationStyle"
+      :local-seat="me"
       @set-style="changeAnimationStyle"
       @status="handleAnimationStatus"
       @event="playTransitionSound"
