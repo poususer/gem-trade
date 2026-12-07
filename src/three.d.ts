@@ -1,0 +1,20 @@
+declare module "three" {
+  export const AdditiveBlending: any;
+  export const BufferAttribute: any;
+  export const BufferGeometry: any;
+  export const CanvasTexture: any;
+  export const Color: any;
+  export const DoubleSide: any;
+  export const DynamicDrawUsage: any;
+  export const Euler: any;
+  export const Mesh: any;
+  export const OrthographicCamera: any;
+  export const PlaneGeometry: any;
+  export const Points: any;
+  export const Quaternion: any;
+  export const Scene: any;
+  export const ShaderMaterial: any;
+  export const Vector3: any;
+  export const Vector4: any;
+  export const WebGLRenderer: any;
+}

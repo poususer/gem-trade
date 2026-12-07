@@ -1,4 +1,4 @@
-import * as T from "three";
+import { CanvasTexture, Mesh, ShaderMaterial, Vector3 } from "three";
 import { ConvexGeometry } from "three/addons/geometries/ConvexGeometry.js";
 import { studioLight } from "./studio-light.js";
 
@@ -32,7 +32,7 @@ function stampTexture() {
     g.font = "bold 67px Georgia";
     g.fillText("999.9", 352, 213);
   }
-  return new T.CanvasTexture(canvas);
+  return new CanvasTexture(canvas);
 }
 export function bullion() {
   const oct = [
@@ -52,7 +52,7 @@ export function bullion() {
       [0.96, 0.19],
       [1, -0.11],
       [0.92, -0.24],
-    ].flatMap(([s, z]) => oct.map(([x, y]) => new T.Vector3(x * s, y * s, z))),
+    ].flatMap(([s, z]) => oct.map(([x, y]) => new Vector3(x * s, y * s, z))),
   );
   const fragmentShader =
     common +
@@ -79,9 +79,9 @@ export function bullion() {
  float ink=texture2D(stamp,uv).r*top,lip=texture2D(stamp,uv+vec2(.002,.006)).r*top;
  gl_FragColor=vec4(expose(gold*(1.-ink*.62))+vec3(.38,.27,.10)*(lip-ink),1.);
  }`;
-  return new T.Mesh(
+  return new Mesh(
     geometry,
-    new T.ShaderMaterial({
+    new ShaderMaterial({
       vertexShader,
       fragmentShader,
       uniforms: { stamp: { value: stampTexture() } },
