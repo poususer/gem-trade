@@ -5,6 +5,8 @@ import { ConvexGeometry } from "three/addons/geometries/ConvexGeometry.js";
 
 import { defaultGemPose, normalizeGemColor } from "./visuals";
 
+export { T as THREE };
+
 const palette = [
   [0.92, 0.038, 0.125],
   [0.038, 0.28, 0.98],
@@ -13,6 +15,8 @@ const palette = [
   [0.54, 0.135, 0.82],
   [0.98, 0.66, 0.2],
 ];
+
+export const GEM_PALETTE = palette;
 
 const _qFrom = new T.Quaternion();
 const _qTo = new T.Quaternion();
@@ -72,7 +76,7 @@ function outline(i, n) {
   });
 }
 
-function mesh(i) {
+export function mesh(i) {
   if (i === 5) return bullion();
   const n = [12, 12, 8, 12, 12, 8][i],
     shape = outline(i, n),
@@ -162,6 +166,12 @@ const webglListeners = new Set();
 
 let shared = null;
 let sharedFailed = false;
+
+export function gemWebglContextCount() {
+  if (!shared) return 0;
+  const gl = shared.renderer.getContext();
+  return !shared.lost && gl && !gl.isContextLost?.() ? 1 : 0;
+}
 
 function notifyWebglListeners(available) {
   for (const fn of webglListeners) {
