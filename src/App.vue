@@ -6,7 +6,7 @@ import GemStone from "./GemStone.vue";
 import LobbyView from "./LobbyView.vue";
 import ModelConfigModal from "./ModelConfigModal.vue";
 import TableStage from "./TableStage.vue";
-import { unlock, sound, setMuted } from "./audio";
+import { unlock, playCue, buyCue, configureSeats, setMuted } from "./audio";
 import {
   normalizeAnimationStyle,
   readAnimationStyle,
@@ -296,7 +296,7 @@ function toggle() {
   unlock();
   muted.value = !muted.value;
   setMuted(muted.value);
-  if (!muted.value) sound("buy");
+  if (!muted.value) playCue("buy-tier1");
 }
 function changeAnimationStyle(style: AnimationStyleId | string) {
   animationStyle.value = normalizeAnimationStyle(style);
@@ -311,8 +311,66 @@ function handleAnimationStatus(next: AnimationStatus) {
   animationStatus.value = next.message;
 }
 function playTransitionSound(event: TransitionEvent) {
-  if (!muted.value) sound(event.kind);
+  if (muted.value) return;
+  const seat = event.seat;
+  const primary = event.moves.find((move) => move.phase !== "refill") ?? event.moves[0];
+  if (event.kind === "take") {
+    playCue("take-confirm", { seat, muted: muted.value });
+  } else if (event.kind === "buy") {
+    const card = primary?.piece.kind === "card" ? primary.piece.card : undefined;
+    buyCue(card?.tier ?? 0, { seat, muted: muted.value });
+  } else if (event.kind === "reserve") {
+    const blind = (primary as { blind?: boolean } | undefined)?.blind === true;
+    playCue(blind ? "reserve-blind" : "reserve-card", { seat, muted: muted.value });
+  } else if (event.kind === "return") {
+    playCue("return-gem", { seat, muted: muted.value });
+  } else if (event.kind === "goal") {
+    playCue("noble-visit", { seat, muted: muted.value });
+  }
+  // 补牌翻面：延后到主动作落定之后再响，不与买牌 / 预留声抢拍
+  if (event.moves.some((move) => move.phase === "refill")) {
+    playCue("card-flip", { seat, muted: muted.value, delay: 0.55 });
+  }
 }
+
+// 轮到我方行动：仅在回合从他人切到自己时触发一次；刷新 / 重连的首次快照不响。
+watch(
+  () => g.value?.turn,
+  (turn, previous) => {
+    if (turn === undefined || previous === undefined || previous === turn) return;
+    if (turn !== me.value || previous === me.value || g.value?.done) return;
+    playCue("turn-mine", { muted: muted.value });
+  },
+);
+
+// 终局胜负：只有亲眼见证本局进行中 → 结束的那一刻才响，每局仅一次。
+let liveGameId: string | null = null;
+let endCueGameId: string | null = null;
+watch(
+  () => [g.value?.gameId, g.value?.done] as const,
+  ([gameId, done]) => {
+    if (!gameId) {
+      liveGameId = null;
+      endCueGameId = null;
+      return;
+    }
+    if (!done) {
+      liveGameId = gameId;
+      endCueGameId = null;
+      return;
+    }
+    if (liveGameId !== gameId || endCueGameId === gameId) return;
+    endCueGameId = gameId;
+    const won = (g.value?.winners ?? []).includes(me.value);
+    playCue(won ? "victory-fanfare" : "game-end", { muted: muted.value });
+  },
+);
+
+watch(
+  () => [room.value?.me, room.value?.seats.length] as const,
+  ([seat, seats]) => configureSeats(seat ?? -1, seats ?? 4),
+  { immediate: true },
+);
 let localGestureSeq = 0;
 // Local bank <-> weighing dish flights run through the active TableStage engine (GPU / Daylight / Gala / Reduced).
 function flyPick(flight: {

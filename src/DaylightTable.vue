@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
-import { cardSound, gemSound, unlock } from "./audio";
+import { playCue, gemCue, unlock } from "./audio";
 import DaylightCardFace from "./DaylightCardFace.vue";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import RivalVelvetMat from "./RivalVelvetMat.vue";
@@ -296,11 +296,17 @@ function removeReturningSlot(key: string) {
   }
 }
 
-function playCardSound(phase: "lift" | "place") {
-  if (!props.muted && typeof AudioContext !== "undefined") {
-    if (phase === "lift") unlock();
-    cardSound(phase, { muted: props.muted });
-  }
+/**
+ * 纸牌滑行音效：每张牌的一次滑行只响一次（文件内已含滑行摩擦 + 落台纸拍），
+ * 双向切牌时上滑与下滑错开 35ms，轻柔交错不爆音。
+ */
+function playCardGlide(direction: "down" | "up", delay = 0) {
+  if (props.muted || typeof AudioContext === "undefined") return;
+  unlock();
+  playCue(direction === "down" ? "card-glide-down" : "card-glide-up", {
+    muted: props.muted,
+    delay,
+  });
 }
 
 function cloneCardForGlide(source: HTMLElement): HTMLElement {
@@ -433,7 +439,9 @@ function inspect(target: Inspection, event: MouseEvent) {
   inspection.value = target;
   if (target.kind === "reserve") reserveMode.value = false;
   hint.value = "";
-  playCardSound("lift");
+  // 点牌滑入工作台：一次滑行一次声；被顶替的旧牌回滑错开 35ms
+  playCardGlide("down", prevKey ? 0.035 : 0);
+  if (prevKey && prevCapture) playCardGlide("up", 0);
 
   // Launch outgoing card A return immediately (destination slot is already mounted).
   if (prevKey && prevCapture) {
@@ -447,7 +455,6 @@ function inspect(target: Inspection, event: MouseEvent) {
 
   const mySeq = ++inspectSeq;
   if (!nextClone || fromNextRect.width <= 0 || fromNextRect.height <= 0) {
-    playCardSound("place");
     return;
   }
 
@@ -459,13 +466,11 @@ function inspect(target: Inspection, event: MouseEvent) {
     const targetEl = dockCard.value;
     if (!targetEl) {
       nextClone.remove();
-      playCardSound("place");
       return;
     }
     const toRect = targetEl.getBoundingClientRect();
     if (toRect.width <= 0 || toRect.height <= 0) {
       nextClone.remove();
-      playCardSound("place");
       return;
     }
     launchCardFlight(nextKey, fromNextRect, toRect, nextClone, {
@@ -474,7 +479,6 @@ function inspect(target: Inspection, event: MouseEvent) {
       delay: prevKey ? 35 : 0,
       zIndex: 22,
       hideTarget: targetEl,
-      onArrive: () => playCardSound("place"),
     });
   });
 }
@@ -515,12 +519,11 @@ function takeMode(animateReturn = true, fadeOut = false) {
       inspection.value = null;
       reserveMode.value = false;
       hint.value = "";
-      playCardSound("lift");
+      playCardGlide("up");
       launchCardFlight(key, fromRect, toRect, clone, {
         direction: "up",
         duration: isReducedMotion.value ? 290 : 370,
         zIndex: 18,
-        onArrive: () => playCardSound("place"),
       });
       return;
     }
@@ -590,11 +593,18 @@ const pickFlights = new Map<HTMLElement, Animation>();
 const pendingDishReveals = new Set<() => void>();
 const dishRipples = new Set<HTMLElement>();
 
-function playPickSound(color: number, phase: "lift" | "land" | "return") {
-  if (!props.muted && typeof AudioContext !== "undefined") {
-    if (phase !== "land") unlock();
-    gemSound(color, phase);
-  }
+/** 宝石落入称量盘：按颜色材质 + 槽位序号音阶递增（每颗只响一次）。 */
+function playGemLand(color: number, slot: number) {
+  if (props.muted || typeof AudioContext === "undefined") return;
+  unlock();
+  gemCue(color, slot, { muted: props.muted });
+}
+
+/** 撤回 / 清空称量盘。 */
+function playDishCue(cue: "dish-return" | "dish-clear") {
+  if (props.muted || typeof AudioContext === "undefined") return;
+  unlock();
+  playCue(cue, { muted: props.muted });
 }
 
 function revealPendingDishGems() {
@@ -711,7 +721,6 @@ async function pick(color: number, event: MouseEvent) {
   const id = ++draftGemSeq;
   const index = draftItems.value.length;
   draftItems.value.push({ id, color });
-  playPickSound(color, "lift");
   await nextTick();
   animateDishFlip(prevDishRects);
   const dishButton = pan.value?.querySelector<HTMLElement>(`[data-dish-id="${id}"]`) ?? null;
@@ -734,7 +743,7 @@ async function pick(color: number, event: MouseEvent) {
     if (landed) return;
     landed = true;
     triggerDishLanding(dishButton, color);
-    playPickSound(color, "land");
+    playGemLand(color, index);
   };
 
   emit("gem-picked", { color, index, source, destination, sourceRect, onLand });
@@ -779,7 +788,7 @@ async function undo(index: number) {
   cancelFlights();
   draftItems.value.splice(index, 1);
   hint.value = "";
-  playPickSound(color, "return");
+  playDishCue("dish-return");
   if (sourceRect && sourceRect.width > 0 && bankGem) {
     emit("gem-returned", { color, index, sourceRect, destination: bankGem });
   }
@@ -798,11 +807,10 @@ function clearDraft() {
       flights.push({ color: entry.color, index, sourceRect, destination: bankGem });
     }
   });
-  const firstColor = draftItems.value[0]?.color ?? 0;
   cancelFlights();
   draftItems.value = [];
   hint.value = "";
-  playPickSound(firstColor, "return");
+  playDishCue("dish-clear");
   if (flights.length === 1) {
     emit("gem-returned", flights[0]);
   } else if (flights.length > 1) {

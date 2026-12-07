@@ -1,18 +1,130 @@
 import { normalizeGemColor } from "./gems/visuals";
 import type { GemColor } from "./gems/visuals";
 
-const MUTE_STORAGE_KEY = "atelier-muted";
+/**
+ * 琉光商会 · Daylight Atelier 声学引擎
+ *
+ * 主总线：Source →（可选远场低通）→ StereoPanner → Gain → Master Compressor → Master Gain → Destination
+ *
+ * - 预加载并解码 /sfx/*.wav 到内存 AudioBuffer 缓存（首次交互后温和并发加载，不阻塞首屏）；
+ * - 6 色宝石材质 + 连选音阶递增（称量盘第 1/2/3 颗 → +0/+2/+4 半音）；
+ * - 本地动作居中满音量；对手动作按视觉席位左右声像 + 远场低通柔化；
+ * - 静音开关与 localStorage 持久化；无 fetch / 无 AudioContext / 未加载完成时平滑回退到
+ *   内置轻量程序合成音，绝不抛未捕获异常。
+ */
 
-let ctx: AudioContext | undefined;
-let masterFilter: BiquadFilterNode | undefined;
-let mix: DynamicsCompressorNode | undefined;
-let tap: AudioBuffer | undefined;
-let paperSlide: AudioBuffer | undefined;
-let sessionMuted = false;
+const MUTE_STORAGE_KEY = "atelier-muted";
+const SFX_BASE = "/sfx/";
+const FAR_GAIN = 0.68;
+const FAR_LOWPASS_HZ = 4000;
+const RIVAL_PAN_SPREAD = 0.36;
+const MAX_CONCURRENT_LOADS = 4;
+const DEDUPE_WINDOW_MS = 45;
+const RECENT_LIMIT = 24;
+const MASTER_GAIN = 0.9;
+
+export const SFX_CUES = [
+  "gem-ruby",
+  "gem-sapphire",
+  "gem-emerald",
+  "gem-diamond",
+  "gem-onyx",
+  "gem-gold",
+  "dish-return",
+  "dish-clear",
+  "take-confirm",
+  "card-glide-down",
+  "card-glide-up",
+  "card-flip",
+  "buy-tier1",
+  "buy-tier2",
+  "buy-tier3",
+  "reserve-card",
+  "reserve-blind",
+  "return-gem",
+  "noble-visit",
+  "turn-mine",
+  "velvet-mat",
+  "victory-fanfare",
+  "game-end",
+] as const;
+
+export type SfxCue = (typeof SFX_CUES)[number];
+
+/** 颜色索引 0..5（红/蓝/绿/月白/紫晶/黄金）与宝石材质音效的对应关系。 */
+export const GEM_CUES: readonly SfxCue[] = [
+  "gem-ruby",
+  "gem-sapphire",
+  "gem-emerald",
+  "gem-diamond",
+  "gem-onyx",
+  "gem-gold",
+];
+
+/** 同一回合连选第 1/2/3 颗宝石的半音阶递增（+0 / +2 / +4 semitones）。 */
+export const GEM_LADDER_RATES: readonly number[] = [1, 1.1225, 1.2599];
 
 export interface SoundOptions {
   muted?: boolean;
 }
+
+export interface CueOptions extends SoundOptions {
+  /** 行动席位；用于自动判定远场与左右声像。 */
+  seat?: number;
+  /** 显式声像覆盖（-1..1）。 */
+  pan?: number;
+  /** 显式远场覆盖（低通 + 0.68× 音量）。 */
+  far?: boolean;
+  /** 播放速率覆盖。 */
+  rate?: number;
+  /** 延迟（秒）。 */
+  delay?: number;
+  /** 音量系数覆盖。 */
+  gain?: number;
+}
+
+export function gemCueForColor(color: GemColor | string): SfxCue {
+  return GEM_CUES[normalizeGemColor(color)];
+}
+
+export function ladderRate(slot: number): number {
+  const index = Math.max(0, Math.min(GEM_LADDER_RATES.length - 1, Math.trunc(slot) || 0));
+  return GEM_LADDER_RATES[index];
+}
+
+// ---------------------------------------------------------------------------
+// 席位布局 → 远场声像
+// ---------------------------------------------------------------------------
+
+let localSeat = -1;
+let seatTotal = 4;
+
+export function configureSeats(me: number, seats: number): void {
+  localSeat = Number.isFinite(me) ? Math.trunc(me) : -1;
+  seatTotal = Number.isFinite(seats) && seats > 0 ? Math.trunc(seats) : 4;
+}
+
+export function isFarSeat(seat: number): boolean {
+  return Number.isFinite(seat) && seat !== localSeat;
+}
+
+/** 对手席位按视觉顺序（左→右）映射到 -0.36 / 0 / +0.36。 */
+export function seatPan(seat: number): number {
+  if (!isFarSeat(seat)) return 0;
+  const order: number[] = [];
+  for (let index = 0; index < seatTotal; index++) {
+    if (index !== localSeat) order.push(index);
+  }
+  const position = order.indexOf(Math.trunc(seat));
+  if (position < 0 || order.length < 2) return 0;
+  return -RIVAL_PAN_SPREAD + (2 * RIVAL_PAN_SPREAD * position) / (order.length - 1);
+}
+
+// ---------------------------------------------------------------------------
+// 静音
+// ---------------------------------------------------------------------------
+
+let sessionMuted = false;
 
 export function isMuted(): boolean {
   try {
@@ -41,205 +153,377 @@ function shouldSkipSound(options?: SoundOptions): boolean {
   return options?.muted === true || isMuted();
 }
 
-export function unlock(): void {
-  if (typeof window === "undefined") return;
+// ---------------------------------------------------------------------------
+// 引擎状态
+// ---------------------------------------------------------------------------
+
+interface PlayRecord {
+  cue: string;
+  at: number;
+  outcome: "played" | "fallback" | "muted" | "deduped" | "no-context" | "suspended";
+  pan: number;
+  far: boolean;
+  rate: number;
+}
+
+let ctx: AudioContext | undefined;
+let bus: GainNode | undefined;
+let compressor: DynamicsCompressorNode | undefined;
+let master: GainNode | undefined;
+const buffers = new Map<string, AudioBuffer>();
+const fallbacks = new Map<string, AudioBuffer>();
+const loading = new Map<string, Promise<AudioBuffer | undefined>>();
+const lastPlayed = new Map<string, number>();
+const recent: PlayRecord[] = [];
+let preloadStarted = false;
+let loadFailures = 0;
+let suspendedQueue = 0;
+
+function record(entry: PlayRecord): void {
+  recent.push(entry);
+  if (recent.length > RECENT_LIMIT) recent.shift();
+}
+
+function createContext(): AudioContext | undefined {
+  if (ctx) return ctx;
+  if (typeof window === "undefined") return undefined;
   try {
-    if (!ctx) {
-      const AudioCtor =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtor) return;
-      ctx = new AudioCtor();
-
-      masterFilter = ctx.createBiquadFilter();
-      masterFilter.type = "lowpass";
-      masterFilter.frequency.value = 3400;
-      masterFilter.Q.value = 0.55;
-
-      mix = ctx.createDynamicsCompressor();
-      mix.threshold.value = -18;
-      mix.knee.value = 12;
-      mix.ratio.value = 3.5;
-
-      masterFilter.connect(mix);
-      mix.connect(ctx.destination);
-
-      tap = ctx.createBuffer(
-        1,
-        Math.ceil(ctx.sampleRate * 0.11),
-        ctx.sampleRate,
-      );
-      const wave = tap.getChannelData(0);
-      for (let i = 0; i < wave.length; i++) {
-        const t = i / ctx.sampleRate;
-        wave[i] =
-          0.12 *
-            Math.exp(-t * 95) *
-            (Math.sin(t * 760) + 0.42 * Math.sin(t * 1920)) +
-          0.055 * (Math.random() * 2 - 1) * Math.exp(-t * 185);
-      }
-
-      paperSlide = ctx.createBuffer(
-        1,
-        Math.ceil(ctx.sampleRate * 0.095),
-        ctx.sampleRate,
-      );
-      const brush = paperSlide.getChannelData(0);
-      let prev = 0;
-      for (let i = 0; i < brush.length; i++) {
-        const t = i / brush.length;
-        const env = Math.sin(Math.PI * t) ** 1.35;
-        const white = Math.random() * 2 - 1;
-        prev = prev * 0.62 + white * 0.38;
-        brush[i] = prev * env * 0.42;
-      }
-    }
-    if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => {});
-    }
+    const AudioCtor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtor) return undefined;
+    const created = new AudioCtor();
+    const input = created.createGain();
+    const mix = created.createDynamicsCompressor();
+    mix.threshold.value = -14;
+    mix.knee.value = 10;
+    mix.ratio.value = 4;
+    mix.attack.value = 0.004;
+    mix.release.value = 0.18;
+    const out = created.createGain();
+    out.gain.value = MASTER_GAIN;
+    input.connect(mix).connect(out).connect(created.destination);
+    ctx = created;
+    bus = input;
+    compressor = mix;
+    master = out;
+    return ctx;
   } catch {
-    /* Web Audio unavailable */
+    return undefined;
   }
 }
 
-function playTapImpulse(at: number, rate = 1, gainScale = 0.85) {
-  if (!ctx || !masterFilter || !tap) return;
-  const body = ctx.createBufferSource();
-  const bodyGain = ctx.createGain();
-  body.buffer = tap;
-  body.playbackRate.value = rate;
-  bodyGain.gain.value = gainScale;
-  body.connect(bodyGain).connect(masterFilter);
-  body.start(at);
+/** 首次用户交互后解锁音频并温和预加载全部音效。 */
+export function unlock(): void {
+  const context = createContext();
+  if (!context) return;
+  try {
+    if (context.state === "suspended") void context.resume().catch(() => {});
+  } catch {
+    /* ignore resume failures */
+  }
+  startPreload();
 }
 
-function playPartial(
-  at: number,
-  hz: number,
-  peak: number,
-  decay: number,
-  waveType: OscillatorType = "sine",
-) {
-  if (!ctx || !masterFilter) return;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = waveType;
-  osc.frequency.setValueAtTime(hz, at);
-  gain.gain.setValueAtTime(0.0001, at);
-  gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), at + 0.006);
-  gain.gain.exponentialRampToValueAtTime(0.0001, at + decay);
-  osc.connect(gain).connect(masterFilter);
-  osc.start(at);
-  osc.stop(at + decay + 0.015);
+// ---------------------------------------------------------------------------
+// 预加载与解码
+// ---------------------------------------------------------------------------
+
+function startPreload(): void {
+  if (preloadStarted) return;
+  preloadStarted = true;
+  if (typeof fetch !== "function" || !ctx) return;
+  const queue = [...SFX_CUES];
+  const worker = async (): Promise<void> => {
+    while (queue.length) {
+      const cue = queue.shift();
+      if (!cue) return;
+      await loadCue(cue);
+    }
+  };
+  const workers: Promise<void>[] = [];
+  for (let index = 0; index < MAX_CONCURRENT_LOADS; index++) workers.push(worker());
+  void Promise.all(workers).catch(() => {});
 }
 
-const ACTION_PITCHES = new Map<string, number[]>([
-  ["take", [587.33, 698.46, 880]],
-  ["buy", [392, 493.88, 587.33, 783.99]],
-  ["goal", [440, 554.37, 659.25, 880]],
-  ["reserve", [392, 523.25]],
-  ["blind", [392, 523.25]],
-  ["undo", [493.88, 392]],
-  ["return", [493.88, 392]],
-  ["tap", [698.46]],
-]);
-
-export function sound(type: string, options?: SoundOptions): void {
-  if (shouldSkipSound(options)) return;
-  if (!ctx || !masterFilter || ctx.state !== "running") return;
-
-  const start = ctx.currentTime;
-  playTapImpulse(
-    start,
-    0.92 + Math.random() * 0.14,
-    type === "undo" || type === "return" ? 0.5 : 0.78,
-  );
-
-  const pitches = ACTION_PITCHES.get(type) ?? [523.25, 659.25];
-
-  const stepSec = type === "buy" ? 0.058 : 0.064;
-  pitches.forEach((f, i) => {
-    const at = start + i * stepSec;
-    const falloff = 1 / (1 + 0.22 * i);
-    playPartial(at, f, 0.056 * falloff, 0.46, "triangle");
-    playPartial(at, f * 2.0, 0.016 * falloff, 0.22, "sine");
-    playPartial(at, f * 3.02, 0.006 * falloff, 0.11, "sine");
-  });
+function loadCue(cue: SfxCue): Promise<AudioBuffer | undefined> {
+  const cached = buffers.get(cue);
+  if (cached) return Promise.resolve(cached);
+  const existing = loading.get(cue);
+  if (existing) return existing;
+  const context = ctx;
+  const task = (async (): Promise<AudioBuffer | undefined> => {
+    if (!context || typeof fetch !== "function") return undefined;
+    try {
+      const response = await fetch(`${SFX_BASE}${cue}.wav`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.arrayBuffer();
+      const decoded = await context.decodeAudioData(data);
+      buffers.set(cue, decoded);
+      return decoded;
+    } catch {
+      loadFailures++;
+      return undefined;
+    } finally {
+      loading.delete(cue);
+    }
+  })();
+  loading.set(cue, task);
+  return task;
 }
+
+/** 等待全部音效解码完成（供自动化实测使用）。 */
+export function whenSfxReady(): Promise<void> {
+  startPreload();
+  const context = createContext();
+  if (!context) return Promise.resolve();
+  return Promise.all(SFX_CUES.map((cue) => loadCue(cue)))
+    .then(() => undefined)
+    .catch(() => undefined);
+}
+
+// ---------------------------------------------------------------------------
+// 内置轻量程序合成（降级回退）
+// ---------------------------------------------------------------------------
+
+const FALLBACK_HZ: Record<SfxCue, number> = {
+  "gem-ruby": 1560,
+  "gem-sapphire": 1860,
+  "gem-emerald": 1320,
+  "gem-diamond": 2180,
+  "gem-onyx": 880,
+  "gem-gold": 1180,
+  "dish-return": 988,
+  "dish-clear": 1175,
+  "take-confirm": 587,
+  "card-glide-down": 320,
+  "card-glide-up": 260,
+  "card-flip": 300,
+  "buy-tier1": 880,
+  "buy-tier2": 587,
+  "buy-tier3": 440,
+  "reserve-card": 2100,
+  "reserve-blind": 587,
+  "return-gem": 1175,
+  "noble-visit": 440,
+  "turn-mine": 880,
+  "velvet-mat": 240,
+  "victory-fanfare": 392,
+  "game-end": 294,
+};
+
+function fallbackBuffer(context: AudioContext, cue: SfxCue): AudioBuffer | undefined {
+  const cached = fallbacks.get(cue);
+  if (cached) return cached;
+  try {
+    const base = FALLBACK_HZ[cue] ?? 660;
+    const length = Math.ceil(context.sampleRate * 0.24);
+    const buffer = context.createBuffer(1, length, context.sampleRate);
+    const wave = buffer.getChannelData(0);
+    const noise = cue.startsWith("card") || cue === "velvet-mat";
+    let brown = 0;
+    for (let i = 0; i < wave.length; i++) {
+      const t = i / context.sampleRate;
+      const env = Math.exp(-t * 16) * (1 - Math.exp(-t / 0.002));
+      const tone =
+        Math.sin(2 * Math.PI * base * t) +
+        0.32 * Math.sin(2 * Math.PI * base * 2.756 * t) * Math.exp(-t * 22);
+      brown = brown * 0.72 + (Math.random() * 2 - 1) * 0.28;
+      wave[i] = noise
+        ? brown * Math.sin(Math.PI * (i / wave.length)) ** 1.4 * 0.5
+        : tone * env * 0.3;
+    }
+    fallbacks.set(cue, buffer);
+    return buffer;
+  } catch {
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 播放
+// ---------------------------------------------------------------------------
+
+function jitter(): number {
+  return 1 + (Math.random() * 2 - 1) * 0.02;
+}
+
+export function playCue(cue: SfxCue, options: CueOptions = {}): void {
+  const far = options.far ?? (options.seat !== undefined && isFarSeat(options.seat));
+  const pan = options.pan ?? (options.seat !== undefined ? seatPan(options.seat) : 0);
+  const rate = options.rate ?? jitter();
+  const base: Omit<PlayRecord, "outcome"> = {
+    cue,
+    at: Date.now(),
+    pan: Math.round(pan * 1000) / 1000,
+    far,
+    rate: Math.round(rate * 1000) / 1000,
+  };
+
+  if (shouldSkipSound(options)) {
+    record({ ...base, outcome: "muted" });
+    return;
+  }
+  const context = createContext();
+  if (!context || !bus) {
+    record({ ...base, outcome: "no-context" });
+    return;
+  }
+  if (context.state !== "running") {
+    // 首次手势后 resume() 是异步的：允许少量排队（恢复后立即播放），
+    // 但避免上下文长期挂起时堆积一大堆声音一起炸出来。
+    try {
+      void context.resume().catch(() => {});
+    } catch {
+      /* ignore */
+    }
+    if (suspendedQueue >= 3) {
+      record({ ...base, outcome: "suspended" });
+      return;
+    }
+    suspendedQueue++;
+  } else {
+    suspendedQueue = 0;
+  }
+
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const previous = lastPlayed.get(cue);
+  if (previous !== undefined && now - previous < DEDUPE_WINDOW_MS) {
+    record({ ...base, outcome: "deduped" });
+    return;
+  }
+  lastPlayed.set(cue, now);
+
+  const decoded = buffers.get(cue);
+  const buffer = decoded ?? fallbackBuffer(context, cue);
+  if (!buffer) {
+    record({ ...base, outcome: "no-context" });
+    return;
+  }
+
+  try {
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+
+    let node: AudioNode = source;
+    if (far) {
+      const soften = context.createBiquadFilter();
+      soften.type = "lowpass";
+      soften.frequency.value = FAR_LOWPASS_HZ;
+      soften.Q.value = 0.5;
+      node.connect(soften);
+      node = soften;
+    }
+    if (typeof context.createStereoPanner === "function") {
+      const panner = context.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, pan));
+      node.connect(panner);
+      node = panner;
+    }
+    const voice = context.createGain();
+    voice.gain.value = (options.gain ?? 1) * (far ? FAR_GAIN : 1);
+    node.connect(voice).connect(bus);
+    source.start(context.currentTime + Math.max(0, options.delay ?? 0));
+    record({ ...base, outcome: decoded ? "played" : "fallback" });
+  } catch {
+    record({ ...base, outcome: "no-context" });
+  }
+}
+
+/** 宝石落入称量盘：按颜色材质 + 槽位序号音阶递增。 */
+export function gemCue(color: GemColor | string, slot = 0, options: CueOptions = {}): void {
+  playCue(gemCueForColor(color), { ...options, rate: (options.rate ?? 1) * ladderRate(slot) });
+}
+
+export function buyCue(tier: number, options: CueOptions = {}): void {
+  const index = Math.max(1, Math.min(3, Math.trunc(tier) + 1));
+  playCue(`buy-tier${index}` as SfxCue, options);
+}
+
+// ---------------------------------------------------------------------------
+// 兼容旧接口（motion.ts / 既有调用点）
+// ---------------------------------------------------------------------------
 
 export type GemSoundPhase = "lift" | "return" | "land" | "blocked";
-
-const STONE_PITCHES = [587.33, 698.46, 659.25, 880, 783.99, 493.88] as const;
+export type CardSoundPhase = "lift" | "place";
 
 export function gemSound(
   color: GemColor | string,
   phase: GemSoundPhase,
-  options?: SoundOptions,
+  options?: CueOptions,
 ): void {
-  if (shouldSkipSound(options)) return;
-  if (!ctx || !masterFilter || ctx.state !== "running") return;
-
-  const index = normalizeGemColor(color);
-  const pitch = STONE_PITCHES[index];
-  const at = ctx.currentTime;
-
-  if (phase === "blocked") {
-    playTapImpulse(at, 0.68, 0.42);
-    playPartial(at, 210, 0.026, 0.075, "triangle");
+  if (phase === "land") {
+    gemCue(color, 0, options);
     return;
   }
-
   if (phase === "lift") {
-    playTapImpulse(at, 1.08 + index * 0.03, 0.42);
-    playPartial(at, pitch, 0.042, 0.15, "triangle");
-    playPartial(at, pitch * 2.42, 0.011, 0.08, "sine");
+    gemCue(color, 0, { ...options, gain: (options?.gain ?? 1) * 0.45, rate: (options?.rate ?? 1) * 1.12 });
     return;
   }
-
   if (phase === "return") {
-    playTapImpulse(at, 0.84, 0.38);
-    playPartial(at, pitch * 0.82, 0.036, 0.13, "triangle");
-    playPartial(at + 0.035, pitch * 0.68, 0.024, 0.11, "sine");
+    playCue("dish-return", options);
     return;
   }
-
-  // A short low impact under the longer crystalline ring.
-  playTapImpulse(at, 0.96 + (index % 3) * 0.04, 0.62);
-  playPartial(at, 178, 0.052, 0.072, "sine");
-  playPartial(at, pitch, 0.054, 0.32, "triangle");
-  playPartial(at, pitch * 2.48, 0.014, 0.14, "sine");
+  // blocked：保持克制，只给一个极轻的低频木质闷响
+  playCue("velvet-mat", { ...options, gain: (options?.gain ?? 1) * 0.5, rate: 0.7 });
 }
 
-export type CardSoundPhase = "lift" | "place";
+export function cardSound(phase: CardSoundPhase, options?: CueOptions): void {
+  playCue(phase === "lift" ? "card-glide-down" : "card-glide-up", options);
+}
 
-export function cardSound(
-  phase: CardSoundPhase,
-  options?: SoundOptions,
-): void {
-  if (shouldSkipSound(options)) return;
-  if (!ctx || !masterFilter || !paperSlide || ctx.state !== "running") return;
+const LEGACY_CUES: Record<string, SfxCue> = {
+  take: "take-confirm",
+  buy: "buy-tier1",
+  goal: "noble-visit",
+  reserve: "reserve-card",
+  blind: "reserve-blind",
+  undo: "dish-return",
+  return: "dish-return",
+  tap: "card-glide-down",
+};
 
-  const at = ctx.currentTime;
-  const source = ctx.createBufferSource();
-  const filter = ctx.createBiquadFilter();
-  const gain = ctx.createGain();
+export function sound(type: string, options?: CueOptions): void {
+  playCue(LEGACY_CUES[type] ?? "card-glide-down", options);
+}
 
-  source.buffer = paperSlide;
-  source.playbackRate.value = phase === "lift" ? 1.12 : 0.92;
+// ---------------------------------------------------------------------------
+// 调试接口
+// ---------------------------------------------------------------------------
 
-  filter.type = "bandpass";
-  filter.frequency.setValueAtTime(phase === "lift" ? 1420 : 980, at);
-  filter.Q.value = 1.45;
+export interface AudioDebugInfo {
+  muted: boolean;
+  contextState: string;
+  decoded: number;
+  expected: number;
+  pending: number;
+  loadFailures: number;
+  recent: PlayRecord[];
+  cues: readonly string[];
+  gemCues: readonly string[];
+  ladderRates: readonly number[];
+  seatPan: (seat: number) => number;
+  gemCueForColor: (color: GemColor | string) => SfxCue;
+}
 
-  gain.gain.setValueAtTime(0.0001, at);
-  gain.gain.exponentialRampToValueAtTime(phase === "lift" ? 0.045 : 0.036, at + 0.018);
-  gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.092);
+export function audioDebug(): AudioDebugInfo {
+  return {
+    muted: isMuted(),
+    contextState: ctx?.state ?? "none",
+    decoded: buffers.size,
+    expected: SFX_CUES.length,
+    pending: loading.size,
+    loadFailures,
+    recent: recent.map((entry) => ({ ...entry })),
+    cues: SFX_CUES,
+    gemCues: GEM_CUES,
+    ladderRates: GEM_LADDER_RATES,
+    seatPan,
+    gemCueForColor,
+  };
+}
 
-  source.connect(filter).connect(gain).connect(masterFilter);
-  source.start(at);
-
-  if (phase === "place") {
-    playTapImpulse(at + 0.025, 0.86, 0.24);
-  }
+if (typeof window !== "undefined") {
+  (window as Window & { __gemAudioDebug?: () => AudioDebugInfo }).__gemAudioDebug = audioDebug;
 }
