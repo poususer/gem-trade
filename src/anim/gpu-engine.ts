@@ -1,5 +1,13 @@
 import * as JewelsModule from "../gems/jewels";
 import { defaultGemPose, normalizeGemColor } from "../gems/visuals";
+import type {
+  AnchorBox,
+  MotionPreset,
+  PlaybackContext,
+  TransitionEngine as SharedTransitionEngine,
+  TransitionEvent,
+  TransitionMove,
+} from "./types";
 
 interface JewelsRuntime {
   THREE: any;
@@ -16,47 +24,9 @@ const createGemMesh = jewels.mesh;
 
 export type GpuPresetId = "daylight" | "gala";
 
-export interface GpuTransitionPreset {
-  id: GpuPresetId;
-  gemDurationMs: number;
-  cardDurationMs: number;
-  refillDelayMs: number;
-  staggerMs: number;
-  arcLiftPx: number;
-  gemEasing: string;
-  cardEasing: string;
-  trailStyle: "soft-gold" | "prismatic-spark";
-  rippleColor: string;
-  cardFlip3D: boolean;
-  cardTiltDeg: number;
-}
-
-export interface GpuMoveVariant {
-  color?: number | string;
-  style?: string;
-  id?: number | string;
-  fallback?: boolean;
-  bubble?: boolean;
-}
-
-export interface GpuTransitionMove {
-  from: string;
-  to: string;
-  piece: string;
-  count?: number;
-  variant?: GpuMoveVariant;
-  fallback?: boolean;
-  bubble?: boolean;
-  ordinal?: number;
-}
-
-export interface GpuTransitionEvent {
-  gameId: string;
-  seq: number;
-  seat: number | string;
-  kind: string;
-  moves: readonly GpuTransitionMove[];
-}
+export type GpuTransitionPreset = MotionPreset;
+export type GpuTransitionMove = TransitionMove;
+export type GpuTransitionEvent = TransitionEvent;
 
 export interface GpuAnchorRect {
   x: number;
@@ -71,31 +41,8 @@ export interface GpuAnchorRect {
   el?: Element | null;
 }
 
-export interface GpuTransitionContext {
-  resolveAnchor: (anchor: any) => GpuAnchorRect | null | undefined;
-  sourceOverrides?:
-    | Record<string, GpuAnchorRect>
-    | Map<string, GpuAnchorRect>
-    | readonly GpuAnchorRect[]
-    | ((anchor: any, index?: number) => GpuAnchorRect | null | undefined);
-  snapshotRects?:
-    | Record<string, GpuAnchorRect>
-    | Map<string, GpuAnchorRect>
-    | readonly GpuAnchorRect[]
-    | ((anchor: any, index?: number) => GpuAnchorRect | null | undefined);
-  compressed?: boolean;
-  reducedMotion?: boolean;
-  onArrive?: (move: any, event?: any) => void;
-}
-
-export interface TransitionEngine {
-  readonly id: string;
-  mount(hostEl: HTMLElement): void;
-  setPreset(preset: GpuTransitionPreset): void;
-  playEvent(event: GpuTransitionEvent, ctx: GpuTransitionContext): Promise<void>;
-  cancelAll(): void;
-  dispose(): void;
-}
+export type GpuTransitionContext = PlaybackContext;
+export type TransitionEngine = SharedTransitionEngine;
 
 export interface GpuEngineStats {
   contextLost: boolean;
@@ -103,6 +50,9 @@ export interface GpuEngineStats {
   activeParticles: number;
   rafRunning: boolean;
   webglContexts: number;
+  oldestParticleAge: number;
+  shortestParticleLife: number;
+  lastDeltaSeconds: number;
 }
 
 export interface GpuTransitionEngine extends TransitionEngine {
@@ -201,6 +151,7 @@ interface Ripple {
 
 const DEFAULT_PRESET: GpuTransitionPreset = {
   id: "daylight",
+  label: "GPU 日光工坊",
   gemDurationMs: 610,
   cardDurationMs: 660,
   refillDelayMs: 180,
@@ -392,6 +343,19 @@ function asRect(value: unknown): NormalizedRect | null {
   };
 }
 
+function toAnchorBox(rect: NormalizedRect): AnchorBox {
+  return {
+    left: rect.x,
+    top: rect.y,
+    width: rect.w,
+    height: rect.h,
+    cx: rect.x + rect.w / 2,
+    cy: rect.y + rect.h / 2,
+    fallback: rect.fallback,
+    element: rect.el instanceof HTMLElement ? rect.el : null,
+  };
+}
+
 function lookupRect(source: unknown, key: string, index: number) {
   if (!source) return null;
   if (source instanceof Map) {
@@ -416,26 +380,23 @@ function withRect(
   source: GpuTransitionContext["sourceOverrides"],
   key: string,
   rect: NormalizedRect,
-): GpuTransitionContext["sourceOverrides"] {
-  if (source instanceof Map) {
-    const next = new Map(source);
-    next.set(key, rect);
-    return next;
-  }
-  if (typeof source === "function") {
-    return (anchor: any, index?: number) =>
-      String(anchor) === key ? rect : source(anchor, index);
-  }
-  const next: Record<string, GpuAnchorRect> = {};
-  if (source && typeof source === "object" && !Array.isArray(source)) {
-    Object.assign(next, source);
-  }
-  next[key] = rect;
+): Map<string, AnchorBox> {
+  const next = new Map(source ?? []);
+  next.set(key, {
+    left: rect.x,
+    top: rect.y,
+    width: rect.w,
+    height: rect.h,
+    cx: rect.x + rect.w / 2,
+    cy: rect.y + rect.h / 2,
+    fallback: rect.fallback,
+    element: rect.el instanceof HTMLElement ? rect.el : null,
+  });
   return next;
 }
 
 function pieceOf(move: GpuTransitionMove) {
-  return String(move?.piece ?? "").toLowerCase();
+  return move?.piece?.kind ?? "";
 }
 
 function isGemMove(move: GpuTransitionMove) {
@@ -443,22 +404,18 @@ function isGemMove(move: GpuTransitionMove) {
 }
 
 function gemColor(move: GpuTransitionMove) {
-  const raw = move?.variant?.color ?? 0;
+  const raw = move?.piece?.kind === "gem" ? move.piece.color : 0;
   return normalizeGemColor(raw as any);
 }
 
 function moveCount(move: GpuTransitionMove) {
-  const count = Number(move?.count ?? 1);
+  const count =
+    move?.piece?.kind === "gem" ? Number(move.piece.count ?? 1) : 1;
   return Number.isFinite(count) ? Math.max(1, Math.trunc(count)) : 1;
 }
 
 function shouldFallbackMove(move: GpuTransitionMove) {
-  if (move?.fallback === true || move?.bubble === true) return true;
-  if (move?.variant?.fallback === true || move?.variant?.bubble === true) {
-    return true;
-  }
-  const style = String(move?.variant?.style ?? "").toLowerCase();
-  return style.includes("bubble") || style.includes("fallback");
+  return move?.piece?.kind !== "gem";
 }
 
 function disposeMesh(mesh: any) {
@@ -522,6 +479,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
   private initFailed = false;
   private rafId = 0;
   private lastFrame = 0;
+  private lastDelta = 0;
   private flightSeq = 0;
   private lastNotified: boolean | null = null;
   private listenersAttached = false;
@@ -596,6 +554,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
           : DEFAULT_PRESET.rippleColor,
       cardFlip3D: merged.cardFlip3D !== false,
       cardTiltDeg: finite(merged.cardTiltDeg, DEFAULT_PRESET.cardTiltDeg),
+      label: merged.label || DEFAULT_PRESET.label,
     };
     this.gemEase = easingFor(this.preset.gemEasing);
     try {
@@ -776,12 +735,25 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       !this.gl.isContextLost()
         ? 1
         : 0;
+    const oldestParticleAge = this.particles.reduce(
+      (oldest, particle) => Math.max(oldest, particle.age),
+      0,
+    );
+    const shortestParticleLife = this.particles.reduce(
+      (shortest, particle) => Math.min(shortest, particle.life),
+      Number.POSITIVE_INFINITY,
+    );
     return {
       contextLost: this.contextLost,
       activeGems: this.flights.length,
       activeParticles: this.particles.length,
       rafRunning: this.rafId !== 0,
       webglContexts: ownContext + gemWebglContextCount(),
+      oldestParticleAge,
+      shortestParticleLife: Number.isFinite(shortestParticleLife)
+        ? shortestParticleLife
+        : 0,
+      lastDeltaSeconds: this.lastDelta,
     };
   }
 
@@ -1073,14 +1045,16 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       this.clearCanvas();
       return;
     }
-    const dt = this.lastFrame
-      ? clamp((now - this.lastFrame) / 1000, 0, 0.05)
+    const rawDt = this.lastFrame
+      ? clamp((now - this.lastFrame) / 1000, 0, 30)
       : 1 / 60;
+    const dt = Math.min(rawDt, 0.05);
+    this.lastDelta = rawDt;
     this.lastFrame = now;
     try {
       this.updateFlights(now, dt);
-      this.updateParticles(dt);
-      this.updateRipples(dt);
+      this.updateParticles(dt, rawDt);
+      this.updateRipples(rawDt);
       this.buildTrail();
       this.writeParticles();
       if (this.scene && this.camera && this.renderer) {
@@ -1309,8 +1283,8 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       ...ctx,
       resolveAnchor: (anchor: any) => {
         const key = String(anchor);
-        if (key === String(move.from)) return fromRect;
-        if (key === String(move.to)) return toRect;
+        if (key === String(move.from)) return toAnchorBox(fromRect);
+        if (key === String(move.to)) return toAnchorBox(toRect);
         try {
           return baseResolve?.(anchor) ?? null;
         } catch {
@@ -1377,8 +1351,8 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
         ...flight.ctx,
         resolveAnchor: (anchor: any) => {
           const key = String(anchor);
-          if (key === fromKey) return currentRect;
-          if (key === toKey) return flight.to;
+          if (key === fromKey) return toAnchorBox(currentRect);
+          if (key === toKey) return toAnchorBox(flight.to);
           try {
             return baseResolve?.(anchor) ?? null;
           } catch {
@@ -1396,7 +1370,10 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       };
       const move: GpuTransitionMove = {
         ...flight.move,
-        count: 1,
+        piece:
+          flight.move.piece.kind === "gem"
+            ? { ...flight.move.piece, count: 1 }
+            : flight.move.piece,
       };
       const event: GpuTransitionEvent = { ...flight.event, moves: [move] };
       guardTimer = this.schedule(settle, 6000);
@@ -1424,7 +1401,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     if (tracker.arrived || tracker.completed) return;
     tracker.arrived = true;
     try {
-      tracker.ctx.onArrive?.(tracker.move, tracker.event);
+      tracker.ctx.onArrive?.(tracker.move, toAnchorBox(tracker.toRect));
     } catch {
       /* arrival hooks stay isolated from the engine loop */
     }
@@ -1652,21 +1629,21 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     this.particles.push(particle);
   }
 
-  private updateParticles(dt: number) {
+  private updateParticles(motionDt: number, ageDt: number = motionDt) {
     for (let index = this.particles.length - 1; index >= 0; index -= 1) {
       const particle = this.particles[index];
-      particle.age += dt;
+      particle.age += ageDt;
       if (particle.age >= particle.life) {
         this.particles.splice(index, 1);
         continue;
       }
-      particle.x += particle.vx * dt;
-      particle.y += particle.vy * dt;
-      particle.z += particle.vz * dt;
-      particle.vx *= Math.pow(particle.drag, dt * 60);
-      particle.vy *= Math.pow(particle.drag, dt * 60);
-      particle.vz *= Math.pow(particle.drag, dt * 60);
-      particle.vy += particle.gravity * dt;
+      particle.x += particle.vx * motionDt;
+      particle.y += particle.vy * motionDt;
+      particle.z += particle.vz * motionDt;
+      particle.vx *= Math.pow(particle.drag, motionDt * 60);
+      particle.vy *= Math.pow(particle.drag, motionDt * 60);
+      particle.vz *= Math.pow(particle.drag, motionDt * 60);
+      particle.vy += particle.gravity * motionDt;
     }
   }
 

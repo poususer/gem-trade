@@ -1,33 +1,19 @@
-import type { Card, Goal } from "../types";
+import type {
+  TransitionEvent,
+  TransitionKind,
+  TransitionMove,
+  TransitionPiece,
+  TransitionVariant,
+} from "../types";
 
 export type AnimationStyleId = "gpu" | "daylight" | "gala" | "reduced";
-export type TransitionKind = "take" | "buy" | "reserve" | "return" | "goal";
-export type TransitionVariant =
-  | "taken" | "paid" | "returned" | "reserveGold"
-  | "buyCard" | "reserveCard" | "refill" | "noble";
-
-export type TransitionPiece =
-  | { kind: "gem"; color: number; count: number }
-  | { kind: "card"; card: Card }
-  | { kind: "cardBack"; tier: number }
-  | { kind: "noble"; goal: Goal };
-
-export interface TransitionMove {
-  id: string;
-  from: string;
-  to: string;
-  piece: TransitionPiece;
-  variant: TransitionVariant;
-  phase?: "primary" | "refill" | "after";
-}
-
-export interface TransitionEvent {
-  gameId: string;
-  seq: number;
-  seat: number;
-  kind: TransitionKind;
-  moves: TransitionMove[];
-}
+export type {
+  TransitionEvent,
+  TransitionKind,
+  TransitionMove,
+  TransitionPiece,
+  TransitionVariant,
+};
 
 export interface AnchorBox {
   left: number;

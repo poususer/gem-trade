@@ -7,6 +7,9 @@ import RivalVelvetMat from "./RivalVelvetMat.vue";
 import WorkshopTray from "./WorkshopTray.vue";
 import { glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import { colors, labels, type Action, type Card, type Goal, type ModelChoice, type Player, type Room, type Seat } from "./types";
+import { ANIMATION_STYLES, type AnimationStyleId } from "./anim";
+import { measureAnchorElement } from "./anim/anchors";
+import type { AnchorBox, TransitionEvent } from "./anim/types";
 import "./daylight-table.css";
 
 type RescueFrame = { type: "rescue"; seat: number; seq: number } & (
@@ -32,6 +35,9 @@ const props = withDefaults(defineProps<{
   canConfigure?: boolean;
   connectionStatus?: string;
   animatePicks?: boolean;
+  animationStyle?: AnimationStyleId;
+  animationContextLost?: boolean;
+  animationStatus?: string;
 }>(), { animatePicks: true });
 const emit = defineEmits<{
   act: [action: Action];
@@ -41,6 +47,7 @@ const emit = defineEmits<{
   restart: [];
   exit: [];
   "gem-picked": [flight: PickFlight];
+  "set-animation-style": [style: AnimationStyleId];
 }>();
 defineSlots<{
   "bank-stone"(props: { color: number; count: number; disabled: boolean }): unknown;
@@ -572,6 +579,65 @@ function changeControl() {
   if (menu.value) menu.value.open = false;
   emit("send", { type: isAway.value ? "back" : "away" });
 }
+
+function chooseAnimationStyle(style: AnimationStyleId) {
+  emit("set-animation-style", style);
+}
+
+function captureTransitionSources(events: readonly TransitionEvent[]) {
+  const sourceOverrides = new Map<string, AnchorBox>();
+  const adjusted = events.map((event) => {
+    if (event.seat !== props.room.me) return event;
+    const moves = event.moves.flatMap((move) => {
+      const piece = move.piece;
+      if (event.kind === "take" && piece.kind === "gem" && draft.value.length) {
+        const used = new Set<number>();
+        const expanded = [];
+        let matched = true;
+        for (let index = 0; index < piece.count; index++) {
+          const draftIndex = draft.value.findIndex(
+            (color, candidate) => color === piece.color && !used.has(candidate),
+          );
+          if (draftIndex < 0) {
+            matched = false;
+            break;
+          }
+          used.add(draftIndex);
+          const anchor = tableRoot.value?.querySelector<HTMLElement>(
+            `[data-fly-anchor="dish:${draftIndex}"]`,
+          );
+          const box = measureAnchorElement(anchor);
+          if (box) sourceOverrides.set(`dish:${draftIndex}`, box);
+          expanded.push({
+            ...move,
+            id: `${move.id}:dish:${draftIndex}`,
+            from: `dish:${draftIndex}`,
+            piece: { ...piece, count: 1 },
+          });
+        }
+        return matched ? expanded : [move];
+      }
+
+      if (
+        event.kind === "buy" &&
+        move.piece.kind === "card" &&
+        selectedCard.value?.id === move.piece.card.id &&
+        dockCard.value
+      ) {
+        const box = measureAnchorElement(dockCard.value);
+        if (box) {
+          sourceOverrides.set("dock:card", box);
+          return [{ ...move, from: "dock:card" }];
+        }
+      }
+      return [move];
+    });
+    return moves === event.moves ? event : { ...event, moves };
+  });
+  return { events: adjusted, sourceOverrides };
+}
+
+defineExpose({ captureTransitionSources });
 </script>
 
 <template>
@@ -596,6 +662,24 @@ function changeControl() {
             @click="changeControl"
           >{{ isAway ? '收回席位' : '交给 AI 托管' }}</button>
           <button v-if="game.done" type="button" @click="openSheet({ kind: 'results' })">对局结算</button>
+          <div class="dl-anim-picker" role="group" aria-label="动画风格">
+            <span class="dl-anim-title">动画风格</span>
+            <div class="dl-anim-options">
+              <button
+                v-for="option in ANIMATION_STYLES"
+                :key="option.id"
+                type="button"
+                :class="{ 'is-active': (animationStyle || 'gpu') === option.id }"
+                :aria-pressed="(animationStyle || 'gpu') === option.id"
+                @click="chooseAnimationStyle(option.id)"
+              >{{ option.label }}</button>
+            </div>
+            <p
+              v-if="animationStatus || (animationContextLost && animationStyle === 'gpu')"
+              class="dl-anim-status"
+              role="status"
+            >{{ animationStatus || 'GPU 已降级为 DOM 流光' }}</p>
+          </div>
         </div>
       </details>
     </header>
@@ -712,12 +796,13 @@ function changeControl() {
         <aside class="dl-cabinet">
           <section class="dl-cameos">
             <h2>贵族</h2>
-            <div class="dl-nobles">
+            <div class="dl-nobles" data-fly-anchor="noble:cabinet">
               <button
                 v-for="goal in game.goals"
                 :key="goal.id"
                 type="button"
                 class="dl-noble"
+                :data-fly-anchor="'noble:' + goal.id"
                 :class="{ 'dl-reserve-ready': noblePhase && actionFor('goal', goal.id) }"
                 :aria-label="goal.name + '，声望 3，查看领取门槛'"
                 @click="openSheet({ kind: 'noble', goal })"
@@ -790,6 +875,7 @@ function changeControl() {
                 :key="activeSlot!"
                 ref="dockCard"
                 class="dl-docked-card"
+                data-fly-anchor="dock:card"
                 :class="selectedCard ? ['dl-card', { 'dl-affordable': canAfford(selectedCard) }] : 'dl-deck'"
                 :style="{ '--dl-card-ratio': dockRatio }"
                 :data-tier="blindTier"

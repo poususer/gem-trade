@@ -18,6 +18,8 @@ export interface TransitionQueueOptions {
   isReducedMotion?: () => boolean;
   /** Optional error hook; queue always isolates playback errors so game state is never blocked. */
   onError?: (error: unknown, event: TransitionEvent) => void;
+  /** Fired once when a fresh event starts playing, before engine work begins. */
+  onEventStart?: (event: TransitionEvent) => void;
   /** Automatically cancel active/queued flights on viewport resize or page hide. Default: true */
   autoCancelOnViewportChange?: boolean;
 }
@@ -75,6 +77,7 @@ export class TransitionQueue {
   private readonly compressionThresholdMs: number;
   private readonly isReducedMotion?: () => boolean;
   private readonly onError?: (error: unknown, event: TransitionEvent) => void;
+  private readonly onEventStart?: (event: TransitionEvent) => void;
   private readonly autoCancelOnViewportChange: boolean;
   private readonly handleWindowResize = (): void => {
     if (this.running || this.pending.length > 0) this.cancelAll();
@@ -99,6 +102,7 @@ export class TransitionQueue {
     this.compressionThresholdMs = Math.max(100, options.compressionThresholdMs ?? 800);
     this.isReducedMotion = options.isReducedMotion;
     this.onError = options.onError;
+    this.onEventStart = options.onEventStart;
     this.autoCancelOnViewportChange = options.autoCancelOnViewportChange !== false;
     if (this.autoCancelOnViewportChange && typeof window !== "undefined") {
       window.addEventListener("resize", this.handleWindowResize, { passive: true });
@@ -309,6 +313,11 @@ export class TransitionQueue {
         this.activeEstimatedRemainingMs = compressed ? 150 : item.estimatedMs;
 
         try {
+          try {
+            this.onEventStart?.(event);
+          } catch {
+            // Sound and diagnostics hooks never block state or presentation.
+          }
           await engine.playEvent(event, ctx);
         } catch (error) {
           this.safeCancelEngine();

@@ -114,6 +114,50 @@
   box-shadow: 0 4px 12px #49361e30;
 }
 .dl-table .dl-menu-items button { white-space: nowrap; text-align: left; }
+.dl-anim-picker {
+  display: grid;
+  gap: 4px;
+  width: 188px;
+  padding-top: 5px;
+  border-top: 1px solid #d8c9ad;
+}
+.dl-anim-title {
+  color: #6d5a42;
+  font: 700 10px/1.2 var(--dl-serif);
+  letter-spacing: 0.08em;
+}
+.dl-table .dl-anim-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+}
+.dl-table .dl-anim-options button {
+  min-height: 27px;
+  padding: 4px 5px;
+  border: 1px solid #c8b797;
+  border-radius: 4px;
+  background: #fffdf5;
+  color: #4f4334;
+  text-align: center;
+  white-space: normal;
+  font-size: 10px;
+  line-height: 1.15;
+}
+.dl-table .dl-anim-options button.is-active {
+  border-color: #2d6657;
+  background: #315e4f;
+  color: #fff8e6;
+  box-shadow: inset 0 0 0 1px #d9c48c;
+}
+.dl-table .dl-anim-status {
+  margin: 0;
+  padding: 4px 5px;
+  border-radius: 3px;
+  background: #ede4cf;
+  color: #745a31;
+  font-size: 10px;
+  line-height: 1.25;
+}
 
 .dl-table .dl-layout {
   --dl-bench-height: 156px;

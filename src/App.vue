@@ -1,12 +1,22 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
-import type { Room, Action } from "./types";
+import type { Room, Action, TransitionEvent } from "./types";
 import DaylightTable from "./DaylightTable.vue";
 import GemStone from "./GemStone.vue";
 import LobbyView from "./LobbyView.vue";
 import ModelConfigModal from "./ModelConfigModal.vue";
+import TableStage from "./TableStage.vue";
 import { flyGemToTarget } from "./motion";
 import { unlock, sound, gemSound, setMuted } from "./audio";
+import {
+  normalizeAnimationStyle,
+  readAnimationStyle,
+  type AnimationStatus,
+  type AnimationStyleId,
+  type PlayAnimationOptions,
+} from "./anim";
+import { captureAnchorSnapshot } from "./anim/anchors";
+import type { AnchorBox } from "./anim/types";
 const room = ref<Room | null>(null),
   g = computed(() => room.value?.game),
   me = computed(() => room.value?.me ?? -1);
@@ -32,6 +42,23 @@ const canConfigure = computed(
   () => isLocalClient.value && !configDenied.value,
 );
 const status = ref("");
+const animationStyle = ref<AnimationStyleId>(readAnimationStyle());
+const animationContextLost = ref(false);
+const animationStatus = ref("");
+const tableStage = ref<{
+  play(events: TransitionEvent | readonly TransitionEvent[], options?: PlayAnimationOptions): void;
+  syncState(gameId: string | null, seq: number): void;
+  clear(): void;
+  whenIdle(): Promise<void>;
+} | null>(null);
+const daylightTable = ref<{
+  captureTransitionSources(events: readonly TransitionEvent[]): {
+    events: TransitionEvent[];
+    sourceOverrides: Map<string, AnchorBox>;
+  };
+} | null>(null);
+let animationGameId: string | null = null;
+let lastTransitionSeq = -1;
 onUnmounted(() => {
   clearTimeout(copyTimer);
 });
@@ -100,16 +127,63 @@ function connect(frame: Record<string, unknown>) {
       return;
     }
     if (data.event === "state") {
-      const old = g.value?.seq;
       if (!room.value || g.value || data.game || pending.value) error.value = "";
+      let playback: {
+        events: TransitionEvent[];
+        options: PlayAnimationOptions;
+      } | null = null;
+      let syncGame: { gameId: string; seq: number } | null = null;
+      const nextGame = data.game as Room["game"];
+      if (nextGame) {
+        const sameGame = animationGameId === nextGame.gameId;
+        const liveTable = sameGame && !!room.value;
+        if (!liveTable) {
+          animationGameId = nextGame.gameId;
+          lastTransitionSeq = nextGame.seq;
+          syncGame = { gameId: nextGame.gameId, seq: nextGame.seq };
+        } else {
+          const fresh = (nextGame.transitions ?? [])
+            .filter((event) =>
+              event.gameId === nextGame.gameId &&
+              Number.isFinite(event.seq) &&
+              event.seq > lastTransitionSeq,
+            )
+            .sort((a, b) => a.seq - b.seq);
+          if (fresh.length) {
+            const snapshotRects = captureAnchorSnapshot(document);
+            const local = daylightTable.value?.captureTransitionSources(fresh);
+            playback = {
+              events: local?.events ?? fresh,
+              options: {
+                snapshotRects,
+                sourceOverrides: local?.sourceOverrides ?? new Map(),
+              },
+            };
+            lastTransitionSeq = Math.max(
+              lastTransitionSeq,
+              ...fresh.map((event) => event.seq),
+            );
+          }
+        }
+      } else {
+        animationGameId = null;
+        lastTransitionSeq = -1;
+      }
       room.value = data;
       pending.value = false;
       if (data.game) starting.value = false;
-      if (old !== data.game?.seq) {
-        const last = data.game?.log.at(-1);
-        // The table already voices the player's own gem picks.
-        if (old !== undefined && last && last.type !== "take" && !muted.value)
-          sound(last.type);
+      if (syncGame) {
+        void nextTick(() => tableStage.value?.syncState(
+          syncGame!.gameId,
+          syncGame!.seq,
+        ));
+      }
+      if (playback) {
+        const queued = playback;
+        void nextTick(() => tableStage.value?.play(
+          queued.events,
+          queued.options,
+        ));
       }
     }
   };
@@ -223,6 +297,21 @@ function toggle() {
   setMuted(muted.value);
   if (!muted.value) sound("buy");
 }
+function changeAnimationStyle(style: AnimationStyleId | string) {
+  animationStyle.value = normalizeAnimationStyle(style);
+  if (animationStyle.value !== "gpu") {
+    animationStatus.value = "";
+    animationContextLost.value = false;
+  }
+}
+function handleAnimationStatus(next: AnimationStatus) {
+  animationStyle.value = next.style;
+  animationContextLost.value = next.contextLost;
+  animationStatus.value = next.message;
+}
+function playTransitionSound(event: TransitionEvent) {
+  if (!muted.value) sound(event.kind);
+}
 // The table emits the pick and plays the lift cue; the flight and landing cue live here.
 function flyPick(flight: { color: number; index: number; source: HTMLElement; destination: HTMLElement }) {
   flyGemToTarget(flight.source, flight.destination, {
@@ -310,6 +399,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
     />
     <DaylightTable
       v-else
+      ref="daylightTable"
       :room="room"
       :online="online"
       :pending="pending"
@@ -317,6 +407,9 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :can-configure="canConfigure"
       :connection-status="status"
       :animate-picks="false"
+      :animation-style="animationStyle"
+      :animation-context-lost="animationContextLost"
+      :animation-status="animationStatus"
       @act="act"
       @send="msg"
       @open-config="openConfig"
@@ -324,6 +417,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @restart="restart"
       @exit="exitRoom"
       @gem-picked="flyPick"
+      @set-animation-style="changeAnimationStyle"
     >
       <template #bank-stone="{ color, count, disabled }">
         <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />
@@ -332,6 +426,15 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
         <GemStone :color="color" size="dish" :seed="index" />
       </template>
     </DaylightTable>
+    <TableStage
+      v-if="g"
+      ref="tableStage"
+      :game-id="g.gameId"
+      :style-id="animationStyle"
+      @set-style="changeAnimationStyle"
+      @status="handleAnimationStatus"
+      @event="playTransitionSound"
+    />
     <div
       v-if="guide"
       class="shade"

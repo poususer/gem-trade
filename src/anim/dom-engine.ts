@@ -636,11 +636,7 @@ class DomTransitionEngine implements TransitionEngine {
         fill: "both",
       }),
     );
-    try {
-      await animation.finished;
-    } catch {
-      return;
-    }
+    await this.awaitPlayback(session, animation, duration, delay);
     if (session.cancelled) return;
     group.remove();
     session.untrackNode(group);
@@ -803,11 +799,7 @@ class DomTransitionEngine implements TransitionEngine {
         fill: "both",
       }),
     );
-    try {
-      await animation.finished;
-    } catch {
-      return false;
-    }
+    await this.awaitPlayback(session, animation, duration, 0);
     if (session.cancelled) return false;
     group.remove();
     session.untrackNode(group);
@@ -895,11 +887,7 @@ class DomTransitionEngine implements TransitionEngine {
         fill: "both",
       }),
     );
-    try {
-      await animation.finished;
-    } catch {
-      return false;
-    }
+    await this.awaitPlayback(session, animation, duration, 0);
     if (session.cancelled) return false;
     group.remove();
     session.untrackNode(group);
@@ -976,6 +964,18 @@ class DomTransitionEngine implements TransitionEngine {
       frames.push({ offset: 1, transform: `scale(${to.toFixed(4)})` });
     }
     return frames;
+  }
+
+  private async awaitPlayback(
+    session: FlightSession,
+    animation: Animation,
+    duration: number,
+    delay: number,
+  ): Promise<void> {
+    await Promise.race([
+      animation.finished.catch(() => undefined),
+      session.wait(duration + delay + 260),
+    ]);
   }
 
   private createTrail(
@@ -1346,10 +1346,17 @@ class DomTransitionEngine implements TransitionEngine {
 
   private trackAmbientAnimation(animation: Animation, node: HTMLElement): void {
     this.ambientAnimations.add(animation);
+    const timer = window.setTimeout(() => {
+      this.ambientTimers.delete(timer);
+      this.removeAmbientNode(node);
+    }, 1500);
+    this.ambientTimers.add(timer);
     animation.finished
       .catch(() => undefined)
       .finally(() => {
         this.ambientAnimations.delete(animation);
+        window.clearTimeout(timer);
+        this.ambientTimers.delete(timer);
         this.removeAmbientNode(node);
       });
   }
