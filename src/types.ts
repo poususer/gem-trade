@@ -30,7 +30,42 @@ export interface Goal {
   name: string;
   cost: number[];
 }
+export type TransitionKind = "take" | "buy" | "reserve" | "return" | "goal";
+
+export type TransitionVariant =
+  | "taken"
+  | "paid"
+  | "returned"
+  | "reserveGold"
+  | "buyCard"
+  | "reserveCard"
+  | "refill"
+  | "noble";
+
+export type TransitionPiece =
+  | { kind: "gem"; color: number; count: number }
+  | { kind: "card"; card: Card }
+  | { kind: "cardBack"; tier: number }
+  | { kind: "noble"; goal: Goal };
+
+export interface TransitionMove {
+  id: string; // `${seq}:${idx}`
+  from: string;
+  to: string;
+  piece: TransitionPiece;
+  variant: TransitionVariant;
+  phase?: "primary" | "refill" | "after";
+}
+
+export interface TransitionEvent {
+  gameId: string; // 每局唯一 ID（restart_game 重开后换新 gameId）
+  seq: number;    // 本次合法 play() 递增后的 g.seq
+  seat: number;   // 行动席位 0..3
+  kind: TransitionKind;
+  moves: TransitionMove[];
+}
 export interface Game {
+  gameId: string;
   players: Player[];
   market: (Card | null)[][];
   bank: number[];
@@ -44,6 +79,7 @@ export interface Game {
   log: { seat: number; type: string; label: string; round: number }[];
   actions: Action[];
   goals: Goal[];
+  transitions?: TransitionEvent[];
 }
 export type ExternalProvider = "bailian" | "ollama";
 export type ModelProvider = ExternalProvider | "builtin";
