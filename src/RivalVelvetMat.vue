@@ -1,0 +1,244 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { colors, type Player } from "./types";
+
+const props = defineProps<{
+  rivals: readonly { seat: number; player: Player }[];
+  activeSeat: number;
+  mePlayer: Player;
+  seatName: (seat: number) => string;
+  seatStatus: (seat: number) => string;
+  gemImages: readonly string[];
+  titleId: string;
+}>();
+
+const emit = defineEmits<{
+  "select-seat": [seat: number];
+  close: [];
+}>();
+
+const GOLD = 5;
+const reserveSlots = [0, 1, 2] as const;
+const noblePrefixes = ["雕金师", "琉璃师", "镶嵌师", "星图师", "珠宝师"];
+
+const comparedColor = ref<number | null>(null);
+
+const current = computed(
+  () => props.rivals.find((r) => r.seat === props.activeSeat) ?? props.rivals[0],
+);
+
+const rivalName = computed(() =>
+  current.value ? props.seatName(current.value.seat) : "对手",
+);
+
+const rivalStatus = computed(() =>
+  current.value ? props.seatStatus(current.value.seat) : "",
+);
+
+const rivalTotalChips = computed(() =>
+  (current.value?.player.chips ?? []).reduce((sum, count) => sum + count, 0),
+);
+
+const scoreDiff = computed(
+  () => (current.value?.player.score ?? 0) - props.mePlayer.score,
+);
+
+const prestigeGapLabel = computed(() => {
+  if (scoreDiff.value > 0) return `落后 ${scoreDiff.value}`;
+  if (scoreDiff.value < 0) return `领先 ${-scoreDiff.value}`;
+  return "持平 0";
+});
+
+const comparedCaption = computed(() => {
+  const c = comparedColor.value;
+  const rival = current.value?.player;
+  if (c == null || !rival) {
+    return "点按或悬停任意宝石格，同格即时浮现「你有 K 筹码 · D 折扣」对照";
+  }
+  const myChips = props.mePlayer.chips[c] || 0;
+  if (c === GOLD) {
+    return `黄金与藏品 · 你有 ${myChips} 筹码 · 已购 ${props.mePlayer.bought} 张（TA 有 ${rival.chips[GOLD] || 0} 筹码 · 已购 ${rival.bought} 张）`;
+  }
+  const myBonus = props.mePlayer.bonus[c] || 0;
+  return `${colors[c]}对照 · 你有 ${myChips} 筹码 · ${myBonus} 折扣（TA 有 ${rival.chips[c] || 0} 筹码 · ${rival.bonus[c] || 0} 折扣）`;
+});
+
+function monogram(seat: number) {
+  const trimmed = props.seatName(seat).trim();
+  return Array.from(trimmed)[0]?.toUpperCase() || String(seat + 1);
+}
+
+function toggleCompare(color: number) {
+  comparedColor.value = comparedColor.value === color ? null : color;
+}
+
+function honorCameo(honorName: string, index: number) {
+  const matched = noblePrefixes.findIndex((prefix) => honorName.startsWith(prefix));
+  const slot = matched >= 0 ? matched : index % 5;
+  return `/window/cameo-${"abcde"[slot]}.webp`;
+}
+</script>
+
+<template>
+  <div v-if="current" class="dl-velvet-mat">
+    <h2 :id="titleId" class="dl-sr-only">{{ rivalName }} 的丝绒桌垫</h2>
+
+    <header class="dl-mat-header">
+      <div class="dl-mat-tabs" role="tablist" aria-label="切换对手丝绒桌垫">
+        <button
+          v-for="rival in rivals"
+          :key="rival.seat"
+          type="button"
+          role="tab"
+          class="dl-mat-tab"
+          :class="{ 'is-active': rival.seat === current.seat }"
+          :aria-selected="rival.seat === current.seat"
+          @click="emit('select-seat', rival.seat)"
+        >
+          <span class="dl-mat-tab-seal" aria-hidden="true">{{ monogram(rival.seat) }}</span>
+          <span class="dl-mat-tab-name" :title="seatName(rival.seat)">{{ seatName(rival.seat) }}</span>
+          <span class="dl-mat-tab-score">★{{ rival.player.score }}</span>
+        </button>
+      </div>
+      <button
+        type="button"
+        class="dl-mat-close"
+        aria-label="关闭丝绒桌垫"
+        @click="emit('close')"
+      >关闭 ×</button>
+    </header>
+
+    <div class="dl-mat-banner" role="group" aria-label="声望与筹码态势">
+      <div class="dl-mat-flags">
+        <span class="dl-flag-me">你 <b>{{ mePlayer.score }}</b> 声望</span>
+        <span class="dl-flag-sep" aria-hidden="true">/</span>
+        <span class="dl-flag-rival">TA <b>{{ current.player.score }}</b> 声望</span>
+        <span
+          class="dl-flag-verdict"
+          :class="{
+            'is-ahead': scoreDiff < 0,
+            'is-behind': scoreDiff > 0,
+          }"
+        >· {{ prestigeGapLabel }}</span>
+      </div>
+      <div class="dl-mat-cap-group">
+        <span v-if="rivalStatus" class="dl-mat-status-pill">{{ rivalStatus }}</span>
+        <span
+          class="dl-mat-chip-total"
+          :class="{ 'is-near': rivalTotalChips >= 9 }"
+        >筹码 {{ rivalTotalChips }}/10</span>
+      </div>
+    </div>
+
+    <section class="dl-mat-tray" aria-label="对手六色筹码与折扣托盘">
+      <div class="dl-mat-slots">
+        <button
+          v-for="(_, color) in gemImages"
+          :key="color"
+          type="button"
+          class="dl-mat-slot"
+          :class="{ 'is-compared': comparedColor === color }"
+          :data-gem="color"
+          :aria-pressed="comparedColor === color"
+          :aria-label="color < GOLD
+            ? colors[color] + '：TA 有 ' + (current.player.chips[color] || 0) + ' 筹码、' + (current.player.bonus[color] || 0) + ' 折扣；你有 ' + (mePlayer.chips[color] || 0) + ' 筹码、' + (mePlayer.bonus[color] || 0) + ' 折扣'
+            : '黄金与总藏品：TA 有 ' + (current.player.chips[GOLD] || 0) + ' 黄金、已购 ' + current.player.bought + ' 张；你有 ' + (mePlayer.chips[GOLD] || 0) + ' 黄金、已购 ' + mePlayer.bought + ' 张'"
+          @mouseenter="comparedColor = color"
+          @focus="comparedColor = color"
+          @click="toggleCompare(color)"
+        >
+          <span
+            v-if="color < GOLD"
+            class="dl-mat-clasp"
+            :class="{
+              'is-empty': !current.player.bonus[color],
+              'is-stacked': (current.player.bonus[color] ?? 0) >= 2,
+            }"
+            :data-gem="color"
+          >
+            <img :src="gemImages[color]" alt="" draggable="false" />
+            <b v-if="current.player.bonus[color]">{{ current.player.bonus[color] }}</b>
+            <i v-else class="dl-deboss-dot" aria-hidden="true"></i>
+          </span>
+          <span
+            v-else
+            class="dl-mat-clasp dl-mat-collection"
+            :class="{ 'is-empty': !current.player.bought }"
+          >
+            <i class="dl-folio-glyph" aria-hidden="true"></i>
+            <b>{{ current.player.bought }}<small>张</small></b>
+          </span>
+
+          <span
+            class="dl-mat-chip-well"
+            :class="{
+              'is-empty': !current.player.chips[color],
+              'is-stack': (current.player.chips[color] ?? 0) >= 2,
+              'is-tall': (current.player.chips[color] ?? 0) >= 4,
+            }"
+            :data-gem="color"
+          >
+            <span class="dl-mat-coin">
+              <img :src="gemImages[color]" alt="" draggable="false" />
+            </span>
+            <b v-if="current.player.chips[color]" class="dl-mat-num">{{ current.player.chips[color] }}</b>
+            <i v-else class="dl-deboss-dot" aria-hidden="true"></i>
+          </span>
+
+          <span class="dl-mat-micro" aria-hidden="true">
+            <template v-if="comparedColor === color">
+              <em v-if="color < GOLD">你有 {{ mePlayer.chips[color] || 0 }}筹·{{ mePlayer.bonus[color] || 0 }}折</em>
+              <em v-else>你有 {{ mePlayer.chips[GOLD] || 0 }}金·{{ mePlayer.bought }}张</em>
+            </template>
+            <span v-else class="dl-mat-gem-name">{{ colors[color] }}</span>
+          </span>
+        </button>
+      </div>
+
+      <p class="dl-mat-compare-bar" role="status" aria-live="polite">
+        {{ comparedCaption }}
+      </p>
+    </section>
+
+    <footer class="dl-mat-footer">
+      <div class="dl-mat-reserves" :aria-label="'对手预留牌背 ' + current.player.reserve.length + ' 张，上限 3 张'">
+        <div class="dl-mat-subhead">
+          <span>预留牌背</span>
+          <b>{{ current.player.reserve.length }}/3</b>
+        </div>
+        <div class="dl-mat-backs" aria-hidden="true">
+          <span
+            v-for="slot in reserveSlots"
+            :key="slot"
+            class="dl-mat-cardback"
+            :class="{ 'is-lit': slot < current.player.reserve.length }"
+          >
+            <span v-if="slot < current.player.reserve.length" class="dl-mat-cardback-emblem">◇</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="dl-mat-honors" aria-label="对手贵族印章与购牌收藏">
+        <div class="dl-mat-subhead">
+          <span>贵族与藏品</span>
+          <b class="dl-mat-bought-pill">已购 {{ current.player.bought }} 张</b>
+        </div>
+        <div v-if="current.player.honors.length" class="dl-mat-seals">
+          <span
+            v-for="(honor, idx) in current.player.honors"
+            :key="honor + '-' + idx"
+            class="dl-mat-seal"
+            :title="honor + ' · 声望 3'"
+          >
+            <img :src="honorCameo(honor, idx)" alt="" draggable="false" />
+            <span>{{ honor }}</span>
+          </span>
+        </div>
+        <div v-else class="dl-mat-no-honors">
+          <span class="dl-mat-empty-seal" aria-hidden="true">印</span>
+          <span>尚无贵族到访</span>
+        </div>
+      </div>
+    </footer>
+  </div>
+</template>

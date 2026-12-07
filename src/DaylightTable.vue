@@ -2,7 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { cardSound, gemSound, unlock } from "./audio";
 import DaylightCardFace from "./DaylightCardFace.vue";
-import DaylightResources from "./DaylightResources.vue";
+import RivalSeatTray from "./RivalSeatTray.vue";
+import RivalVelvetMat from "./RivalVelvetMat.vue";
+import WorkshopTray from "./WorkshopTray.vue";
 import { glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import { colors, labels, type Action, type Card, type Goal, type ModelChoice, type Player, type Room, type Seat } from "./types";
 import "./daylight-table.css";
@@ -50,10 +52,8 @@ const gemImages = ["ruby", "sapphire", "emerald", "moonstone", "amethyst", "gold
 const grades = ["Ⅰ", "Ⅱ", "Ⅲ"];
 const shownTiers = [2, 1, 0];
 const shownSlots = [0, 1, 2, 3];
-const resourceRows = [
-  { key: "chips", label: "持有宝石" },
-  { key: "bonus", label: "永久折扣" },
-] as const;
+const reserveSlots = [0, 1, 2] as const;
+const dishSlots = [0, 1, 2] as const;
 const GOLD = 5;
 const sum = (counts: readonly number[]) => counts.reduce((total, count) => total + count, 0);
 const costText = (counts: number[]) =>
@@ -299,6 +299,7 @@ async function moveCard(
       clone.classList.remove("dl-inspected-slot");
       clone.classList.add("dl-card-ghost");
       clone.removeAttribute("data-card-slot");
+      clone.removeAttribute("data-fly-anchor");
       clone.removeAttribute("aria-pressed");
       clone.querySelector(".dl-slot-label")?.remove();
     }
@@ -503,6 +504,7 @@ onBeforeUnmount(() => {
 
 const menu = ref<HTMLDetailsElement | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
+const lastTrigger = ref<HTMLElement | null>(null);
 const sheet = ref<Sheet | null>(null);
 const sheetTitle = `${useId()}-daylight-sheet`;
 const lastAction = computed(() => game.value?.log.at(-1));
@@ -518,11 +520,41 @@ const rankings = computed(() => {
 });
 
 function openSheet(content: Sheet) {
+  if (document.activeElement instanceof HTMLElement && !dialog.value?.contains(document.activeElement)) {
+    lastTrigger.value = document.activeElement;
+  }
   if (menu.value) menu.value.open = false;
   sheet.value = content;
   void nextTick(() => {
     if (dialog.value && !dialog.value.open) dialog.value.showModal();
   });
+}
+
+function closeSheet() {
+  dialog.value?.close();
+}
+
+function onDialogClose() {
+  sheet.value = null;
+  const trigger = lastTrigger.value;
+  lastTrigger.value = null;
+  if (trigger?.isConnected) {
+    void nextTick(() => trigger.focus({ preventScroll: true }));
+  }
+}
+
+function onDialogClick(event: MouseEvent) {
+  const el = dialog.value;
+  if (!el || event.target !== el || (event.clientX === 0 && event.clientY === 0)) return;
+  const rect = el.getBoundingClientRect();
+  if (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  ) {
+    el.close();
+  }
 }
 watch(() => game.value?.done, (done) => {
   if (done) openSheet({ kind: "results" });
@@ -570,27 +602,17 @@ function changeControl() {
 
     <main class="dl-layout">
       <section class="dl-rivals" aria-label="对手席位">
-        <button
+        <RivalSeatTray
           v-for="rival in rivals"
           :key="rival.seat"
-          type="button"
-          class="dl-seat"
-          :class="{ 'dl-active-seat': !game.done && game.turn === rival.seat }"
-          :aria-label="seatName(rival.seat) + '，声望 ' + rival.player.score + '，查看三家资源对照'"
-          @click="openSheet({ kind: 'compare', seat: rival.seat })"
-        >
-          <span class="dl-seat-identity">
-            <span class="dl-seat-line">
-              <strong :title="seatName(rival.seat)">{{ seatName(rival.seat) }}</strong>
-              <span class="dl-fame">声望 {{ rival.player.score }}</span>
-            </span>
-            <span class="dl-seat-meta">
-              预留 {{ rival.player.reserve.length }}/3
-              <template v-if="seatStatus(room.seats[rival.seat])"> · {{ seatStatus(room.seats[rival.seat]) }}</template>
-            </span>
-          </span>
-          <DaylightResources :player="rival.player" :gem-images="gemImages" />
-        </button>
+          :seat="rival.seat"
+          :name="seatName(rival.seat)"
+          :status-text="seatStatus(room.seats[rival.seat])"
+          :active="!game.done && game.turn === rival.seat"
+          :player="rival.player"
+          :gem-images="gemImages"
+          @inspect="(seat) => openSheet({ kind: 'compare', seat })"
+        />
       </section>
 
       <div v-if="hostStatus || fault || room.waitingSeat != null" class="dl-notices">
@@ -644,6 +666,7 @@ function changeControl() {
                 :aria-label="grades[tier] + ' 级牌堆，剩余 ' + game.decks[tier] + ' 张'"
                 :aria-pressed="blindTier === tier"
                 :data-card-slot="'blind:' + tier"
+                :data-fly-anchor="'deck:' + tier"
                 :data-tier="tier"
                 :class="{
                   'dl-reserve-ready': reserveMode && !reserveBlock && game.decks[tier],
@@ -661,9 +684,10 @@ function changeControl() {
                     type="button"
                     class="dl-card"
                     :data-card-slot="'market:' + card.id"
+                    :data-fly-anchor="'market:' + tier + ':' + index"
                     :class="{
                       'dl-affordable': canAfford(card),
-                          'dl-inspected-slot': carvedSlot === 'market:' + card.id,
+                      'dl-inspected-slot': carvedSlot === 'market:' + card.id,
                     }"
                     :aria-pressed="selectedCard?.id === card.id"
                     :aria-label="card.name + '，声望 ' + card.points + '，原价 ' + (costText(card.cost) || '免费') +
@@ -673,7 +697,12 @@ function changeControl() {
                     <DaylightCardFace :card="card" :art-url="cardArt(card)" :gem-images="gemImages" />
                     <span v-if="carvedSlot === 'market:' + card.id" class="dl-slot-label" aria-hidden="true">已取下检视</span>
                   </button>
-                  <span v-else class="dl-vacancy" aria-hidden="true"></span>
+                  <span
+                    v-else
+                    class="dl-vacancy"
+                    :data-fly-anchor="'market:' + tier + ':' + index"
+                    aria-hidden="true"
+                  ></span>
                 </template>
               </template>
             </div>
@@ -716,6 +745,7 @@ function changeControl() {
                 class="dl-stone"
                 :class="{ 'dl-stone-empty': !bankCount(color), 'dl-reserve-ready': color === GOLD && reserveMode }"
                 :data-bank-color="color"
+                :data-fly-anchor="'bank:' + color"
                 :aria-label="color === GOLD ? '预留一张牌，' + (bankCount(color) ? '黄金 ' + bankCount(color) : '无黄金') :
                   colors[color] + '，余 ' + bankCount(color) + ' 枚' + (canPick(color) ? '' : '，查看取石限制')"
                 :aria-pressed="color === GOLD ? reserveMode : undefined"
@@ -737,16 +767,23 @@ function changeControl() {
       </div>
 
       <section class="dl-workbench" aria-label="推拉工作台">
-        <div class="dl-inventory">
-          <h2>我的工坊</h2>
-          <div class="dl-own-info">
-            <strong>{{ seatName(room.me) }}</strong><span class="dl-fame">声望 {{ player.score }}</span>
-          </div>
-          <DaylightResources :player="player" :gem-images="gemImages" />
-        </div>
+        <WorkshopTray
+          :seat="room.me"
+          :name="seatName(room.me)"
+          :status-text="seatStatus(mySeat)"
+          :player="player"
+          :gem-images="gemImages"
+        />
 
         <section class="dl-sample" aria-label="称量盘">
           <span class="dl-hardware" aria-hidden="true"></span>
+          <span
+            v-if="(inspecting && !returnPhase && !noblePhase) || returnPhase || noblePhase"
+            class="dl-dish-fallback-anchors"
+            aria-hidden="true"
+          >
+            <span v-for="slot in dishSlots" :key="slot" :data-fly-anchor="'dish:' + slot"></span>
+          </span>
           <div v-if="inspecting && !returnPhase && !noblePhase" class="dl-inspection">
             <div class="dl-card-dock">
               <div
@@ -850,6 +887,7 @@ function changeControl() {
                   :key="index"
                   type="button"
                   :data-dish-index="index"
+                  :data-fly-anchor="'dish:' + index"
                   :disabled="pending"
                   :aria-label="'撤回' + colors[color]"
                   @click="undo(index)"
@@ -860,6 +898,15 @@ function changeControl() {
                     </slot>
                   </span>
                 </button>
+                <template v-for="slot in dishSlots" :key="'anchor-' + slot">
+                  <span
+                    v-if="slot >= draft.length"
+                    class="dl-dish-anchor"
+                    :data-slot="slot"
+                    :data-fly-anchor="'dish:' + slot"
+                    aria-hidden="true"
+                  ></span>
+                </template>
               </div>
             </div>
             <div class="dl-controls">
@@ -877,31 +924,43 @@ function changeControl() {
           </template>
         </section>
 
-        <div class="dl-reserves">
-          <h2>我的预留 <small>{{ reserveFull ? '预留已满 3/3' : reserved.length + '/3' }}</small></h2>
+        <section class="dl-reserves" aria-label="我的预留">
+          <span
+            class="dl-reserve-pill"
+            :class="{ 'dl-reserve-pill-full': reserveFull }"
+            :title="reserveFull ? '预留槽已满 3/3' : '预留槽 ' + reserved.length + '/3'"
+            :aria-label="reserveFull ? '预留已满 3 张' : '已预留 ' + reserved.length + ' 张，上限 3 张'"
+          >{{ reserveFull ? '满 3/3' : reserved.length + '/3' }}</span>
           <div class="dl-reserve-cards">
-            <template v-for="(card, index) in reserved" :key="card?.id ?? index">
+            <template v-for="slot in reserveSlots" :key="reserved[slot]?.id ?? 'empty-' + slot">
               <button
-                v-if="card"
+                v-if="reserved[slot]"
                 type="button"
                 class="dl-card dl-stub"
-                :data-card-slot="'reserve:' + card.id"
+                :data-card-slot="'reserve:' + reserved[slot]!.id"
+                :data-fly-anchor="'seat:' + room.me + ':reserve:' + slot"
                 :class="{
-                  'dl-affordable': canAfford(card),
-                  'dl-selected': selectedCard?.id === card.id,
-                  'dl-inspected-slot': carvedSlot === 'reserve:' + card.id,
+                  'dl-affordable': canAfford(reserved[slot]!),
+                  'dl-inspected-slot': carvedSlot === 'reserve:' + reserved[slot]!.id,
                 }"
-                :aria-pressed="selectedCard?.id === card.id"
-                :aria-label="card.name + '，声望 ' + card.points + '，原价 ' + (costText(card.cost) || '免费')"
-                @click="inspect({ kind: 'reserve', id: card.id }, $event)"
+                :aria-pressed="selectedCard?.id === reserved[slot]!.id"
+                :aria-label="reserved[slot]!.name + '，声望 ' + reserved[slot]!.points + '，原价 ' + (costText(reserved[slot]!.cost) || '免费')"
+                @click="inspect({ kind: 'reserve', id: reserved[slot]!.id }, $event)"
               >
-                <DaylightCardFace :card="card" :art-url="cardArt(card)" :gem-images="gemImages" />
-                <span v-if="carvedSlot === 'reserve:' + card.id" class="dl-slot-label" aria-hidden="true">已取下检视</span>
+                <DaylightCardFace :card="reserved[slot]!" :art-url="cardArt(reserved[slot]!)" :gem-images="gemImages" />
+                <span v-if="carvedSlot === 'reserve:' + reserved[slot]!.id" class="dl-slot-label" aria-hidden="true">已取下检视</span>
               </button>
+              <span
+                v-else
+                class="dl-reserve-empty"
+                :data-fly-anchor="'seat:' + room.me + ':reserve:' + slot"
+                aria-hidden="true"
+              >
+                <i class="dl-reserve-emblem">◇</i>
+              </span>
             </template>
-            <small v-if="!reserved.length" class="dl-empty">暂无预留</small>
           </div>
-        </div>
+        </section>
       </section>
 
       <button type="button" class="dl-activity" @click="openSheet({ kind: 'log' })">
@@ -911,30 +970,27 @@ function changeControl() {
       </button>
     </main>
 
-    <dialog ref="dialog" class="dl-sheet" :aria-labelledby="sheetTitle" @close="sheet = null">
-      <form method="dialog" class="dl-sheet-close"><button aria-label="关闭">关闭 ×</button></form>
-      <template v-if="sheet?.kind === 'compare'">
-        <h2 :id="sheetTitle">三家资源对照表</h2>
-        <table>
-          <thead>
-            <tr><th scope="col">资源</th>
-              <th v-for="rival in rivals" :key="rival.seat" scope="col" :class="{ 'dl-focus': rival.seat === sheet.seat }">
-                {{ seatName(rival.seat) }}<br /><span class="dl-fame">声望 {{ rival.player.score }}</span><br />
-                <small>预留 {{ rival.player.reserve.length }}/3</small>
-              </th>
-            </tr>
-          </thead>
-          <tbody v-for="row in resourceRows" :key="row.key">
-            <tr><th :colspan="rivals.length + 1" scope="rowgroup">{{ row.label }}</th></tr>
-            <tr v-for="(src, color) in gemImages" :key="src">
-              <th scope="row"><img :src="src" alt="" />{{ colors[color] }}</th>
-              <td v-for="rival in rivals" :key="rival.seat" :class="{ 'dl-focus': rival.seat === sheet.seat }">
-                {{ color === GOLD && row.key === 'bonus' ? '—' : rival.player[row.key][color] || 0 }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </template>
+    <dialog
+      ref="dialog"
+      class="dl-sheet"
+      :class="{ 'dl-sheet-velvet': sheet?.kind === 'compare' }"
+      :aria-labelledby="sheetTitle"
+      @click="onDialogClick"
+      @close="onDialogClose"
+    >
+      <form v-if="sheet?.kind !== 'compare'" method="dialog" class="dl-sheet-close"><button aria-label="关闭">关闭 ×</button></form>
+      <RivalVelvetMat
+        v-if="sheet?.kind === 'compare'"
+        :rivals="rivals"
+        :active-seat="sheet.seat"
+        :me-player="player"
+        :seat-name="seatName"
+        :seat-status="(s) => seatStatus(room.seats[s])"
+        :gem-images="gemImages"
+        :title-id="sheetTitle"
+        @select-seat="(s) => (sheet = { kind: 'compare', seat: s })"
+        @close="closeSheet"
+      />
       <template v-else-if="sheet?.kind === 'noble'">
         <h2 :id="sheetTitle">{{ sheet.goal.name }} <span class="dl-fame">声望 3</span></h2>
         <div class="dl-noble-detail">
