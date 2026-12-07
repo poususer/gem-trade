@@ -2,6 +2,36 @@ import { actions } from "./game.js";
 
 export const ruleBot = { provider: "builtin", model: "rule-bot" };
 
+export const ruleBotNamePool = [
+  "琉璃学徒",
+  "翡翠鉴定师",
+  "金库掌柜",
+  "商会执事",
+  "琥珀估价师",
+  "珍珠账房",
+];
+
+const ruleBotFallbackBase = "商会执事";
+
+export function ruleBotSeatName(seats, seatIndex = -1, reuseOwn = false) {
+  const taken = new Set();
+  seats.forEach((seat, index) => {
+    if (index === seatIndex || seat?.kind === "empty") return;
+    if (typeof seat?.name === "string" && seat.name) taken.add(seat.name);
+  });
+  if (reuseOwn) {
+    const own = seats[seatIndex];
+    if (typeof own?.name === "string" && own.name && !taken.has(own.name))
+      return own.name;
+  }
+  for (const name of ruleBotNamePool)
+    if (!taken.has(name)) return name;
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = `${ruleBotFallbackBase} ${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
 export function decideByRules(game) {
   const options = actions(game);
   const player = game.players[game.turn];

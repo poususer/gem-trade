@@ -196,7 +196,7 @@ test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序�
   });
   const guest = await joinRoom(t, host);
   assert.equal((await guest.state(() => true)).me, 2);
-  assert.equal((await assign(host, 1)).seats[1].name, "rule-bot");
+  assert.equal((await assign(host, 1)).seats[1].name, "琉璃学徒");
   const assignment = { type: "assign_seat_ai", seatIndex: 1, provider: "builtin", model: "rule-bot" };
   const policy = { type: "set_human_offline_policy", seatIndex: 2, mode: "ai", provider: "bailian", model: "cloud-backup" };
   const clear = { type: "clear_seat_ai", seatIndex: 1 };
@@ -256,7 +256,7 @@ test("房主快开在同一帧补规则 AI 并开局，保留已有真人和外�
   assert.equal(started.game.turn, 0);
   assert.deepEqual(started.seats.slice(0, 3).map(({ away, ...seat }) => seat), lineup.seats.slice(0, 3));
   assert.deepEqual(started.seats[3], {
-    seatIndex: 3, kind: "ai", ready: true, name: "rule-bot",
+    seatIndex: 3, kind: "ai", ready: true, name: "琉璃学徒",
     provider: "builtin", model: "rule-bot", strategy: "自主判断",
   });
   assert.deepEqual((await guest.state((frame) => frame.game)).seats, started.seats);
@@ -291,6 +291,40 @@ test("快开允许省略预期空席并始终使用规则 AI", async (t) => {
   assert.equal(started.game.turn, 0);
   assert.deepEqual(started.seats.slice(1).map(({ provider, model }) => [provider, model]),
     Array.from({ length: 3 }, () => ["builtin", "rule-bot"]));
+  const names = started.seats.slice(1).map((seat) => seat.name);
+  assert.equal(new Set(names).size, 3);
+  assert.ok(names.every((name) => name && name !== "rule-bot"));
+});
+
+test("手动连续指派规则 AI 时昵称互不相同且避开真人昵称", async (t) => {
+  const host = await create(t);
+  await joinRoom(t, host, "琉璃学徒");
+  const first = await assign(host, 2);
+  assert.equal(first.seats[2].name, "翡翠鉴定师");
+  const second = await assign(host, 3);
+  assert.equal(second.seats[3].name, "金库掌柜");
+  const names = second.seats.map((seat) => seat.name).filter(Boolean);
+  assert.equal(new Set(names).size, names.length);
+  assert.ok(second.seats.every((seat) =>
+    seat.kind !== "ai" || seat.name !== "rule-bot"));
+});
+
+test("真人后入座占用预设昵称时规则 AI 自动让名", async (t) => {
+  const host = await create(t);
+  await assign(host, 2);
+  await assign(host, 3);
+  const before = await host.state((frame) =>
+    frame.seats[2].kind === "ai" && frame.seats[3].kind === "ai");
+  assert.deepEqual(
+    [before.seats[2].name, before.seats[3].name],
+    ["琉璃学徒", "翡翠鉴定师"],
+  );
+  const guest = await joinRoom(t, host, "琉璃学徒");
+  const state = await guest.state((frame) => frame.seats[1].name === "琉璃学徒");
+  assert.equal(state.seats[2].name, "金库掌柜");
+  assert.equal(state.seats[3].name, "翡翠鉴定师");
+  const names = state.seats.map((seat) => seat.name).filter(Boolean);
+  assert.equal(new Set(names).size, names.length);
 });
 
 test("百炼目录失败时仍可用已保存的百炼模型救援", async (t) => {
@@ -406,6 +440,7 @@ test("规则 AI 可只代打一个回合，也能持续托管纯 AI 席", async 
   const once = await host.state((frame) => frame.game?.seq > first.game.seq, mark);
   assert.equal(once.aiFault, null);
   assert.equal(once.seats[1].model, "failing");
+  assert.equal(once.seats[1].name, "failing");
   assert.equal(once.game.log.at(-1).seat, 1);
   act(host, await host.state((frame) => frame.game?.round === 2 && frame.game.turn === 0));
   const second = await host.state((frame) => faultState(1)(frame) && frame.game.round === 2);
@@ -414,6 +449,7 @@ test("规则 AI 可只代打一个回合，也能持续托管纯 AI 席", async 
   host.send(rescue(second, "ruleGame"));
   const permanent = await host.state((frame) => frame.game?.seq > second.game.seq, mark);
   assert.equal(permanent.seats[1].model, "rule-bot");
+  assert.equal(permanent.seats[1].name, "金库掌柜");
   assert.equal(permanent.game.log.at(-1).seat, 1);
   act(host, await host.state((frame) => frame.game?.round === 3 && frame.game.turn === 0));
   const next = await host.state((frame) => frame.game?.round === 3 && frame.game.turn === 2);
@@ -506,6 +542,26 @@ test("断线真人可从剩余对局的规则托管拿回原席，规则 AI 也�
   assert.equal(ownTurn.seats[1].kind, "human");
   act(returned, ownTurn);
   await returned.state((frame) => frame.game.seq > ownTurn.game.seq);
+});
+
+test("故障救援切换规则 AI 时使用未占用昵称且不与真人重名", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host, "琉璃学徒");
+  await assign(host, 2);
+  await assign(host, 3, "ollama", "failing");
+  act(host, await start(host));
+  act(guest, await guest.state((frame) => frame.game?.turn === 1));
+  const paused = await host.state(faultState(3));
+  const mark = host.mark();
+  host.send(rescue(paused, "switch", { provider: "builtin", model: "rule-bot" }));
+  const switched = await host.state((frame) => frame.game?.seq > paused.game.seq, mark);
+  assert.equal(switched.aiFault, null);
+  assert.equal(switched.seats[3].provider, "builtin");
+  assert.equal(switched.seats[3].model, "rule-bot");
+  assert.equal(switched.seats[3].name, "金库掌柜");
+  const names = switched.seats.map((seat) => seat.name).filter(Boolean);
+  assert.equal(new Set(names).size, names.length);
+  assert.ok(switched.seats[3].name !== "琉璃学徒");
 });
 
 test("WebSocket 广播按接收席裁剪盲留牌面", async (t) => {
