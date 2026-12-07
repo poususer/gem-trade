@@ -24,6 +24,7 @@ const error = ref(""),
   guide = ref(false),
   muted = ref(localStorage.getItem("atelier-muted") === "1"),
   pending = ref(false),
+  starting = ref(false),
   online = ref(false);
 const configOpen = ref(false),
   configDenied = ref(false);
@@ -70,6 +71,7 @@ function connect(frame: Record<string, unknown>) {
       manual = true;
       sessionStorage.removeItem("atelier-room");
       room.value = null;
+      starting.value = false;
       error.value = "该席位已在其他页面连接";
       return;
     }
@@ -83,6 +85,7 @@ function connect(frame: Record<string, unknown>) {
     }
     if (data.event === "error") {
       pending.value = false;
+      starting.value = false;
       error.value = data.message;
       if (
         !room.value ||
@@ -98,9 +101,10 @@ function connect(frame: Record<string, unknown>) {
     }
     if (data.event === "state") {
       const old = g.value?.seq;
+      if (!room.value || g.value || data.game || pending.value) error.value = "";
       room.value = data;
       pending.value = false;
-      error.value = "";
+      if (data.game) starting.value = false;
       if (old !== data.game?.seq) {
         const last = data.game?.log.at(-1);
         // The table already voices the player's own gem picks.
@@ -113,6 +117,7 @@ function connect(frame: Record<string, unknown>) {
     if (sock !== ws) return;
     online.value = false;
     pending.value = false;
+    starting.value = false;
     if (manual) return;
     const saved = session();
     if (saved) {
@@ -139,12 +144,15 @@ function exitRoom() {
   if (room.value && !g.value) msg({ type: "leave" });
   manual = true;
   clearTimeout(reconnect);
+  clearTimeout(copyTimer);
   sessionStorage.removeItem("atelier-room");
   ws?.close();
   room.value = null;
   location.hash = "";
   invite.value = "";
   joining.value = false;
+  starting.value = false;
+  hint.value = "";
   error.value = "";
 }
 // A finished game returns the room to the lobby; only the host may reset it.
@@ -177,7 +185,7 @@ async function copy() {
       if (hint.value === "已复制邀请链接") hint.value = "";
     }, 3500);
   } catch {
-    hint.value = url;
+    hint.value = `复制失败，请手动复制 ${url}`;
   }
 }
 function openConfig() {
@@ -189,9 +197,19 @@ function handleConfigDenied(message: string) {
   configOpen.value = false;
   error.value = message;
 }
-function startGame() {
+function sendLobby(frame: Record<string, unknown>) {
+  if (!isHost.value || !online.value || pending.value || starting.value) return;
+  error.value = "";
+  msg(frame);
+}
+function startGame(expectedEmptySeats: number[]) {
+  if (!room.value || g.value || !isHost.value || !online.value || pending.value || starting.value) return;
   unlock();
-  msg({ type: "start_game" });
+  starting.value = true;
+  error.value = "";
+  msg(expectedEmptySeats.length
+    ? { type: "quick_start_rule_ai", expectedEmptySeats }
+    : { type: "start_game" });
 }
 function act(a?: Action) {
   if (a && online.value && !pending.value) {
@@ -281,11 +299,13 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :room="room"
       :is-host="isHost"
       :can-configure="canConfigure"
+      :online="online && !pending"
+      :starting="starting"
       :copy-hint="hint"
       @copy="copy"
       @exit="exitRoom"
       @open-config="openConfig"
-      @send="msg"
+      @send="sendLobby"
       @start="startGame"
     />
     <DaylightTable
