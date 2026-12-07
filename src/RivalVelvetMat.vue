@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { playCue } from "./audio";
 import { colors, type Player } from "./types";
 
 const props = defineProps<{
@@ -25,6 +26,19 @@ const noblePrefixes = ["雕金师", "琉璃师", "镶嵌师", "星图师", "珠�
 const comparedColor = ref<number | null>(null);
 const slideDirection = ref<"left" | "right">("left");
 
+// 绒布盘打开 / 跨席位切换 / 关闭：极轻柔的丝绒轻擦 + 木托盘微滑声。
+// 关闭按钮与卸载可能同时触发，这里用时间戳去重，保证一次操作只响一次。
+let lastMatCueAt = 0;
+function playMatCue(rate: number) {
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (now - lastMatCueAt < 400) return;
+  lastMatCueAt = now;
+  playCue("velvet-mat", { rate });
+}
+
+onMounted(() => playMatCue(1));
+onBeforeUnmount(() => playMatCue(0.92));
+
 watch(
   () => props.activeSeat,
   (nextSeat, prevSeat) => {
@@ -32,6 +46,7 @@ watch(
     const prevIdx = props.rivals.findIndex((r) => r.seat === prevSeat);
     const nextIdx = props.rivals.findIndex((r) => r.seat === nextSeat);
     slideDirection.value = nextIdx >= prevIdx ? "left" : "right";
+    playMatCue(slideDirection.value === "left" ? 1.06 : 0.96);
   },
 );
 
@@ -120,7 +135,7 @@ function honorCameo(honorName: string, index: number) {
         type="button"
         class="dl-mat-close"
         aria-label="关闭丝绒桌垫"
-        @click="emit('close')"
+        @click="playMatCue(0.92); emit('close')"
       >关闭 ×</button>
     </header>
 
