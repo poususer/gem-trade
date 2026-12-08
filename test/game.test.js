@@ -1,14 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actions, createGame, play, view } from "../server/game.js";
+import { readFile } from "node:fs/promises";
+import { actions, createGame, endGameEarly, play, view } from "../server/game.js";
 test("盲留信息只对持有人可见，金池耗尽仍然可预留", () => {
   const g = createGame();
   g.bank[5] = 0;
   const before = g.decks[0].length;
   play(g, "blind:0");
   assert.equal(g.decks[0].length, before - 1);
-  assert.ok(view(g, 0).players[0].reserve[0].id);
-  assert.deepEqual(view(g, 1).players[0].reserve, [null]);
+  const held = view(g, 0).players[0].reserve[0];
+  assert.ok(held.id);
+  assert.equal(held.blind, true);
+  assert.deepEqual(view(g, 1).players[0].reserve, [
+    { id: held.id, tier: 0, blind: true, hidden: true },
+  ]);
   assert.equal(g.players[0].chips[5], 0);
 });
 test("超限依次归还，回合只前进一次", () => {
@@ -55,6 +60,7 @@ test("基础牌局使用 75 张发展牌与五项公开奖励，并拒绝旧订�
   assert.deepEqual(g.market.map((row) => row.length), [4, 4, 4]);
   assert.deepEqual(g.decks.map((row) => row.length), [26, 21, 16]);
   assert.equal(g.goals.length, 5);
+  assert.deepEqual(g.players.map((player) => player.boughtCards), [[], [], [], []]);
   for (const state of [g, view(g, 0)]) {
     assert.ok(!Object.hasOwn(state, "orders"));
     assert.ok(!Object.hasOwn(state, "contracts"));
@@ -64,4 +70,121 @@ test("基础牌局使用 75 张发展牌与五项公开奖励，并拒绝旧订�
   assert.throws(() => play(g, "order:o0"), /该动作当前不可用/);
   assert.equal(g.seq, 0);
   assert.equal(g.players[0].score, 0);
+});
+
+test("发展牌每局随机分配 0..3 画作且各档开局四张互不重图", () => {
+  const columnArts = Array.from({ length: 3 }, () =>
+    Array.from({ length: 4 }, () => new Set()),
+  );
+  const sampleArts = new Set();
+  for (let seed = 1; seed <= 24; seed++) {
+    let value = seed;
+    const g = createGame(() => {
+      value = (1664525 * value + 1013904223) >>> 0;
+      return value / 2 ** 32;
+    });
+    for (let tier = 0; tier < 3; tier++) {
+      const row = g.market[tier];
+      assert.equal(row.length, 4);
+      assert.deepEqual(
+        row.map((card) => card.art).sort((a, b) => a - b),
+        [0, 1, 2, 3],
+      );
+      row.forEach((card, column) => columnArts[tier][column].add(card.art));
+      const cards = [...row, ...g.decks[tier]];
+      assert.equal(cards.length, [30, 25, 20][tier]);
+      const counts = [0, 0, 0, 0];
+      for (const card of cards) {
+        assert.ok(Number.isInteger(card.art));
+        assert.ok(card.art >= 0 && card.art <= 3);
+        counts[card.art]++;
+      }
+      assert.ok(Math.max(...counts) - Math.min(...counts) <= 1);
+    }
+    const sample = [...g.market.flat(), ...g.decks.flat()].find(
+      (card) => card.id === "c000",
+    );
+    sampleArts.add(sample.art);
+  }
+  for (let tier = 0; tier < 3; tier++)
+    for (let column = 0; column < 4; column++)
+      assert.ok(
+        columnArts[tier][column].size > 1,
+        `第 ${tier} 档第 ${column} 列不应固定画作`,
+      );
+  assert.ok(sampleArts.size > 1, "同一张牌在不同牌局的画作应变化");
+});
+
+test("已购卡牌全员公开，明留公开牌面而盲留仅揭示牌背与等级", () => {
+  const g = createGame();
+  g.bank[5] = 5;
+  g.players[0].chips = [9, 9, 9, 9, 9, 5];
+  const visible = g.market[1][1];
+  const visibleId = visible.id;
+  play(g, "reserve:" + visibleId);
+  g.turn = 0;
+  g.phase = "act";
+  const hidden = g.decks[0].at(-1);
+  play(g, "blind:0");
+
+  const owner = view(g, 0).players[0];
+  assert.equal(owner.reserve.length, 2);
+  assert.equal(owner.reserve[0].id, visibleId);
+  assert.equal(owner.reserve[0].blind, false);
+  assert.equal(owner.reserve[1].id, hidden.id);
+  assert.equal(owner.reserve[1].blind, true);
+
+  const opponent = view(g, 1).players[0];
+  assert.deepEqual(opponent.reserve[0], { ...visible, blind: false });
+  assert.deepEqual(opponent.reserve[1], {
+    id: hidden.id,
+    tier: 0,
+    blind: true,
+    hidden: true,
+  });
+  assert.ok(!Object.hasOwn(opponent.reserve[1], "name"));
+  assert.ok(!Object.hasOwn(opponent.reserve[1], "cost"));
+  assert.ok(!Object.hasOwn(opponent.reserve[1], "art"));
+
+  g.turn = 0;
+  g.phase = "act";
+  play(g, "buy:" + visibleId);
+  for (const seat of [0, 1, 2, 3]) {
+    const seen = view(g, seat).players[0];
+    assert.equal(seen.bought, 1);
+    assert.deepEqual(seen.boughtCards.map((card) => card.id), [visibleId]);
+    assert.equal(seen.boughtCards[0].art, visible.art);
+  }
+  assert.deepEqual(view(g, 1).players[1].boughtCards, []);
+});
+
+test("房主提前结束按分数与购牌数结算，并清空可执行动作", () => {
+  const g = createGame();
+  g.players[0].score = 12;
+  g.players[0].bought = 4;
+  g.players[1].score = 12;
+  g.players[1].bought = 2;
+  g.players[2].score = 9;
+  g.players[2].bought = 1;
+  g.players[3].score = 12;
+  g.players[3].bought = 2;
+
+  endGameEarly(g, 0);
+  assert.equal(g.done, true);
+  assert.equal(g.endedEarly, true);
+  assert.deepEqual(g.winners, [1, 3]);
+  assert.deepEqual(actions(g), []);
+  assert.equal(g.log.at(-1).label, "房主提前结束了本局对局");
+  assert.equal(g.log.at(-1).seat, 0);
+});
+
+test("品牌统一为璀璨宝石与 SPLENDOR", async () => {
+  const [html, readme] = await Promise.all([
+    readFile(new URL("../index.html", import.meta.url), "utf8"),
+    readFile(new URL("../README.md", import.meta.url), "utf8"),
+  ]);
+  assert.match(html, /璀璨宝石 · SPLENDOR/);
+  assert.match(readme, /璀璨宝石 · SPLENDOR/);
+  assert.ok(!html.includes("琉光商会"));
+  assert.ok(!readme.includes("琉光商会"));
 });

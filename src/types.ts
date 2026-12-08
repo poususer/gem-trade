@@ -7,6 +7,13 @@ export interface Card {
   bonus: number;
   art: number;
 }
+export type ReserveCard = Card & { blind?: boolean };
+export type HiddenReserveCard = {
+  id?: string;
+  tier: number;
+  blind: true;
+  hidden: true;
+};
 export interface Action {
   type: string;
   id: string;
@@ -22,9 +29,13 @@ export interface Player {
   bonus: number[];
   score: number;
   bought: number;
-  reserve: (Card | null)[];
+  boughtCards: Card[];
+  reserve: (ReserveCard | null)[];
   honors: string[];
 }
+export type PlayerView = Omit<Player, "reserve"> & {
+  reserve: Array<ReserveCard | HiddenReserveCard | null>;
+};
 export interface Goal {
   id: string;
   name: string;
@@ -75,12 +86,14 @@ export interface Game {
   seq: number;
   phase: string;
   done: boolean;
+  endedEarly?: boolean;
   winners: number[];
   log: { seat: number; type: string; label: string; round: number }[];
   actions: Action[];
   goals: Goal[];
   transitions?: TransitionEvent[];
 }
+export type GameView = Omit<Game, "players"> & { players: PlayerView[] };
 export type ExternalProvider = "bailian" | "ollama";
 export type ModelProvider = ExternalProvider | "builtin";
 

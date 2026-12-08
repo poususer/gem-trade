@@ -69,7 +69,7 @@ before(async () => {
     let output = "";
     gameServer.stdout.on("data", (chunk) => {
       output += chunk;
-      const match = output.match(/Gem Atelier listening on (\d+)/);
+      const match = output.match(/SPLENDOR listening on (\d+)/);
       if (match) {
         clearTimeout(timeout);
         resolve(match[1]);
@@ -582,12 +582,103 @@ test("WebSocket 广播按接收席裁剪盲留牌面", async (t) => {
   ]);
   const hiddenId = hostState.game.transitions[0].moves[0].piece.card.id;
   assert.equal(hostState.game.players[0].reserve[0].id, hiddenId);
-  assert.deepEqual(guestState.game.players[0].reserve, [null]);
+  assert.deepEqual(guestState.game.players[0].reserve, [
+    { id: hiddenId, tier: blind.t, blind: true, hidden: true },
+  ]);
   assert.deepEqual(guestState.game.transitions[0].moves[0].piece, {
     kind: "cardBack",
     tier: blind.t,
   });
-  assert.ok(!JSON.stringify(guestState).includes(hiddenId));
+  assert.ok(!Object.hasOwn(guestState.game.players[0].reserve[0], "name"));
+});
+
+test("房主可在对局中提前结束并原地重开，非房主无权", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2);
+  await assign(host, 3);
+  const started = await start(host);
+  const originalGameId = started.game.gameId;
+
+  assert.equal((await guest.command({ type: "end_game" }, error)).message, "仅房主可操作");
+  assert.equal(
+    (await guest.command({ type: "restart_game", immediate: true }, error)).message,
+    "仅房主可操作",
+  );
+
+  const guestMark = guest.mark();
+  const ended = await host.command(
+    { type: "end_game" },
+    (frame) => frame.event === "state" && frame.game?.done === true,
+  );
+  const guestEnded = await guest.state(
+    (frame) => frame.game?.done === true && frame.game.endedEarly === true,
+    guestMark,
+  );
+  assert.equal(ended.game.endedEarly, true);
+  assert.deepEqual(guestEnded.game.winners, ended.game.winners);
+  assert.ok(ended.game.winners.length >= 1);
+  assert.deepEqual(ended.game.actions, []);
+  assert.match(ended.game.log.at(-1).label, /房主提前结束/);
+  assert.equal(ended.busy, false);
+
+  const guestRestartMark = guest.mark();
+  const restarted = await host.command(
+    { type: "restart_game", immediate: true },
+    (frame) =>
+      frame.event === "state" &&
+      frame.game &&
+      frame.game.gameId !== originalGameId,
+  );
+  assert.notEqual(restarted.game.gameId, originalGameId);
+  assert.equal(restarted.game.endedEarly, undefined);
+  assert.equal(restarted.game.done, false);
+  assert.equal(restarted.game.turn, 0);
+  assert.equal(restarted.game.seq, 0);
+  assert.deepEqual(
+    restarted.game.players.map((player) => player.boughtCards),
+    [[], [], [], []],
+  );
+  assert.equal(restarted.seats[1].kind, "human");
+  assert.equal(restarted.seats[2].kind, "ai");
+  assert.equal(restarted.seats[2].model, "rule-bot");
+  assert.equal(restarted.seats[3].kind, "ai");
+  const guestRestarted = await guest.state(
+    (frame) => frame.game?.gameId === restarted.game.gameId,
+    guestRestartMark,
+  );
+  assert.equal(guestRestarted.game.turn, 0);
+});
+
+test("即时重开会立刻触发新局先手 AI", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host, "接任房主");
+  host.send({ type: "leave" });
+  await guest.state((frame) => frame.host === 1 && frame.game === null);
+  await assign(guest, 0);
+  await assign(guest, 2);
+  await assign(guest, 3);
+  const started = await start(guest);
+  const firstGameId = started.game.gameId;
+  await guest.command(
+    { type: "end_game" },
+    (frame) => frame.event === "state" && frame.game?.done === true,
+  );
+
+  const mark = guest.mark();
+  const restarted = await guest.command(
+    { type: "restart_game", immediate: true },
+    (frame) =>
+      frame.event === "state" &&
+      frame.game &&
+      frame.game.gameId !== firstGameId,
+  );
+  const moved = await guest.state(
+    (frame) =>
+      frame.game?.gameId === restarted.game.gameId && frame.game.seq > 0,
+    mark,
+  );
+  assert.equal(moved.game.log[0].seat, 0);
 });
 
 test("终局后仅房主可发起 restart_game，返回候场并保留席位配置且清空 hostNotice", async (t) => {

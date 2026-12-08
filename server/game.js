@@ -45,20 +45,29 @@ function shuffle(items, rng) {
   return items;
 }
 function deck(tier, rng) {
-  return shuffle(
-    patterns[tier].flatMap(([cost, points], k) =>
-      colors.slice(0, 5).map((_, c) => ({
-        id: "c" + tier + k + c,
-        tier,
-        cost: rotate(cost, c),
-        points,
-        bonus: tier === 2 && k % 2 === 1 ? -1 : c,
-        name: titles[c].slice(0, 2) + " · " + works[k],
-        art: (k + c + tier) % 6,
-      })),
-    ),
-    rng,
+  const cards = patterns[tier].flatMap(([cost, points], k) =>
+    colors.slice(0, 5).map((_, c) => ({
+      id: "c" + tier + k + c,
+      tier,
+      cost: rotate(cost, c),
+      points,
+      bonus: tier === 2 && k % 2 === 1 ? -1 : c,
+      name: titles[c].slice(0, 2) + " · " + works[k],
+      art: 0,
+    })),
   );
+  shuffle(cards, rng);
+  cards.forEach((card, index) => {
+    card.art = index % 4;
+  });
+  const opening = [];
+  for (let art = 0; art < 4; art++) {
+    const index = cards.findIndex((card) => card.art === art);
+    opening.push(cards.splice(index, 1)[0]);
+  }
+  shuffle(opening, rng);
+  cards.unshift(...opening);
+  return cards;
 }
 function recordTransition(g, seat, kind, moves) {
   const seq = g.seq;
@@ -104,6 +113,7 @@ export function createGame(rng = Math.random) {
       bonus: zero(),
       score: 0,
       bought: 0,
+      boughtCards: [],
       reserve: [],
       honors: [],
     })),
@@ -170,12 +180,7 @@ export function actions(g) {
 }
 function advance(g) {
   if (g.turn === 3 && (g.players.some((p) => p.score >= 15) || g.passes >= 4)) {
-    const sorted = [...g.players].sort(
-      (a, b) => b.score - a.score || a.bought - b.bought,
-    );
-    g.winners = g.players.flatMap((p, i) =>
-      p.score === sorted[0].score && p.bought === sorted[0].bought ? [i] : [],
-    );
+    g.winners = settleWinners(g);
     g.done = true;
   }
   if (!g.done) {
@@ -224,12 +229,14 @@ export function play(g, seatOrId, actionId) {
   if (a.type === "buy") {
     a.pay.forEach((n, c) => transfer(c, -n));
     p.bought++;
+    const { blind: _blind, ...boughtCard } = card;
+    p.boughtCards.push(boughtCard);
     p.score += card.points;
     if (card.bonus >= 0) p.bonus[card.bonus]++;
   }
   if (a.type === "reserve" || a.type === "blind") {
     reserveSlot = p.reserve.length;
-    p.reserve.push(card);
+    p.reserve.push({ ...card, blind });
     if (g.bank[5]) {
       transfer(5, 1);
       reserveGold = true;
@@ -366,8 +373,38 @@ export function view(g, seat) {
     })),
     players: g.players.map((p, i) => ({
       ...p,
-      reserve: i === seat ? p.reserve : p.reserve.map(() => null),
+      reserve: i === seat
+        ? p.reserve
+        : p.reserve.map((c) =>
+            c.blind
+              ? { id: c.id, tier: c.tier, blind: true, hidden: true }
+              : { ...c, blind: false },
+          ),
     })),
     actions: g.turn === seat ? actions(g) : [],
   };
+}
+
+function settleWinners(g) {
+  const ranked = [...g.players].sort(
+    (a, b) => b.score - a.score || a.bought - b.bought,
+  );
+  return g.players.flatMap((p, i) =>
+    p.score === ranked[0].score && p.bought === ranked[0].bought ? [i] : [],
+  );
+}
+
+export function endGameEarly(g, seat = -1) {
+  if (!g || g.done) return g;
+  g.winners = settleWinners(g);
+  g.done = true;
+  g.endedEarly = true;
+  g.log.push({
+    seat,
+    label: "房主提前结束了本局对局",
+    type: "end",
+    round: g.round,
+  });
+  if (g.log.length > 60) g.log.shift();
+  return g;
 }
