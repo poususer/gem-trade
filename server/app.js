@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createReadStream, statSync } from "node:fs";
 import { resolve, extname, sep } from "node:path";
 import { WebSocketServer } from "ws";
-import { createGame, play, view } from "./game.js";
+import { createGame, endGameEarly, play, view } from "./game.js";
 import {
   applyModelConfig,
   decide,
@@ -161,9 +161,14 @@ function playRuleTurn(r) {
 }
 
 function runInference(r, profile, attempts = 0) {
-  const { seq, turn: seatIndex } = r.game;
+  const { seq, turn: seatIndex, gameId } = r.game;
+  const generation = r.aiGeneration ?? 0;
   const inference = { seatIndex, controller: new AbortController() };
-  const active = () => r.inference === inference && r.game.seq === seq;
+  const active = () =>
+    r.inference === inference &&
+    (r.aiGeneration ?? 0) === generation &&
+    r.game?.gameId === gameId &&
+    r.game.seq === seq;
   const { model } = profile;
   r.inference = inference;
   broadcast(r);
@@ -216,6 +221,16 @@ function reclaimSeat(r, i) {
     r.inference = null;
   }
   if (r.aiFault?.seatIndex === i) r.aiFault = null;
+}
+
+function cancelPendingAi(r) {
+  clearTimeout(r.timer);
+  r.aiGeneration = (r.aiGeneration ?? 0) + 1;
+  if (r.inference) {
+    r.inference.controller.abort();
+    r.inference = null;
+  }
+  r.aiFault = null;
 }
 
 function rescue(r, i, m) {
@@ -308,13 +323,33 @@ function refreshRuleBotNames(seats) {
 const lobbyCommands = new Set([
   "assign_seat_ai", "clear_seat_ai", "fill_empty_seats_ai",
   "set_human_offline_policy", "set_seat_strategy", "start_game", "restart_game",
-  "quick_start_rule_ai",
+  "end_game", "quick_start_rule_ai",
 ]);
 
 function lobbyCommand(r, i, m) {
   if (i !== r.host) throw Error("仅房主可操作");
+  if (m.type === "end_game") {
+    if (!r.game || r.game.done) throw Error("当前没有进行中的对局");
+    cancelPendingAi(r);
+    endGameEarly(r.game, i);
+    r.hostNotice = "";
+    return;
+  }
   if (m.type === "restart_game") {
+    if (!r.game) throw Error("对局尚未结束");
+    if (m.immediate === true) {
+      cancelPendingAi(r);
+      r.game = createGame();
+      r.hostNotice = "";
+      r.seats.forEach((seat) => {
+        if (seat.kind !== "human") return;
+        seat.away = false;
+        seat.deadline = seat.ws ? null : Date.now() + awayGraceMs;
+      });
+      return;
+    }
     if (!r.game?.done) throw Error("对局尚未结束");
+    cancelPendingAi(r);
     r.game = null;
     r.hostNotice = "";
     r.seats.forEach((_, seat) => r.seats[seat].kind === "human" && reclaimSeat(r, seat));
@@ -431,6 +466,7 @@ sockets.on("connection", (ws, req) => {
             hostGraceExpired: false,
             aiFault: null,
             inference: null,
+            aiGeneration: 0,
             game: null,
             emptySince: null,
           };
@@ -544,5 +580,5 @@ await refreshModels();
 setInterval(() => refreshModels("ollama").then(broadcastAll).catch(() => {}), 60000).unref();
 setInterval(() => refreshModels("bailian").then(broadcastAll).catch(() => {}), 300000).unref();
 server.listen(port, "0.0.0.0", () =>
-  console.log("Gem Atelier listening on " + server.address().port),
+  console.log("SPLENDOR listening on " + server.address().port),
 );

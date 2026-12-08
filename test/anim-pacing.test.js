@@ -40,7 +40,7 @@ async function startFixtureServer(envOverrides = {}) {
     let output = "";
     child.stdout.on("data", (chunk) => {
       output += chunk;
-      const match = output.match(/Gem Atelier listening on (\d+)/);
+      const match = output.match(/SPLENDOR listening on (\d+)/);
       if (match) {
         clearTimeout(timeout);
         resolve(match[1]);
