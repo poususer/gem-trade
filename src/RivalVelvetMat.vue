@@ -397,7 +397,6 @@ function boughtCardTitle(card: Card) {
                   :card="slotView.visible"
                   :art-url="cardArtFor(slotView.visible)"
                   :gem-images="gemImages"
-                  rotated-art
                 />
               </div>
               <span class="dl-mat-reserve-tag">明留</span>

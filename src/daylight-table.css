@@ -1866,10 +1866,14 @@
 }
 .dl-table .dl-mat-tab:hover:enabled { background: #f8f0de; }
 .dl-table .dl-mat-tab.is-active {
-  border-color: #8a6530;
-  background: linear-gradient(180deg, #7b5a30, #5e4220);
-  color: #fff6e2;
-  box-shadow: 0 0 0 1px #d8b77a, 0 2px 7px #3a291340;
+  border-color: #7a5527;
+  background-color: #f1dca6;
+  background-image: none;
+  color: #2b1f14;
+  box-shadow: inset 0 1px 0 #fff9e9, 0 0 0 1px #a77a38, 0 2px 7px #3a291340;
+}
+.dl-table .dl-mat-tab.is-active:hover:enabled {
+  background-color: #f1dca6;
 }
 .dl-mat-tab-seal {
   display: grid;
@@ -1895,11 +1899,20 @@
   text-overflow: ellipsis;
   font: 600 12px var(--dl-serif);
 }
+.dl-mat-tab.is-active .dl-mat-tab-name {
+  color: #2b1f14;
+  text-shadow: 0 1px 0 rgba(255, 249, 233, 0.78);
+}
 .dl-mat-tab-score {
   margin-left: auto;
   color: inherit;
   font: 700 11px Georgia, var(--dl-serif);
   opacity: .82;
+}
+.dl-mat-tab.is-active .dl-mat-tab-score {
+  color: #5a3d1a;
+  opacity: 1;
+  text-shadow: 0 1px 0 rgba(255, 249, 233, 0.68);
 }
 .dl-table .dl-mat-close {
   flex: none;
