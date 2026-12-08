@@ -53,6 +53,7 @@ const server = http.createServer(async (req, res) => {
       ".png": "image/png",
       ".svg": "image/svg+xml",
       ".jpg": "image/jpeg",
+      ".wav": "audio/wav",
     };
     res.writeHead(200, {
       "Content-Type": mime[extname(file)] || "application/octet-stream",
