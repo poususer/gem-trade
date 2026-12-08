@@ -181,8 +181,8 @@ test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序�
   const initial = await host.state(() => true);
   assert.deepEqual(initial.seats, [
     { seatIndex: 0, kind: "human", name: "房主", online: true, isHost: true,
-      offlinePolicy: { mode: "wait" }, strategy: "自主判断" },
-    ...[1, 2, 3].map((seatIndex) => ({ seatIndex, kind: "empty" })),
+      offlinePolicy: { mode: "wait" }, strategy: "均衡自适应", blockOpponents: false },
+    ...[1, 2, 3].map((seatIndex) => ({ seatIndex, kind: "empty", blockOpponents: false })),
   ]);
   assert.deepEqual(Object.keys(initial.providers).sort(), ["bailian", "builtin", "ollama"]);
   assert.equal(initial.providers.bailian.status, "error");
@@ -192,7 +192,7 @@ test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序�
   const cloud = await assign(host, 1, "bailian", "cloud-healthy");
   assert.deepEqual(cloud.seats[1], {
     seatIndex: 1, kind: "ai", ready: true, name: "cloud-healthy",
-    provider: "bailian", model: "cloud-healthy", strategy: "自主判断",
+    provider: "bailian", model: "cloud-healthy", strategy: "均衡自适应", blockOpponents: false,
   });
   const guest = await joinRoom(t, host);
   assert.equal((await guest.state(() => true)).me, 2);
@@ -222,7 +222,7 @@ test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序�
   assert.deepEqual(filled.seats[2], waiting.seats[2]);
   assert.equal((await joinRoom(t, host)).joined.message, "房间席位已满，请先让房主移出一个 AI 席位");
   const released = await host.command(clear, (frame) => frame.seats?.[1].kind === "empty");
-  assert.deepEqual(released.seats[1], { seatIndex: 1, kind: "empty" });
+  assert.deepEqual(released.seats[1], { seatIndex: 1, kind: "empty", blockOpponents: false });
   const admitted = await joinRoom(t, host, "新客人");
   assert.equal((await admitted.state(() => true)).me, 1);
   assert.equal((await start(host)).game.turn, 0);
@@ -257,7 +257,7 @@ test("房主快开在同一帧补规则 AI 并开局，保留已有真人和外�
   assert.deepEqual(started.seats.slice(0, 3).map(({ away, ...seat }) => seat), lineup.seats.slice(0, 3));
   assert.deepEqual(started.seats[3], {
     seatIndex: 3, kind: "ai", ready: true, name: "琉璃学徒",
-    provider: "builtin", model: "rule-bot", strategy: "自主判断",
+    provider: "builtin", model: "rule-bot", strategy: "均衡自适应", blockOpponents: false,
   });
   assert.deepEqual((await guest.state((frame) => frame.game)).seats, started.seats);
   assert.equal((await host.command({ type: "quick_start_rule_ai" }, error)).message, "房间已开局");
@@ -688,7 +688,7 @@ test("终局后仅房主可发起 restart_game，返回候场并保留席位配�
   await assign(originalHost, 2, "ollama", "healthy");
   await originalHost.command(
     { type: "set_seat_strategy", seatIndex: 2, strategy: "抢分优先" },
-    (frame) => frame.event === "state" && frame.seats[2].strategy === "抢分优先",
+    (frame) => frame.event === "state" && frame.seats[2].strategy === "抢分速攻",
   );
   await assign(originalHost, 3);
 
@@ -730,7 +730,7 @@ test("终局后仅房主可发起 restart_game，返回候场并保留席位配�
   assert.equal(restarted.seats[2].kind, "ai");
   assert.equal(restarted.seats[2].provider, "ollama");
   assert.equal(restarted.seats[2].model, "healthy");
-  assert.equal(restarted.seats[2].strategy, "抢分优先");
+  assert.equal(restarted.seats[2].strategy, "抢分速攻");
   assert.equal(restarted.seats[3].kind, "ai");
   assert.equal(restarted.seats[3].provider, "builtin");
   assert.equal(restarted.seats[3].model, "rule-bot");

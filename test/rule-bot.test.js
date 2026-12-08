@@ -3,20 +3,22 @@ import assert from "node:assert/strict";
 import { actions, createGame, play } from "../server/game.js";
 import { decideByRules } from "../server/rule-bot.js";
 
-function pick(game, type) {
-  const id = decideByRules(game);
-  assert.equal(decideByRules(game), id);
+function pick(game, type, strategy) {
+  const id = decideByRules(game, strategy);
+  assert.equal(decideByRules(game, strategy), id);
   const action = actions(game).find((item) => item.id === id);
   assert.ok(action);
   if (type) assert.equal(action.type, type);
   return action;
 }
 
-test("规则 AI 在可买时优先高分发展牌", () => {
+test("抢分速攻在购买成本相同时优先高分发展牌", () => {
   const buy = createGame();
-  buy.players[0].chips = [3, 3, 3, 3, 3, 0];
-  const action = pick(buy, "buy");
   const cards = buy.market.flat();
+  buy.goals = [];
+  buy.players[0].chips[0] = 1;
+  for (const card of cards) card.cost = [1, 0, 0, 0, 0];
+  const action = pick(buy, "buy", "抢分速攻");
   const buyable = new Set(actions(buy).filter((option) => option.type === "buy").map((option) => option.target));
   assert.equal(cards.find((card) => card.id === action.target).points,
     Math.max(...cards.filter((card) => buyable.has(card.id)).map((card) => card.points)));

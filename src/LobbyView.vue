@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import type { ModelProvider, ProviderInfo, Room, Seat } from "./types";
+import type { ModelProvider, ProviderInfo, Room, Seat, SeatStrategyMessage } from "./types";
 import "./lobby-redesign.css";
 
 const props = defineProps<{
@@ -17,6 +17,7 @@ const emit = defineEmits<{
   exit: [];
   "open-config": [];
   send: [frame: Record<string, unknown>];
+  "set-seat-blocking": [seatIndex: number, blockOpponents: boolean];
   start: [expectedEmptySeats: number[]];
 }>();
 
@@ -192,7 +193,7 @@ function assignAi(
 function addModelAi(seatIndex: number) {
   const choice = defaultModelChoice();
   if (choice) {
-    assignAi(seatIndex, choice.provider, choice.model);
+    emit("send", { type: "add_model_ai", seatIndex, ...choice });
     return;
   }
   if (props.canConfigure) emit("open-config");
@@ -205,12 +206,13 @@ function changeSeatModel(seat: Seat, event: Event) {
 }
 
 function setStrategy(seat: Seat, strategy: string) {
-  if (seat.kind === "empty" || seat.strategy === strategy) return;
-  emit("send", {
+  if (!canEdit.value || seat.kind !== "ai" || seat.strategy === strategy) return;
+  const frame: SeatStrategyMessage = {
     type: "set_seat_strategy",
     seatIndex: seat.seatIndex,
     strategy,
-  });
+  };
+  emit("send", frame);
 }
 
 function toggleSeatMenu(seatIndex: number) {
@@ -353,7 +355,7 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
                 type="button"
                 class="splendor-seat-ai-button is-rule"
                 :disabled="!canEdit"
-                @click="assignAi(seat.seatIndex, 'builtin', 'rule-bot')"
+                @click="emit('send', { type: 'add_rule_ai', seatIndex: seat.seatIndex })"
               >
                 <span class="splendor-action-glyph" aria-hidden="true">✦</span>
                 <span>
@@ -467,6 +469,7 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
             <div class="splendor-strategy-row">
               <span class="splendor-control-label">风格策略</span>
               <div
+                v-if="isHost"
                 class="splendor-strategy-pills"
                 role="group"
                 :aria-label="`第 ${seat.seatIndex + 1} 席风格策略`"
@@ -483,6 +486,18 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
                   {{ strategy }}
                 </button>
               </div>
+              <span v-else class="splendor-strategy-current">{{ seat.strategy }}</span>
+              <button
+                type="button"
+                class="splendor-blocking-toggle"
+                :class="{ active: seat.blockOpponents }"
+                :aria-pressed="seat.blockOpponents"
+                :disabled="!canEdit"
+                title="开启后，AI 会主动拦截对手即将拿到的高分牌或贵族。关闭时专注自己的路线。"
+                @click="emit('set-seat-blocking', seat.seatIndex, !seat.blockOpponents)"
+              >
+                🛡 防守卡人
+              </button>
             </div>
           </div>
         </template>
@@ -607,33 +622,12 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
                       </select>
                     </div>
                   </div>
-
-                  <div class="splendor-menu-section">
-                    <span class="splendor-control-label">替补风格</span>
-                    <div class="splendor-strategy-pills is-compact">
-                      <button
-                        v-for="strategy in room.strategies"
-                        :key="`menu-${strategy}`"
-                        type="button"
-                        :class="{ active: seat.strategy === strategy }"
-                        :aria-pressed="seat.strategy === strategy"
-                        :disabled="!canEdit"
-                        @click="setStrategy(seat, strategy)"
-                      >
-                        {{ strategy }}
-                      </button>
-                    </div>
-                  </div>
                 </div>
               </Transition>
             </div>
           </div>
 
           <div class="splendor-human-seat-body">
-            <div class="splendor-human-strategy">
-              <span>风格</span>
-              <strong>{{ seat.strategy }}</strong>
-            </div>
             <p class="splendor-human-policy">
               <span aria-hidden="true">◇</span>
               {{ offlineSummary(seat) }}

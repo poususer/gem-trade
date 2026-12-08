@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
-import type { Room, Action, TransitionEvent } from "./types";
+import type { Room, Action, SeatStrategyMessage, TransitionEvent } from "./types";
 import DaylightTable from "./DaylightTable.vue";
 import GemStone from "./GemStone.vue";
 import HomeLanding from "./HomeLanding.vue";
@@ -305,6 +305,10 @@ function sendLobby(frame: Record<string, unknown>) {
   error.value = "";
   msg(frame);
 }
+function setSeatBlocking(seatIndex: number, blockOpponents: boolean) {
+  const frame: SeatStrategyMessage = { type: "set_seat_blocking", seatIndex, blockOpponents };
+  sendLobby(frame);
+}
 function startGame(expectedEmptySeats: number[]) {
   if (!room.value || g.value || !isHost.value || !online.value || pending.value || starting.value) return;
   unlock();
@@ -569,6 +573,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @exit="exitRoom"
       @open-config="openConfig"
       @send="sendLobby"
+      @set-seat-blocking="setSeatBlocking"
       @start="startGame"
     />
     <DaylightTable

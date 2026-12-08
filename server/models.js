@@ -1,5 +1,6 @@
 import { view } from "./game.js";
 import { decideByRules, ruleBot } from "./rule-bot.js";
+import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
 import {
   envFile,
   envIsIgnored,
@@ -11,7 +12,20 @@ import {
 loadEnv();
 const env = process.env;
 
-export const strategies = ["自主判断", "折扣优先", "抢分优先"];
+const strategyDirectives = {
+  均衡自适应: "全场最高分低于6且自己的折扣少于5时，优先买低价折扣牌并铺垫最近的贵族。中期兼顾声望、折扣与贵族进度，取石服务最快可买的目标。全场最高分达到10或自己达到11时，集中筹码买高分牌或拿贵族，尽快冲到15声望。",
+  折扣引擎: "前期优先买便宜的一档折扣牌，即使是0声望也值得积累。取石优先凑最便宜的折扣牌，再考虑二三档牌里经常需要的颜色。折扣达到6后逐步提高声望优先级，利用折扣购买高分牌冲到15声望。",
+  抢分速攻: "优先比较声望和声望除以实付筹码加一的效率。前期就取石奔向最快能买到的至少2声望牌，只有极便宜且能打通高分路线的0声望牌才值得买。中期可预留触手可及的高分牌锁定路线，后期优先凑够15声望。",
+  贵族优先: "每回合查看剩余贵族，选自己所缺永久折扣最少的一到两位。前期取石凑对应颜色的便宜发展牌，中期优先买能补足贵族要求的牌并及时领取贵族。若买牌或连带领取贵族能达到15声望，立即买下。",
+};
+
+export function buildStrategyDirective(strategy, blockOpponents) {
+  const style = normalizeStrategy(strategy);
+  const defense = blockOpponents === true
+    ? "防守卡人开启。检查对手的筹码（含黄金）、折扣、声望和目标贵族。若对手一回合内能买高分牌、凑齐贵族或达到15声望，优先自己买下或果断预留截胡。无法预留时，取走对方急缺且库存稀少的颜色。"
+    : "防守卡人关闭。专注自己的路线，高效发育和得分，避免为了卡人额外浪费回合预留。";
+  return `${style}。${strategyDirectives[style]}${defense}`;
+}
 
 const bailianDefaults = [
   "qwen4-max",
@@ -176,6 +190,7 @@ export function getModelConfigView() {
   return {
     providers: externalProvidersView(),
     envIgnored: envIsIgnored(),
+    strategies: STRATEGIES,
   };
 }
 
@@ -392,7 +407,7 @@ function extractAction(text) {
 }
 
 export async function decide(game, seat, profile, signal) {
-  if (profile.provider === ruleBot.provider) return decideByRules(game);
+  if (profile.provider === ruleBot.provider) return decideByRules(game, profile);
   if (!Object.hasOwn(configs, profile.provider)) throw Error("未知模型供应商");
   const config = configs[profile.provider];
   const board = view(game, seat),
@@ -415,9 +430,8 @@ export async function decide(game, seat, profile, signal) {
     {
       role: "system",
       content:
-        '你在玩四人宝石桌游，有玩家达到15声望后打完当前轮。颜色顺序红蓝绿白紫金。购买发展牌积累折扣与声望，满足公开奖励所需的折扣组合可领取3声望。只返回合法动作的 JSON 对象 {"action":"动作id"}。请按策略' +
-        profile.strategy +
-        "决策。",
+        '你在玩四人宝石桌游，有玩家达到15声望后打完当前轮。颜色顺序红蓝绿白紫金。购买发展牌积累折扣与声望，满足贵族所需的折扣组合可领取3声望。players 数组中 turn 下标是你的席位。只返回合法动作的 JSON 对象 {"action":"动作id"}。' +
+        buildStrategyDirective(profile.strategy, profile.blockOpponents),
     },
     { role: "user", content: JSON.stringify(state) },
   ];

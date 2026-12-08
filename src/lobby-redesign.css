@@ -1355,12 +1355,18 @@ body:has(.splendor-lobby) {
   padding-top: 12px;
 }
 
-.splendor-control-row,
-.splendor-strategy-row {
+.splendor-control-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 8px;
+}
+
+.splendor-strategy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
 }
 
 .splendor-control-label {
@@ -1464,7 +1470,9 @@ body:has(.splendor-lobby) {
   min-width: 0;
 }
 
-.splendor-strategy-pills button {
+.splendor-strategy-pills button,
+.splendor-strategy-current,
+.splendor-blocking-toggle {
   min-height: 28px;
   padding: 4px 9px;
   border: 1px solid #c9b48d;
@@ -1478,14 +1486,17 @@ body:has(.splendor-lobby) {
   box-shadow: inset 0 1px #fff9ed;
 }
 
-.splendor-strategy-pills button:hover:enabled {
+.splendor-strategy-pills button:hover:enabled,
+.splendor-blocking-toggle:hover:enabled {
   border-color: #a78956;
   background: #fff9ea;
   color: #345441;
   transform: none;
 }
 
-.splendor-strategy-pills button.active {
+.splendor-strategy-pills button.active,
+.splendor-strategy-current,
+.splendor-blocking-toggle.active {
   border-color: #4f7863;
   background:
     linear-gradient(135deg, #3e6c56, #315c48);
@@ -1493,6 +1504,23 @@ body:has(.splendor-lobby) {
   box-shadow:
     inset 0 1px #8fb6a14f,
     0 1px 4px #28433442;
+}
+
+.splendor-strategy-current {
+  display: inline-flex;
+  align-items: center;
+}
+
+.splendor-blocking-toggle {
+  border-style: dashed;
+}
+
+.splendor-blocking-toggle.active {
+  border-style: solid;
+}
+
+.splendor-blocking-toggle:disabled {
+  opacity: 1;
 }
 
 .splendor-human-seat-body {
@@ -1504,28 +1532,6 @@ body:has(.splendor-lobby) {
   margin-top: auto;
   padding-top: 13px;
   border-top: 1px solid #d8c5a2;
-}
-
-.splendor-human-strategy {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.splendor-human-strategy span {
-  color: #88755e;
-  font-size: 0.65rem;
-}
-
-.splendor-human-strategy strong {
-  padding: 2px 7px;
-  border: 1px solid #bda77e;
-  border-radius: 999px;
-  background: #f4e7d1;
-  color: #575040;
-  font-size: 0.66rem;
-  font-weight: 600;
 }
 
 .splendor-human-policy {
@@ -1658,11 +1664,6 @@ body:has(.splendor-lobby) {
   background: #fffdf7;
   color: #3d5145;
   font: 0.66rem Consolas, "Microsoft YaHei", monospace;
-}
-
-.splendor-strategy-pills.is-compact button {
-  flex: 1;
-  min-width: 0;
 }
 
 .splendor-pop-enter-active,
@@ -2267,8 +2268,7 @@ body:has(.splendor-lobby) {
     padding-top: 10px;
   }
 
-  .splendor-control-row,
-  .splendor-strategy-row {
+  .splendor-control-row {
     grid-template-columns: 1fr;
     gap: 5px;
   }
@@ -2277,14 +2277,8 @@ body:has(.splendor-lobby) {
     width: 100%;
   }
 
-  .splendor-strategy-pills {
-    width: 100%;
-  }
-
   .splendor-strategy-pills button {
-    flex: 1;
-    min-width: 66px;
-    padding-inline: 5px;
+    padding-inline: 7px;
   }
 
   .splendor-empty-actions {

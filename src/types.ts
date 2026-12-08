@@ -116,6 +116,7 @@ export interface ProviderInfo {
 export interface ModelConfig {
   providers: Record<ExternalProvider, ProviderInfo>;
   envIgnored: boolean;
+  strategies: string[];
   persisted?: boolean;
 }
 export interface ModelChoice {
@@ -124,8 +125,12 @@ export interface ModelChoice {
 }
 export type OfflinePolicy = { mode: "wait" } | ({ mode: "ai" } & ModelChoice);
 
+export type SeatStrategyMessage =
+  | { type: "set_seat_strategy"; seatIndex: number; strategy: string; blockOpponents?: boolean }
+  | { type: "set_seat_blocking"; seatIndex: number; blockOpponents: boolean };
+
 export type Seat =
-  | { seatIndex: number; kind: "empty" }
+  | { seatIndex: number; kind: "empty"; blockOpponents: false }
   | {
       seatIndex: number;
       kind: "human";
@@ -134,6 +139,7 @@ export type Seat =
       isHost: boolean;
       offlinePolicy: OfflinePolicy;
       strategy: string;
+      blockOpponents: boolean;
       away?: boolean;
     }
   | ({
@@ -142,6 +148,7 @@ export type Seat =
       ready: true;
       name: string;
       strategy: string;
+      blockOpponents: boolean;
     } & ModelChoice);
 export interface AiFault extends ModelChoice {
   seatIndex: number;

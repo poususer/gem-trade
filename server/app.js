@@ -4,6 +4,7 @@ import { createReadStream, statSync } from "node:fs";
 import { resolve, extname, sep } from "node:path";
 import { WebSocketServer } from "ws";
 import { createGame, endGameEarly, play, view } from "./game.js";
+import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
 import {
   applyModelConfig,
   decide,
@@ -13,7 +14,6 @@ import {
   getRescueModels,
   redactModelError,
   refreshModels,
-  strategies,
 } from "./models.js";
 import { decideByRules, ruleBot, ruleBotSeatName } from "./rule-bot.js";
 import { handleModelConfigApi } from "./config-api.js";
@@ -30,6 +30,11 @@ function timeoutSetting(name, fallback) {
 const hostGraceMs = timeoutSetting("HOST_RECONNECT_GRACE_MS", 15000);
 const awayGraceMs = timeoutSetting("PLAYER_RECONNECT_GRACE_MS", 60000);
 const aiTurnDelayMs = timeoutSetting("AI_TURN_DELAY_MS", 1150);
+const emptySeat = () => ({ kind: "empty", blockOpponents: false });
+
+function seatStrategy(seat) {
+  return { strategy: normalizeStrategy(seat.strategy), blockOpponents: Boolean(seat.blockOpponents) };
+}
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -95,7 +100,7 @@ function broadcast(r) {
       waitingSeat: waitingSeat(r),
       rescueModels,
       providers,
-      strategies,
+      strategies: STRATEGIES,
       seats,
       game: r.game && view(r.game, me),
     }),
@@ -103,17 +108,17 @@ function broadcast(r) {
 }
 
 function seatView(r, seat, seatIndex) {
-  const { kind, profile, strategy } = seat;
+  const { kind, profile } = seat;
   if (kind === "ai")
-    return { seatIndex, kind, ready: true, ...profile, name: seat.name || profile.model, strategy };
+    return { seatIndex, kind, ready: true, ...profile, name: seat.name || profile.model, ...seatStrategy(seat) };
   if (kind === "human")
     return {
       seatIndex, kind, name: seat.name, online: Boolean(seat.ws), isHost: r.host === seatIndex,
       offlinePolicy: profile ? { mode: "ai", ...profile } : { mode: "wait" },
-      strategy,
+      ...seatStrategy(seat),
       ...(r.game ? { away: seat.away } : {}),
     };
-  return { seatIndex, kind };
+  return { seatIndex, kind, blockOpponents: false };
 }
 function broadcastAll() {
   for (const room of rooms.values()) broadcast(room);
@@ -152,16 +157,19 @@ function waitingSeat(r) {
 
 function playRuleTurn(r) {
   const seat = r.game.turn;
+  const options = seatStrategy(r.seats[seat]);
   do {
-    play(r.game, decideByRules(r.game));
+    play(r.game, decideByRules(r.game, options));
   } while (!r.game.done && r.game.turn === seat);
   r.aiFault = null;
   broadcast(r);
   r.timer = setTimeout(() => tick(r), aiTurnDelayMs);
 }
 
-function runInference(r, profile, attempts = 0) {
+function runInference(r, attempts = 0) {
   const { seq, turn: seatIndex, gameId } = r.game;
+  const seat = r.seats[seatIndex];
+  const profile = { ...seat.profile, ...seatStrategy(seat) };
   const generation = r.aiGeneration ?? 0;
   const inference = { seatIndex, controller: new AbortController() };
   const active = () =>
@@ -209,7 +217,7 @@ function tick(r) {
     s.away = true;
   }
   if (!s.profile || s.profile.provider === ruleBot.provider) playRuleTurn(r);
-  else runInference(r, { ...s.profile, strategy: s.strategy });
+  else runInference(r);
 }
 
 function reclaimSeat(r, i) {
@@ -246,7 +254,7 @@ function rescue(r, i, m) {
   switch (m.mode) {
     case "retry":
       r.aiFault = { ...fault, retrying: true };
-      runInference(r, { ...s.profile, strategy: s.strategy }, fault.attempts);
+      runInference(r, fault.attempts);
       break;
     case "switch": {
       const model = getRescueModels().find((option) =>
@@ -263,7 +271,7 @@ function rescue(r, i, m) {
           : model.model;
       r.aiFault = null;
       if (model.provider === ruleBot.provider) playRuleTurn(r);
-      else runInference(r, { ...s.profile, strategy: s.strategy });
+      else runInference(r);
       break;
     }
     case "ruleGame": {
@@ -304,7 +312,7 @@ function fillEmptySeats(seats, profile) {
   const next = seats.map((seat, index) => {
     if (seat.kind !== "empty") return seat;
     filled.add(index);
-    return { kind: "ai", profile, name: profile.model, strategy: strategies[0] };
+    return { kind: "ai", profile, name: profile.model, ...seatStrategy(seat) };
   });
   for (const index of filled)
     next[index].name = profile.provider === ruleBot.provider
@@ -321,8 +329,8 @@ function refreshRuleBotNames(seats) {
 }
 
 const lobbyCommands = new Set([
-  "assign_seat_ai", "clear_seat_ai", "fill_empty_seats_ai",
-  "set_human_offline_policy", "set_seat_strategy", "start_game", "restart_game",
+  "assign_seat_ai", "add_rule_ai", "add_model_ai", "clear_seat_ai", "fill_empty_seats_ai",
+  "set_human_offline_policy", "set_seat_strategy", "set_seat_blocking", "start_game", "restart_game",
   "end_game", "quick_start_rule_ai",
 ]);
 
@@ -357,15 +365,21 @@ function lobbyCommand(r, i, m) {
   }
   if (r.game) throw Error("房间已开局");
   switch (m.type) {
-    case "assign_seat_ai": {
+    case "assign_seat_ai":
+    case "add_rule_ai":
+    case "add_model_ai": {
       const seat = lobbySeat(r, m.seatIndex);
       if (seat.kind === "human") throw Error("真人席位不能被 AI 覆盖");
-      const profile = lobbyModel(m.provider, m.model);
+      if (m.type !== "assign_seat_ai" && seat.kind !== "empty") throw Error("该席位已被占用");
+      const profile = m.type === "add_rule_ai" ? ruleBot
+        : lobbyModel(m.provider, m.model, m.type === "add_model_ai");
+      if (m.type === "add_model_ai" && profile.provider === ruleBot.provider)
+        throw Error("请选择可用的大模型");
       const keepRuleName = seat.kind === "ai" && seat.profile?.provider === ruleBot.provider;
       const next = {
         kind: "ai", profile,
         name: seat.kind === "ai" && keepRuleName ? seat.name : profile.model,
-        strategy: seat.strategy ?? strategies[0],
+        ...seatStrategy(seat),
       };
       r.seats[m.seatIndex] = next;
       if (profile.provider === ruleBot.provider)
@@ -374,7 +388,7 @@ function lobbyCommand(r, i, m) {
     }
     case "clear_seat_ai":
       if (lobbySeat(r, m.seatIndex).kind !== "ai") throw Error("该席位没有 AI");
-      r.seats[m.seatIndex] = { kind: "empty" };
+      r.seats[m.seatIndex] = emptySeat();
       break;
     case "fill_empty_seats_ai": {
       const profile = lobbyModel(m.provider, m.model, true);
@@ -403,10 +417,15 @@ function lobbyCommand(r, i, m) {
       seat.profile = m.mode === "ai" ? lobbyModel(m.provider, m.model, true) : null;
       break;
     }
-    case "set_seat_strategy": {
+    case "set_seat_strategy":
+    case "set_seat_blocking": {
       const seat = lobbySeat(r, m.seatIndex);
-      if (seat.kind === "empty" || !strategies.includes(m.strategy)) throw Error("设置无效");
-      seat.strategy = m.strategy;
+      const setBlocking = m.type === "set_seat_blocking" || Object.hasOwn(m, "blockOpponents");
+      if (seat.kind === "empty" ||
+          (setBlocking && (seat.kind !== "ai" || typeof m.blockOpponents !== "boolean")))
+        throw Error("设置无效");
+      if (m.type === "set_seat_strategy") seat.strategy = normalizeStrategy(m.strategy);
+      if (setBlocking) seat.blockOpponents = m.blockOpponents;
       break;
     }
     case "start_game":
@@ -459,7 +478,7 @@ sockets.on("connection", (ws, req) => {
           const code = randomBytes(5).toString("hex").toUpperCase();
           room = {
             code,
-            seats: Array.from({ length: 4 }, () => ({ kind: "empty" })),
+            seats: Array.from({ length: 4 }, emptySeat),
             host: 0,
             hostTransfer: null,
             hostNotice: "",
@@ -491,7 +510,7 @@ sockets.on("connection", (ws, req) => {
           kind: "human",
           name: String(m.name || "玩家").slice(0, 16),
           token: randomBytes(24).toString("hex"),
-          strategy: strategies[0],
+          ...seatStrategy(room.seats[i]),
           profile: null,
         };
         refreshRuleBotNames(room.seats);
@@ -502,7 +521,7 @@ sockets.on("connection", (ws, req) => {
         s = r.seats[i];
       if (s.ws !== ws) throw Error("席位已重连");
       if (m.type === "leave" && !r.game) {
-        r.seats[i] = { kind: "empty" };
+        r.seats[i] = emptySeat();
         ws.room = null;
         if (r.host === i) {
           handOffHost(r);
