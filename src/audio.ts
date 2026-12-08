@@ -2,14 +2,14 @@ import { normalizeGemColor } from "./gems/visuals";
 import type { GemColor } from "./gems/visuals";
 
 /**
- * 琉光商会 · Atelier Grand Master 声学引擎 v3
+ * 琉光商会 · Atelier Grand Master 现代五方案声学引擎
  *
  * 主总线：Source →（可选远场低通）→ StereoPanner → 独立 Gain → Master Compressor → Master Gain → Destination
  *
  * - 全复音 Fire-and-Forget：每次播放新建完全独立的节点链，自然播放到 onended 才断开；
  *   绝不因再次触发同一音效而 stop() 上一声部的尾韵，也不做“连点去重”吃掉合法动作；
  * - 12 组高频动作各带 3 个变体（<id>.wav / <id>_2.wav / <id>_3.wav），随机且绝不与上一次同号；
- * - 典藏 v3 / 经典 v2 双 pack 独立缓存，默认 v3，热切不重复解码；
+ * - 融合 A+B / 小丑牌 A / 轻奢 B / 糖果 C / 经典 v2 五 pack 独立缓存，默认融合 A+B；
  * - 6 色宝石材质 + 同回合连选第 1/2/3 颗 +0/+2/+4 半音；对手三席自动声像 -0.42/0/+0.42、
  *   远场 3600 Hz 低通与 -4.5 dB 衰减；
  * - 主总线温和压限（-8 dB / knee 12 / 4:1 / 5 ms / 120 ms），只防爆音，不吃尾音；
@@ -20,11 +20,23 @@ import type { GemColor } from "./gems/visuals";
 
 const MUTE_STORAGE_KEY = "atelier-muted";
 const PACK_STORAGE_KEY = "gem-trade-sfx-pack";
-const SOUND_PACKS = ["v3", "v2"] as const;
+export const SOUND_PACKS = ["ab", "a", "b", "c", "v2"] as const;
 const SFX_BASES: Readonly<Record<SoundPack, string>> = {
-  v3: "/sfx-v3/",
+  ab: "/sfx-ab/",
+  a: "/sfx-a/",
+  b: "/sfx-b/",
+  c: "/sfx-c/",
   v2: "/sfx-v2/",
 };
+export const SOUND_PACK_META: Readonly<
+  Record<SoundPack, { label: string; shortLabel: string; description: string }>
+> = Object.freeze({
+  ab: { label: "融合 A+B", shortLabel: "融合A+B", description: "筹码脆爽 × Neo-Soul 轻奢和声" },
+  a: { label: "小丑牌 A", shortLabel: "小丑牌A", description: "陶瓷玻璃木石筹码与节奏爆点" },
+  b: { label: "轻奢 B", shortLabel: "轻奢B", description: "温暖 Rhodes、Maj9 与都市 R&B" },
+  c: { label: "糖果 C", shortLabel: "糖果C", description: "Switch 式 Q 弹零混响糖果音色" },
+  v2: { label: "经典 v2", shortLabel: "经典v2", description: "原版经典音效，逐字节归档保留" },
+});
 const FAR_GAIN = 10 ** (-4.5 / 20);
 const FAR_LOWPASS_HZ = 3600;
 const RIVAL_PAN_SPREAD = 0.42;
@@ -65,14 +77,16 @@ export type SfxCue = (typeof SFX_CUES)[number];
 export type SoundPack = (typeof SOUND_PACKS)[number];
 
 function normalizeSoundPack(value: unknown): SoundPack {
-  return value === "v2" ? "v2" : "v3";
+  return typeof value === "string" && (SOUND_PACKS as readonly string[]).includes(value)
+    ? (value as SoundPack)
+    : "ab";
 }
 
 function readStoredSoundPack(): SoundPack {
   try {
     return normalizeSoundPack(localStorage.getItem(PACK_STORAGE_KEY));
   } catch {
-    return "v3";
+    return "ab";
   }
 }
 
@@ -284,12 +298,18 @@ let bus: GainNode | undefined;
 let compressor: DynamicsCompressorNode | undefined;
 let master: GainNode | undefined;
 const buffers: Readonly<Record<SoundPack, Map<string, AudioBuffer>>> = {
-  v3: new Map(),
+  ab: new Map(),
+  a: new Map(),
+  b: new Map(),
+  c: new Map(),
   v2: new Map(),
 };
 const fallbacks = new Map<string, AudioBuffer>();
 const loading: Readonly<Record<SoundPack, Map<string, Promise<AudioBuffer | undefined>>>> = {
-  v3: new Map(),
+  ab: new Map(),
+  a: new Map(),
+  b: new Map(),
+  c: new Map(),
   v2: new Map(),
 };
 const lastVariant = new Map<string, number>();
@@ -554,9 +574,10 @@ export function playCue(cue: SfxCue, options: CueOptions = {}): void {
   const pan = options.pan ?? (options.seat !== undefined ? seatPan(options.seat) : 0);
   const rate = options.rate ?? jitter();
   const files = cueFiles(cue);
-  const previous = lastVariant.get(cue) ?? -1;
+  const variantKey = `${activeSoundPack}:${cue}`;
+  const previous = lastVariant.get(variantKey) ?? -1;
   const variantIndex = chooseVariantIndex(files.length, previous);
-  if (files.length > 1) lastVariant.set(cue, variantIndex);
+  if (files.length > 1) lastVariant.set(variantKey, variantIndex);
   const file = files[variantIndex];
   const base: Omit<PlayRecord, "outcome"> = {
     cue,
@@ -670,6 +691,83 @@ export function buyCue(tier: number, options: CueOptions = {}): void {
   playCue(`buy-tier${index}` as SfxCue, options);
 }
 
+export const PREVIEW_EVENTS = [
+  { id: "gem-combo", group: "高频手感", label: "连选3石" },
+  { id: "all-gems", group: "高频手感", label: "6色宝石" },
+  { id: "card-glide-down", group: "高频手感", label: "滑牌入台" },
+  { id: "card-flip", group: "高频手感", label: "翻牌" },
+  { id: "take-confirm", group: "高频手感", label: "确认拿取" },
+  { id: "dish-clear", group: "高频手感", label: "清空盘" },
+  { id: "buy-tier1", group: "稀缺高光", label: "买1级" },
+  { id: "buy-tier2", group: "稀缺高光", label: "买2级" },
+  { id: "buy-tier3", group: "稀缺高光", label: "买3级大牌" },
+  { id: "reserve-card", group: "稀缺高光", label: "明留" },
+  { id: "reserve-blind", group: "稀缺高光", label: "盲留" },
+  { id: "noble-visit", group: "稀缺高光", label: "👑 贵族造访" },
+  { id: "turn-mine", group: "节奏与局势", label: "轮到我" },
+  { id: "ai-far", group: "节奏与局势", label: "AI远场行动" },
+  { id: "victory-fanfare", group: "节奏与局势", label: "🏆 终局胜利" },
+  { id: "game-end", group: "节奏与局势", label: "终局收官" },
+] as const;
+
+export type PreviewEventId = (typeof PREVIEW_EVENTS)[number]["id"];
+
+/** 选中方案后的清脆试音；等待该 pack 的钻石音完成解码后再播放。 */
+export function playPackPreview(pack: SoundPack = activeSoundPack): void {
+  unlock();
+  const selected = normalizeSoundPack(pack);
+  setSoundPack(selected);
+  if (isMuted()) return;
+  void whenCueReady("gem-diamond", selected).then(() => {
+    if (activeSoundPack === selected && !isMuted()) {
+      playCue("gem-diamond", { gain: 0.9 });
+    }
+  });
+}
+
+/** 在真实牌桌前试演常见与稀缺事件；所有声部继续走全复音播放链。 */
+export function playPreviewEvent(
+  event: PreviewEventId,
+  pack: SoundPack = activeSoundPack,
+  options: SoundOptions = {},
+): void {
+  unlock();
+  const selected = normalizeSoundPack(pack);
+  setSoundPack(selected);
+  if (shouldSkipSound(options)) return;
+  void whenSfxReady(selected).then(() => {
+    if (activeSoundPack !== selected || shouldSkipSound(options)) return;
+    switch (event) {
+      case "gem-combo":
+        gemCue(0, 0, { delay: 0 });
+        gemCue(1, 1, { delay: 0.155 });
+        gemCue(3, 2, { delay: 0.31 });
+        break;
+      case "all-gems":
+        GEM_CUES.forEach((cue, index) => {
+          playCue(cue, { delay: index * 0.105, gain: 0.88 });
+        });
+        break;
+      case "ai-far":
+        playCue("take-confirm", { far: true, pan: 0.34, gain: 0.78 });
+        playCue("card-flip", { far: true, pan: -0.3, gain: 0.68, delay: 0.24 });
+        break;
+      case "buy-tier1":
+        buyCue(0);
+        break;
+      case "buy-tier2":
+        buyCue(1);
+        break;
+      case "buy-tier3":
+        buyCue(2);
+        break;
+      default:
+        playCue(event);
+        break;
+    }
+  });
+}
+
 // ---------------------------------------------------------------------------
 // 兼容旧接口（motion.ts / 既有调用点）
 // ---------------------------------------------------------------------------
@@ -754,13 +852,19 @@ export function audioDebug(): AudioDebugInfo {
     contextState: ctx?.state ?? "none",
     decoded: buffers[activeSoundPack].size,
     decodedByPack: {
-      v3: buffers.v3.size,
+      ab: buffers.ab.size,
+      a: buffers.a.size,
+      b: buffers.b.size,
+      c: buffers.c.size,
       v2: buffers.v2.size,
     },
     expected: SFX_FILES.length,
     pending: loading[activeSoundPack].size,
     pendingByPack: {
-      v3: loading.v3.size,
+      ab: loading.ab.size,
+      a: loading.a.size,
+      b: loading.b.size,
+      c: loading.c.size,
       v2: loading.v2.size,
     },
     loadFailures,

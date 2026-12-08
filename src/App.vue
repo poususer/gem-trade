@@ -6,6 +6,7 @@ import GemStone from "./GemStone.vue";
 import LobbyView from "./LobbyView.vue";
 import ModelConfigModal from "./ModelConfigModal.vue";
 import TableStage from "./TableStage.vue";
+import SoundPackControl from "./SoundPackControl.vue";
 import {
   unlock,
   playCue,
@@ -14,7 +15,6 @@ import {
   setMuted,
   getSoundPack,
   setSoundPack,
-  whenCueReady,
   type SoundPack,
 } from "./audio";
 import {
@@ -309,17 +309,10 @@ function toggle() {
   setMuted(muted.value);
   if (!muted.value) playCue("buy-tier1");
 }
-function toggleSoundPack() {
+function changeSoundPack(next: SoundPack) {
   unlock();
-  const next: SoundPack = soundPack.value === "v3" ? "v2" : "v3";
   setSoundPack(next);
   soundPack.value = next;
-  if (muted.value) return;
-  void whenCueReady("gem-diamond", next).then(() => {
-    if (soundPack.value === next && !muted.value) {
-      playCue("gem-diamond", { muted: muted.value, gain: 0.9 });
-    }
-  });
 }
 function changeAnimationStyle(style: AnimationStyleId | string) {
   animationStyle.value = normalizeAnimationStyle(style);
@@ -536,14 +529,13 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       <nav>
         <button v-if="canConfigure" @click="openConfig">模型配置</button
         ><button @click="guide = true">玩法指南</button
-        ><button
-          class="sfxPackToggle"
-          type="button"
-          :aria-label="`当前音效方案：${soundPack === 'v3' ? '典藏 v3' : '经典 v2'}，点击切换`"
-          title="点击切换音效方案以便对比试听"
-          @click="toggleSoundPack"
-        >{{ soundPack === "v3" ? "典藏v3" : "经典v2" }}</button
-        ><button @click="toggle">{{ muted ? "开启声音" : "声音已开" }}</button>
+        ><SoundPackControl
+          :pack="soundPack"
+          :muted="muted"
+          :preview="false"
+          @select="changeSoundPack"
+          @toggle-muted="toggle"
+        /><button @click="toggle">{{ muted ? "开启声音" : "声音已开" }}</button>
       </nav>
     </header>
     <main v-if="!room" class="home">
@@ -623,7 +615,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @send="msg"
       @open-config="openConfig"
       @toggle-muted="toggle"
-      @toggle-sound-pack="toggleSoundPack"
+      @select-sound-pack="changeSoundPack"
       @restart="restart"
       @exit="exitRoom"
       @gem-picked="flyPick"

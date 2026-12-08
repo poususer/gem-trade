@@ -4,6 +4,7 @@ import { playCue, gemCue, unlock, type SoundPack } from "./audio";
 import DaylightCardFace from "./DaylightCardFace.vue";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import RivalVelvetMat from "./RivalVelvetMat.vue";
+import SoundPackControl from "./SoundPackControl.vue";
 import WorkshopTray from "./WorkshopTray.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import { colors, labels, type Action, type Card, type Goal, type ModelChoice, type Player, type Room, type Seat } from "./types";
@@ -52,7 +53,7 @@ const emit = defineEmits<{
   send: [frame: RescueFrame | { type: "away" | "back" }];
   "open-config": [];
   "toggle-muted": [];
-  "toggle-sound-pack": [];
+  "select-sound-pack": [pack: SoundPack];
   restart: [];
   exit: [];
   "gem-picked": [flight: PickFlight];
@@ -959,11 +960,14 @@ watch(() => game.value?.done, (done) => {
   else if (sheet.value?.kind === "results") closeSheet();
 }, { immediate: true });
 
-function menuAction(event: "open-config" | "toggle-muted" | "toggle-sound-pack") {
+function menuAction(event: "open-config" | "toggle-muted") {
   if (menu.value) menu.value.open = false;
   if (event === "open-config") emit("open-config");
-  else if (event === "toggle-sound-pack") emit("toggle-sound-pack");
   else emit("toggle-muted");
+}
+
+function selectSoundPack(pack: SoundPack) {
+  emit("select-sound-pack", pack);
 }
 
 function changeControl() {
@@ -1049,15 +1053,26 @@ defineExpose({ captureTransitionSources });
       <span class="dl-collection">日光橱窗</span>
       <span class="dl-round">第 {{ game.round }} 轮</span>
       <span class="dl-turn" role="status">{{ turnStatus }}</span>
+      <button
+        type="button"
+        class="dl-mute-toggle"
+        :aria-label="muted ? '开启声音' : '静音'"
+        :aria-pressed="muted"
+        :title="muted ? '开启声音' : '静音'"
+        @click="emit('toggle-muted')"
+      >{{ muted ? '🔇' : '🔊' }}</button>
+      <SoundPackControl
+        :pack="soundPack ?? 'ab'"
+        :muted="muted"
+        @select="selectSoundPack"
+        @toggle-muted="emit('toggle-muted')"
+      />
       <details ref="menu" class="dl-menu">
         <summary aria-label="牌桌菜单">菜单</summary>
         <div class="dl-menu-items">
           <button type="button" @click="openSheet({ kind: 'rules' })">玩法指南</button>
           <button type="button" :aria-pressed="muted" @click="menuAction('toggle-muted')">
             {{ muted ? '开启声音' : '静音' }}
-          </button>
-          <button type="button" @click="menuAction('toggle-sound-pack')">
-            音效 · {{ soundPack === 'v2' ? '经典v2' : '典藏v3' }}
           </button>
           <button v-if="canConfigure" type="button" @click="menuAction('open-config')">模型配置</button>
           <button
@@ -1087,13 +1102,6 @@ defineExpose({ captureTransitionSources });
           </div>
         </div>
       </details>
-      <button
-        type="button"
-        class="dl-pack-toggle"
-        :aria-label="`当前音效方案：${soundPack === 'v2' ? '经典 v2' : '典藏 v3'}，点击切换`"
-        title="点击切换音效方案以便对比试听"
-        @click="emit('toggle-sound-pack')"
-      >{{ soundPack === "v2" ? "经典v2" : "典藏v3" }}</button>
     </header>
 
     <main class="dl-layout">
