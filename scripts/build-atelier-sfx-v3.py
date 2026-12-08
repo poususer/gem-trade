@@ -204,6 +204,45 @@ def high_shelf(value: np.ndarray, cutoff: float, gain_db: float, slope: float = 
     )
 
 
+def peaking_eq(value: np.ndarray, center_hz: float, gain_db: float, q: float = 1.0) -> np.ndarray:
+    amplitude = db(gain_db) ** 0.5
+    omega = 2.0 * math.pi * center_hz / SR
+    cosine = math.cos(omega)
+    sine = math.sin(omega)
+    alpha = sine / (2.0 * q)
+    b0 = 1.0 + alpha * amplitude
+    b1 = -2.0 * cosine
+    b2 = 1.0 - alpha * amplitude
+    a0 = 1.0 + alpha / amplitude
+    a1 = -2.0 * cosine
+    a2 = 1.0 - alpha / amplitude
+    numerator = np.array([b0, b1, b2]) / a0
+    denominator = np.array([1.0, a1 / a0, a2 / a0])
+    if value.ndim == 1:
+        return signal.lfilter(numerator, denominator, value)
+    output = np.empty_like(value)
+    for channel in range(value.shape[1]):
+        output[:, channel] = signal.lfilter(numerator, denominator, value[:, channel])
+    return output
+
+
+def band_attenuate(
+    value: np.ndarray,
+    low_hz: float,
+    high_hz: float,
+    gain_db: float,
+    order: int = 2,
+) -> np.ndarray:
+    attenuation = db(gain_db) - 1.0
+    if value.ndim == 1:
+        return value + attenuation * bandpass(value, low_hz, high_hz, order)
+    output = np.array(value, dtype=np.float64, copy=True)
+    for channel in range(value.shape[1]):
+        band = bandpass(output[:, channel], low_hz, high_hz, order)
+        output[:, channel] += attenuation * band
+    return output
+
+
 def cosine_envelope(count: int, attack: float, release: float) -> np.ndarray:
     envelope = np.ones(count, dtype=np.float64)
     attack_count = min(count, max(1, sec(attack)))
@@ -612,42 +651,42 @@ GEM_MATERIALS: dict[str, GemMaterial] = {
         (1.0, 1.87, 2.73, 3.91, 5.17, 6.58, 8.12, 10.4),
         (1.0, 0.58, 0.34, 0.2, 0.12, 0.07, 0.04, 0.02),
         (0.26, 0.18, 0.13, 0.09, 0.06, 0.042, 0.028, 0.02),
-        0.026, -9.4, 31.0, 320.0, 4600.0, 3.2, 0.13, 0.68,
+        0.026, -9.4, 31.0, 320.0, 4600.0, 3.2, 0.077, 0.52,
     ),
     "sapphire": GemMaterial(
         987.77, 278.0,
         (1.0, 2.04, 3.11, 4.46, 6.08, 8.24, 10.7),
         (1.0, 0.62, 0.37, 0.2, 0.11, 0.05, 0.025),
         (0.24, 0.16, 0.11, 0.075, 0.05, 0.032, 0.02),
-        0.022, -9.8, 38.0, 1200.0, 9500.0, 2.4, 0.12, 0.62,
+        0.022, -9.8, 38.0, 1200.0, 9500.0, 2.4, 0.07, 0.5,
     ),
     "emerald": GemMaterial(
         659.25, 195.0,
         (1.0, 1.76, 2.68, 3.65, 4.91, 6.33, 8.02),
         (1.0, 0.56, 0.36, 0.21, 0.12, 0.065, 0.03),
         (0.31, 0.21, 0.15, 0.1, 0.067, 0.043, 0.026),
-        0.028, -8.8, 27.0, 620.0, 5200.0, 3.4, 0.12, 0.72,
+        0.028, -8.8, 27.0, 620.0, 5200.0, 3.4, 0.07, 0.54,
     ),
     "diamond": GemMaterial(
         1174.66, 240.0,
         (1.0, 1.98, 3.01, 4.28, 5.78, 7.51, 9.64, 11.8),
         (1.0, 0.68, 0.42, 0.25, 0.14, 0.075, 0.04, 0.02),
         (0.27, 0.18, 0.12, 0.078, 0.05, 0.033, 0.022, 0.014),
-        0.019, -10.2, 44.0, 2200.0, 12500.0, 1.8, 0.14, 0.64,
+        0.019, -10.2, 44.0, 2200.0, 12500.0, 1.8, 0.084, 0.53,
     ),
     "onyx": GemMaterial(
         369.99, 108.0,
         (1.0, 1.61, 2.42, 3.38, 4.55, 5.92, 7.41),
         (1.0, 0.7, 0.47, 0.29, 0.16, 0.08, 0.04),
         (0.38, 0.28, 0.2, 0.14, 0.095, 0.06, 0.036),
-        0.034, -8.2, 24.0, 240.0, 2800.0, 4.0, 0.1, 0.78,
+        0.034, -8.2, 24.0, 240.0, 2800.0, 4.0, 0.063, 0.62,
     ),
     "gold": GemMaterial(
         587.33, 150.0,
         (1.0, 2.01, 3.02, 4.1, 5.9, 7.74, 9.5),
         (1.0, 0.72, 0.48, 0.3, 0.17, 0.09, 0.045),
         (0.58, 0.43, 0.32, 0.23, 0.16, 0.11, 0.07),
-        0.036, -8.0, 36.0, 380.0, 7200.0, 2.8, 0.13, 0.84,
+        0.036, -8.0, 36.0, 380.0, 7200.0, 2.8, 0.07, 0.65,
     ),
 }
 
@@ -733,6 +772,9 @@ def gem_tactile_drop(
         add_at(output, warm_string(E4, duration, pan=-0.08, gain=0.032, seed=seed + 64), 0.012)
     elif material_name == "diamond":
         add_at(output, diamond_halo(frequency, duration, pan, 4, seed + 70, level_db=-18.5), 0.0)
+    if material_name == "ruby":
+        output = band_attenuate(output, 1800.0, 3200.0, -2.0, order=2)
+        output = peaking_eq(output, 240.0, 1.1, q=0.85)
     return high_shelf(output, 9000.0, -1.8)
 
 
@@ -829,7 +871,6 @@ def velvet_hall_ir(rt60_mid: float, pre_delay_ms: float, seed: int = 1) -> tuple
             reflection *= db(-8.0 - index * 1.05) * (1.0 if channel == 0 else 0.91)
             early[position : position + reflection_count] += reflection
         ir = tail * 0.85 + early * 1.7
-        ir = highpass(ir, 60.0, 2)
         ir = lowpass(ir, 7500.0, 2)
         ir *= np.hanning(count) ** 0.18
         ir = normalize(ir, 1.0)
@@ -860,10 +901,10 @@ def velvet_hall_reverb(
     wet_output = np.zeros((total, 2), dtype=np.float64)
     wet_output[: len(wet_left), 0] = wet_left
     wet_output[: len(wet_right), 1] = wet_right
+    wet_output[:, 0] = highpass(wet_output[:, 0], 180.0, 2)
+    wet_output[:, 1] = highpass(wet_output[:, 1], 180.0, 2)
     dry_output = np.pad(stereo_sig, ((0, total - len(stereo_sig)), (0, 0)))
     mix = dry_output * (1.0 - wet * 0.45) + wet_output * wet
-    mix[:, 0] = highpass(mix[:, 0], 60.0, 2)
-    mix[:, 1] = highpass(mix[:, 1], 60.0, 2)
     mix[:, 0] = lowpass(mix[:, 0], 10500.0, 2)
     mix[:, 1] = lowpass(mix[:, 1], 10500.0, 2)
     return mix
@@ -954,11 +995,14 @@ def master_finish(
     *,
     pre_delay_ms: float = 12.0,
     seed: int = 1,
+    clarity_cut: bool = False,
 ) -> np.ndarray:
     output = np.array(stereo_sig, dtype=np.float64, copy=True)
     output[:, 0] = highpass(output[:, 0], 30.0, 2)
     output[:, 1] = highpass(output[:, 1], 30.0, 2)
     output = velvet_hall_reverb(output, wet, rt60_mid, pre_delay_ms, seed=seed)
+    if clarity_cut:
+        output = peaking_eq(output, 250.0, -1.5, q=1.0)
     output[:, 0] = highpass(output[:, 0], 55.0, 2)
     output[:, 1] = highpass(output[:, 1], 55.0, 2)
     output = tail_cleanup(output, -82.0)
@@ -968,11 +1012,11 @@ def master_finish(
     return output
 
 
-def limit_duration(stereo_sig: np.ndarray, maximum: float) -> np.ndarray:
+def limit_duration(stereo_sig: np.ndarray, maximum: float, release_s: float = 0.065) -> np.ndarray:
     if len(stereo_sig) <= sec(maximum):
         return stereo_sig
     output = np.array(stereo_sig[: sec(maximum)], copy=True)
-    release = min(len(output), sec(0.065))
+    release = min(len(output), sec(release_s))
     output[-release:] *= 0.5 + 0.5 * np.cos(
         np.linspace(0.0, math.pi, release, endpoint=False)
     )[:, None]
@@ -981,8 +1025,16 @@ def limit_duration(stereo_sig: np.ndarray, maximum: float) -> np.ndarray:
 
 
 def cue_duration_limit(cue_id: str) -> float | None:
-    if cue_id.startswith("gem-"):
-        return 1.65
+    gem_limits = {
+        "gem-ruby": 1.2,
+        "gem-sapphire": 1.1,
+        "gem-emerald": 1.22,
+        "gem-diamond": 1.18,
+        "gem-onyx": 1.24,
+        "gem-gold": 1.48,
+    }
+    if cue_id in gem_limits:
+        return gem_limits[cue_id]
     if cue_id in {"card-glide-down", "card-glide-up", "card-flip", "velvet-mat"}:
         return 0.85
     limits = {
@@ -1301,12 +1353,12 @@ class Cue:
 
 
 CUES: tuple[Cue, ...] = (
-    Cue("gem-ruby", "红刚玉落座", "宝石材质", 3, -15.4, 0.11, 0.58, lambda v, s: gem_tactile_drop("ruby", 0.98 + v * 0.04, variant=v, seed=s)),
-    Cue("gem-sapphire", "蓝宝石清击", "宝石材质", 3, -15.5, 0.1, 0.56, lambda v, s: gem_tactile_drop("sapphire", 0.9 + v * 0.035, variant=v, seed=s)),
-    Cue("gem-emerald", "祖母绿温撞", "宝石材质", 3, -15.4, 0.1, 0.62, lambda v, s: gem_tactile_drop("emerald", 1.04 + v * 0.04, variant=v, seed=s)),
-    Cue("gem-diamond", "钻石星芒", "宝石材质", 3, -15.2, 0.12, 0.6, lambda v, s: gem_tactile_drop("diamond", 0.98 + v * 0.04, variant=v, seed=s)),
-    Cue("gem-onyx", "黑玛瑙沉落", "宝石材质", 3, -15.5, 0.09, 0.68, lambda v, s: gem_tactile_drop("onyx", 1.08 + v * 0.045, variant=v, seed=s)),
-    Cue("gem-gold", "黄金锭落匣", "宝石材质", 3, -14.9, 0.1, 0.72, lambda v, s: gem_tactile_drop("gold", 1.38 + v * 0.05, variant=v, seed=s)),
+    Cue("gem-ruby", "红刚玉落座", "宝石材质", 3, -15.4, 0.077, 0.52, lambda v, s: gem_tactile_drop("ruby", 0.98 + v * 0.04, variant=v, seed=s)),
+    Cue("gem-sapphire", "蓝宝石清击", "宝石材质", 3, -15.5, 0.07, 0.5, lambda v, s: gem_tactile_drop("sapphire", 0.9 + v * 0.035, variant=v, seed=s)),
+    Cue("gem-emerald", "祖母绿温撞", "宝石材质", 3, -15.4, 0.07, 0.54, lambda v, s: gem_tactile_drop("emerald", 1.04 + v * 0.04, variant=v, seed=s)),
+    Cue("gem-diamond", "钻石星芒", "宝石材质", 3, -15.2, 0.084, 0.53, lambda v, s: gem_tactile_drop("diamond", 0.98 + v * 0.04, variant=v, seed=s)),
+    Cue("gem-onyx", "黑玛瑙沉落", "宝石材质", 3, -15.5, 0.063, 0.62, lambda v, s: gem_tactile_drop("onyx", 1.08 + v * 0.045, variant=v, seed=s)),
+    Cue("gem-gold", "黄金锭落匣", "宝石材质", 3, -14.9, 0.07, 0.65, lambda v, s: gem_tactile_drop("gold", 1.38 + v * 0.05, variant=v, seed=s)),
     Cue("card-glide-down", "纸牌贴绒下滑", "纸牌丝绒", 3, -20.3, 0.055, 0.28, card_glide_down),
     Cue("card-glide-up", "纸牌上扬抽离", "纸牌丝绒", 3, -20.5, 0.055, 0.28, card_glide_up),
     Cue("card-flip", "三段翻牌落槽", "纸牌丝绒", 3, -20.1, 0.055, 0.3, card_flip),
@@ -1325,6 +1377,8 @@ CUES: tuple[Cue, ...] = (
     Cue("victory-fanfare", "殿堂加冕", "贵族终局", 1, -13.7, 0.22, 1.08, victory_fanfare),
     Cue("game-end", "古董音乐盒落幕", "贵族终局", 1, -14.6, 0.19, 0.94, game_end),
 )
+
+CLARITY_CUT_CUES = frozenset({"buy-tier2", "buy-tier3", "noble-visit", "victory-fanfare"})
 
 
 def final_filename(cue_id: str, variant: int) -> str:
@@ -1441,10 +1495,18 @@ def render_all() -> tuple[dict, str]:
         for variant in range(cue.variants):
             seed = SEED + sum(ord(character) for character in cue.cue_id) * 7 + variant * 101
             raw = cue.renderer(variant, seed)
-            mixed = master_finish(raw, cue.target_lufs, cue.wet, cue.rt60, seed=seed + 991)
+            mixed = master_finish(
+                raw,
+                cue.target_lufs,
+                cue.wet,
+                cue.rt60,
+                seed=seed + 991,
+                clarity_cut=cue.cue_id in CLARITY_CUT_CUES,
+            )
             maximum = cue_duration_limit(cue.cue_id)
             if maximum is not None:
-                mixed = limit_duration(mixed, maximum)
+                release = 0.1 if cue.cue_id.startswith("gem-") else 0.065
+                mixed = limit_duration(mixed, maximum, release_s=release)
             name = final_filename(cue.cue_id, variant)
             path = PUBLIC_V3 / name
             export_wav(path, mixed, cue.target_lufs)

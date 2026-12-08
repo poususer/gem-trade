@@ -1,10 +1,10 @@
 琉光商会 · Atelier Grand Master v3 声学体检与交付审计
-generated: 2026-12-08 11:08:16
+generated: 2026-12-08 11:18:24
 engine: scripts/build-atelier-sfx-v3.py (Python 3.15, NumPy, SciPy, zero external recordings)
 render: 48 kHz / 64-bit float stereo -> 44.1 kHz / 16-bit PCM stereo
 
-23 组 / 47 个 WAV / 12.019 MB
-自然时长范围: 0.704s - 4.22s
+23 组 / 47 个 WAV / 10.834 MB
+自然时长范围: 0.698s - 4.22s
 0 削波: True
 真峰值全部 <= -1.0 dBTP: True
 0 孤立 click: True
@@ -14,53 +14,53 @@ onset 全部 <= 2.5ms: True
 检查 flags: 0
 
 === 逐文件实测 ===
-gem-ruby.wav               1.650s  peak  -2.23 dBFS  TP -2.22 dBTP  LUFS -15.40  last1ms  -88.1 dB  onset 0.612 ms  clip 0  DC -0.000001  clicks 0
-gem-ruby_2.wav             1.631s  peak  -3.27 dBFS  TP -3.26 dBTP  LUFS -15.40  last1ms  -87.0 dB  onset 0.499 ms  clip 0  DC -0.000000  clicks 0
-gem-ruby_3.wav             1.650s  peak  -2.73 dBFS  TP -2.73 dBTP  LUFS -15.40  last1ms  -87.6 dB  onset 0.816 ms  clip 0  DC -0.000002  clicks 0
-gem-sapphire.wav           1.537s  peak  -3.57 dBFS  TP -3.56 dBTP  LUFS -15.50  last1ms  -80.7 dB  onset 0.454 ms  clip 0  DC 0.000003  clicks 0
-gem-sapphire_2.wav         1.533s  peak  -1.65 dBFS  TP -1.64 dBTP  LUFS -15.50  last1ms  -88.7 dB  onset 0.522 ms  clip 0  DC 0.000003  clicks 0
-gem-sapphire_3.wav         1.527s  peak  -1.73 dBFS  TP -1.72 dBTP  LUFS -15.50  last1ms  -88.6 dB  onset 0.499 ms  clip 0  DC 0.000002  clicks 0
-gem-emerald.wav            1.650s  peak  -3.44 dBFS  TP -3.44 dBTP  LUFS -15.40  last1ms  -86.9 dB  onset 0.748 ms  clip 0  DC 0.000002  clicks 0
-gem-emerald_2.wav          1.650s  peak  -2.32 dBFS  TP -2.32 dBTP  LUFS -15.40  last1ms  -88.0 dB  onset 0.544 ms  clip 0  DC 0.000004  clicks 0
-gem-emerald_3.wav          1.650s  peak  -2.97 dBFS  TP -2.97 dBTP  LUFS -15.40  last1ms  -87.3 dB  onset 0.612 ms  clip 0  DC 0.000003  clicks 0
-gem-diamond.wav            1.615s  peak  -1.80 dBFS  TP -1.80 dBTP  LUFS -15.20  last1ms  -88.5 dB  onset 0.658 ms  clip 0  DC 0.000003  clicks 0
-gem-diamond_2.wav          1.650s  peak  -2.28 dBFS  TP -2.26 dBTP  LUFS -15.20  last1ms  -88.0 dB  onset 0.658 ms  clip 0  DC -0.000001  clicks 0
-gem-diamond_3.wav          1.650s  peak  -2.90 dBFS  TP -2.88 dBTP  LUFS -15.20  last1ms  -87.4 dB  onset 0.726 ms  clip 0  DC -0.000001  clicks 0
-gem-onyx.wav               1.650s  peak  -1.59 dBFS  TP -1.58 dBTP  LUFS -15.50  last1ms  -88.7 dB  onset 0.408 ms  clip 0  DC -0.000004  clicks 0
-gem-onyx_2.wav             1.650s  peak  -1.85 dBFS  TP -1.84 dBTP  LUFS -15.50  last1ms  -88.5 dB  onset 0.499 ms  clip 0  DC 0.000005  clicks 0
-gem-onyx_3.wav             1.650s  peak  -3.02 dBFS  TP -3.02 dBTP  LUFS -15.50  last1ms  -81.3 dB  onset 0.340 ms  clip 0  DC 0.000007  clicks 0
-gem-gold.wav               1.650s  peak  -2.61 dBFS  TP -2.61 dBTP  LUFS -14.90  last1ms  -87.7 dB  onset 0.658 ms  clip 0  DC -0.000001  clicks 0
-gem-gold_2.wav             1.650s  peak  -2.29 dBFS  TP -2.27 dBTP  LUFS -14.90  last1ms  -88.0 dB  onset 0.862 ms  clip 0  DC 0.000001  clicks 0
-gem-gold_3.wav             1.650s  peak  -3.57 dBFS  TP -3.56 dBTP  LUFS -14.90  last1ms  -80.7 dB  onset 0.499 ms  clip 0  DC 0.000005  clicks 0
-card-glide-down.wav        0.728s  peak  -3.62 dBFS  TP -3.61 dBTP  LUFS -20.30  last1ms  -86.7 dB  onset 0.703 ms  clip 0  DC 0.000000  clicks 0
-card-glide-down_2.wav      0.713s  peak  -2.88 dBFS  TP -2.88 dBTP  LUFS -20.30  last1ms  -87.4 dB  onset 0.726 ms  clip 0  DC -0.000000  clicks 0
-card-glide-down_3.wav      0.710s  peak  -3.16 dBFS  TP -3.15 dBTP  LUFS -20.30  last1ms  -87.2 dB  onset 0.612 ms  clip 0  DC -0.000000  clicks 0
-card-glide-up.wav          0.721s  peak  -3.02 dBFS  TP -3.01 dBTP  LUFS -20.50  last1ms  -87.3 dB  onset 0.658 ms  clip 0  DC 0.000000  clicks 0
-card-glide-up_2.wav        0.726s  peak  -2.93 dBFS  TP -2.92 dBTP  LUFS -20.50  last1ms  -87.4 dB  onset 0.612 ms  clip 0  DC -0.000000  clicks 0
-card-glide-up_3.wav        0.731s  peak  -3.24 dBFS  TP -3.24 dBTP  LUFS -20.50  last1ms  -87.1 dB  onset 0.544 ms  clip 0  DC 0.000000  clicks 0
-card-flip.wav              0.704s  peak  -3.64 dBFS  TP -3.64 dBTP  LUFS -20.10  last1ms  -86.7 dB  onset 0.544 ms  clip 0  DC 0.000000  clicks 0
-card-flip_2.wav            0.721s  peak  -2.21 dBFS  TP -2.19 dBTP  LUFS -20.10  last1ms  -88.1 dB  onset 0.476 ms  clip 0  DC -0.000000  clicks 0
-card-flip_3.wav            0.728s  peak  -3.73 dBFS  TP -3.69 dBTP  LUFS -20.10  last1ms  -86.6 dB  onset 0.499 ms  clip 0  DC 0.000000  clicks 0
-velvet-mat.wav             0.850s  peak  -5.91 dBFS  TP -5.90 dBTP  LUFS -20.80  last1ms  -84.4 dB  onset 1.429 ms  clip 0  DC 0.000000  clicks 0
-velvet-mat_2.wav           0.850s  peak  -6.39 dBFS  TP -6.38 dBTP  LUFS -20.80  last1ms  -83.9 dB  onset 0.680 ms  clip 0  DC 0.000000  clicks 0
-velvet-mat_3.wav           0.850s  peak  -5.28 dBFS  TP -5.27 dBTP  LUFS -20.80  last1ms  -85.0 dB  onset 1.020 ms  clip 0  DC 0.000000  clicks 0
-dish-return.wav            1.280s  peak  -3.20 dBFS  TP -3.19 dBTP  LUFS -15.90  last1ms  -87.1 dB  onset 1.723 ms  clip 0  DC -0.000003  clicks 0
-dish-return_2.wav          1.280s  peak  -3.25 dBFS  TP -3.24 dBTP  LUFS -15.90  last1ms  -81.0 dB  onset 1.519 ms  clip 0  DC 0.000003  clicks 0
-dish-return_3.wav          1.280s  peak  -2.60 dBFS  TP -2.60 dBTP  LUFS -15.90  last1ms  -81.7 dB  onset 0.930 ms  clip 0  DC 0.000007  clicks 0
-dish-clear.wav             0.900s  peak  -2.48 dBFS  TP -2.48 dBTP  LUFS -15.70  last1ms  -87.8 dB  onset 1.179 ms  clip 0  DC 0.000000  clicks 0
-take-confirm.wav           1.620s  peak  -2.22 dBFS  TP -2.22 dBTP  LUFS -15.20  last1ms  -88.1 dB  onset 1.587 ms  clip 0  DC 0.000002  clicks 0
-return-gem.wav             1.180s  peak  -3.30 dBFS  TP -3.30 dBTP  LUFS -15.80  last1ms  -81.0 dB  onset 0.771 ms  clip 0  DC 0.000001  clicks 0
-return-gem_2.wav           1.180s  peak  -3.26 dBFS  TP -3.26 dBTP  LUFS -15.80  last1ms  -81.0 dB  onset 0.930 ms  clip 0  DC 0.000004  clicks 0
-return-gem_3.wav           1.180s  peak  -2.39 dBFS  TP -2.38 dBTP  LUFS -15.80  last1ms  -81.9 dB  onset 0.726 ms  clip 0  DC 0.000004  clicks 0
-reserve-card.wav           1.500s  peak  -1.85 dBFS  TP -1.85 dBTP  LUFS -15.40  last1ms  -88.5 dB  onset 1.293 ms  clip 0  DC -0.000000  clicks 0
-reserve-blind.wav          2.080s  peak  -2.71 dBFS  TP -2.69 dBTP  LUFS -15.30  last1ms  -87.6 dB  onset 1.542 ms  clip 0  DC 0.000000  clicks 0
-buy-tier1.wav              1.720s  peak  -2.16 dBFS  TP -2.15 dBTP  LUFS -14.80  last1ms  -88.2 dB  onset 1.610 ms  clip 0  DC -0.000001  clicks 0
-buy-tier2.wav              2.320s  peak  -3.62 dBFS  TP -3.62 dBTP  LUFS -14.50  last1ms  -74.7 dB  onset 1.270 ms  clip 0  DC 0.000002  clicks 0
-buy-tier3.wav              3.340s  peak  -2.43 dBFS  TP -2.42 dBTP  LUFS -14.00  last1ms  -87.9 dB  onset 1.723 ms  clip 0  DC -0.000001  clicks 0
-noble-visit.wav            3.550s  peak  -2.84 dBFS  TP -2.83 dBTP  LUFS -13.90  last1ms  -87.5 dB  onset 1.791 ms  clip 0  DC 0.000000  clicks 0
-turn-mine.wav              1.500s  peak  -2.67 dBFS  TP -2.67 dBTP  LUFS -15.90  last1ms  -87.6 dB  onset 0.975 ms  clip 0  DC -0.000001  clicks 0
-victory-fanfare.wav        4.220s  peak  -2.07 dBFS  TP -2.07 dBTP  LUFS -13.70  last1ms  -88.2 dB  onset 1.859 ms  clip 0  DC -0.000000  clicks 0
-game-end.wav               2.980s  peak  -3.59 dBFS  TP -3.59 dBTP  LUFS -14.60  last1ms  -86.7 dB  onset 1.088 ms  clip 0  DC -0.000000  clicks 0
+gem-ruby.wav               1.200s  peak  -1.59 dBFS  TP -1.58 dBTP  LUFS -15.40  last1ms  -88.7 dB  onset 0.499 ms  clip 0  DC -0.000006  clicks 0
+gem-ruby_2.wav             1.200s  peak  -3.11 dBFS  TP -3.10 dBTP  LUFS -15.40  last1ms  -87.2 dB  onset 0.499 ms  clip 0  DC 0.000000  clicks 0
+gem-ruby_3.wav             1.200s  peak  -2.78 dBFS  TP -2.77 dBTP  LUFS -15.40  last1ms  -87.5 dB  onset 0.544 ms  clip 0  DC -0.000004  clicks 0
+gem-sapphire.wav           1.100s  peak  -2.40 dBFS  TP -2.39 dBTP  LUFS -15.50  last1ms  -87.9 dB  onset 0.454 ms  clip 0  DC 0.000007  clicks 0
+gem-sapphire_2.wav         1.100s  peak  -3.63 dBFS  TP -3.62 dBTP  LUFS -15.50  last1ms  -80.7 dB  onset 0.499 ms  clip 0  DC 0.000007  clicks 0
+gem-sapphire_3.wav         1.100s  peak  -3.49 dBFS  TP -3.48 dBTP  LUFS -15.50  last1ms  -86.8 dB  onset 0.476 ms  clip 0  DC 0.000005  clicks 0
+gem-emerald.wav            1.220s  peak  -3.45 dBFS  TP -3.44 dBTP  LUFS -15.40  last1ms  -86.9 dB  onset 0.726 ms  clip 0  DC 0.000003  clicks 0
+gem-emerald_2.wav          1.220s  peak  -1.79 dBFS  TP -1.78 dBTP  LUFS -15.40  last1ms  -88.5 dB  onset 0.408 ms  clip 0  DC 0.000015  clicks 0
+gem-emerald_3.wav          1.220s  peak  -3.61 dBFS  TP -3.61 dBTP  LUFS -15.40  last1ms  -86.7 dB  onset 0.363 ms  clip 0  DC 0.000012  clicks 0
+gem-diamond.wav            1.180s  peak  -3.60 dBFS  TP -3.59 dBTP  LUFS -15.20  last1ms  -86.7 dB  onset 0.408 ms  clip 0  DC 0.000009  clicks 0
+gem-diamond_2.wav          1.180s  peak  -3.59 dBFS  TP -3.55 dBTP  LUFS -15.20  last1ms  -86.7 dB  onset 0.454 ms  clip 0  DC -0.000003  clicks 0
+gem-diamond_3.wav          1.180s  peak  -2.79 dBFS  TP -2.77 dBTP  LUFS -15.20  last1ms  -87.5 dB  onset 0.635 ms  clip 0  DC -0.000003  clicks 0
+gem-onyx.wav               1.240s  peak  -1.91 dBFS  TP -1.90 dBTP  LUFS -15.50  last1ms  -88.4 dB  onset 0.385 ms  clip 0  DC -0.000007  clicks 0
+gem-onyx_2.wav             1.240s  peak  -3.48 dBFS  TP -3.47 dBTP  LUFS -15.50  last1ms  -86.8 dB  onset 0.317 ms  clip 0  DC 0.000024  clicks 0
+gem-onyx_3.wav             1.240s  peak  -3.01 dBFS  TP -3.00 dBTP  LUFS -15.50  last1ms  -87.3 dB  onset 0.317 ms  clip 0  DC 0.000022  clicks 0
+gem-gold.wav               1.480s  peak  -2.21 dBFS  TP -2.20 dBTP  LUFS -14.90  last1ms  -88.1 dB  onset 0.476 ms  clip 0  DC 0.000002  clicks 0
+gem-gold_2.wav             1.480s  peak  -2.64 dBFS  TP -2.63 dBTP  LUFS -14.90  last1ms  -87.7 dB  onset 0.726 ms  clip 0  DC 0.000001  clicks 0
+gem-gold_3.wav             1.480s  peak  -2.17 dBFS  TP -2.16 dBTP  LUFS -14.90  last1ms  -88.1 dB  onset 0.476 ms  clip 0  DC 0.000009  clicks 0
+card-glide-down.wav        0.727s  peak  -3.32 dBFS  TP -3.31 dBTP  LUFS -20.30  last1ms  -87.0 dB  onset 0.703 ms  clip 0  DC 0.000000  clicks 0
+card-glide-down_2.wav      0.711s  peak  -2.38 dBFS  TP -2.37 dBTP  LUFS -20.30  last1ms  -87.9 dB  onset 0.726 ms  clip 0  DC -0.000000  clicks 0
+card-glide-down_3.wav      0.708s  peak  -2.89 dBFS  TP -2.88 dBTP  LUFS -20.30  last1ms  -87.4 dB  onset 0.612 ms  clip 0  DC -0.000000  clicks 0
+card-glide-up.wav          0.722s  peak  -3.35 dBFS  TP -3.34 dBTP  LUFS -20.50  last1ms  -87.0 dB  onset 0.635 ms  clip 0  DC 0.000000  clicks 0
+card-glide-up_2.wav        0.727s  peak  -3.43 dBFS  TP -3.42 dBTP  LUFS -20.50  last1ms  -86.9 dB  onset 0.612 ms  clip 0  DC -0.000052  clicks 0
+card-glide-up_3.wav        0.730s  peak  -2.42 dBFS  TP -2.42 dBTP  LUFS -20.50  last1ms  -87.9 dB  onset 0.567 ms  clip 0  DC 0.000000  clicks 0
+card-flip.wav              0.698s  peak  -4.45 dBFS  TP -4.45 dBTP  LUFS -20.10  last1ms  -85.9 dB  onset 0.544 ms  clip 0  DC 0.000000  clicks 0
+card-flip_2.wav            0.722s  peak  -1.59 dBFS  TP -1.57 dBTP  LUFS -20.10  last1ms  -88.7 dB  onset 0.476 ms  clip 0  DC 0.000000  clicks 0
+card-flip_3.wav            0.726s  peak  -3.33 dBFS  TP -3.30 dBTP  LUFS -20.10  last1ms  -87.0 dB  onset 0.499 ms  clip 0  DC 0.000000  clicks 0
+velvet-mat.wav             0.850s  peak  -6.11 dBFS  TP -6.10 dBTP  LUFS -20.80  last1ms  -84.2 dB  onset 0.816 ms  clip 0  DC 0.000000  clicks 0
+velvet-mat_2.wav           0.850s  peak  -7.20 dBFS  TP -7.20 dBTP  LUFS -20.80  last1ms  -83.1 dB  onset 0.658 ms  clip 0  DC 0.000000  clicks 0
+velvet-mat_3.wav           0.850s  peak  -6.23 dBFS  TP -6.22 dBTP  LUFS -20.80  last1ms  -84.1 dB  onset 1.020 ms  clip 0  DC 0.000001  clicks 0
+dish-return.wav            1.280s  peak  -3.26 dBFS  TP -3.26 dBTP  LUFS -15.90  last1ms  -87.0 dB  onset 1.361 ms  clip 0  DC -0.000005  clicks 0
+dish-return_2.wav          1.280s  peak  -3.47 dBFS  TP -3.46 dBTP  LUFS -15.90  last1ms  -80.8 dB  onset 1.519 ms  clip 0  DC 0.000004  clicks 0
+dish-return_3.wav          1.280s  peak  -2.81 dBFS  TP -2.81 dBTP  LUFS -15.90  last1ms  -81.5 dB  onset 0.907 ms  clip 0  DC 0.000009  clicks 0
+dish-clear.wav             0.900s  peak  -2.86 dBFS  TP -2.85 dBTP  LUFS -15.70  last1ms  -87.5 dB  onset 1.179 ms  clip 0  DC 0.000000  clicks 0
+take-confirm.wav           1.620s  peak  -2.79 dBFS  TP -2.78 dBTP  LUFS -15.20  last1ms  -87.5 dB  onset 1.587 ms  clip 0  DC 0.000003  clicks 0
+return-gem.wav             1.180s  peak  -3.26 dBFS  TP -3.26 dBTP  LUFS -15.80  last1ms  -81.0 dB  onset 0.771 ms  clip 0  DC 0.000002  clicks 0
+return-gem_2.wav           1.180s  peak  -3.10 dBFS  TP -3.09 dBTP  LUFS -15.80  last1ms  -81.2 dB  onset 0.952 ms  clip 0  DC 0.000004  clicks 0
+return-gem_3.wav           1.180s  peak  -2.42 dBFS  TP -2.41 dBTP  LUFS -15.80  last1ms  -81.9 dB  onset 0.748 ms  clip 0  DC 0.000004  clicks 0
+reserve-card.wav           1.500s  peak  -3.44 dBFS  TP -3.42 dBTP  LUFS -15.40  last1ms  -86.9 dB  onset 0.952 ms  clip 0  DC 0.000000  clicks 0
+reserve-blind.wav          2.080s  peak  -2.75 dBFS  TP -2.74 dBTP  LUFS -15.30  last1ms  -81.5 dB  onset 1.701 ms  clip 0  DC 0.000000  clicks 0
+buy-tier1.wav              1.720s  peak  -2.19 dBFS  TP -2.19 dBTP  LUFS -14.80  last1ms  -88.1 dB  onset 1.020 ms  clip 0  DC -0.000002  clicks 0
+buy-tier2.wav              2.320s  peak  -3.65 dBFS  TP -3.64 dBTP  LUFS -14.50  last1ms  -72.7 dB  onset 1.293 ms  clip 0  DC 0.000002  clicks 0
+buy-tier3.wav              3.340s  peak  -3.63 dBFS  TP -3.62 dBTP  LUFS -14.00  last1ms  -86.7 dB  onset 1.270 ms  clip 0  DC -0.000003  clicks 0
+noble-visit.wav            3.550s  peak  -2.96 dBFS  TP -2.95 dBTP  LUFS -13.90  last1ms  -87.3 dB  onset 1.769 ms  clip 0  DC -0.000000  clicks 0
+turn-mine.wav              1.500s  peak  -2.28 dBFS  TP -2.27 dBTP  LUFS -15.90  last1ms  -88.0 dB  onset 0.862 ms  clip 0  DC -0.000000  clicks 0
+victory-fanfare.wav        4.220s  peak  -2.29 dBFS  TP -2.29 dBTP  LUFS -13.70  last1ms  -88.0 dB  onset 1.859 ms  clip 0  DC -0.000000  clicks 0
+game-end.wav               2.980s  peak  -2.13 dBFS  TP -2.13 dBTP  LUFS -14.60  last1ms  -82.2 dB  onset 1.088 ms  clip 0  DC -0.000001  clicks 0
 
 === 响度分档 ===
 宝石/核心：-14.5 ~ -16.5 LUFS
