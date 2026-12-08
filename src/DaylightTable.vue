@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
-import { playCue, gemCue, unlock, type SoundPack } from "./audio";
+import { playCue, gemCue, unlock } from "./audio";
 import DaylightCardFace from "./DaylightCardFace.vue";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import RivalVelvetMat from "./RivalVelvetMat.vue";
-import SoundPackControl from "./SoundPackControl.vue";
 import WorkshopTray from "./WorkshopTray.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import { colors, labels, type Action, type Card, type Goal, type ModelChoice, type Player, type Room, type Seat } from "./types";
@@ -46,7 +45,6 @@ const props = withDefaults(defineProps<{
   animationStyle?: AnimationStyleId;
   animationContextLost?: boolean;
   animationStatus?: string;
-  soundPack?: SoundPack;
   isHost?: boolean;
 }>(), { animatePicks: true });
 const emit = defineEmits<{
@@ -54,7 +52,6 @@ const emit = defineEmits<{
   send: [frame: RescueFrame | { type: "away" | "back" }];
   "open-config": [];
   "toggle-muted": [];
-  "select-sound-pack": [pack: SoundPack];
   restart: [];
   restartImmediate: [];
   endGame: [];
@@ -1096,10 +1093,6 @@ function menuAction(event: "open-config" | "toggle-muted") {
   else emit("toggle-muted");
 }
 
-function selectSoundPack(pack: SoundPack) {
-  emit("select-sound-pack", pack);
-}
-
 function changeControl() {
   if (!props.online || props.pending || mySeat.value?.kind !== "human" || game.value?.done) return;
   if (menu.value) menu.value.open = false;
@@ -1212,12 +1205,6 @@ defineExpose({ captureTransitionSources });
         :title="muted ? '开启声音' : '静音'"
         @click="emit('toggle-muted')"
       >{{ muted ? '🔇' : '🔊' }}</button>
-      <SoundPackControl
-        :pack="soundPack ?? 'ab'"
-        :muted="muted"
-        @select="selectSoundPack"
-        @toggle-muted="emit('toggle-muted')"
-      />
       <details ref="menu" class="dl-menu">
         <summary aria-label="牌桌菜单">菜单</summary>
         <div class="dl-menu-items">

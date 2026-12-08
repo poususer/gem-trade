@@ -3,19 +3,16 @@ import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
 import type { Room, Action, TransitionEvent } from "./types";
 import DaylightTable from "./DaylightTable.vue";
 import GemStone from "./GemStone.vue";
+import HomeLanding from "./HomeLanding.vue";
 import LobbyView from "./LobbyView.vue";
 import ModelConfigModal from "./ModelConfigModal.vue";
 import TableStage from "./TableStage.vue";
-import SoundPackControl from "./SoundPackControl.vue";
 import {
   unlock,
   playCue,
   buyCue,
   configureSeats,
   setMuted,
-  getSoundPack,
-  setSoundPack,
-  type SoundPack,
 } from "./audio";
 import {
   normalizeAnimationStyle,
@@ -51,11 +48,13 @@ const configOpen = ref(false),
 const canConfigure = computed(
   () => isLocalClient.value && !configDenied.value,
 );
+const entryMode = computed<"create" | "join">(() =>
+  joining.value ? "join" : "create",
+);
 const status = ref("");
 const animationStyle = ref<AnimationStyleId>(readAnimationStyle());
 const animationContextLost = ref(false);
 const animationStatus = ref("");
-const soundPack = ref<SoundPack>(getSoundPack());
 const tableStage = ref<{
   play(events: TransitionEvent | readonly TransitionEvent[], options?: PlayAnimationOptions): void;
   playLocal(event: TransitionEvent, options?: PlayLocalOptions): Promise<void>;
@@ -251,6 +250,24 @@ function restart() {
   pending.value = true;
   msg({ type: "restart_game" });
 }
+function restartImmediate() {
+  if (!isHost.value || !online.value || pending.value) return;
+  pending.value = true;
+  error.value = "";
+  msg({ type: "restart_game", immediate: true });
+}
+function endGameNow() {
+  if (
+    !isHost.value ||
+    !online.value ||
+    pending.value ||
+    !g.value ||
+    g.value.done
+  ) return;
+  pending.value = true;
+  error.value = "";
+  msg({ type: "end_game" });
+}
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 async function copy() {
   clearTimeout(copyTimer);
@@ -309,11 +326,6 @@ function toggle() {
   setMuted(muted.value);
   if (!muted.value) playCue("buy-tier1");
 }
-function changeSoundPack(next: SoundPack) {
-  unlock();
-  setSoundPack(next);
-  soundPack.value = next;
-}
 function changeAnimationStyle(style: AnimationStyleId | string) {
   animationStyle.value = normalizeAnimationStyle(style);
   if (animationStyle.value !== "gpu") {
@@ -343,9 +355,17 @@ function playTransitionSound(event: TransitionEvent) {
   } else if (event.kind === "goal") {
     playCue("noble-visit", { seat, muted: muted.value });
   }
-  // 补牌翻面：延后到主动作落定之后再响，不与买牌 / 预留声抢拍
-  if (event.moves.some((move) => move.phase === "refill")) {
-    playCue("card-flip", { seat, muted: muted.value, delay: 0.55 });
+  // 买牌补牌：对齐主动作落定后的三拍翻牌时间线；预留不再叠播翻牌声。
+  if (
+    event.kind === "buy" &&
+    event.moves.some((move) => move.phase === "refill")
+  ) {
+    const delay = animationStyle.value === "reduced"
+      ? 0.2
+      : event.seat === me.value
+        ? 0.38
+        : 0.54;
+    playCue("card-flip", { seat, muted: muted.value, delay });
   }
 }
 
@@ -522,67 +542,21 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
 </script>
 <template>
   <div class="shell">
-    <header v-if="!g">
-      <a href="#" @click.prevent="guide = false" class="brand"
-        ><span class="crest">◇</span>琉光商会 <small>GEM ATELIER</small></a
-      >
-      <nav>
-        <button v-if="canConfigure" @click="openConfig">模型配置</button
-        ><button @click="guide = true">玩法指南</button
-        ><SoundPackControl
-          :pack="soundPack"
-          :muted="muted"
-          :preview="false"
-          @select="changeSoundPack"
-          @toggle-muted="toggle"
-        /><button @click="toggle">{{ muted ? "开启声音" : "声音已开" }}</button>
-      </nav>
-    </header>
-    <main v-if="!room" class="home">
-      <section class="hero">
-        <div class="heroText">
-          <span class="overline">GEM ATELIER</span>
-          <h1>琉光商会</h1>
-          <p>收藏宝石，经营工坊，争夺商会声望。</p>
-        </div>
-        <div class="herofoot">四人策略桌游 <em>◇</em> 真人与模型同桌</div>
-      </section>
-      <div class="homegrid">
-        <section class="panel lobby">
-          <div class="tabs">
-            <button :class="{ sel: !joining }" @click="joining = false">
-              创建房间</button
-            ><button :class="{ sel: joining }" @click="joining = true">
-              加入房间
-            </button>
-          </div>
-          <form @submit.prevent="enter(joining ? 'join' : 'create')">
-            <label
-              >你的称呼<input
-                v-model="name"
-                maxlength="16"
-                placeholder="输入桌上的名字" /></label
-            ><label v-if="joining"
-              >房间码<input
-                v-model="invite"
-                required
-                placeholder="输入房主的房间码" /></label
-            ><button class="gold" :disabled="pending">
-              {{ pending ? "正在连接…" : joining ? "入座" : "开设牌桌" }}
-            </button>
-          </form>
-        </section>
-        <section class="panel samples">
-          <h2>工坊速览</h2>
-          <ol class="steps">
-            <li><b>取石</b>每回合拿三种不同宝石，或在库存充足时同色取两枚。</li>
-            <li><b>购牌</b>用永久折扣与宝石付款，换取声望与新的折扣。</li>
-            <li><b>预留</b>把心仪的牌留在手边，还能得到一枚万能黄金。</li>
-            <li><b>声望</b>先达 15 分触发最后一轮，同分时购牌较少者胜。</li>
-          </ol>
-        </section>
-      </div>
-    </main>
+    <HomeLanding
+      v-if="!room"
+      :name="name"
+      :code="invite"
+      :busy="pending"
+      :mode="entryMode"
+      :error-text="error"
+      @update:name="name = $event"
+      @update:code="invite = $event"
+      @update:mode="joining = $event === 'join'"
+      @create="enter('create')"
+      @join="enter('join')"
+      @open-guide="guide = true"
+      @open-model-config="openConfig"
+    />
     <LobbyView
       v-else-if="!g"
       :room="room"
@@ -610,13 +584,14 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :animation-style="animationStyle"
       :animation-context-lost="animationContextLost"
       :animation-status="animationStatus"
-      :sound-pack="soundPack"
+      :is-host="isHost"
       @act="act"
       @send="msg"
       @open-config="openConfig"
       @toggle-muted="toggle"
-      @select-sound-pack="changeSoundPack"
       @restart="restart"
+      @restart-immediate="restartImmediate"
+      @end-game="endGameNow"
       @exit="exitRoom"
       @gem-picked="flyPick"
       @gem-returned="flyReturn"
@@ -672,7 +647,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @close="configOpen = false"
       @denied="handleConfigDenied"
     />
-    <div class="toast" v-if="error" role="alert">
+    <div class="toast" v-if="error && room" role="alert">
       {{ error }} <button @click="error = ''">关闭</button>
     </div>
   </div>
