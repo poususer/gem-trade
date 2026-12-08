@@ -183,6 +183,7 @@ function actionFor(type: string, target: string) {
 }
 
 function act(action?: Action) {
+  blindArmedTier.value = null;
   if (!actionBlock.value && action && moves.value.some(({ id }) => id === action.id)) {
     revealPendingDishGems();
     emit("act", action);
@@ -249,22 +250,82 @@ function canBlind(tier: number) {
     (game.value?.decks[tier] ?? 0) > 0 && !!blindActionFor(tier);
 }
 
+// 盲留二次确认：无论直接点牌堆还是先点黄金进入预留态，第一次点击只进入
+// 「盲留确认态」（高亮该牌堆并提示确认），第二次点击才真正提交盲留。
+const blindArmedTier = ref<number | null>(null);
+
 function deckTitle(tier: number) {
-  if (canBlind(tier)) return "点击直接盲留此叠顶牌";
+  if (blindArmedTier.value === tier) return "再点一次确认盲留此叠顶牌";
+  if (canBlind(tier)) return "点击进入盲留确认，再点一次确认";
   if (reserveFull.value) return "预留槽已满 3/3";
   if (!(game.value?.decks[tier] ?? 0)) return `${grades[tier]} 级牌堆已空`;
   return mainActionBlock.value || "当前不能盲留这张牌";
 }
 
+function disarmBlind() {
+  blindArmedTier.value = null;
+}
+
 function blindReserve(tier: number) {
   if (!canBlind(tier)) {
+    disarmBlind();
     hint.value = deckTitle(tier);
     return;
   }
+  // 第二次点击（已处于该牌堆的确认态）才真正提交盲留。
+  if (blindArmedTier.value === tier) {
+    disarmBlind();
+    takeMode(false);
+    hint.value = "";
+    act(blindActionFor(tier));
+    return;
+  }
+  // 第一次点击：先收起任何检视中的牌，让确认面板可见，再进入确认态等待玩家再点一次。
+  if (activeSlot.value) takeMode(true);
+  blindArmedTier.value = tier;
+  hint.value = "";
+}
+
+function confirmBlindReserve() {
+  const tier = blindArmedTier.value;
+  if (tier == null) return;
+  if (!canBlind(tier)) {
+    disarmBlind();
+    hint.value = deckTitle(tier);
+    return;
+  }
+  disarmBlind();
   takeMode(false);
   hint.value = "";
   act(blindActionFor(tier));
 }
+
+function cancelBlindReserve() {
+  disarmBlind();
+  hint.value = "已取消盲留确认。";
+}
+
+const blindConfirmBlock = computed(() => {
+  const tier = blindArmedTier.value;
+  if (tier == null) return "请先点一个牌堆进入盲留确认";
+  return reserveBlock.value ||
+    (!(game.value?.decks[tier] ?? 0) ? "这个牌堆已空" : "") ||
+    (!blindActionFor(tier) ? "这个牌堆暂不可盲留" : "");
+});
+
+const blindConfirmLabel = computed(() => {
+  const tier = blindArmedTier.value;
+  if (tier == null) return "确认盲留";
+  return (game.value?.bank[GOLD] ?? 0) > 0
+    ? `确认盲留 ${grades[tier]} 级顶牌 · 得 1 金`
+    : `确认盲留 ${grades[tier]} 级顶牌 · 仅预留`;
+});
+
+const blindConfirmCaption = computed(() => {
+  const tier = blindArmedTier.value;
+  if (tier == null) return "";
+  return `盲留 ${grades[tier]} 级牌堆顶牌（剩余 ${game.value?.decks[tier] ?? 0} 张）· 牌面不可见 · 确认后从牌堆滑出并旋转 90° 落入预留槽`;
+});
 
 const payment = computed(() => selectedCard.value && player.value ? calculatePayment(selectedCard.value, player.value) : null);
 
@@ -527,6 +588,7 @@ watch(activeSlot, (key, _, onCleanup) => {
 
 function inspect(target: Inspection, event: MouseEvent) {
   if (returnPhase.value || noblePhase.value) return;
+  if (target.kind !== "blind") blindArmedTier.value = null;
   const nextKey = slotKey(target);
   if (activeSlot.value === nextKey) {
     takeMode(true);
@@ -613,6 +675,7 @@ function inspect(target: Inspection, event: MouseEvent) {
 
 function takeMode(animateReturn = true, fadeOut = false) {
   const key = activeSlot.value;
+  blindArmedTier.value = null;
   inspectSeq++;
   if ((animateReturn || fadeOut) && key) {
     const hijacked = hijackFlight(key);
@@ -826,8 +889,9 @@ async function pick(color: number, event: MouseEvent) {
     }
     reserveMode.value = !reserveMode.value;
     hint.value = reserveMode.value
-      ? "预留目标已高亮：直接点市场明牌或左侧牌堆即可，无需二次确认。"
+      ? "预留目标已高亮：点市场明牌一键直接预留；点左侧牌堆进入盲留确认，再点一次确认。"
       : "";
+    if (!reserveMode.value) blindArmedTier.value = null;
     return;
   }
   if (returnPhase.value || noblePhase.value) return;
@@ -1305,7 +1369,7 @@ defineExpose({ captureTransitionSources });
               <button
                 type="button"
                 class="dl-deck"
-                :aria-label="grades[tier] + ' 级牌堆，剩余 ' + game.decks[tier] + ' 张' + (canBlind(tier) ? '，点击直接盲留顶牌' : '')"
+                :aria-label="grades[tier] + ' 级牌堆，剩余 ' + game.decks[tier] + ' 张' + (canBlind(tier) ? '，点击进入盲留确认，再点一次确认盲留顶牌' : '')"
                 :aria-pressed="blindTier === tier"
                 :data-card-slot="'blind:' + tier"
                 :data-fly-anchor="'deck:' + tier"
@@ -1315,11 +1379,13 @@ defineExpose({ captureTransitionSources });
                 :class="{
                   'dl-reserve-ready': canBlind(tier) || (reserveMode && !reserveBlock && game.decks[tier]),
                   'dl-deck-blind-ready': canBlind(tier),
+                  'dl-deck-blind-armed': blindArmedTier === tier,
                   'dl-inspected-slot': isSlotCarved('blind:' + tier),
                 }"
                 @click="blindReserve(tier)"
               >
                 <span class="dl-deck-face">{{ grades[tier] }}<small>余 {{ game.decks[tier] }}</small></span>
+                <span v-if="blindArmedTier === tier" class="dl-slot-label" aria-hidden="true">再点确认</span>
                 <span v-if="isSlotCarved('blind:' + tier)" class="dl-slot-label" aria-hidden="true">检视中</span>
               </button>
               <template v-for="index in shownSlots" :key="index">
@@ -1558,13 +1624,31 @@ defineExpose({ captureTransitionSources });
               </div>
             </div>
             <div class="dl-controls">
-              <div class="dl-buttons">
+              <div
+                v-if="blindArmedTier != null"
+                class="dl-blind-confirm"
+                role="group"
+                aria-label="盲留二次确认"
+              >
+                <p class="dl-blind-confirm-caption">{{ blindConfirmCaption }}</p>
+                <div class="dl-buttons">
+                  <button
+                    type="button"
+                    class="dl-primary dl-blind-confirm-submit"
+                    :disabled="!!blindConfirmBlock"
+                    @click="confirmBlindReserve"
+                  >{{ blindConfirmLabel }}</button>
+                  <button type="button" @click="cancelBlindReserve">取消盲留</button>
+                </div>
+                <p v-if="blindConfirmBlock" class="dl-blind-confirm-block" role="status">{{ blindConfirmBlock }}</p>
+              </div>
+              <div v-if="blindArmedTier == null" class="dl-buttons">
                 <button type="button" class="dl-primary" :disabled="!!mainActionBlock || !takeChoice" @click="act(takeChoice)">确认拿取</button>
                 <button v-if="draft.length" type="button" :disabled="pending" @click="clearDraft">清空</button>
                 <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">跳过回合</button>
               </div>
-              <div class="dl-hint" role="status">
-                <p>{{ hint || (reserveMode ? '点市场明牌或左侧牌堆即可直接预留，无需二次确认。' : takeGuide) }}</p>
+              <div v-if="blindArmedTier == null" class="dl-hint" role="status">
+                <p>{{ hint || (reserveMode ? '点市场明牌一键直接预留；点左侧牌堆进入盲留确认，再点一次确认。' : takeGuide) }}</p>
               </div>
             </div>
           </template>

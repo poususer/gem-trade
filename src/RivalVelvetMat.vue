@@ -147,7 +147,17 @@ function cardArtFor(card: Card) {
 function cardColor(card: Card) {
   const color = Number((card as Card & { color?: number }).color);
   if (Number.isFinite(color) && color >= 0 && color < GOLD) return Math.trunc(color);
-  return card.bonus >= 0 && card.bonus < GOLD ? card.bonus : 0;
+  if (card.bonus >= 0 && card.bonus < GOLD) return card.bonus;
+  let dominant = 0;
+  let highest = -1;
+  for (let index = 0; index < GOLD; index++) {
+    const count = card.cost[index] ?? 0;
+    if (count > highest) {
+      highest = count;
+      dominant = index;
+    }
+  }
+  return dominant;
 }
 
 const shownReserves = computed<ShownReserve[]>(() =>
@@ -187,6 +197,12 @@ function reserveTier(card: ShownReserve) {
 
 function visibleReserveTitle(card: Card) {
   return `${card.name} · 明留 · 声望 ${card.points}`;
+}
+
+function boughtCardTitle(card: Card) {
+  const price = card.cost.reduce((total, count) => total + count, 0);
+  const cost = price ? `需 ${price} 宝石` : "免费";
+  return `${card.name} · 声望 ${card.points} · ${cost}`;
 }
 </script>
 
@@ -243,7 +259,7 @@ function visibleReserveTitle(card: Card) {
       </div>
     </div>
 
-    <section class="dl-mat-tray" aria-label="对手六色筹码与折扣托盘">
+    <section class="dl-mat-tray" aria-label="对手六色筹码与折扣紧凑条">
       <div class="dl-mat-slots">
         <button
           v-for="(_, color) in gemImages"
@@ -314,6 +330,48 @@ function visibleReserveTitle(card: Card) {
     </section>
 
     <footer class="dl-mat-footer">
+      <div class="dl-mat-bought" aria-label="对手已购发展牌公开卡廊">
+        <div class="dl-mat-subhead">
+          <span>已购发展牌 · 公开卡面</span>
+          <b class="dl-mat-bought-pill">
+            {{ boughtCards.length || current.player.bought }} 张
+          </b>
+        </div>
+        <div v-if="boughtCards.length" class="dl-mat-buy-groups">
+          <section
+            v-for="group in boughtGroups"
+            :key="group.color"
+            class="dl-mat-buy-group"
+            :data-gem="group.color"
+            :aria-label="colors[group.color] + '发展牌 ' + group.cards.length + ' 张'"
+          >
+            <span class="dl-mat-buy-group-head">
+              <i aria-hidden="true"></i>{{ colors[group.color] }}
+              <b>{{ group.cards.length }}</b>
+            </span>
+            <div v-if="group.cards.length" class="dl-mat-buy-stack">
+              <div
+                v-for="(card, index) in group.cards"
+                :key="card.id"
+                class="dl-card dl-mat-buy-card"
+                :style="{ '--mat-card-index': index }"
+                :title="boughtCardTitle(card)"
+              >
+                <DaylightCardFace
+                  :card="card"
+                  :art-url="cardArtFor(card)"
+                  :gem-images="gemImages"
+                />
+              </div>
+            </div>
+            <span v-else class="dl-mat-buy-empty">—</span>
+          </section>
+        </div>
+        <div v-else class="dl-mat-buy-empty-note">
+          尚未公开购牌{{ current.player.bought ? '，等待状态同步…' : '' }}
+        </div>
+      </div>
+
       <div class="dl-mat-reserves" :aria-label="'对手预留牌 ' + current.player.reserve.length + ' 张，上限 3 张'">
         <div class="dl-mat-subhead">
           <span>预留牌 · 明留 / 盲留</span>
@@ -354,48 +412,6 @@ function visibleReserveTitle(card: Card) {
             </template>
             <span v-else class="dl-mat-cardback"></span>
           </div>
-        </div>
-      </div>
-
-      <div class="dl-mat-bought" aria-label="对手已购发展牌公开卡廊">
-        <div class="dl-mat-subhead">
-          <span>已购发展牌 · 公开卡面</span>
-          <b class="dl-mat-bought-pill">
-            {{ boughtCards.length || current.player.bought }} 张
-          </b>
-        </div>
-        <div v-if="boughtCards.length" class="dl-mat-buy-groups">
-          <section
-            v-for="group in boughtGroups"
-            :key="group.color"
-            class="dl-mat-buy-group"
-            :data-gem="group.color"
-            :aria-label="colors[group.color] + '发展牌 ' + group.cards.length + ' 张'"
-          >
-            <span class="dl-mat-buy-group-head">
-              <i aria-hidden="true"></i>{{ colors[group.color] }}
-              <b>{{ group.cards.length }}</b>
-            </span>
-            <div v-if="group.cards.length" class="dl-mat-buy-stack">
-              <div
-                v-for="(card, index) in group.cards"
-                :key="card.id"
-                class="dl-card dl-mat-buy-card"
-                :style="{ '--mat-card-index': index }"
-                :title="card.name + ' · 声望 ' + card.points"
-              >
-                <DaylightCardFace
-                  :card="card"
-                  :art-url="cardArtFor(card)"
-                  :gem-images="gemImages"
-                />
-              </div>
-            </div>
-            <span v-else class="dl-mat-buy-empty">—</span>
-          </section>
-        </div>
-        <div v-else class="dl-mat-buy-empty-note">
-          尚未公开购牌{{ current.player.bought ? '，等待状态同步…' : '' }}
         </div>
       </div>
 
