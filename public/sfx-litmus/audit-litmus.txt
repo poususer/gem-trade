@@ -1,0 +1,42 @@
+琉光商会 · Litmus Lab · 自动声学体检
+Sample rate: 44100 Hz · 16-bit PCM · stereo
+Rules: clipping=0 · true peak <= -1.0 dBTP · isolated clicks=0 · last 1 ms < -65 dB · onset <= 2 ms · DC < 0.001
+
+[ab] 融合首推 A+B
+  gem-combo        0.580s | peak  -3.03 dBFS | TP  -1.35 dBTP | RMS -11.88 dBFS | RMS(active) -10.88 dBFS | LUFS(K) -11.15 | onset 0.00 ms | last1ms  -87.3 dB | clicks 0 | maxjump 1.146 | OK
+  gem-1-ruby       0.150s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -13.71 dBFS | RMS(active) -13.08 dBFS | LUFS(K) -12.94 | onset 0.00 ms | last1ms  -76.9 dB | clicks 0 | maxjump 0.408 | OK
+  gem-2-sapphire   0.165s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -12.68 dBFS | RMS(active) -11.28 dBFS | LUFS(K) -12.12 | onset 0.00 ms | last1ms  -79.4 dB | clicks 0 | maxjump 0.372 | OK
+  gem-3-diamond    0.180s | peak  -3.45 dBFS | TP  -1.35 dBTP | RMS  -9.97 dBFS | RMS(active)  -9.31 dBFS | LUFS(K)  -9.39 | onset 0.00 ms | last1ms  -86.9 dB | clicks 0 | maxjump 1.202 | OK
+  card-slide       0.165s | peak  -1.40 dBFS | TP  -1.35 dBTP | RMS -10.92 dBFS | RMS(active) -10.27 dBFS | LUFS(K)  -9.63 | onset 0.05 ms | last1ms   -inf dB | clicks 0 | maxjump 0.830 | OK
+  buy-tier2        1.050s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -12.79 dBFS | RMS(active) -12.25 dBFS | LUFS(K) -13.04 | onset 0.00 ms | last1ms   -inf dB | clicks 0 | maxjump 0.631 | OK
+  noble-visit      1.650s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -12.28 dBFS | RMS(active) -10.48 dBFS | LUFS(K) -12.61 | onset 0.25 ms | last1ms   -inf dB | clicks 0 | maxjump 0.440 | OK
+
+[a] 方案 A · Balatro Clack
+  gem-combo        0.560s | peak  -3.99 dBFS | TP  -1.35 dBTP | RMS -13.02 dBFS | RMS(active) -12.23 dBFS | LUFS(K) -11.97 | onset 0.00 ms | last1ms  -86.3 dB | clicks 0 | maxjump 1.123 | OK
+  gem-1-ruby       0.150s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -12.49 dBFS | RMS(active) -11.85 dBFS | LUFS(K) -12.93 | onset 0.00 ms | last1ms  -76.9 dB | clicks 0 | maxjump 0.276 | OK
+  gem-2-sapphire   0.160s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -13.85 dBFS | RMS(active) -13.22 dBFS | LUFS(K) -12.23 | onset 0.00 ms | last1ms  -79.4 dB | clicks 0 | maxjump 0.532 | OK
+  gem-3-diamond    0.170s | peak  -3.71 dBFS | TP  -1.35 dBTP | RMS -13.00 dBFS | RMS(active) -12.36 dBFS | LUFS(K) -11.27 | onset 0.00 ms | last1ms  -86.6 dB | clicks 0 | maxjump 1.156 | OK
+  card-slide       0.160s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -10.78 dBFS | RMS(active) -10.07 dBFS | LUFS(K)  -9.52 | onset 1.84 ms | last1ms   -inf dB | clicks 0 | maxjump 0.708 | OK
+  buy-tier2        0.860s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -12.67 dBFS | RMS(active)  -9.95 dBFS | LUFS(K) -12.81 | onset 0.00 ms | last1ms   -inf dB | clicks 0 | maxjump 0.744 | OK
+  noble-visit      1.470s | peak  -1.93 dBFS | TP  -1.35 dBTP | RMS  -8.92 dBFS | RMS(active)  -8.66 dBFS | LUFS(K)  -8.70 | onset 1.25 ms | last1ms   -inf dB | clicks 0 | maxjump 1.113 | OK
+
+[b] 方案 B · Neo-Soul Pluck
+  gem-combo        0.650s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -11.27 dBFS | RMS(active) -10.77 dBFS | LUFS(K) -10.88 | onset 0.00 ms | last1ms  -89.0 dB | clicks 0 | maxjump 0.498 | OK
+  gem-1-ruby       0.210s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -10.64 dBFS | RMS(active) -10.17 dBFS | LUFS(K) -10.11 | onset 0.00 ms | last1ms  -89.0 dB | clicks 0 | maxjump 0.371 | OK
+  gem-2-sapphire   0.220s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -11.45 dBFS | RMS(active) -10.98 dBFS | LUFS(K) -10.67 | onset 0.00 ms | last1ms  -89.0 dB | clicks 0 | maxjump 0.376 | OK
+  gem-3-diamond    0.240s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -10.75 dBFS | RMS(active) -10.31 dBFS | LUFS(K) -10.42 | onset 0.00 ms | last1ms   -inf dB | clicks 0 | maxjump 0.533 | OK
+  card-slide       0.180s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -12.00 dBFS | RMS(active) -11.59 dBFS | LUFS(K) -12.04 | onset 0.11 ms | last1ms   -inf dB | clicks 0 | maxjump 0.172 | OK
+  buy-tier2        1.130s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -13.98 dBFS | RMS(active) -13.06 dBFS | LUFS(K) -14.41 | onset 0.39 ms | last1ms   -inf dB | clicks 0 | maxjump 0.165 | OK
+  noble-visit      1.780s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -11.29 dBFS | RMS(active) -11.07 dBFS | LUFS(K) -11.79 | onset 0.91 ms | last1ms   -inf dB | clicks 0 | maxjump 0.155 | OK
+
+[c] 方案 C · Arcade Candy
+  gem-combo        0.480s | peak  -1.54 dBFS | TP  -1.35 dBTP | RMS  -9.94 dBFS | RMS(active)  -9.06 dBFS | LUFS(K) -10.00 | onset 0.00 ms | last1ms  -88.8 dB | clicks 0 | maxjump 1.034 | OK
+  gem-1-ruby       0.105s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -10.52 dBFS | RMS(active)  -9.48 dBFS | LUFS(K) -10.87 | onset 0.00 ms | last1ms  -72.0 dB | clicks 0 | maxjump 0.562 | OK
+  gem-2-sapphire   0.115s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -11.13 dBFS | RMS(active) -10.14 dBFS | LUFS(K) -10.98 | onset 0.00 ms | last1ms  -73.4 dB | clicks 0 | maxjump 0.752 | OK
+  gem-3-diamond    0.135s | peak  -1.42 dBFS | TP  -1.35 dBTP | RMS -11.16 dBFS | RMS(active) -10.28 dBFS | LUFS(K) -10.28 | onset 0.00 ms | last1ms  -76.8 dB | clicks 0 | maxjump 1.038 | OK
+  card-slide       0.130s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -12.01 dBFS | RMS(active) -11.20 dBFS | LUFS(K) -10.26 | onset 1.72 ms | last1ms   -inf dB | clicks 0 | maxjump 0.889 | OK
+  buy-tier2        0.720s | peak  -1.38 dBFS | TP  -1.35 dBTP | RMS -11.45 dBFS | RMS(active)  -9.32 dBFS | LUFS(K) -11.06 | onset 0.00 ms | last1ms  -88.9 dB | clicks 0 | maxjump 1.000 | OK
+  noble-visit      1.250s | peak  -1.36 dBFS | TP  -1.35 dBTP | RMS -10.44 dBFS | RMS(active)  -9.20 dBFS | LUFS(K) -10.41 | onset 0.00 ms | last1ms  -89.0 dB | clicks 0 | maxjump 1.091 | OK
+
+SUMMARY: PASS 28/28 files
+true-peak max -1.35 dBTP · worst last-1ms -72.0 dB · onset max 1.84 ms · isolated clicks 0
