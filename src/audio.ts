@@ -2,13 +2,14 @@ import { normalizeGemColor } from "./gems/visuals";
 import type { GemColor } from "./gems/visuals";
 
 /**
- * 琉光商会 · Daylight Atelier 声学引擎 v2
+ * 琉光商会 · Atelier Grand Master 声学引擎 v3
  *
  * 主总线：Source →（可选远场低通）→ StereoPanner → 独立 Gain → Master Compressor → Master Gain → Destination
  *
  * - 全复音 Fire-and-Forget：每次播放新建完全独立的节点链，自然播放到 onended 才断开；
  *   绝不因再次触发同一音效而 stop() 上一声部的尾韵，也不做“连点去重”吃掉合法动作；
  * - 12 组高频动作各带 3 个变体（<id>.wav / <id>_2.wav / <id>_3.wav），随机且绝不与上一次同号；
+ * - 典藏 v3 / 经典 v2 双 pack 独立缓存，默认 v3，热切不重复解码；
  * - 6 色宝石材质 + 同回合连选第 1/2/3 颗 +0/+2/+4 半音；对手三席自动声像 -0.42/0/+0.42、
  *   远场 3600 Hz 低通与 -4.5 dB 衰减；
  * - 主总线温和压限（-8 dB / knee 12 / 4:1 / 5 ms / 120 ms），只防爆音，不吃尾音；
@@ -18,7 +19,12 @@ import type { GemColor } from "./gems/visuals";
  */
 
 const MUTE_STORAGE_KEY = "atelier-muted";
-const SFX_BASE = "/sfx/";
+const PACK_STORAGE_KEY = "gem-trade-sfx-pack";
+const SOUND_PACKS = ["v3", "v2"] as const;
+const SFX_BASES: Readonly<Record<SoundPack, string>> = {
+  v3: "/sfx-v3/",
+  v2: "/sfx-v2/",
+};
 const FAR_GAIN = 10 ** (-4.5 / 20);
 const FAR_LOWPASS_HZ = 3600;
 const RIVAL_PAN_SPREAD = 0.42;
@@ -56,6 +62,43 @@ export const SFX_CUES = [
 ] as const;
 
 export type SfxCue = (typeof SFX_CUES)[number];
+export type SoundPack = (typeof SOUND_PACKS)[number];
+
+function normalizeSoundPack(value: unknown): SoundPack {
+  return value === "v2" ? "v2" : "v3";
+}
+
+function readStoredSoundPack(): SoundPack {
+  try {
+    return normalizeSoundPack(localStorage.getItem(PACK_STORAGE_KEY));
+  } catch {
+    return "v3";
+  }
+}
+
+let activeSoundPack = readStoredSoundPack();
+
+export function getSoundPack(): SoundPack {
+  return activeSoundPack;
+}
+
+export function setSoundPack(pack: SoundPack): void {
+  activeSoundPack = normalizeSoundPack(pack);
+  try {
+    localStorage.setItem(PACK_STORAGE_KEY, activeSoundPack);
+  } catch {
+    /* ignore storage restrictions */
+  }
+  startPreload(activeSoundPack);
+}
+
+export function soundFileUrl(pack: SoundPack, file: string): string {
+  return `${SFX_BASES[normalizeSoundPack(pack)]}${file}`;
+}
+
+export function soundCacheKey(pack: SoundPack, file: string): string {
+  return `${normalizeSoundPack(pack)}:${file}`;
+}
 
 /** 颜色索引 0..5（红/蓝/绿/月白/紫晶/黄金）与宝石材质音效的对应关系。 */
 export const GEM_CUES: readonly SfxCue[] = [
@@ -217,6 +260,7 @@ function shouldSkipSound(options?: SoundOptions): boolean {
 interface PlayRecord {
   cue: string;
   file: string;
+  pack: SoundPack;
   variant: number;
   at: number;
   outcome: "played" | "fallback" | "muted" | "no-context" | "suspended";
@@ -239,14 +283,20 @@ let ctx: AudioContext | undefined;
 let bus: GainNode | undefined;
 let compressor: DynamicsCompressorNode | undefined;
 let master: GainNode | undefined;
-const buffers = new Map<string, AudioBuffer>();
+const buffers: Readonly<Record<SoundPack, Map<string, AudioBuffer>>> = {
+  v3: new Map(),
+  v2: new Map(),
+};
 const fallbacks = new Map<string, AudioBuffer>();
-const loading = new Map<string, Promise<AudioBuffer | undefined>>();
+const loading: Readonly<Record<SoundPack, Map<string, Promise<AudioBuffer | undefined>>>> = {
+  v3: new Map(),
+  v2: new Map(),
+};
 const lastVariant = new Map<string, number>();
 const recent: PlayRecord[] = [];
 const activeVoices: ActiveVoice[] = [];
 let voiceSequence = 0;
-let preloadStarted = false;
+const preloadStarted = new Set<SoundPack>();
 let loadFailures = 0;
 let suspendedQueue = 0;
 
@@ -320,7 +370,7 @@ export function unlock(): void {
   } catch {
     /* ignore resume failures */
   }
-  startPreload();
+  startPreload(activeSoundPack);
 }
 
 if (typeof document !== "undefined") {
@@ -338,16 +388,15 @@ if (typeof document !== "undefined") {
 // 预加载与解码（按文件缓存，含全部变体）
 // ---------------------------------------------------------------------------
 
-function startPreload(): void {
-  if (preloadStarted) return;
-  preloadStarted = true;
-  if (typeof fetch !== "function" || !ctx) return;
+function startPreload(pack: SoundPack): void {
+  if (typeof fetch !== "function" || !ctx || preloadStarted.has(pack)) return;
+  preloadStarted.add(pack);
   const queue = [...SFX_FILES];
   const worker = async (): Promise<void> => {
     while (queue.length) {
       const file = queue.shift();
       if (!file) return;
-      await loadFile(file);
+      await loadFile(pack, file);
     }
   };
   const workers: Promise<void>[] = [];
@@ -355,38 +404,51 @@ function startPreload(): void {
   void Promise.all(workers).catch(() => {});
 }
 
-function loadFile(file: string): Promise<AudioBuffer | undefined> {
-  const cached = buffers.get(file);
+function loadFile(pack: SoundPack, file: string): Promise<AudioBuffer | undefined> {
+  const cache = buffers[pack];
+  const pending = loading[pack];
+  const cached = cache.get(file);
   if (cached) return Promise.resolve(cached);
-  const existing = loading.get(file);
+  const existing = pending.get(file);
   if (existing) return existing;
   const context = ctx;
   const task = (async (): Promise<AudioBuffer | undefined> => {
     if (!context || typeof fetch !== "function") return undefined;
     try {
-      const response = await fetch(`${SFX_BASE}${file}`);
+      const response = await fetch(soundFileUrl(pack, file));
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.arrayBuffer();
       const decoded = await context.decodeAudioData(data);
-      buffers.set(file, decoded);
+      cache.set(file, decoded);
       return decoded;
     } catch {
       loadFailures++;
       return undefined;
     } finally {
-      loading.delete(file);
+      pending.delete(file);
     }
   })();
-  loading.set(file, task);
+  pending.set(file, task);
   return task;
 }
 
-/** 等待全部 47 个音频文件解码完成（供自动化实测使用）。 */
-export function whenSfxReady(): Promise<void> {
-  startPreload();
+/** 等待当前 pack 的全部 47 个音频解码完成（供自动化实测使用）。 */
+export function whenSfxReady(pack: SoundPack = activeSoundPack): Promise<void> {
+  const selected = normalizeSoundPack(pack);
+  startPreload(selected);
   const context = createContext();
   if (!context) return Promise.resolve();
-  return Promise.all(SFX_FILES.map((file) => loadFile(file)))
+  return Promise.all(SFX_FILES.map((file) => loadFile(selected, file)))
+    .then(() => undefined)
+    .catch(() => undefined);
+}
+
+/** 预热某条音效的全部变体；切换 pack 后用于播放真实试音。 */
+export function whenCueReady(cue: SfxCue, pack: SoundPack = activeSoundPack): Promise<void> {
+  const selected = normalizeSoundPack(pack);
+  const context = createContext();
+  if (!context) return Promise.resolve();
+  return Promise.all(cueFiles(cue).map((file) => loadFile(selected, file)))
     .then(() => undefined)
     .catch(() => undefined);
 }
@@ -499,6 +561,7 @@ export function playCue(cue: SfxCue, options: CueOptions = {}): void {
   const base: Omit<PlayRecord, "outcome"> = {
     cue,
     file,
+    pack: activeSoundPack,
     variant: variantIndex + 1,
     at: Date.now(),
     pan: Math.round(pan * 1000) / 1000,
@@ -531,7 +594,8 @@ export function playCue(cue: SfxCue, options: CueOptions = {}): void {
     suspendedQueue = 0;
   }
 
-  const decoded = buffers.get(file);
+  const decoded = buffers[activeSoundPack].get(file);
+  if (!decoded) void loadFile(activeSoundPack, file);
   const buffer = decoded ?? fallbackBuffer(context, cue);
   if (!buffer) {
     record({ ...base, outcome: "no-context" });
@@ -659,10 +723,15 @@ export function sound(type: string, options?: CueOptions): void {
 
 export interface AudioDebugInfo {
   muted: boolean;
+  soundPack: SoundPack;
+  urlPrefix: string;
+  storageKey: string;
   contextState: string;
   decoded: number;
+  decodedByPack: Readonly<Record<SoundPack, number>>;
   expected: number;
   pending: number;
+  pendingByPack: Readonly<Record<SoundPack, number>>;
   loadFailures: number;
   activeVoices: number;
   maxVoices: number;
@@ -679,10 +748,21 @@ export interface AudioDebugInfo {
 export function audioDebug(): AudioDebugInfo {
   return {
     muted: isMuted(),
+    soundPack: activeSoundPack,
+    urlPrefix: SFX_BASES[activeSoundPack],
+    storageKey: PACK_STORAGE_KEY,
     contextState: ctx?.state ?? "none",
-    decoded: buffers.size,
+    decoded: buffers[activeSoundPack].size,
+    decodedByPack: {
+      v3: buffers.v3.size,
+      v2: buffers.v2.size,
+    },
     expected: SFX_FILES.length,
-    pending: loading.size,
+    pending: loading[activeSoundPack].size,
+    pendingByPack: {
+      v3: loading.v3.size,
+      v2: loading.v2.size,
+    },
     loadFailures,
     activeVoices: activeVoices.length,
     maxVoices: MAX_VOICES,

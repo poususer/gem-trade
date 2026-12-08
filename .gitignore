@@ -4,3 +4,5 @@ dist/
 .env.local
 .env.*.local
 *.log
+scripts/__pycache__/
+scripts/sfx-render-v2/

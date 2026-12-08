@@ -92,6 +92,20 @@
   font-weight: 700;
 }
 .dl-menu { position: relative; flex: none; z-index: 3; }
+.dl-pack-toggle {
+  flex: none;
+  padding: 2px 9px !important;
+  border-color: #c5a96e !important;
+  border-radius: 999px !important;
+  background: #fff8e7 !important;
+  color: #805c1d !important;
+  font-size: 11px !important;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.dl-pack-toggle:hover:enabled {
+  background: #f6e7c8 !important;
+}
 .dl-menu summary {
   padding: 4px 7px;
   color: #5f513c;
@@ -1911,6 +1925,7 @@
   .dl-round { font-size: 11px; }
   .dl-turn { padding: 4px 6px; font-size: 10px; }
   .dl-menu summary { padding: 4px 2px; font-size: 11px; }
+  .dl-pack-toggle { padding: 1px 6px !important; font-size: 10px !important; }
   .dl-table .dl-layout,
   .dl-table .dl-layout:not(:has(.dl-notices)) { display: flex; flex-direction: column; gap: 5px; padding: 5px; }
   .dl-table .dl-rivals { gap: 4px; }

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -15,11 +16,29 @@ registerHooks({
   },
 });
 
+const storage = new Map();
+globalThis.localStorage = {
+  getItem(key) {
+    return storage.has(key) ? storage.get(key) : null;
+  },
+  setItem(key, value) {
+    storage.set(key, String(value));
+  },
+  removeItem(key) {
+    storage.delete(key);
+  },
+  clear() {
+    storage.clear();
+  },
+};
+
 const audio = await import("../src/audio.ts");
 const { normalizeGemColor } = await import("../src/gems/visuals.ts");
 
 const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const sfxDir = path.join(repo, "public", "sfx");
+const sfxV2Dir = path.join(repo, "public", "sfx-v2");
+const sfxV3Dir = path.join(repo, "public", "sfx-v3");
 
 const HIGH_FREQUENCY = [
   "gem-ruby",
@@ -74,7 +93,55 @@ function expectedFiles() {
   return audio.SFX_CUES.flatMap((cue) => [...audio.cueFiles(cue)]);
 }
 
-test("23 条音效 / 12 组三变体 = 47 个 44.1kHz 16-bit WAV，且全部零削波", () => {
+test("音效 pack 默认 v3：切换、持久化与双缓存键互相隔离", () => {
+  assert.equal(audio.getSoundPack(), "v3");
+  assert.equal(audio.audioDebug().urlPrefix, "/sfx-v3/");
+  assert.equal(audio.audioDebug().soundPack, "v3");
+  assert.equal(audio.audioDebug().storageKey, "gem-trade-sfx-pack");
+
+  audio.setSoundPack("v2");
+  assert.equal(audio.getSoundPack(), "v2");
+  assert.equal(storage.get("gem-trade-sfx-pack"), "v2");
+  assert.equal(audio.audioDebug().urlPrefix, "/sfx-v2/");
+  assert.equal(audio.soundFileUrl("v2", "gem-ruby.wav"), "/sfx-v2/gem-ruby.wav");
+  assert.equal(audio.soundFileUrl("v3", "gem-ruby.wav"), "/sfx-v3/gem-ruby.wav");
+  assert.notEqual(
+    audio.soundCacheKey("v2", "gem-ruby.wav"),
+    audio.soundCacheKey("v3", "gem-ruby.wav"),
+  );
+  assert.deepEqual(audio.audioDebug().decodedByPack, { v3: 0, v2: 0 });
+  assert.doesNotThrow(() => void audio.whenCueReady("gem-diamond", "v2"));
+
+  audio.setSoundPack("v3");
+  assert.equal(audio.getSoundPack(), "v3");
+  assert.equal(storage.get("gem-trade-sfx-pack"), "v3");
+});
+
+test("v2 归档逐字节无损，且默认 sfx 与 v3 完全同步", () => {
+  const v2Manifest = JSON.parse(fs.readFileSync(path.join(sfxV2Dir, "manifest.json"), "utf8"));
+  const v3Manifest = JSON.parse(fs.readFileSync(path.join(sfxV3Dir, "manifest.json"), "utf8"));
+  const defaultManifest = JSON.parse(fs.readFileSync(path.join(sfxDir, "manifest.json"), "utf8"));
+  assert.equal(v2Manifest.fileCount, 47);
+  assert.equal(v3Manifest.fileCount, 47);
+  assert.deepEqual(v3Manifest, defaultManifest);
+  assert.deepEqual(fs.readFileSync(path.join(sfxDir, "manifest.json")), fs.readFileSync(path.join(sfxV3Dir, "manifest.json")));
+  assert.equal(fs.readdirSync(sfxV2Dir).filter((name) => name.endsWith(".wav")).length, 47);
+  for (const entry of v2Manifest.sounds) {
+    for (const item of entry.files) {
+      const archived = fs.readFileSync(path.join(sfxV2Dir, item.file));
+      assert.equal(createHash("sha256").update(archived).digest("hex"), item.sha256, `v2 ${item.file} 被改动`);
+    }
+  }
+  for (const name of expectedFiles()) {
+    assert.deepEqual(
+      fs.readFileSync(path.join(sfxDir, name)),
+      fs.readFileSync(path.join(sfxV3Dir, name)),
+      `${name} 默认目录未同步 v3`,
+    );
+  }
+});
+
+test("23 条 v3 音效 / 12 组三变体 = 47 个 44.1kHz 16-bit WAV，且全部零削波", () => {
   assert.equal(audio.SFX_CUES.length, 23);
   assert.equal(audio.VARIANT_CUES.length, 12);
   assert.equal(audio.SFX_FILES.length, 47);
@@ -91,7 +158,7 @@ test("23 条音效 / 12 组三变体 = 47 个 44.1kHz 16-bit WAV，且全部零�
     assert.equal(info.sampleRate, 44100, `${name} 采样率应为 44100Hz`);
     assert.equal(info.bitDepth, 16, `${name} 应为 16-bit PCM`);
     assert.ok(info.channels === 1 || info.channels === 2, `${name} 声道数异常`);
-    assert.ok(info.duration >= 0.5 && info.duration <= 3.6, `${name} 时长 ${info.duration.toFixed(3)}s 越界`);
+    assert.ok(info.duration >= 0.5 && info.duration <= 4.3, `${name} 时长 ${info.duration.toFixed(3)}s 越界`);
     for (let i = 0; i + 1 < info.pcm.length; i += 2) {
       const sample = info.pcm.readInt16LE(i);
       assert.ok(sample < 32767 && sample > -32768, `${name} 出现削波采样`);
@@ -108,7 +175,7 @@ test("23 条音效 / 12 组三变体 = 47 个 44.1kHz 16-bit WAV，且全部零�
   }
 
   const mb = total / (1024 * 1024);
-  assert.ok(mb >= 4.5 && mb <= 6.5, `全套总大小 ${mb.toFixed(3)} MB 不在 4.5–6.5 MB 区间`);
+  assert.ok(mb >= 10 && mb <= 16, `全套总大小 ${mb.toFixed(3)} MB 不在 10–16 MB 区间`);
 });
 
 test("manifest.json 记录 23 组 / 47 文件的时长、峰值、响度、变体与零截断审计", () => {
@@ -129,7 +196,7 @@ test("manifest.json 记录 23 组 / 47 文件的时长、峰值、响度、变�
     const expectedVariants = HIGH_FREQUENCY.includes(cue) ? 3 : 1;
     assert.equal(entry.files.length, expectedVariants, `${entry.id} 变体数不符`);
     assert.equal(entry.variants, expectedVariants);
-    assert.ok(entry.min_duration_s >= 0.5 && entry.max_duration_s <= 3.6);
+    assert.ok(entry.min_duration_s >= 0.5 && entry.max_duration_s <= 4.3);
     const hashes = new Set();
     for (const item of entry.files) {
       assert.ok(fs.existsSync(path.join(sfxDir, item.file)), `manifest 指向不存在的 ${item.file}`);
@@ -137,10 +204,11 @@ test("manifest.json 记录 23 组 / 47 文件的时长、峰值、响度、变�
       seen.add(item.file);
       assert.equal(item.sample_rate, 44100);
       assert.equal(item.bit_depth, 16);
-      assert.ok(item.duration_s >= 0.5 && item.duration_s <= 3.6);
+      assert.ok(item.duration_s >= 0.5 && item.duration_s <= 4.3);
       assert.ok(item.sample_peak_dbfs <= -0.9, `${item.file} 峰值越界`);
-      assert.ok(item.true_peak_dbtp <= -0.9, `${item.file} true peak 越界`);
-      assert.ok(item.last_ms_rel_db < -40, `${item.file} 末尾 1ms 仍在 ${item.last_ms_rel_db} dB`);
+      assert.ok(item.true_peak_dbtp <= -1.0, `${item.file} true peak 越界`);
+      assert.ok(item.last_ms_rel_db < -70, `${item.file} 末尾 1ms 仍在 ${item.last_ms_rel_db} dB`);
+      assert.ok(item.onset_ms <= 2.5, `${item.file} onset 过慢`);
       assert.equal(item.clipped_samples, 0, `${item.file} 存在削波`);
       assert.equal(item.clicks.length, 0, `${item.file} 存在孤立 click`);
       assert.ok(Math.abs(item.dc_offset) < 0.001, `${item.file} 直流偏移`);

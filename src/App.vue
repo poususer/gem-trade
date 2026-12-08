@@ -6,7 +6,17 @@ import GemStone from "./GemStone.vue";
 import LobbyView from "./LobbyView.vue";
 import ModelConfigModal from "./ModelConfigModal.vue";
 import TableStage from "./TableStage.vue";
-import { unlock, playCue, buyCue, configureSeats, setMuted } from "./audio";
+import {
+  unlock,
+  playCue,
+  buyCue,
+  configureSeats,
+  setMuted,
+  getSoundPack,
+  setSoundPack,
+  whenCueReady,
+  type SoundPack,
+} from "./audio";
 import {
   normalizeAnimationStyle,
   readAnimationStyle,
@@ -45,6 +55,7 @@ const status = ref("");
 const animationStyle = ref<AnimationStyleId>(readAnimationStyle());
 const animationContextLost = ref(false);
 const animationStatus = ref("");
+const soundPack = ref<SoundPack>(getSoundPack());
 const tableStage = ref<{
   play(events: TransitionEvent | readonly TransitionEvent[], options?: PlayAnimationOptions): void;
   playLocal(event: TransitionEvent, options?: PlayLocalOptions): Promise<void>;
@@ -298,6 +309,18 @@ function toggle() {
   setMuted(muted.value);
   if (!muted.value) playCue("buy-tier1");
 }
+function toggleSoundPack() {
+  unlock();
+  const next: SoundPack = soundPack.value === "v3" ? "v2" : "v3";
+  setSoundPack(next);
+  soundPack.value = next;
+  if (muted.value) return;
+  void whenCueReady("gem-diamond", next).then(() => {
+    if (soundPack.value === next && !muted.value) {
+      playCue("gem-diamond", { muted: muted.value, gain: 0.9 });
+    }
+  });
+}
 function changeAnimationStyle(style: AnimationStyleId | string) {
   animationStyle.value = normalizeAnimationStyle(style);
   if (animationStyle.value !== "gpu") {
@@ -513,6 +536,13 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       <nav>
         <button v-if="canConfigure" @click="openConfig">模型配置</button
         ><button @click="guide = true">玩法指南</button
+        ><button
+          class="sfxPackToggle"
+          type="button"
+          :aria-label="`当前音效方案：${soundPack === 'v3' ? '典藏 v3' : '经典 v2'}，点击切换`"
+          title="点击切换音效方案以便对比试听"
+          @click="toggleSoundPack"
+        >{{ soundPack === "v3" ? "典藏v3" : "经典v2" }}</button
         ><button @click="toggle">{{ muted ? "开启声音" : "声音已开" }}</button>
       </nav>
     </header>
@@ -588,10 +618,12 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :animation-style="animationStyle"
       :animation-context-lost="animationContextLost"
       :animation-status="animationStatus"
+      :sound-pack="soundPack"
       @act="act"
       @send="msg"
       @open-config="openConfig"
       @toggle-muted="toggle"
+      @toggle-sound-pack="toggleSoundPack"
       @restart="restart"
       @exit="exitRoom"
       @gem-picked="flyPick"

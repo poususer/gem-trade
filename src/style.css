@@ -169,6 +169,21 @@ nav button,
   background: transparent;
 }
 
+.sfxPackToggle {
+  padding: 4px 9px;
+  border-radius: 999px;
+  color: #8a641f;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.sfxPackToggle::before {
+  content: "◇";
+  margin-right: 4px;
+  color: var(--plum);
+}
+
 .overline,
 .herofoot {
   color: var(--jade);
@@ -1289,6 +1304,11 @@ textarea {
   nav button {
     padding: 6px;
     font-size: 13px;
+  }
+
+  .sfxPackToggle {
+    padding: 5px 7px;
+    font-size: 12px;
   }
 
   .hero {

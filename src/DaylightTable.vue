@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
-import { playCue, gemCue, unlock } from "./audio";
+import { playCue, gemCue, unlock, type SoundPack } from "./audio";
 import DaylightCardFace from "./DaylightCardFace.vue";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import RivalVelvetMat from "./RivalVelvetMat.vue";
@@ -45,12 +45,14 @@ const props = withDefaults(defineProps<{
   animationStyle?: AnimationStyleId;
   animationContextLost?: boolean;
   animationStatus?: string;
+  soundPack?: SoundPack;
 }>(), { animatePicks: true });
 const emit = defineEmits<{
   act: [action: Action];
   send: [frame: RescueFrame | { type: "away" | "back" }];
   "open-config": [];
   "toggle-muted": [];
+  "toggle-sound-pack": [];
   restart: [];
   exit: [];
   "gem-picked": [flight: PickFlight];
@@ -957,9 +959,10 @@ watch(() => game.value?.done, (done) => {
   else if (sheet.value?.kind === "results") closeSheet();
 }, { immediate: true });
 
-function menuAction(event: "open-config" | "toggle-muted") {
+function menuAction(event: "open-config" | "toggle-muted" | "toggle-sound-pack") {
   if (menu.value) menu.value.open = false;
   if (event === "open-config") emit("open-config");
+  else if (event === "toggle-sound-pack") emit("toggle-sound-pack");
   else emit("toggle-muted");
 }
 
@@ -1053,6 +1056,9 @@ defineExpose({ captureTransitionSources });
           <button type="button" :aria-pressed="muted" @click="menuAction('toggle-muted')">
             {{ muted ? '开启声音' : '静音' }}
           </button>
+          <button type="button" @click="menuAction('toggle-sound-pack')">
+            音效 · {{ soundPack === 'v2' ? '经典v2' : '典藏v3' }}
+          </button>
           <button v-if="canConfigure" type="button" @click="menuAction('open-config')">模型配置</button>
           <button
             v-if="mySeat?.kind === 'human' && !game.done"
@@ -1081,6 +1087,13 @@ defineExpose({ captureTransitionSources });
           </div>
         </div>
       </details>
+      <button
+        type="button"
+        class="dl-pack-toggle"
+        :aria-label="`当前音效方案：${soundPack === 'v2' ? '经典 v2' : '典藏 v3'}，点击切换`"
+        title="点击切换音效方案以便对比试听"
+        @click="emit('toggle-sound-pack')"
+      >{{ soundPack === "v2" ? "经典v2" : "典藏v3" }}</button>
     </header>
 
     <main class="dl-layout">
