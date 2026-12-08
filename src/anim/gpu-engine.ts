@@ -613,10 +613,20 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
             ? 120
             : this.preset.staggerMs,
     );
+    const buyHold = context.compressed
+      ? 110
+      : context.isOpponent
+        ? 380
+        : 220;
+    const refillLead = moves.some(
+      (move) => move.variant === "buyCard" && move.phase !== "refill",
+    )
+      ? buyHold + (context.compressed ? 80 : 160)
+      : (context.compressed ? 80 : 160);
     moves.forEach((move, index) => {
       const fromRect = this.resolveSourceRect(move, context, index);
       const toRect = this.resolveTargetRect(move, context, index);
-      const startAt = now + index * stagger;
+      const startAt = now + index * stagger + (move.phase === "refill" ? refillLead : 0);
       const useGpu =
         isGemMove(move) &&
         !shouldFallbackMove(move) &&

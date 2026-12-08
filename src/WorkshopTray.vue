@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { colors, type Player } from "./types";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import DaylightCardFace from "./DaylightCardFace.vue";
+import { colors, type Card, type Player } from "./types";
 
 const props = defineProps<{
   seat: number;
@@ -8,9 +9,15 @@ const props = defineProps<{
   statusText?: string;
   player: Player;
   gemImages: readonly string[];
+  boughtCards?: readonly Card[];
+  cardArt?: (card: Card) => string;
 }>();
 
 const GOLD = 5;
+const COLOR_ORDER = [0, 1, 2, 3, 4] as const;
+const trayRoot = ref<HTMLElement | null>(null);
+const galleryOpen = ref(false);
+const boughtCards = computed(() => props.boughtCards ?? []);
 
 const monogram = computed(() => {
   const trimmed = props.name.trim();
@@ -37,12 +44,69 @@ const honorsTitle = computed(() => {
 const collectionTitle = computed(() => {
   if (!props.player.bought) return "总藏品匣扣：尚未购入发展牌（无折扣珍品牌亦归入此处）";
   const extra = noBonusCards.value ? `（含无折扣牌 ${noBonusCards.value} 张）` : "";
-  return `总藏品匣扣：已购发展牌 ${props.player.bought} 张${extra}`;
+  return `总藏品匣扣：已购发展牌 ${props.player.bought} 张${extra} · 点击展开我的已购卡廊`;
+});
+
+function hashString(value: string) {
+  let hash = 0;
+  for (let index = 0; index < value.length; index++) {
+    hash = (hash * 31 + value.charCodeAt(index)) | 0;
+  }
+  return Math.abs(hash);
+}
+
+function cardArtFor(card: Card) {
+  if (props.cardArt) return props.cardArt(card);
+  const art = Number(card.art);
+  const edition = Number.isFinite(art) ? Math.abs(Math.trunc(art)) % 4 : hashString(card.id) % 4;
+  const tier = Math.max(0, Math.min(2, Math.trunc(card.tier)));
+  return `/window/painting-${"abcdefghijkl"[(2 - tier) * 4 + edition]}.webp`;
+}
+
+function cardColor(card: Card) {
+  const color = Number((card as Card & { color?: number }).color);
+  if (Number.isFinite(color) && color >= 0 && color < GOLD) return Math.trunc(color);
+  return card.bonus >= 0 && card.bonus < GOLD ? card.bonus : 0;
+}
+
+const galleryGroups = computed(() => COLOR_ORDER.map((color) => ({
+  color,
+  cards: boughtCards.value.filter((card) => cardColor(card) === color),
+})));
+
+const galleryTotal = computed(() => Math.max(boughtCards.value.length, props.player.bought));
+
+function closeGallery() {
+  galleryOpen.value = false;
+}
+
+function toggleGallery() {
+  galleryOpen.value = !galleryOpen.value;
+}
+
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!galleryOpen.value) return;
+  if (event.target instanceof Node && trayRoot.value?.contains(event.target)) return;
+  closeGallery();
+}
+
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape") closeGallery();
+}
+
+onMounted(() => {
+  document.addEventListener("pointerdown", onDocumentPointerDown);
+  window.addEventListener("keydown", onDocumentKeydown);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onDocumentPointerDown);
+  window.removeEventListener("keydown", onDocumentKeydown);
 });
 </script>
 
 <template>
-  <section class="dl-inventory dl-workshop-tray" aria-label="我的工坊">
+  <section ref="trayRoot" class="dl-inventory dl-workshop-tray" aria-label="我的工坊">
     <div class="dl-tray-plate">
       <span
         class="dl-tray-monogram"
@@ -102,21 +166,30 @@ const collectionTitle = computed(() => {
           <i v-else class="dl-deboss-dot" aria-hidden="true"></i>
         </span>
 
-        <span
+        <button
           v-else
-          class="dl-clasp dl-collection-clasp"
+          type="button"
+          class="dl-clasp dl-collection-clasp dl-collection-trigger"
           :class="{
             'dl-clasp-empty': !player.bought,
             'dl-clasp-stacked': player.bought >= 2,
           }"
           :data-fly-anchor="'seat:' + seat + ':collection'"
-          role="img"
           :title="collectionTitle"
           :aria-label="'总藏品匣扣，已购发展牌 ' + player.bought + ' 张'"
+          :aria-expanded="galleryOpen"
+          @click.stop="toggleGallery"
         >
-          <i class="dl-folio-glyph" aria-hidden="true"></i>
+          <span class="dl-collection-mini" aria-hidden="true">
+            <i
+              v-for="color in COLOR_ORDER"
+              :key="color"
+              :data-gem="color"
+              :class="{ 'is-empty': !galleryGroups[color].cards.length }"
+            ></i>
+          </span>
           <b>{{ player.bought }}<small>张</small></b>
-        </span>
+        </button>
 
         <span
           class="dl-chip-well"
@@ -139,5 +212,57 @@ const collectionTitle = computed(() => {
         </span>
       </div>
     </div>
+
+    <Transition name="dl-gallery">
+      <div
+        v-if="galleryOpen"
+        class="dl-collection-popover"
+        role="dialog"
+        aria-label="我的已购卡廊"
+      >
+        <header class="dl-gallery-head">
+          <div>
+            <strong>我的已购卡廊</strong>
+            <span>{{ galleryTotal }} 张 · 按五色阶梯陈列</span>
+          </div>
+          <button type="button" aria-label="关闭已购卡廊" @click="closeGallery">关闭 ×</button>
+        </header>
+
+        <div v-if="galleryGroups.some((group) => group.cards.length)" class="dl-gallery-groups">
+          <section
+            v-for="group in galleryGroups"
+            :key="group.color"
+            class="dl-gallery-group"
+            :data-gem="group.color"
+            :aria-label="colors[group.color] + '发展牌 ' + group.cards.length + ' 张'"
+          >
+            <div class="dl-gallery-group-head">
+              <i aria-hidden="true"></i>
+              <span>{{ colors[group.color] }}</span>
+              <b>{{ group.cards.length }}</b>
+            </div>
+            <div v-if="group.cards.length" class="dl-gallery-stack">
+              <div
+                v-for="(card, index) in group.cards"
+                :key="card.id"
+                class="dl-card dl-gallery-card"
+                :style="{ '--gallery-index': index }"
+                :title="card.name + ' · 声望 ' + card.points + ' · ' + (card.cost.some(Boolean) ? '需 ' + card.cost.reduce((total, count) => total + count, 0) + ' 宝石' : '免费')"
+              >
+                <DaylightCardFace
+                  :card="card"
+                  :art-url="cardArtFor(card)"
+                  :gem-images="gemImages"
+                />
+              </div>
+            </div>
+            <p v-else class="dl-gallery-empty">暂无</p>
+          </section>
+        </div>
+        <p v-else class="dl-gallery-empty-note">
+          还没有购入发展牌。买下的每一张牌都会在这里按宝石色归档展示。
+        </p>
+      </div>
+    </Transition>
   </section>
 </template>

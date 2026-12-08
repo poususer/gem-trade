@@ -1,10 +1,26 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { playCue } from "./audio";
-import { colors, type Player } from "./types";
+import DaylightCardFace from "./DaylightCardFace.vue";
+import { colors, type Card, type Player } from "./types";
+
+type MatPlayer = Player & { boughtCards?: Card[] };
+type ReserveView = Partial<Card> & {
+  id?: string;
+  tier?: number;
+  blind?: boolean;
+  hidden?: boolean;
+};
+type ShownReserve = Card | ReserveView | null;
+type ReserveSlotView = {
+  slot: number;
+  visible: Card | null;
+  hidden: ReserveView | null;
+  tier: number;
+};
 
 const props = defineProps<{
-  rivals: readonly { seat: number; player: Player }[];
+  rivals: readonly { seat: number; player: MatPlayer }[];
   activeSeat: number;
   mePlayer: Player;
   seatName: (seat: number) => string;
@@ -12,6 +28,7 @@ const props = defineProps<{
   gemImages: readonly string[];
   titleId: string;
   reducedMotion?: boolean;
+  cardArt?: (card: Card) => string;
 }>();
 
 const emit = defineEmits<{
@@ -20,8 +37,10 @@ const emit = defineEmits<{
 }>();
 
 const GOLD = 5;
+const COLOR_ORDER = [0, 1, 2, 3, 4] as const;
 const reserveSlots = [0, 1, 2] as const;
 const noblePrefixes = ["雕金师", "琉璃师", "镶嵌师", "星图师", "珠宝师"];
+const tierMarks = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 
 const comparedColor = ref<number | null>(null);
 const slideDirection = ref<"left" | "right">("left");
@@ -107,6 +126,67 @@ function honorCameo(honorName: string, index: number) {
   const matched = noblePrefixes.findIndex((prefix) => honorName.startsWith(prefix));
   const slot = matched >= 0 ? matched : index % 5;
   return `/window/cameo-${"abcde"[slot]}.webp`;
+}
+
+function hashString(value: string) {
+  let hash = 0;
+  for (let index = 0; index < value.length; index++) {
+    hash = (hash * 31 + value.charCodeAt(index)) | 0;
+  }
+  return Math.abs(hash);
+}
+
+function cardArtFor(card: Card) {
+  if (props.cardArt) return props.cardArt(card);
+  const art = Number(card.art);
+  const edition = Number.isFinite(art) ? Math.abs(Math.trunc(art)) % 4 : hashString(card.id) % 4;
+  const tier = Math.max(0, Math.min(2, Math.trunc(card.tier)));
+  return `/window/painting-${"abcdefghijkl"[(2 - tier) * 4 + edition]}.webp`;
+}
+
+function cardColor(card: Card) {
+  const color = Number((card as Card & { color?: number }).color);
+  if (Number.isFinite(color) && color >= 0 && color < GOLD) return Math.trunc(color);
+  return card.bonus >= 0 && card.bonus < GOLD ? card.bonus : 0;
+}
+
+const shownReserves = computed<ShownReserve[]>(() =>
+  (current.value?.player.reserve ?? []) as ShownReserve[],
+);
+
+const reserveViews = computed<ReserveSlotView[]>(() => reserveSlots.map((slot) => {
+  const card = shownReserves.value[slot] ?? null;
+  return {
+    slot,
+    visible: visibleReserve(card) ? card : null,
+    hidden: isHiddenReserve(card) ? card : null,
+    tier: reserveTier(card),
+  };
+}));
+
+const boughtCards = computed(() => current.value?.player.boughtCards ?? []);
+
+const boughtGroups = computed(() => COLOR_ORDER.map((color) => ({
+  color,
+  cards: boughtCards.value.filter((card) => cardColor(card) === color),
+})));
+
+function isHiddenReserve(card: ShownReserve): card is ReserveView {
+  if (!card) return false;
+  return (card as ReserveView).hidden === true || !("cost" in card) || !("bonus" in card);
+}
+
+function visibleReserve(card: ShownReserve): card is Card {
+  return !!card && !isHiddenReserve(card);
+}
+
+function reserveTier(card: ShownReserve) {
+  const tier = Number(card?.tier);
+  return Number.isFinite(tier) ? Math.max(0, Math.min(2, Math.trunc(tier))) : 0;
+}
+
+function visibleReserveTitle(card: Card) {
+  return `${card.name} · 明留 · 声望 ${card.points}`;
 }
 </script>
 
@@ -234,26 +314,94 @@ function honorCameo(honorName: string, index: number) {
     </section>
 
     <footer class="dl-mat-footer">
-      <div class="dl-mat-reserves" :aria-label="'对手预留牌背 ' + current.player.reserve.length + ' 张，上限 3 张'">
+      <div class="dl-mat-reserves" :aria-label="'对手预留牌 ' + current.player.reserve.length + ' 张，上限 3 张'">
         <div class="dl-mat-subhead">
-          <span>预留牌背</span>
+          <span>预留牌 · 明留 / 盲留</span>
           <b>{{ current.player.reserve.length }}/3</b>
         </div>
-        <div class="dl-mat-backs" aria-hidden="true">
-          <span
-            v-for="slot in reserveSlots"
-            :key="slot"
-            class="dl-mat-cardback"
-            :class="{ 'is-lit': slot < current.player.reserve.length }"
+        <div class="dl-mat-reserve-list">
+          <div
+            v-for="slotView in reserveViews"
+            :key="slotView.slot"
+            class="dl-mat-reserve-slot"
+            :class="{
+              'is-empty': !slotView.visible && !slotView.hidden,
+              'is-visible': !!slotView.visible,
+              'is-blind': !!slotView.hidden,
+            }"
           >
-            <span v-if="slot < current.player.reserve.length" class="dl-mat-cardback-emblem">◇</span>
-          </span>
+            <template v-if="slotView.visible">
+              <div
+                class="dl-card dl-mat-reserve-face"
+                :title="visibleReserveTitle(slotView.visible)"
+              >
+                <DaylightCardFace
+                  :card="slotView.visible"
+                  :art-url="cardArtFor(slotView.visible)"
+                  :gem-images="gemImages"
+                  rotated-art
+                />
+              </div>
+              <span class="dl-mat-reserve-tag">明留</span>
+            </template>
+            <template v-else-if="slotView.hidden">
+              <span class="dl-mat-blind-card" :data-tier="slotView.tier">
+                <span class="dl-mat-blind-tier">{{ tierMarks[slotView.tier] }}</span>
+                <span class="dl-mat-blind-emblem">◇</span>
+                <span class="dl-mat-blind-label">盲留</span>
+              </span>
+              <span class="dl-mat-reserve-tag is-blind">盲留</span>
+            </template>
+            <span v-else class="dl-mat-cardback"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="dl-mat-bought" aria-label="对手已购发展牌公开卡廊">
+        <div class="dl-mat-subhead">
+          <span>已购发展牌 · 公开卡面</span>
+          <b class="dl-mat-bought-pill">
+            {{ boughtCards.length || current.player.bought }} 张
+          </b>
+        </div>
+        <div v-if="boughtCards.length" class="dl-mat-buy-groups">
+          <section
+            v-for="group in boughtGroups"
+            :key="group.color"
+            class="dl-mat-buy-group"
+            :data-gem="group.color"
+            :aria-label="colors[group.color] + '发展牌 ' + group.cards.length + ' 张'"
+          >
+            <span class="dl-mat-buy-group-head">
+              <i aria-hidden="true"></i>{{ colors[group.color] }}
+              <b>{{ group.cards.length }}</b>
+            </span>
+            <div v-if="group.cards.length" class="dl-mat-buy-stack">
+              <div
+                v-for="(card, index) in group.cards"
+                :key="card.id"
+                class="dl-card dl-mat-buy-card"
+                :style="{ '--mat-card-index': index }"
+                :title="card.name + ' · 声望 ' + card.points"
+              >
+                <DaylightCardFace
+                  :card="card"
+                  :art-url="cardArtFor(card)"
+                  :gem-images="gemImages"
+                />
+              </div>
+            </div>
+            <span v-else class="dl-mat-buy-empty">—</span>
+          </section>
+        </div>
+        <div v-else class="dl-mat-buy-empty-note">
+          尚未公开购牌{{ current.player.bought ? '，等待状态同步…' : '' }}
         </div>
       </div>
 
       <div class="dl-mat-honors" aria-label="对手贵族印章与购牌收藏">
         <div class="dl-mat-subhead">
-          <span>贵族与藏品</span>
+          <span>贵族印章</span>
           <b class="dl-mat-bought-pill">已购 {{ current.player.bought }} 张</b>
         </div>
         <div v-if="current.player.honors.length" class="dl-mat-seals">

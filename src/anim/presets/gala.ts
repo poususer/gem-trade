@@ -1,11 +1,11 @@
 import type { MotionPreset } from "../types";
 
 /**
- * 盛典华彩琉光：更高弧线、更长的璀璨虹光星芒、明显的 3D 翻牌。
+ * 盛典华彩：更高弧线、更长的璀璨虹光星芒、明显的 3D 翻牌。
  */
 export const galaPreset: MotionPreset = {
   id: "gala",
-  label: "盛典华彩琉光",
+  label: "盛典华彩",
   gemDurationMs: 660,
   cardDurationMs: 720,
   refillDelayMs: 120,

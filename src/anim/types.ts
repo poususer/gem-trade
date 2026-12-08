@@ -7,6 +7,7 @@ import type {
 } from "../types";
 
 export type AnimationStyleId = "gpu" | "daylight" | "gala" | "reduced";
+export const REFILL_ARRIVED_EVENT = "atelier:refill-arrived";
 export type {
   TransitionEvent,
   TransitionKind,

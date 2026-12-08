@@ -5,14 +5,20 @@ import { colors, type Card } from "./types";
 const props = defineProps<{
   card: Card;
   artUrl: string;
-  gemImages: string[];
+  gemImages: readonly string[];
+  rotatedArt?: boolean;
 }>();
 
 const hasCost = computed(() => props.card.cost.some((count) => count > 0));
 </script>
 
 <template>
-  <span class="dl-art" :style="{ backgroundImage: 'url(' + artUrl + ')' }">
+  <span class="dl-art" :class="{ 'dl-art--reserve': rotatedArt }">
+    <span
+      class="dl-art-canvas"
+      :style="{ backgroundImage: 'url(' + artUrl + ')' }"
+      aria-hidden="true"
+    ></span>
     <span class="dl-fame">声望 {{ card.points }}</span>
     <img
       v-if="card.bonus >= 0"
