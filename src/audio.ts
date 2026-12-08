@@ -2,26 +2,32 @@ import { normalizeGemColor } from "./gems/visuals";
 import type { GemColor } from "./gems/visuals";
 
 /**
- * 琉光商会 · Daylight Atelier 声学引擎
+ * 琉光商会 · Daylight Atelier 声学引擎 v2
  *
- * 主总线：Source →（可选远场低通）→ StereoPanner → Gain → Master Compressor → Master Gain → Destination
+ * 主总线：Source →（可选远场低通）→ StereoPanner → 独立 Gain → Master Compressor → Master Gain → Destination
  *
- * - 预加载并解码 /sfx/*.wav 到内存 AudioBuffer 缓存（首次交互后温和并发加载，不阻塞首屏）；
- * - 6 色宝石材质 + 连选音阶递增（称量盘第 1/2/3 颗 → +0/+2/+4 半音）；
- * - 本地动作居中满音量；对手动作按视觉席位左右声像 + 远场低通柔化；
- * - 静音开关与 localStorage 持久化；无 fetch / 无 AudioContext / 未加载完成时平滑回退到
- *   内置轻量程序合成音，绝不抛未捕获异常。
+ * - 全复音 Fire-and-Forget：每次播放新建完全独立的节点链，自然播放到 onended 才断开；
+ *   绝不因再次触发同一音效而 stop() 上一声部的尾韵，也不做“连点去重”吃掉合法动作；
+ * - 12 组高频动作各带 3 个变体（<id>.wav / <id>_2.wav / <id>_3.wav），随机且绝不与上一次同号；
+ * - 6 色宝石材质 + 同回合连选第 1/2/3 颗 +0/+2/+4 半音；对手三席自动声像 -0.42/0/+0.42、
+ *   远场 3600 Hz 低通与 -4.5 dB 衰减；
+ * - 主总线温和压限（-8 dB / knee 12 / 4:1 / 5 ms / 120 ms），只防爆音，不吃尾音；
+ * - 并发超过 24 路时，对最旧的低优先级声部做 40 ms 指数淡出后释放；
+ * - 首次交互解锁、visibilitychange 回前台自动 resume、静音持久化、
+ *   无 Web Audio / 解码失败时优雅回退到内置轻量合成，绝不抛未捕获异常。
  */
 
 const MUTE_STORAGE_KEY = "atelier-muted";
 const SFX_BASE = "/sfx/";
-const FAR_GAIN = 0.68;
-const FAR_LOWPASS_HZ = 4000;
-const RIVAL_PAN_SPREAD = 0.36;
+const FAR_GAIN = 10 ** (-4.5 / 20);
+const FAR_LOWPASS_HZ = 3600;
+const RIVAL_PAN_SPREAD = 0.42;
 const MAX_CONCURRENT_LOADS = 4;
-const DEDUPE_WINDOW_MS = 45;
-const RECENT_LIMIT = 24;
+export const MAX_VOICES = 24;
+const VOICE_FADE_S = 0.04;
+const RECENT_LIMIT = 32;
 const MASTER_GAIN = 0.9;
+const SUSPENDED_QUEUE_LIMIT = 8;
 
 export const SFX_CUES = [
   "gem-ruby",
@@ -64,6 +70,57 @@ export const GEM_CUES: readonly SfxCue[] = [
 /** 同一回合连选第 1/2/3 颗宝石的半音阶递增（+0 / +2 / +4 semitones）。 */
 export const GEM_LADDER_RATES: readonly number[] = [1, 1.1225, 1.2599];
 
+/** 12 组高频动作，各有 3 个真实差异的变体。 */
+export const VARIANT_CUES = [
+  "gem-ruby",
+  "gem-sapphire",
+  "gem-emerald",
+  "gem-diamond",
+  "gem-onyx",
+  "gem-gold",
+  "dish-return",
+  "card-glide-down",
+  "card-glide-up",
+  "card-flip",
+  "velvet-mat",
+  "return-gem",
+] as const;
+
+function variantFile(cue: SfxCue, index: number): string {
+  return index === 0 ? `${cue}.wav` : `${cue}_${index + 1}.wav`;
+}
+
+export const SFX_VARIANTS: Readonly<Record<string, readonly string[]>> = Object.freeze(
+  Object.fromEntries(
+    VARIANT_CUES.map((cue) => [cue, Object.freeze([0, 1, 2].map((index) => variantFile(cue, index)))]),
+  ),
+);
+
+export function cueFiles(cue: SfxCue): readonly string[] {
+  return SFX_VARIANTS[cue] ?? [`${cue}.wav`];
+}
+
+/** 全部 47 个音频文件（23 条音效，12 条各 3 变体）。 */
+export const SFX_FILES: readonly string[] = Object.freeze(SFX_CUES.flatMap((cue) => [...cueFiles(cue)]));
+
+/**
+ * 在不与上一次相同的变体中均匀抽取；previous 为 -1/越界时允许全部。
+ * 随机数可注入，便于单元测试“绝不连号”。
+ */
+export function chooseVariantIndex(
+  count: number,
+  previous: number,
+  random: () => number = Math.random,
+): number {
+  const total = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+  if (total <= 1) return 0;
+  const excluded = Number.isFinite(previous) && previous >= 0 && previous < total ? Math.trunc(previous) : -1;
+  const pool = excluded >= 0 ? total - 1 : total;
+  const unit = Math.min(0.999999, Math.max(0, random()));
+  const raw = Math.floor(unit * pool);
+  return excluded >= 0 && raw >= excluded ? raw + 1 : raw;
+}
+
 export interface SoundOptions {
   muted?: boolean;
 }
@@ -73,7 +130,7 @@ export interface CueOptions extends SoundOptions {
   seat?: number;
   /** 显式声像覆盖（-1..1）。 */
   pan?: number;
-  /** 显式远场覆盖（低通 + 0.68× 音量）。 */
+  /** 显式远场覆盖（低通 + -4.5 dB）。 */
   far?: boolean;
   /** 播放速率覆盖。 */
   rate?: number;
@@ -108,7 +165,7 @@ export function isFarSeat(seat: number): boolean {
   return Number.isFinite(seat) && seat !== localSeat;
 }
 
-/** 对手席位按视觉顺序（左→右）映射到 -0.36 / 0 / +0.36。 */
+/** 对手席位按视觉顺序（左→中→右）映射到 -0.42 / 0 / +0.42。 */
 export function seatPan(seat: number): number {
   if (!isFarSeat(seat)) return 0;
   const order: number[] = [];
@@ -159,11 +216,23 @@ function shouldSkipSound(options?: SoundOptions): boolean {
 
 interface PlayRecord {
   cue: string;
+  file: string;
+  variant: number;
   at: number;
-  outcome: "played" | "fallback" | "muted" | "deduped" | "no-context" | "suspended";
+  outcome: "played" | "fallback" | "muted" | "no-context" | "suspended";
   pan: number;
   far: boolean;
   rate: number;
+}
+
+interface ActiveVoice {
+  id: number;
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  nodes: AudioNode[];
+  startedAt: number;
+  priority: number;
+  releasing: boolean;
 }
 
 let ctx: AudioContext | undefined;
@@ -173,11 +242,40 @@ let master: GainNode | undefined;
 const buffers = new Map<string, AudioBuffer>();
 const fallbacks = new Map<string, AudioBuffer>();
 const loading = new Map<string, Promise<AudioBuffer | undefined>>();
-const lastPlayed = new Map<string, number>();
+const lastVariant = new Map<string, number>();
 const recent: PlayRecord[] = [];
+const activeVoices: ActiveVoice[] = [];
+let voiceSequence = 0;
 let preloadStarted = false;
 let loadFailures = 0;
 let suspendedQueue = 0;
+
+/** 高光/仪式音效在并发上限时优先保留；高频操作先让位。 */
+const CUE_PRIORITY: Readonly<Record<string, number>> = {
+  "gem-ruby": 10,
+  "gem-sapphire": 10,
+  "gem-emerald": 10,
+  "gem-diamond": 10,
+  "gem-onyx": 10,
+  "gem-gold": 10,
+  "card-glide-down": 10,
+  "card-glide-up": 10,
+  "card-flip": 10,
+  "velvet-mat": 10,
+  "dish-return": 20,
+  "dish-clear": 20,
+  "return-gem": 20,
+  "take-confirm": 30,
+  "reserve-card": 30,
+  "reserve-blind": 30,
+  "turn-mine": 40,
+  "buy-tier1": 50,
+  "buy-tier2": 60,
+  "buy-tier3": 80,
+  "noble-visit": 80,
+  "victory-fanfare": 90,
+  "game-end": 90,
+};
 
 function record(entry: PlayRecord): void {
   recent.push(entry);
@@ -195,11 +293,11 @@ function createContext(): AudioContext | undefined {
     const created = new AudioCtor();
     const input = created.createGain();
     const mix = created.createDynamicsCompressor();
-    mix.threshold.value = -14;
-    mix.knee.value = 10;
+    mix.threshold.value = -8;
+    mix.knee.value = 12;
     mix.ratio.value = 4;
-    mix.attack.value = 0.004;
-    mix.release.value = 0.18;
+    mix.attack.value = 0.005;
+    mix.release.value = 0.12;
     const out = created.createGain();
     out.gain.value = MASTER_GAIN;
     input.connect(mix).connect(out).connect(created.destination);
@@ -213,7 +311,7 @@ function createContext(): AudioContext | undefined {
   }
 }
 
-/** 首次用户交互后解锁音频并温和预加载全部音效。 */
+/** 首次用户交互后解锁音频并温和预加载全部变体。 */
 export function unlock(): void {
   const context = createContext();
   if (!context) return;
@@ -225,20 +323,31 @@ export function unlock(): void {
   startPreload();
 }
 
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || !ctx) return;
+    try {
+      if (ctx.state !== "running") void ctx.resume().catch(() => {});
+    } catch {
+      /* ignore resume failures */
+    }
+  });
+}
+
 // ---------------------------------------------------------------------------
-// 预加载与解码
+// 预加载与解码（按文件缓存，含全部变体）
 // ---------------------------------------------------------------------------
 
 function startPreload(): void {
   if (preloadStarted) return;
   preloadStarted = true;
   if (typeof fetch !== "function" || !ctx) return;
-  const queue = [...SFX_CUES];
+  const queue = [...SFX_FILES];
   const worker = async (): Promise<void> => {
     while (queue.length) {
-      const cue = queue.shift();
-      if (!cue) return;
-      await loadCue(cue);
+      const file = queue.shift();
+      if (!file) return;
+      await loadFile(file);
     }
   };
   const workers: Promise<void>[] = [];
@@ -246,44 +355,44 @@ function startPreload(): void {
   void Promise.all(workers).catch(() => {});
 }
 
-function loadCue(cue: SfxCue): Promise<AudioBuffer | undefined> {
-  const cached = buffers.get(cue);
+function loadFile(file: string): Promise<AudioBuffer | undefined> {
+  const cached = buffers.get(file);
   if (cached) return Promise.resolve(cached);
-  const existing = loading.get(cue);
+  const existing = loading.get(file);
   if (existing) return existing;
   const context = ctx;
   const task = (async (): Promise<AudioBuffer | undefined> => {
     if (!context || typeof fetch !== "function") return undefined;
     try {
-      const response = await fetch(`${SFX_BASE}${cue}.wav`);
+      const response = await fetch(`${SFX_BASE}${file}`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.arrayBuffer();
       const decoded = await context.decodeAudioData(data);
-      buffers.set(cue, decoded);
+      buffers.set(file, decoded);
       return decoded;
     } catch {
       loadFailures++;
       return undefined;
     } finally {
-      loading.delete(cue);
+      loading.delete(file);
     }
   })();
-  loading.set(cue, task);
+  loading.set(file, task);
   return task;
 }
 
-/** 等待全部音效解码完成（供自动化实测使用）。 */
+/** 等待全部 47 个音频文件解码完成（供自动化实测使用）。 */
 export function whenSfxReady(): Promise<void> {
   startPreload();
   const context = createContext();
   if (!context) return Promise.resolve();
-  return Promise.all(SFX_CUES.map((cue) => loadCue(cue)))
+  return Promise.all(SFX_FILES.map((file) => loadFile(file)))
     .then(() => undefined)
     .catch(() => undefined);
 }
 
 // ---------------------------------------------------------------------------
-// 内置轻量程序合成（降级回退）
+// 内置轻量程序合成（仅在解码不可用时回退）
 // ---------------------------------------------------------------------------
 
 const FALLBACK_HZ: Record<SfxCue, number> = {
@@ -317,14 +426,14 @@ function fallbackBuffer(context: AudioContext, cue: SfxCue): AudioBuffer | undef
   if (cached) return cached;
   try {
     const base = FALLBACK_HZ[cue] ?? 660;
-    const length = Math.ceil(context.sampleRate * 0.24);
+    const length = Math.ceil(context.sampleRate * 0.32);
     const buffer = context.createBuffer(1, length, context.sampleRate);
     const wave = buffer.getChannelData(0);
     const noise = cue.startsWith("card") || cue === "velvet-mat";
     let brown = 0;
     for (let i = 0; i < wave.length; i++) {
       const t = i / context.sampleRate;
-      const env = Math.exp(-t * 16) * (1 - Math.exp(-t / 0.002));
+      const env = Math.exp(-t * 13) * (1 - Math.exp(-t / 0.002));
       const tone =
         Math.sin(2 * Math.PI * base * t) +
         0.32 * Math.sin(2 * Math.PI * base * 2.756 * t) * Math.exp(-t * 22);
@@ -341,19 +450,56 @@ function fallbackBuffer(context: AudioContext, cue: SfxCue): AudioBuffer | undef
 }
 
 // ---------------------------------------------------------------------------
-// 播放
+// 播放：全复音 Fire-and-Forget
 // ---------------------------------------------------------------------------
 
 function jitter(): number {
   return 1 + (Math.random() * 2 - 1) * 0.02;
 }
 
+function fadeOldestVoice(context: AudioContext): void {
+  let victim: ActiveVoice | undefined;
+  for (const voice of activeVoices) {
+    if (voice.releasing) continue;
+    if (
+      !victim ||
+      voice.priority < victim.priority ||
+      (voice.priority === victim.priority && voice.startedAt < victim.startedAt)
+    ) {
+      victim = voice;
+    }
+  }
+  if (!victim) return;
+  victim.releasing = true;
+  const now = context.currentTime;
+  try {
+    const gain = victim.gain.gain;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(Math.max(gain.value, 0.0001), now);
+    gain.exponentialRampToValueAtTime(0.0001, now + VOICE_FADE_S);
+  } catch {
+    /* ignore automation failures */
+  }
+  try {
+    victim.source.stop(now + VOICE_FADE_S + 0.005);
+  } catch {
+    /* already stopped */
+  }
+}
+
 export function playCue(cue: SfxCue, options: CueOptions = {}): void {
   const far = options.far ?? (options.seat !== undefined && isFarSeat(options.seat));
   const pan = options.pan ?? (options.seat !== undefined ? seatPan(options.seat) : 0);
   const rate = options.rate ?? jitter();
+  const files = cueFiles(cue);
+  const previous = lastVariant.get(cue) ?? -1;
+  const variantIndex = chooseVariantIndex(files.length, previous);
+  if (files.length > 1) lastVariant.set(cue, variantIndex);
+  const file = files[variantIndex];
   const base: Omit<PlayRecord, "outcome"> = {
     cue,
+    file,
+    variant: variantIndex + 1,
     at: Date.now(),
     pan: Math.round(pan * 1000) / 1000,
     far,
@@ -370,14 +516,13 @@ export function playCue(cue: SfxCue, options: CueOptions = {}): void {
     return;
   }
   if (context.state !== "running") {
-    // 首次手势后 resume() 是异步的：允许少量排队（恢复后立即播放），
-    // 但避免上下文长期挂起时堆积一大堆声音一起炸出来。
+    // 首次手势后 resume() 是异步的：允许少量排队，但避免长期挂起后堆积成一声爆响。
     try {
       void context.resume().catch(() => {});
     } catch {
       /* ignore */
     }
-    if (suspendedQueue >= 3) {
+    if (suspendedQueue >= SUSPENDED_QUEUE_LIMIT) {
       record({ ...base, outcome: "suspended" });
       return;
     }
@@ -386,15 +531,7 @@ export function playCue(cue: SfxCue, options: CueOptions = {}): void {
     suspendedQueue = 0;
   }
 
-  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-  const previous = lastPlayed.get(cue);
-  if (previous !== undefined && now - previous < DEDUPE_WINDOW_MS) {
-    record({ ...base, outcome: "deduped" });
-    return;
-  }
-  lastPlayed.set(cue, now);
-
-  const decoded = buffers.get(cue);
+  const decoded = buffers.get(file);
   const buffer = decoded ?? fallbackBuffer(context, cue);
   if (!buffer) {
     record({ ...base, outcome: "no-context" });
@@ -402,10 +539,13 @@ export function playCue(cue: SfxCue, options: CueOptions = {}): void {
   }
 
   try {
+    if (activeVoices.length >= MAX_VOICES) fadeOldestVoice(context);
+
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.playbackRate.value = rate;
 
+    const nodes: AudioNode[] = [source];
     let node: AudioNode = source;
     if (far) {
       const soften = context.createBiquadFilter();
@@ -414,17 +554,42 @@ export function playCue(cue: SfxCue, options: CueOptions = {}): void {
       soften.Q.value = 0.5;
       node.connect(soften);
       node = soften;
+      nodes.push(soften);
     }
     if (typeof context.createStereoPanner === "function") {
       const panner = context.createStereoPanner();
       panner.pan.value = Math.max(-1, Math.min(1, pan));
       node.connect(panner);
       node = panner;
+      nodes.push(panner);
     }
     const voice = context.createGain();
     voice.gain.value = (options.gain ?? 1) * (far ? FAR_GAIN : 1);
     node.connect(voice).connect(bus);
-    source.start(context.currentTime + Math.max(0, options.delay ?? 0));
+    nodes.push(voice);
+
+    const active: ActiveVoice = {
+      id: ++voiceSequence,
+      source,
+      gain: voice,
+      nodes,
+      startedAt: context.currentTime + Math.max(0, options.delay ?? 0),
+      priority: CUE_PRIORITY[cue] ?? 10,
+      releasing: false,
+    };
+    activeVoices.push(active);
+    source.onended = () => {
+      const index = activeVoices.indexOf(active);
+      if (index >= 0) activeVoices.splice(index, 1);
+      for (const each of nodes) {
+        try {
+          each.disconnect();
+        } catch {
+          /* ignore disconnect failures */
+        }
+      }
+    };
+    source.start(active.startedAt);
     record({ ...base, outcome: decoded ? "played" : "fallback" });
   } catch {
     record({ ...base, outcome: "no-context" });
@@ -499,8 +664,12 @@ export interface AudioDebugInfo {
   expected: number;
   pending: number;
   loadFailures: number;
+  activeVoices: number;
+  maxVoices: number;
   recent: PlayRecord[];
   cues: readonly string[];
+  files: readonly string[];
+  variantCues: readonly string[];
   gemCues: readonly string[];
   ladderRates: readonly number[];
   seatPan: (seat: number) => number;
@@ -512,11 +681,15 @@ export function audioDebug(): AudioDebugInfo {
     muted: isMuted(),
     contextState: ctx?.state ?? "none",
     decoded: buffers.size,
-    expected: SFX_CUES.length,
+    expected: SFX_FILES.length,
     pending: loading.size,
     loadFailures,
+    activeVoices: activeVoices.length,
+    maxVoices: MAX_VOICES,
     recent: recent.map((entry) => ({ ...entry })),
     cues: SFX_CUES,
+    files: SFX_FILES,
+    variantCues: VARIANT_CUES,
     gemCues: GEM_CUES,
     ladderRates: GEM_LADDER_RATES,
     seatPan,

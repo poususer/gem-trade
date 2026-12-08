@@ -21,31 +21,33 @@ const { normalizeGemColor } = await import("../src/gems/visuals.ts");
 const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const sfxDir = path.join(repo, "public", "sfx");
 
-/** 规格书第 2 节的 23 条音效：文件名 / 声道 / 建议时长（秒）。 */
-const EXPECTED = [
-  ["gem-ruby", 1, 0.28],
-  ["gem-sapphire", 1, 0.3],
-  ["gem-emerald", 1, 0.3],
-  ["gem-diamond", 1, 0.32],
-  ["gem-onyx", 1, 0.26],
-  ["gem-gold", 1, 0.42],
-  ["dish-return", 1, 0.24],
-  ["dish-clear", 1, 0.38],
-  ["take-confirm", 1, 0.42],
-  ["card-glide-down", 1, 0.32],
-  ["card-glide-up", 1, 0.28],
-  ["card-flip", 1, 0.22],
-  ["buy-tier1", 1, 0.48],
-  ["buy-tier2", 1, 0.65],
-  ["buy-tier3", 2, 1.05],
-  ["reserve-card", 1, 0.45],
-  ["reserve-blind", 1, 0.52],
-  ["return-gem", 1, 0.28],
-  ["noble-visit", 2, 1.35],
-  ["turn-mine", 1, 0.45],
-  ["velvet-mat", 1, 0.2],
-  ["victory-fanfare", 2, 1.7],
-  ["game-end", 2, 1.15],
+const HIGH_FREQUENCY = [
+  "gem-ruby",
+  "gem-sapphire",
+  "gem-emerald",
+  "gem-diamond",
+  "gem-onyx",
+  "gem-gold",
+  "dish-return",
+  "card-glide-down",
+  "card-glide-up",
+  "card-flip",
+  "velvet-mat",
+  "return-gem",
+];
+
+const SINGLE_VARIANT = [
+  "dish-clear",
+  "take-confirm",
+  "buy-tier1",
+  "buy-tier2",
+  "buy-tier3",
+  "reserve-card",
+  "reserve-blind",
+  "noble-visit",
+  "turn-mine",
+  "victory-fanfare",
+  "game-end",
 ];
 
 function readWav(file) {
@@ -68,70 +70,91 @@ function readWav(file) {
   };
 }
 
-test("23 条琉光商会音效全部生成，WAV 头有效且符合声学规格", () => {
-  assert.equal(EXPECTED.length, 23);
+function expectedFiles() {
+  return audio.SFX_CUES.flatMap((cue) => [...audio.cueFiles(cue)]);
+}
+
+test("23 条音效 / 12 组三变体 = 47 个 44.1kHz 16-bit WAV，且全部零削波", () => {
   assert.equal(audio.SFX_CUES.length, 23);
+  assert.equal(audio.VARIANT_CUES.length, 12);
+  assert.equal(audio.SFX_FILES.length, 47);
+  assert.equal(audio.MAX_VOICES, 24);
+  assert.deepEqual([...audio.SFX_FILES], expectedFiles());
+
+  const files = expectedFiles();
+  assert.equal(new Set(files).size, 47, "文件名不得重复");
   let total = 0;
-  for (const [name, channels, seconds] of EXPECTED) {
-    const file = path.join(sfxDir, `${name}.wav`);
-    assert.ok(fs.existsSync(file), `缺少音效文件 ${name}.wav`);
+  for (const name of files) {
+    const file = path.join(sfxDir, name);
+    assert.ok(fs.existsSync(file), `缺少音效文件 ${name}`);
     const info = readWav(file);
     assert.equal(info.sampleRate, 44100, `${name} 采样率应为 44100Hz`);
     assert.equal(info.bitDepth, 16, `${name} 应为 16-bit PCM`);
-    assert.equal(info.channels, channels, `${name} 声道数不符`);
-    assert.ok(
-      Math.abs(info.duration - seconds) <= 0.02,
-      `${name} 时长 ${info.duration.toFixed(3)}s 偏离建议值 ${seconds}s`,
-    );
-    // 零削波：16-bit 满刻度附近不应出现采样
+    assert.ok(info.channels === 1 || info.channels === 2, `${name} 声道数异常`);
+    assert.ok(info.duration >= 0.5 && info.duration <= 3.6, `${name} 时长 ${info.duration.toFixed(3)}s 越界`);
     for (let i = 0; i + 1 < info.pcm.length; i += 2) {
       const sample = info.pcm.readInt16LE(i);
       assert.ok(sample < 32767 && sample > -32768, `${name} 出现削波采样`);
     }
     total += info.bytes;
   }
-  const mb = total / (1024 * 1024);
-  assert.ok(mb >= 0.8 && mb <= 1.8, `全套总大小 ${mb.toFixed(3)} MB 不在 0.8–1.8 MB 区间`);
-});
 
-test("manifest.json 记录了 23 条音效的母带校验结果", () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(sfxDir, "manifest.json"), "utf8"));
-  assert.equal(manifest.count, 23);
-  assert.equal(manifest.sampleRate, 44100);
-  assert.equal(manifest.allZeroClip, true);
-  assert.equal(manifest.sounds.length, 23);
-
-  // 分层母带红线：微交互压低峰值与响度，高光时刻峰值保持 -1.8 ~ -1.5 dBFS
-  const peakRanges = {
-    micro: [-7.0, -6.0],
-    core: [-2.0, -1.2],
-    highlight: [-1.8, -1.5],
-  };
-  const microRms = [-23.0, -21.0];
-
-  for (const entry of manifest.sounds) {
-    assert.equal(entry.clippedSamples, 0, `${entry.file} 存在削波`);
-    assert.ok(
-      entry.limiterShaveDb <= 2.5,
-      `${entry.file} 限幅量 ${entry.limiterShaveDb} dB 超过 2.5 dB 上限（会压紧动态）`,
-    );
-    const [lo, hi] = peakRanges[entry.tier];
-    assert.ok(
-      entry.peakDbfs >= lo && entry.peakDbfs <= hi,
-      `${entry.file}（${entry.tier}）峰值 ${entry.peakDbfs} dBFS 越出 ${lo} ~ ${hi}`,
-    );
-    if (entry.tier === "micro") {
-      assert.ok(
-        entry.rmsDbfs >= microRms[0] && entry.rmsDbfs <= microRms[1],
-        `${entry.file} 微交互 RMS ${entry.rmsDbfs} dBFS 应在 ${microRms[0]} ~ ${microRms[1]}`,
-      );
-    }
-    assert.ok(Number.isFinite(entry.rmsDbfs) && entry.rmsDbfs < 0);
-    assert.ok(fs.existsSync(path.join(sfxDir, entry.file)));
+  for (const cue of HIGH_FREQUENCY) {
+    assert.equal(audio.cueFiles(cue).length, 3, `${cue} 应有 3 个变体`);
+    assert.deepEqual([...audio.cueFiles(cue)], [`${cue}.wav`, `${cue}_2.wav`, `${cue}_3.wav`]);
+  }
+  for (const cue of SINGLE_VARIANT) {
+    assert.deepEqual([...audio.cueFiles(cue)], [`${cue}.wav`]);
   }
 
-  const micro = manifest.sounds.filter((entry) => entry.tier === "micro").map((entry) => entry.file);
-  assert.deepEqual(micro.sort(), ["card-flip.wav", "card-glide-down.wav", "card-glide-up.wav", "velvet-mat.wav"]);
+  const mb = total / (1024 * 1024);
+  assert.ok(mb >= 4.5 && mb <= 6.5, `全套总大小 ${mb.toFixed(3)} MB 不在 4.5–6.5 MB 区间`);
+});
+
+test("manifest.json 记录 23 组 / 47 文件的时长、峰值、响度、变体与零截断审计", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(sfxDir, "manifest.json"), "utf8"));
+  assert.equal(manifest.count, 23);
+  assert.equal(manifest.fileCount, 47);
+  assert.equal(manifest.sampleRate, 44100);
+  assert.equal(manifest.bitDepth, 16);
+  assert.equal(manifest.allZeroClip, true);
+  assert.equal(manifest.allEndingBelowMinus40, true);
+  assert.deepEqual(manifest.flags, []);
+  assert.equal(manifest.sounds.length, 23);
+
+  const seen = new Set();
+  let bytes = 0;
+  for (const entry of manifest.sounds) {
+    const cue = entry.id.replaceAll("_", "-");
+    const expectedVariants = HIGH_FREQUENCY.includes(cue) ? 3 : 1;
+    assert.equal(entry.files.length, expectedVariants, `${entry.id} 变体数不符`);
+    assert.equal(entry.variants, expectedVariants);
+    assert.ok(entry.min_duration_s >= 0.5 && entry.max_duration_s <= 3.6);
+    const hashes = new Set();
+    for (const item of entry.files) {
+      assert.ok(fs.existsSync(path.join(sfxDir, item.file)), `manifest 指向不存在的 ${item.file}`);
+      assert.equal(seen.has(item.file), false, `${item.file} 重复登记`);
+      seen.add(item.file);
+      assert.equal(item.sample_rate, 44100);
+      assert.equal(item.bit_depth, 16);
+      assert.ok(item.duration_s >= 0.5 && item.duration_s <= 3.6);
+      assert.ok(item.sample_peak_dbfs <= -0.9, `${item.file} 峰值越界`);
+      assert.ok(item.true_peak_dbtp <= -0.9, `${item.file} true peak 越界`);
+      assert.ok(item.last_ms_rel_db < -40, `${item.file} 末尾 1ms 仍在 ${item.last_ms_rel_db} dB`);
+      assert.equal(item.clipped_samples, 0, `${item.file} 存在削波`);
+      assert.equal(item.clicks.length, 0, `${item.file} 存在孤立 click`);
+      assert.ok(Math.abs(item.dc_offset) < 0.001, `${item.file} 直流偏移`);
+      const wav = readWav(path.join(sfxDir, item.file));
+      assert.ok(Math.abs(wav.duration - item.duration_s) <= 0.01, `${item.file} 时长与 manifest 不符`);
+      bytes += item.bytes;
+      hashes.add(item.sha256);
+    }
+    if (expectedVariants === 3) {
+      assert.equal(hashes.size, 3, `${entry.id} 三个变体必须音色不同（SHA-256 不得相同）`);
+    }
+  }
+  assert.equal(seen.size, 47);
+  assert.equal(bytes, manifest.totalBytes);
 });
 
 test("6 色宝石材质映射与颜色索引顺序一致", () => {
@@ -155,7 +178,6 @@ test("6 色宝石材质映射与颜色索引顺序一致", () => {
   assert.equal(audio.gemCueForColor("moonstone"), "gem-diamond");
   assert.equal(audio.gemCueForColor("obsidian"), "gem-onyx");
   assert.equal(audio.gemCueForColor("amber"), "gem-gold");
-  // 未知颜色回退到索引 0，绝不抛错
   assert.equal(audio.gemCueForColor("不存在的颜色"), "gem-ruby");
 });
 
@@ -163,42 +185,59 @@ test("连选音阶递增：称量盘第 1/2/3 颗为 +0/+2/+4 半音", () => {
   assert.equal(audio.ladderRate(0), 1);
   assert.ok(Math.abs(audio.ladderRate(1) - 1.1225) < 0.001);
   assert.ok(Math.abs(audio.ladderRate(2) - 1.2599) < 0.001);
-  // 越界槽位收敛到音阶两端
   assert.equal(audio.ladderRate(-3), 1);
   assert.ok(Math.abs(audio.ladderRate(9) - 1.2599) < 0.001);
   assert.deepEqual([...audio.GEM_LADDER_RATES], [1, 1.1225, 1.2599]);
 });
 
-test("对手席位声像：按视觉席位顺序映射到 -0.36 / 0 / +0.36", () => {
+test("变体抽取绝不与上一次同号，且覆盖全部候选", () => {
+  assert.equal(audio.chooseVariantIndex(1, -1), 0);
+  assert.equal(audio.chooseVariantIndex(3, -1, () => 0), 0);
+  assert.equal(audio.chooseVariantIndex(3, -1, () => 0.5), 1);
+  assert.equal(audio.chooseVariantIndex(3, -1, () => 0.999), 2);
+  assert.equal(audio.chooseVariantIndex(3, 0, () => 0), 1);
+  assert.equal(audio.chooseVariantIndex(3, 0, () => 0.5), 2);
+  assert.equal(audio.chooseVariantIndex(3, 0, () => 0.999), 2);
+  assert.equal(audio.chooseVariantIndex(3, 2, () => 0), 0);
+  assert.equal(audio.chooseVariantIndex(3, 2, () => 0.5), 1);
+  assert.equal(audio.chooseVariantIndex(3, 2, () => 0.999), 1);
+  for (let run = 0; run < 200; run++) {
+    const previous = run % 3;
+    const next = audio.chooseVariantIndex(3, previous);
+    assert.notEqual(next, previous);
+    assert.ok(next >= 0 && next < 3);
+  }
+});
+
+test("对手席位声像：按视觉席位顺序映射到 -0.42 / 0 / +0.42", () => {
   audio.configureSeats(0, 4);
   assert.equal(audio.seatPan(0), 0, "本地席位应居中");
-  assert.ok(Math.abs(audio.seatPan(1) + 0.36) < 1e-9);
+  assert.ok(Math.abs(audio.seatPan(1) + 0.42) < 1e-9);
   assert.ok(Math.abs(audio.seatPan(2)) < 1e-9);
-  assert.ok(Math.abs(audio.seatPan(3) - 0.36) < 1e-9);
+  assert.ok(Math.abs(audio.seatPan(3) - 0.42) < 1e-9);
   assert.equal(audio.isFarSeat(0), false);
   assert.equal(audio.isFarSeat(2), true);
 
   audio.configureSeats(2, 4);
   assert.equal(audio.seatPan(2), 0);
-  assert.ok(Math.abs(audio.seatPan(0) + 0.36) < 1e-9);
+  assert.ok(Math.abs(audio.seatPan(0) + 0.42) < 1e-9);
   assert.ok(Math.abs(audio.seatPan(1)) < 1e-9);
-  assert.ok(Math.abs(audio.seatPan(3) - 0.36) < 1e-9);
+  assert.ok(Math.abs(audio.seatPan(3) - 0.42) < 1e-9);
 
-  // 单个对手时居中，不产生偏置
   audio.configureSeats(0, 2);
   assert.equal(audio.seatPan(1), 0);
   audio.configureSeats(0, 4);
 });
 
-test("静音开关持久化，且无 AudioContext 时优雅降级不抛错", () => {
+test("静音持久化；无 AudioContext 时优雅降级且不丢连续动作（无去重）", () => {
   audio.setMuted(true);
   assert.equal(audio.isMuted(), true);
   const mutedInfo = audio.audioDebug();
   assert.equal(mutedInfo.muted, true);
-  assert.equal(mutedInfo.expected, 23);
+  assert.equal(mutedInfo.expected, 47);
   assert.equal(mutedInfo.decoded, 0);
+  assert.equal(mutedInfo.maxVoices, 24);
 
-  // Node 环境没有 window / AudioContext / fetch：所有播放入口都必须静默降级
   assert.doesNotThrow(() => audio.playCue("buy-tier3"));
   assert.doesNotThrow(() => audio.gemCue(2, 1));
   assert.doesNotThrow(() => audio.buyCue(2));
@@ -214,7 +253,13 @@ test("静音开关持久化，且无 AudioContext 时优雅降级不抛错", () 
 
   audio.setMuted(false);
   assert.equal(audio.isMuted(), false);
-  assert.doesNotThrow(() => audio.playCue("turn-mine"));
+  const before = audio.audioDebug().recent.length;
+  assert.doesNotThrow(() => audio.playCue("gem-ruby"));
+  assert.doesNotThrow(() => audio.playCue("gem-ruby"));
+  const after = audio.audioDebug().recent;
+  assert.equal(after.length, before + 2, "连续两次合法触发都必须被记录，不得被去重吞掉");
+  const [first, second] = after.slice(-2);
+  assert.notEqual(first.file, second.file, "同一音效连续触发必须换变体");
 });
 
 test("购买分档与遗留动作类型映射到正确的音效", () => {
@@ -227,13 +272,11 @@ test("购买分档与遗留动作类型映射到正确的音效", () => {
   assert.equal(lastCue(), "buy-tier2");
   audio.buyCue(2);
   assert.equal(lastCue(), "buy-tier3");
-  // 越界 tier 收敛到两端
   audio.buyCue(9);
   assert.equal(lastCue(), "buy-tier3");
   audio.buyCue(-1);
   assert.equal(lastCue(), "buy-tier1");
 
-  // 宝石落盘：按颜色材质 + 槽位音阶递增
   audio.gemCue(0, 0);
   assert.equal(lastCue(), "gem-ruby");
   assert.equal(audio.audioDebug().recent.at(-1).rate, 1);
@@ -244,7 +287,6 @@ test("购买分档与遗留动作类型映射到正确的音效", () => {
   assert.equal(lastCue(), "gem-gold");
   assert.ok(Math.abs(audio.audioDebug().recent.at(-1).rate - 1.2599) < 0.001);
 
-  // 遗留动作类型保持兼容映射
   audio.sound("take");
   assert.equal(lastCue(), "take-confirm");
   audio.sound("goal");
@@ -263,7 +305,7 @@ test("购买分档与遗留动作类型映射到正确的音效", () => {
   assert.equal(lastCue(), "dish-return");
 });
 
-test("对手动作为远场：启用低通柔化与 0.68× 音量", () => {
+test("对手动作为远场：记录 -4.5 dB 对应的远场标记与 ±0.42 声像", () => {
   audio.setMuted(false);
   audio.configureSeats(0, 4);
   audio.playCue("take-confirm", { seat: 0 });
@@ -274,6 +316,5 @@ test("对手动作为远场：启用低通柔化与 0.68× 音量", () => {
   audio.playCue("take-confirm", { seat: 3 });
   const rival = audio.audioDebug().recent.at(-1);
   assert.equal(rival.far, true);
-  assert.ok(Math.abs(rival.pan - 0.36) < 1e-3);
+  assert.ok(Math.abs(rival.pan - 0.42) < 1e-3);
 });
-
