@@ -8,7 +8,7 @@ import SoundPackControl from "./SoundPackControl.vue";
 import WorkshopTray from "./WorkshopTray.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import { colors, labels, type Action, type Card, type Goal, type ModelChoice, type Player, type Room, type Seat } from "./types";
-import { ANIMATION_STYLES, type AnimationStyleId } from "./anim";
+import { ANIMATION_STYLES, REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim";
 import { measureAnchorElement, rectToAnchorBox } from "./anim/anchors";
 import type { AnchorBox, TransitionEvent } from "./anim/types";
 import "./daylight-table.css";
@@ -47,6 +47,7 @@ const props = withDefaults(defineProps<{
   animationContextLost?: boolean;
   animationStatus?: string;
   soundPack?: SoundPack;
+  isHost?: boolean;
 }>(), { animatePicks: true });
 const emit = defineEmits<{
   act: [action: Action];
@@ -55,6 +56,8 @@ const emit = defineEmits<{
   "toggle-muted": [];
   "select-sound-pack": [pack: SoundPack];
   restart: [];
+  restartImmediate: [];
+  endGame: [];
   exit: [];
   "gem-picked": [flight: PickFlight];
   "gem-returned": [flight: ReturnFlight];
@@ -78,34 +81,40 @@ const sum = (counts: readonly number[]) => counts.reduce((total, count) => total
 const costText = (counts: number[]) =>
   counts.flatMap((count, color) => count ? [`${colors[color]} ${count}`] : []).join("、");
 const game = computed(() => props.room.game);
-const shownPaintings = new Map<string, number>();
 const shownCameos = new Map<string, number>();
 watch([() => props.room.code, game], ([code, state], [previousCode]) => {
-  if (code !== previousCode || !state) {
-    shownPaintings.clear();
-    shownCameos.clear();
-  }
-  // Keep the sample's distinct illustrations in the display, and retain them
-  // for cards that subsequently move from the display into the player's hand.
-  state?.market.forEach((row) => row.forEach((card, column) => {
-    if (card) shownPaintings.set(card.id, column);
-  }));
+  if (code !== previousCode || !state) shownCameos.clear();
   state?.goals.forEach((goal, index) => {
     if (!shownCameos.has(goal.id)) shownCameos.set(goal.id, index);
   });
 }, { immediate: true });
+
+function hashString(value: string) {
+  let hash = 0;
+  for (let index = 0; index < value.length; index++) {
+    hash = (hash * 31 + value.charCodeAt(index)) | 0;
+  }
+  return Math.abs(hash);
+}
+
 const cardArt = (card: Card) => {
-  const edition = shownPaintings.get(card.id) ?? card.art % 4;
-  return `/window/painting-${"abcdefghijkl"[(2 - card.tier) * 4 + edition]}.webp`;
+  const art = Number(card.art);
+  const edition = Number.isFinite(art) ? Math.abs(Math.trunc(art)) % 4 : hashString(card.id) % 4;
+  const tier = Math.max(0, Math.min(2, Math.trunc(card.tier)));
+  return `/window/painting-${"abcdefghijkl"[(2 - tier) * 4 + edition]}.webp`;
 };
 const nobleArt = (goal: Goal) => `/window/cameo-${"abcde"[shownCameos.get(goal.id) ?? 0]}.webp`;
 
 const player = computed(() => game.value?.players[props.room.me]);
 const reserved = computed(() => player.value?.reserve ?? []);
+const myBoughtCards = computed<Card[]>(() => {
+  const collection = (player.value as (Player & { boughtCards?: Card[] }) | undefined)?.boughtCards;
+  return Array.isArray(collection) ? collection : [];
+});
 const rivals = computed(() => (game.value?.players ?? []).flatMap((rival, seat) =>
   seat === props.room.me ? [] : [{ seat, player: rival }]));
 const mySeat = computed(() => props.room.seats[props.room.me]);
-const isHost = computed(() => props.room.host === props.room.me);
+const isHost = computed(() => props.isHost ?? (props.room.host === props.room.me));
 const isAway = computed(() => mySeat.value?.kind === "human" && mySeat.value.away === true);
 const fault = computed(() => props.room.aiFault);
 const isMyTurn = computed(() => game.value?.turn === props.room.me);
@@ -117,6 +126,20 @@ const nobleChoices = computed(() => (game.value?.goals ?? []).flatMap((goal) => 
   return action ? [{ goal, action }] : [];
 }));
 const pass = computed(() => moves.value.find((action) => action.type === "pass"));
+
+const hostConfirm = ref<"restart" | "end" | null>(null);
+function requestHostAction(action: "restart" | "end") {
+  if (!isHost.value || !props.online || props.pending) return;
+  hostConfirm.value = hostConfirm.value === action ? null : action;
+}
+
+function confirmHostAction() {
+  const action = hostConfirm.value;
+  hostConfirm.value = null;
+  if (!action || !isHost.value || !props.online || props.pending) return;
+  if (action === "restart") emit("restartImmediate");
+  else emit("endGame");
+}
 
 function seatName(seat: number) {
   const person = props.room.seats[seat];
@@ -219,6 +242,33 @@ const reserveAction = computed(() => {
   if (blindTier.value != null) return moves.value.find(({ type, t }) => type === "blind" && t === blindTier.value);
   return selectedCard.value && inspection.value?.kind === "market" ? actionFor("reserve", selectedCard.value.id) : undefined;
 });
+
+function blindActionFor(tier: number) {
+  return moves.value.find(({ type, t }) => type === "blind" && t === tier);
+}
+
+function canBlind(tier: number) {
+  return !mainActionBlock.value && !reserveFull.value &&
+    (game.value?.decks[tier] ?? 0) > 0 && !!blindActionFor(tier);
+}
+
+function deckTitle(tier: number) {
+  if (canBlind(tier)) return "点击直接盲留此叠顶牌";
+  if (reserveFull.value) return "预留槽已满 3/3";
+  if (!(game.value?.decks[tier] ?? 0)) return `${grades[tier]} 级牌堆已空`;
+  return mainActionBlock.value || "当前不能盲留这张牌";
+}
+
+function blindReserve(tier: number) {
+  if (!canBlind(tier)) {
+    hint.value = deckTitle(tier);
+    return;
+  }
+  takeMode(false);
+  hint.value = "";
+  act(blindActionFor(tier));
+}
+
 const payment = computed(() => selectedCard.value && player.value ? calculatePayment(selectedCard.value, player.value) : null);
 
 function calculatePayment(card: Card, buyer: Player) {
@@ -253,10 +303,11 @@ const reserveReadyHint = computed(() => (game.value?.bank[GOLD] ?? 0) > 0
   ? "预留无需付款，可得 1 枚黄金。"
   : "预留无需付款，金池已空。");
 const dockNotes = computed(() => {
-  if (reserveMode.value) return selectedReserveBlock.value || reserveReadyHint.value;
   const reservation = inspection.value?.kind === "market" ? selectedReserveBlock.value : "";
   const purchase = !mainActionBlock.value && shortage.value === buyBlock.value ? "" : buyBlock.value;
-  return purchase === reservation ? purchase : [purchase, reservation].filter(Boolean).join(" · ");
+  const notes = purchase === reservation ? purchase : [purchase, reservation].filter(Boolean).join(" · ");
+  if (notes) return notes;
+  return reserveMode.value ? reserveReadyHint.value : "";
 });
 
 const tableRoot = ref<HTMLElement | null>(null);
@@ -274,8 +325,85 @@ type ActiveCardFlight = {
 
 const returningSlots = ref<string[]>([]);
 const activeCardFlights = new Map<string, ActiveCardFlight>();
+const pendingRefillSlots = ref<string[]>([]);
+const refillRevealTimers = new Map<string, number>();
+let refillTrackGameId: string | null = null;
+let lastMarketIds: (string | null)[][] = [];
 let flightSeq = 0;
 let inspectSeq = 0;
+
+function refillSlotKey(tier: number, slot: number) {
+  return `market:${tier}:${slot}`;
+}
+
+function isPendingRefill(tier: number, slot: number) {
+  return pendingRefillSlots.value.includes(refillSlotKey(tier, slot));
+}
+
+function clearRefillTimer(key: string) {
+  const timer = refillRevealTimers.get(key);
+  if (timer == null) return;
+  window.clearTimeout(timer);
+  refillRevealTimers.delete(key);
+}
+
+function revealRefillSlot(key: string) {
+  clearRefillTimer(key);
+  if (!pendingRefillSlots.value.includes(key)) return;
+  pendingRefillSlots.value = pendingRefillSlots.value.filter((item) => item !== key);
+}
+
+function revealAllRefillSlots() {
+  for (const key of [...refillRevealTimers.keys()]) clearRefillTimer(key);
+  pendingRefillSlots.value = [];
+}
+
+function markPendingRefills(keys: string[]) {
+  const next = new Set(pendingRefillSlots.value);
+  for (const key of keys) {
+    next.add(key);
+    clearRefillTimer(key);
+    refillRevealTimers.set(key, window.setTimeout(() => {
+      revealRefillSlot(key);
+    }, 4200));
+  }
+  pendingRefillSlots.value = [...next];
+}
+
+function onRefillArrived(event: Event) {
+  const detail = (event as CustomEvent<{ to?: string }>).detail;
+  const anchor = typeof detail?.to === "string" ? detail.to : "";
+  if (!anchor.startsWith("market:")) return;
+  revealRefillSlot(anchor);
+}
+
+function snapshotMarketIds(market: readonly (readonly (Card | null)[])[]) {
+  return market.map((row) => row.map((card) => card?.id ?? null));
+}
+
+watch(
+  () => game.value,
+  (state) => {
+    const gameId = state?.gameId ?? null;
+    if (!state || gameId !== refillTrackGameId) {
+      refillTrackGameId = gameId;
+      lastMarketIds = state ? snapshotMarketIds(state.market) : [];
+      revealAllRefillSlots();
+      return;
+    }
+    if (state.done) return;
+    const keys: string[] = [];
+    state.market.forEach((row, tier) => {
+      row.forEach((card, slot) => {
+        const before = lastMarketIds[tier]?.[slot] ?? null;
+        if (card && before && before !== card.id) keys.push(refillSlotKey(tier, slot));
+      });
+    });
+    lastMarketIds = snapshotMarketIds(state.market);
+    if (keys.length) markPendingRefills(keys);
+  },
+  { deep: true, immediate: true, flush: "pre" },
+);
 
 function slotKey(target: Inspection) {
   return target.kind === "blind" ? `blind:${target.tier}` : `${target.kind}:${target.id}`;
@@ -537,20 +665,6 @@ function takeMode(animateReturn = true, fadeOut = false) {
   hint.value = "";
 }
 
-function enterReserve(keepCard = false) {
-  if (!keepCard) takeMode(true);
-  reserveMode.value = true;
-  hint.value = "";
-}
-
-function inspectDeck(tier: number, event: MouseEvent) {
-  if (!reserveMode.value) {
-    hint.value = reserveBlock.value || "点金锭进入预留，再选牌堆盲留。";
-    return;
-  }
-  inspect({ kind: "blind", tier }, event);
-}
-
 type DraftGem = { id: number; color: number };
 let draftGemSeq = 0;
 const draftItems = ref<DraftGem[]>([]);
@@ -709,7 +823,14 @@ function animateDishFlip(prevRects: Map<number, DOMRect>) {
 
 async function pick(color: number, event: MouseEvent) {
   if (color === GOLD) {
-    enterReserve();
+    if (mainActionBlock.value) {
+      hint.value = mainActionBlock.value;
+      return;
+    }
+    reserveMode.value = !reserveMode.value;
+    hint.value = reserveMode.value
+      ? "预留目标已高亮：直接点市场明牌或左侧牌堆即可，无需二次确认。"
+      : "";
     return;
   }
   if (returnPhase.value || noblePhase.value) return;
@@ -870,18 +991,27 @@ watch(
 );
 watch([() => props.online, () => props.pending, isAway, fault], () => { hint.value = ""; });
 onMounted(() => {
+  window.addEventListener(REFILL_ARRIVED_EVENT, onRefillArrived as EventListener);
   document.addEventListener("visibilitychange", cancelCardGlide);
   window.addEventListener("resize", cancelCardGlide);
   window.addEventListener("scroll", cancelCardGlide, { passive: true });
+  window.addEventListener("keydown", onGlobalKeydown);
 });
 onBeforeUnmount(() => {
+  window.removeEventListener(REFILL_ARRIVED_EVENT, onRefillArrived as EventListener);
   document.removeEventListener("visibilitychange", cancelCardGlide);
   window.removeEventListener("resize", cancelCardGlide);
   window.removeEventListener("scroll", cancelCardGlide);
+  window.removeEventListener("keydown", onGlobalKeydown);
   clearTimeout(closeTimer);
   cancelFlights();
   cancelCardGlide();
+  revealAllRefillSlots();
 });
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape") hostConfirm.value = null;
+}
 
 const menu = ref<HTMLDetailsElement | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -1049,10 +1179,31 @@ defineExpose({ captureTransitionSources });
 <template>
   <div v-if="game && player" ref="tableRoot" class="dl-table" :class="{ 'dl-reduced-motion': isReducedMotion }">
     <header class="dl-head">
-      <h1>琉光商会</h1>
+      <h1>璀璨宝石</h1>
       <span class="dl-collection">日光橱窗</span>
       <span class="dl-round">第 {{ game.round }} 轮</span>
       <span class="dl-turn" role="status">{{ turnStatus }}</span>
+      <div v-if="isHost" class="dl-host-controls" @keydown.esc="hostConfirm = null">
+        <button
+          type="button"
+          class="dl-host-pill"
+          :disabled="!online || pending"
+          title="保留当前四席配置，立刻重开一局"
+          @click="requestHostAction('restart')"
+        >重开</button>
+        <button
+          type="button"
+          class="dl-host-pill dl-host-pill-end"
+          :disabled="!online || pending || game.done"
+          :title="game.done ? '本局已结束' : '按当前声望提前结束并结算'"
+          @click="requestHostAction('end')"
+        >结束</button>
+        <div v-if="hostConfirm" class="dl-host-confirm" role="dialog" aria-live="polite">
+          <span>{{ hostConfirm === "restart" ? "确认重开新局？" : "提前结束并结算？" }}</span>
+          <button type="button" @click="confirmHostAction">确定</button>
+          <button type="button" @click="hostConfirm = null">取消</button>
+        </div>
+      </div>
       <button
         type="button"
         class="dl-mute-toggle"
@@ -1167,16 +1318,19 @@ defineExpose({ captureTransitionSources });
               <button
                 type="button"
                 class="dl-deck"
-                :aria-label="grades[tier] + ' 级牌堆，剩余 ' + game.decks[tier] + ' 张'"
+                :aria-label="grades[tier] + ' 级牌堆，剩余 ' + game.decks[tier] + ' 张' + (canBlind(tier) ? '，点击直接盲留顶牌' : '')"
                 :aria-pressed="blindTier === tier"
                 :data-card-slot="'blind:' + tier"
                 :data-fly-anchor="'deck:' + tier"
                 :data-tier="tier"
+                :title="deckTitle(tier)"
+                :aria-disabled="!canBlind(tier)"
                 :class="{
-                  'dl-reserve-ready': reserveMode && !reserveBlock && game.decks[tier],
+                  'dl-reserve-ready': canBlind(tier) || (reserveMode && !reserveBlock && game.decks[tier]),
+                  'dl-deck-blind-ready': canBlind(tier),
                   'dl-inspected-slot': isSlotCarved('blind:' + tier),
                 }"
-                @click="inspectDeck(tier, $event)"
+                @click="blindReserve(tier)"
               >
                 <span class="dl-deck-face">{{ grades[tier] }}<small>余 {{ game.decks[tier] }}</small></span>
                 <span v-if="isSlotCarved('blind:' + tier)" class="dl-slot-label" aria-hidden="true">检视中</span>
@@ -1191,8 +1345,11 @@ defineExpose({ captureTransitionSources });
                     :data-fly-anchor="'market:' + tier + ':' + index"
                     :class="{
                       'dl-affordable': canAfford(card),
+                      'dl-reserve-ready': reserveMode && !reserveFull && !!actionFor('reserve', card.id),
                       'dl-inspected-slot': isSlotCarved('market:' + card.id),
+                      'dl-refill-pending': isPendingRefill(tier, index),
                     }"
+                    :tabindex="isPendingRefill(tier, index) ? -1 : undefined"
                     :aria-pressed="selectedCard?.id === card.id"
                     :aria-label="card.name + '，声望 ' + card.points + '，原价 ' + (costText(card.cost) || '免费') +
                       (card.bonus >= 0 ? '，永久' + colors[card.bonus] + '折扣' : '')"
@@ -1278,6 +1435,8 @@ defineExpose({ captureTransitionSources });
           :status-text="seatStatus(mySeat)"
           :player="player"
           :gem-images="gemImages"
+          :bought-cards="myBoughtCards"
+          :card-art="cardArt"
         />
 
         <section class="dl-sample" aria-label="称量盘">
@@ -1309,7 +1468,7 @@ defineExpose({ captureTransitionSources });
               </div>
             </div>
             <div class="dl-inspection-actions">
-              <div v-if="payment && !reserveMode && !mainActionBlock" class="dl-payment" aria-label="付款折抵">
+              <div v-if="payment && !mainActionBlock" class="dl-payment" aria-label="付款折抵">
                 <span v-for="row in [
                   { label: '永久折扣', counts: payment.discounts },
                   { label: '彩石实付', counts: payment.stones },
@@ -1324,25 +1483,20 @@ defineExpose({ captureTransitionSources });
                   </template>
                 </span>
               </div>
-              <div v-if="dockNotes || (payment?.missing && !reserveMode && !mainActionBlock)" class="dl-dock-note" role="status">
-                <p v-if="payment?.missing && !reserveMode && !mainActionBlock" class="dl-shortage">{{ shortage }}</p>
+              <div v-if="dockNotes || (payment?.missing && !mainActionBlock)" class="dl-dock-note" role="status">
+                <p v-if="payment?.missing && !mainActionBlock" class="dl-shortage">{{ shortage }}</p>
                 <p v-if="dockNotes">{{ dockNotes }}</p>
               </div>
               <div class="dl-buttons">
-                <template v-if="reserveMode">
-                  <button type="button" class="dl-primary" :disabled="!!selectedReserveBlock" @click="act(reserveAction)">
-                    {{ reservationLabel }}
-                  </button>
-                </template>
-                <template v-else>
-                  <button type="button" class="dl-primary" :disabled="!!buyBlock" @click="act(buyAction)">购买</button>
-                  <button
-                    v-if="inspection?.kind === 'market'"
-                    type="button"
-                    :disabled="!!selectedReserveBlock"
-                    @click="enterReserve(true)"
-                  >{{ game.bank[GOLD] ? '预留' : '仅预留' }}</button>
-                </template>
+                <button type="button" class="dl-primary" :disabled="!!buyBlock" @click="act(buyAction)">购买</button>
+                <button
+                  v-if="inspection?.kind === 'market'"
+                  type="button"
+                  class="dl-reserve-submit"
+                  :disabled="!!selectedReserveBlock"
+                  :title="reserveReadyHint"
+                  @click="act(reserveAction)"
+                >{{ reservationLabel }}</button>
                 <button type="button" @click="takeMode(true)">返回取石</button>
               </div>
               <p v-if="draft.length" class="dl-draft-badge" role="status">已暂存 {{ draft.length }} 枚宝石</p>
@@ -1418,15 +1572,12 @@ defineExpose({ captureTransitionSources });
             </div>
             <div class="dl-controls">
               <div class="dl-buttons">
-                <button v-if="reserveMode" type="button" @click="takeMode(true)">返回取石</button>
-                <template v-else>
-                  <button type="button" class="dl-primary" :disabled="!!mainActionBlock || !takeChoice" @click="act(takeChoice)">确认拿取</button>
-                  <button v-if="draft.length" type="button" :disabled="pending" @click="clearDraft">清空</button>
-                  <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">跳过回合</button>
-                </template>
+                <button type="button" class="dl-primary" :disabled="!!mainActionBlock || !takeChoice" @click="act(takeChoice)">确认拿取</button>
+                <button v-if="draft.length" type="button" :disabled="pending" @click="clearDraft">清空</button>
+                <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">跳过回合</button>
               </div>
               <div class="dl-hint" role="status">
-                <p>{{ hint || (reserveMode ? reserveBlock || '选一张明牌，或点牌堆盲留。' : takeGuide) }}</p>
+                <p>{{ hint || (reserveMode ? '点市场明牌或左侧牌堆即可直接预留，无需二次确认。' : takeGuide) }}</p>
               </div>
             </div>
           </template>
@@ -1455,7 +1606,12 @@ defineExpose({ captureTransitionSources });
                 :aria-label="reserved[slot]!.name + '，声望 ' + reserved[slot]!.points + '，原价 ' + (costText(reserved[slot]!.cost) || '免费')"
                 @click="inspect({ kind: 'reserve', id: reserved[slot]!.id }, $event)"
               >
-                <DaylightCardFace :card="reserved[slot]!" :art-url="cardArt(reserved[slot]!)" :gem-images="gemImages" />
+                <DaylightCardFace
+                  :card="reserved[slot]!"
+                  :art-url="cardArt(reserved[slot]!)"
+                  :gem-images="gemImages"
+                  rotated-art
+                />
                 <span v-if="isSlotCarved('reserve:' + reserved[slot]!.id)" class="dl-slot-label" aria-hidden="true">已取下检视</span>
               </button>
               <span
@@ -1498,6 +1654,7 @@ defineExpose({ captureTransitionSources });
         :gem-images="gemImages"
         :title-id="sheetTitle"
         :reduced-motion="isReducedMotion"
+        :card-art="cardArt"
         @select-seat="(s) => (sheet = { kind: 'compare', seat: s })"
         @close="closeSheet"
       />

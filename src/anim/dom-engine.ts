@@ -1,6 +1,7 @@
 import type { Card } from "../types";
 import { daylightPreset } from "./presets/daylight";
 import { galaPreset } from "./presets/gala";
+import { REFILL_ARRIVED_EVENT } from "./types";
 import type {
   AnchorBox,
   MotionPreset,
@@ -53,6 +54,7 @@ interface PathFrameOptions {
   wobble: number;
   tiltX: number;
   fadeEnd?: boolean;
+  spinTo?: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -163,7 +165,7 @@ function createFlightPath(
   const lift =
     distance < 8
       ? 0
-      : clamp(distance * (refill ? 0.18 : localGesture ? 0.22 : 0.29), 20, liftCeiling);
+      : clamp(distance * (refill ? 0.12 : localGesture ? 0.22 : 0.29), refill ? 14 : 20, refill ? Math.min(liftCeiling, 46) : liftCeiling);
   const drift = ((ordinal % 3) - 1) * (preset.trailStyle === "prismatic-spark" ? 17 : 9);
   const baseY = Math.min(start.y, end.y);
   const control1 = {
@@ -245,11 +247,43 @@ function tierMark(tier: number): string {
   return TIER_MARKS[clamp(Math.trunc(tier) || 0, 0, 2)];
 }
 
-function cardArtUrl(card: Card, fromAnchor: string): string {
-  const marketMatch = /^market:(\d+):(\d+)$/.exec(fromAnchor);
-  const edition = clamp(marketMatch ? Number(marketMatch[2]) : card.art % 4, 0, 3);
+function cardArtUrl(card: Card): string {
+  const art = Number(card.art);
+  const edition = Number.isFinite(art) ? clamp(Math.abs(Math.trunc(art)) % 4, 0, 3) : hashString(card.id) % 4;
   const index = (2 - clamp(card.tier, 0, 2)) * 4 + edition;
   return `/window/painting-${PAINTING_KEYS[index]}.webp`;
+}
+
+function isRefillMove(move: TransitionMove): boolean {
+  return move.variant === "refill" || move.phase === "refill";
+}
+
+function isBuyCardMove(move: TransitionMove): boolean {
+  return move.variant === "buyCard" && !isRefillMove(move) &&
+    (move.piece.kind === "card" || move.piece.kind === "cardBack");
+}
+
+function isReserveCardMove(move: TransitionMove): boolean {
+  return move.variant === "reserveCard" && !isRefillMove(move) &&
+    (move.piece.kind === "card" || move.piece.kind === "cardBack");
+}
+
+function buyHoldMs(ctx: PlaybackContext): number {
+  if (ctx.compressed) return 110;
+  return ctx.isOpponent ? 380 : 220;
+}
+
+function announceRefillArrival(move: TransitionMove): void {
+  if (typeof window === "undefined" || typeof CustomEvent === "undefined") return;
+  if (!isRefillMove(move) || move.piece.kind !== "card") return;
+  window.dispatchEvent(new CustomEvent(REFILL_ARRIVED_EVENT, {
+    detail: {
+      id: move.id,
+      from: move.from,
+      to: move.to,
+      cardId: move.piece.card.id,
+    },
+  }));
 }
 
 function nobleArtUrl(goalId: string): string {
@@ -561,17 +595,28 @@ class DomTransitionEngine implements DomTransitionEngineController {
     const refill = event.moves.filter((move) => move.phase === "refill");
     const after = event.moves.filter((move) => move.phase === "after");
 
-    if (primary.length > 0) {
-      await this.playGroup(session, primary, preset, ctx);
-      if (session.cancelled) return;
-    }
+    const hasBuyCard = primary.some(isBuyCardMove);
+    const refillLeadMs = primary.length === 0
+      ? 0
+      : ctx.reducedMotion
+        ? (hasBuyCard ? 180 : 100)
+      : ctx.compressed
+        ? 80
+        : (hasBuyCard ? buyHoldMs(ctx) : 0) + Math.max(120, Math.min(180, preset.refillDelayMs + 40));
 
-    if (refill.length > 0) {
-      await session.wait(preset.refillDelayMs);
-      if (session.cancelled) return;
-      await this.playGroup(session, refill, preset, ctx);
-      if (session.cancelled) return;
-    }
+    const primaryRun = primary.length > 0
+      ? this.playGroup(session, primary, preset, ctx)
+      : Promise.resolve();
+    const refillRun = refill.length > 0
+      ? (async () => {
+          await session.wait(refillLeadMs);
+          if (session.cancelled) return;
+          await this.playGroup(session, refill, preset, ctx);
+        })()
+      : Promise.resolve();
+
+    await Promise.all([primaryRun, refillRun]);
+    if (session.cancelled) return;
 
     if (after.length > 0) {
       if (primary.length > 0 || refill.length > 0) {
@@ -823,23 +868,35 @@ class DomTransitionEngine implements DomTransitionEngineController {
     ctx: PlaybackContext,
   ): Promise<boolean> {
     if (!this.layer || session.cancelled) return false;
-    const refill = move.variant === "refill" || move.phase === "refill";
+    const refill = isRefillMove(move);
+    const buy = isBuyCardMove(move);
+    const reserve = isReserveCardMove(move);
+    const blindReserve = reserve && (move as TransitionMove & { blind?: boolean }).blind === true;
+    const hold = buy ? buyHoldMs(ctx) : 0;
     const compressed = ctx.compressed === true;
     const duration =
       ctx.durationOverrideMs ??
       (compressed
         ? 280
-        : ctx.isOpponent
-          ? refill
+        : refill
+          ? ctx.isOpponent
             ? 560
             : preset.id === "gala"
-              ? 750
-              : 710
-          : refill
-            ? 500
-            : preset.id === "gala"
-              ? 590
-              : 540);
+              ? 540
+              : 520
+          : buy
+            ? ctx.isOpponent
+              ? 580
+              : preset.id === "gala"
+                ? 540
+                : 520
+            : ctx.isOpponent
+              ? preset.id === "gala"
+                ? 750
+                : 710
+              : preset.id === "gala"
+                ? 590
+                : 540);
     let baseWidth: number;
     let baseHeight: number;
     let startScale: number;
@@ -865,7 +922,10 @@ class DomTransitionEngine implements DomTransitionEngineController {
       );
     }
 
-    const group = makeElement("div", "a3-fly a3-fly--card");
+    const group = makeElement(
+      "div",
+      `a3-fly a3-fly--card${buy ? " a3-fly--buy-focus" : ""}${reserve ? " a3-fly--reserve-focus" : ""}`,
+    );
     group.style.width = `${baseWidth}px`;
     group.style.height = `${baseHeight}px`;
     group.style.setProperty("--a3-card-w", `${baseWidth}px`);
@@ -874,13 +934,17 @@ class DomTransitionEngine implements DomTransitionEngineController {
     const inner = makeElement("div", "a3-card__inner");
     const front = makeElement("div", "a3-card__side a3-card__front");
     const back = makeElement("div", "a3-card__side a3-card__back");
+    const focusGlow = buy ? makeElement("div", "a3-buy-glow") : null;
 
     const cardBackDesign = this.buildCardBack(
       piece.kind === "cardBack" ? piece.tier : piece.card.tier,
     );
-    if (piece.kind === "card") {
+    if (piece.kind === "card" && blindReserve) {
+      front.append(cardBackDesign);
+      back.append(cardBackDesign.cloneNode(true));
+    } else if (piece.kind === "card") {
       front.append(
-        this.cloneFace(source) ?? this.buildCardFace(piece.card, move.from),
+        this.cloneFace(source) ?? this.buildCardFace(piece.card),
       );
       back.append(cardBackDesign);
     } else if (refill) {
@@ -894,6 +958,7 @@ class DomTransitionEngine implements DomTransitionEngineController {
     inner.append(front, back);
     card.append(inner);
     scaler.append(card);
+    if (focusGlow) group.append(focusGlow);
     group.append(scaler);
     this.layer.append(group);
     session.trackNode(group);
@@ -905,16 +970,51 @@ class DomTransitionEngine implements DomTransitionEngineController {
       wobble: preset.cardTiltDeg,
       tiltX: preset.id === "gala" ? 18 : 11,
       fadeEnd: refill,
+      spinTo: reserve ? 90 : undefined,
     });
     group.style.transform = `translate3d(${path.source.x - baseWidth / 2}px, ${
       path.source.y - baseHeight / 2
     }px, 0)`;
+    if (hold > 0) {
+      session.track(
+        scaler.animate(
+          [
+            { offset: 0, transform: `scale(${startScale}) translateY(0)` },
+            { offset: 0.42, transform: `scale(${startScale * 1.16}) translateY(-7px)` },
+            { offset: 0.72, transform: `scale(${startScale * 1.13}) translateY(-4px)` },
+            { offset: 1, transform: `scale(${startScale}) translateY(0)` },
+          ],
+          {
+            duration: hold,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "both",
+          },
+        ),
+      );
+      if (focusGlow) {
+        session.track(
+          focusGlow.animate(
+            [
+              { offset: 0, opacity: 0, transform: "scale(0.92)" },
+              { offset: 0.34, opacity: 0.96, transform: "scale(1.05)" },
+              { offset: 0.72, opacity: 0.78, transform: "scale(1.02)" },
+              { offset: 1, opacity: 0, transform: "scale(0.98)" },
+            ],
+            {
+              duration: hold,
+              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              fill: "both",
+            },
+          ),
+        );
+      }
+    }
     session.track(
       scaler.animate(this.buildScaleFrames(startScale, endScale, steps, easing, !refill && !compressed), {
         duration,
-        delay: 0,
+        delay: hold,
         easing: "linear",
-        fill: "both",
+        fill: hold > 0 ? "forwards" : "both",
       }),
     );
 
@@ -924,13 +1024,13 @@ class DomTransitionEngine implements DomTransitionEngineController {
           inner.animate(
             [
               { offset: 0, transform: "rotateY(0deg)" },
-              { offset: 0.68, transform: "rotateY(0deg)" },
-              { offset: 0.9, transform: "rotateY(180deg)" },
+              { offset: 0.52, transform: "rotateY(0deg)" },
+              { offset: 0.8, transform: "rotateY(180deg)" },
               { offset: 1, transform: "rotateY(180deg)" },
             ],
             {
               duration,
-              delay: 0,
+              delay: hold,
               easing: "cubic-bezier(0.4, 0, 0.2, 1)",
               fill: "both",
             },
@@ -941,22 +1041,22 @@ class DomTransitionEngine implements DomTransitionEngineController {
           front.animate(
             [
               { offset: 0, opacity: 1 },
-              { offset: 0.72, opacity: 1 },
-              { offset: 0.84, opacity: 0 },
+              { offset: 0.54, opacity: 1 },
+              { offset: 0.8, opacity: 0 },
               { offset: 1, opacity: 0 },
             ],
-            { duration, delay: 0, easing: "linear", fill: "both" },
+            { duration, delay: hold, easing: "linear", fill: "both" },
           ),
         );
         session.track(
           back.animate(
             [
               { offset: 0, opacity: 0 },
-              { offset: 0.72, opacity: 0 },
-              { offset: 0.84, opacity: 1 },
+              { offset: 0.54, opacity: 0 },
+              { offset: 0.8, opacity: 1 },
               { offset: 1, opacity: 1 },
             ],
-            { duration, delay: 0, easing: "linear", fill: "both" },
+            { duration, delay: hold, easing: "linear", fill: "both" },
           ),
         );
       }
@@ -969,7 +1069,7 @@ class DomTransitionEngine implements DomTransitionEngineController {
       CARD_TINT,
       Math.min(baseHeight * 0.5, 58),
       duration,
-      0,
+      hold,
       easing,
       compressed,
     );
@@ -977,15 +1077,16 @@ class DomTransitionEngine implements DomTransitionEngineController {
     const animation = session.track(
       group.animate(frames, {
         duration,
-        delay: 0,
+        delay: hold,
         easing: "linear",
         fill: "both",
       }),
     );
-    await this.awaitPlayback(session, animation, duration, 0);
+    await this.awaitPlayback(session, animation, duration, hold);
     if (session.cancelled) return false;
     group.remove();
     session.untrackNode(group);
+    announceRefillArrival(move);
     this.spawnLanding(target, move, preset, compressed);
     return true;
   }
@@ -1120,6 +1221,23 @@ class DomTransitionEngine implements DomTransitionEngineController {
     this.layer.append(glide);
     session.trackNode(glide);
 
+    const refillFace = move.piece.kind === "card" && isRefillMove(move)
+      ? glide.querySelector<HTMLElement>(".a3-reduced-refill-face")
+      : null;
+    if (refillFace) {
+      session.track(
+        refillFace.animate(
+          [
+            { offset: 0, opacity: 0 },
+            { offset: 0.5, opacity: 0 },
+            { offset: 0.78, opacity: 1 },
+            { offset: 1, opacity: 1 },
+          ],
+          { duration, easing: "linear", fill: "both" },
+        ),
+      );
+    }
+
     const animation = session.track(
       glide.animate(
         [
@@ -1160,6 +1278,7 @@ class DomTransitionEngine implements DomTransitionEngineController {
     if (session.cancelled) return;
     glide.remove();
     session.untrackNode(glide);
+    announceRefillArrival(move);
 
     this.spawnPulse(
       target,
@@ -1219,8 +1338,17 @@ class DomTransitionEngine implements DomTransitionEngineController {
     node.style.height = `${height}px`;
     node.style.setProperty("--a3-tint", tint);
     node.style.setProperty("--a3-card-w", `${width}px`);
-    if (move.piece.kind === "card") {
-      node.append(this.cloneFace(source) ?? this.buildCardFace(move.piece.card, move.from));
+    const blindReserve = isReserveCardMove(move) &&
+      (move as TransitionMove & { blind?: boolean }).blind === true;
+    if (move.piece.kind === "card" && blindReserve) {
+      node.append(this.buildCardBack(move.piece.card.tier));
+    } else if (move.piece.kind === "card" && isRefillMove(move)) {
+      const back = this.buildCardBack(move.piece.card.tier);
+      const face = this.buildCardFace(move.piece.card);
+      face.classList.add("a3-reduced-refill-face");
+      node.append(back, face);
+    } else if (move.piece.kind === "card") {
+      node.append(this.cloneFace(source) ?? this.buildCardFace(move.piece.card));
     } else {
       node.append(this.buildCardBack(move.piece.tier));
     }
@@ -1241,7 +1369,10 @@ class DomTransitionEngine implements DomTransitionEngineController {
       const progress = easing(raw);
       const point = path.point(progress);
       const angle = (path.angle(progress) * 180) / Math.PI;
-      const rotation = angle * 0.12 + Math.sin(raw * Math.PI * 3) * options.wobble;
+      const spin = options.spinTo
+        ? options.spinTo * (raw * raw * (3 - 2 * raw))
+        : angle * 0.12;
+      const rotation = spin + Math.sin(raw * Math.PI * 3) * options.wobble * (options.spinTo ? 0.42 : 1);
       const tilt = Math.sin(Math.PI * raw) * options.tiltX;
       const opacity = options.fadeEnd
         ? raw <= 0.86
@@ -1536,7 +1667,7 @@ class DomTransitionEngine implements DomTransitionEngineController {
     }
     if (move.piece.kind === "card") {
       const image = makeElement("img");
-      image.src = cardArtUrl(move.piece.card, move.from);
+      image.src = cardArtUrl(move.piece.card);
       image.alt = "";
       bubble.append(image);
       return;
@@ -1578,9 +1709,11 @@ class DomTransitionEngine implements DomTransitionEngineController {
     }
   }
 
-  private buildCardFace(card: Card, fromAnchor: string): HTMLSpanElement {
+  private buildCardFace(card: Card): HTMLSpanElement {
     const face = makeSpan("dl-art");
-    face.style.backgroundImage = `url("${cardArtUrl(card, fromAnchor)}")`;
+    const canvas = makeSpan("dl-art-canvas");
+    canvas.style.backgroundImage = `url("${cardArtUrl(card)}")`;
+    face.append(canvas);
     face.append(makeSpan("dl-fame", `声望 ${card.points}`));
     if (card.bonus >= 0) {
       const bonus = makeElement("img", "dl-bonus");
@@ -1636,7 +1769,7 @@ class DomTransitionEngine implements DomTransitionEngineController {
     back.append(makeSpan("a3-card-back__rule a3-card-back__rule--bottom"));
     back.append(makeSpan("a3-card-back__emblem", "◇"));
     back.append(makeSpan("a3-card-back__tier", tierMark(tier)));
-    back.append(makeSpan("a3-card-back__label", "日光工坊"));
+    back.append(makeSpan("a3-card-back__label", "璀璨宝石"));
     return back;
   }
 
@@ -1652,6 +1785,7 @@ class DomTransitionEngine implements DomTransitionEngineController {
     clone.removeAttribute("data-fly-anchor");
     clone.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
     clone.querySelectorAll(".dl-slot-label").forEach((node) => node.remove());
+    clone.classList.remove("dl-art--reserve");
     clone.classList.add("a3-cloned-face");
     return clone;
   }

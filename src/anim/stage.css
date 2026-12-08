@@ -309,6 +309,38 @@
   background-size: cover;
 }
 
+.a3-stage .dl-art-canvas {
+  position: absolute;
+  inset: 0;
+  background-position: center 42%;
+  background-size: cover;
+}
+
+.a3-buy-glow {
+  position: absolute;
+  inset: -16%;
+  z-index: 0;
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 50% 46%, rgba(255, 248, 217, 0.95) 0 18%, rgba(255, 205, 110, 0.72) 44%, rgba(255, 182, 72, 0) 72%),
+    conic-gradient(from 12deg, rgba(255, 239, 181, 0.42), rgba(255, 198, 92, 0.1), rgba(255, 239, 181, 0.42));
+  filter: blur(8px);
+  opacity: 0;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+.a3-fly--reserve-focus .a3-card__side {
+  box-shadow:
+    0 8px 18px rgba(48, 30, 24, 0.42),
+    0 0 18px rgba(255, 211, 122, 0.72),
+    inset 0 0 0 1px rgba(255, 239, 191, 0.58);
+}
+
+.a3-reduced-refill-face {
+  z-index: 2;
+}
+
 .a3-stage .dl-art .dl-fame {
   position: absolute;
   top: 4px;
