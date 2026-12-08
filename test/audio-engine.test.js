@@ -35,6 +35,7 @@ globalThis.localStorage = {
 storage.set("gem-trade-sfx-pack", "v3");
 const audio = await import("../src/audio.ts");
 const { normalizeGemColor } = await import("../src/gems/visuals.ts");
+const { createGame, play, view } = await import("../server/game.js");
 
 const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const publicDir = path.join(repo, "public");
@@ -180,7 +181,7 @@ test("manifest 记录混搭来源、47 文件指纹、真峰值与严格尾部�
   assert.equal(records.size, 47);
   assert.equal(records.get("gem-ruby.wav").source, "sfx-v2");
   assert.equal(records.get("victory-fanfare.wav").source, "sfx-b");
-  assert.equal(records.get("card-flip.wav").source, "sfx-a");
+  assert.equal(records.get("card-flip.wav").source, "generated");
   assert.equal(records.get("reserve-card.wav").source, "generated");
 
   let bytes = 0;
@@ -205,11 +206,11 @@ test("manifest 记录混搭来源、47 文件指纹、真峰值与严格尾部�
 test("三音配方指标：时长、LUFS、噪声占比、高通与变体响度全部达标", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(sfxDir, "manifest.json"), "utf8"));
   const checks = manifest.recipeChecks;
-  assert.equal(checks.reserveCardDurationS, 0.4);
-  assert.equal(checks.reserveBlindDurationS, 0.5);
+  assert.equal(checks.reserveCardDurationS, 0.32);
+  assert.equal(checks.reserveBlindDurationS, 0.55);
   assert.equal(checks.velvetMatDurationS, 0.15);
-  assert.ok(Math.abs(checks.reserveCardLufs - -16) <= 0.1);
-  assert.ok(Math.abs(checks.reserveBlindLufs - -17) <= 0.1);
+  assert.ok(Math.abs(checks.reserveCardLufs - -15.5) <= 0.1);
+  assert.ok(Math.abs(checks.reserveBlindLufs - -17.5) <= 0.1);
   assert.ok(checks.velvetMatLufs.every((value) => Math.abs(value - -22) <= 0.1));
   assert.ok(checks.velvetMatLufsSpread < 0.5);
   assert.ok(checks.reserveCardNoisePercent < 15);
@@ -222,15 +223,29 @@ test("三音配方指标：时长、LUFS、噪声占比、高通与变体响度�
     "reserve-blind": 2,
     "velvet-mat": 4,
   });
+  assert.deepEqual(checks.highpass, {
+    "reserve-card": 110,
+    "reserve-blind": 65,
+    "velvet-mat": 400,
+  });
   assert.deepEqual(checks.reverbWet, {
-    "reserve-card": 0.06,
-    "reserve-blind": 0.08,
+    "reserve-card": 0.05,
+    "reserve-blind": 0.12,
     "velvet-mat": 0,
   });
+  assert.equal(checks.reserveContrast.blind587Db < -30, true);
+  assert.ok(checks.reserveContrast.durationGapS >= 0.15);
+  assert.ok(checks.reserveContrast.centroidGapHz >= 1500);
+  assert.ok(checks.reserveContrast.lufsGap >= 1);
+  assert.ok(checks.cardPolish.band3to6MaxDb <= -10);
+  assert.ok(checks.cardPolish.band6to12MaxDb <= -20);
+  assert.ok(checks.cardPolish.centroidMaxHz <= 2300);
+  assert.ok(checks.cardPolish.lufsMin >= -17.2 && checks.cardPolish.lufsMax <= -15.7);
+  assert.ok(checks.cardPolish.truePeakMaxDbtp <= -3.2);
 
   for (const [name, seconds] of [
-    ["reserve-card.wav", 0.4],
-    ["reserve-blind.wav", 0.5],
+    ["reserve-card.wav", 0.32],
+    ["reserve-blind.wav", 0.55],
     ["velvet-mat.wav", 0.15],
     ["velvet-mat_2.wav", 0.15],
     ["velvet-mat_3.wav", 0.15],
@@ -376,4 +391,67 @@ test("购买分档、遗留动作与远场播放记录映射正确", () => {
   const rival = audio.audioDebug().recent.at(-1);
   assert.equal(rival.far, true);
   assert.ok(Math.abs(rival.pan - 0.42) < 1e-3);
+});
+
+test("盲留/明留事件保留 blind 并分流到不同音效", () => {
+  const makeCard = (id, tier) => ({
+    id,
+    tier,
+    name: id,
+    cost: [0, 0, 0, 0, 0],
+    points: 0,
+    bonus: 0,
+    art: 0,
+  });
+  const prepare = () => {
+    const game = createGame();
+    game.goals = [];
+    game.market = [
+      [null, null, null, null],
+      [null, null, null, null],
+      [null, null, null, null],
+    ];
+    game.decks = [[], [], []];
+    game.bank[5] = 0;
+    game.turn = 0;
+    game.phase = "act";
+    return game;
+  };
+
+  assert.equal(audio.reserveCueFor([]), "reserve-card");
+  assert.equal(audio.reserveCueFor([{ variant: "reserveGold" }]), "reserve-card");
+  assert.equal(
+    audio.reserveCueFor([{ variant: "reserveCard", blind: false }, { variant: "reserveGold" }]),
+    "reserve-card",
+  );
+  assert.equal(
+    audio.reserveCueFor([{ variant: "reserveCard", blind: true }, { variant: "reserveGold" }]),
+    "reserve-blind",
+  );
+
+  const visible = prepare();
+  visible.market[0][0] = makeCard("visible-reserve", 0);
+  play(visible, "reserve:visible-reserve");
+  const visibleEvent = view(visible, 0).transitions.at(-1);
+  assert.equal(visibleEvent.moves[0].blind, false);
+  assert.equal(audio.reserveCueFor(visibleEvent.moves), "reserve-card");
+
+  const blind = prepare();
+  blind.decks[1] = [makeCard("hidden-reserve", 1)];
+  play(blind, "blind:1");
+  const blindEvent = view(blind, 0).transitions.at(-1);
+  assert.equal(blindEvent.moves[0].blind, true);
+  assert.equal(view(blind, 1).transitions.at(-1).moves[0].blind, true);
+  assert.equal(audio.reserveCueFor(blindEvent.moves), "reserve-blind");
+
+  audio.setMuted(false);
+  audio.playCue(audio.reserveCueFor(visibleEvent.moves));
+  assert.equal(audio.audioDebug().recent.at(-1).cue, "reserve-card");
+  audio.playCue(audio.reserveCueFor(blindEvent.moves));
+  assert.equal(audio.audioDebug().recent.at(-1).cue, "reserve-blind");
+});
+
+test("App.vue 的 reserve 事件统一走 reserveCueFor 分流", () => {
+  const source = fs.readFileSync(new URL("../src/App.vue", import.meta.url), "utf8");
+  assert.match(source, /playCue\(reserveCueFor\(event\.moves\)/);
 });

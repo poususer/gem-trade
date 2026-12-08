@@ -66,6 +66,7 @@ export interface TransitionMove {
   piece: TransitionPiece;
   variant: TransitionVariant;
   phase?: "primary" | "refill" | "after";
+  blind?: boolean;
 }
 
 export interface TransitionEvent {

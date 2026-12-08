@@ -634,6 +634,17 @@ export function buyCue(tier: number, options: CueOptions = {}): void {
   playCue(`buy-tier${index}` as SfxCue, options);
 }
 
+export interface ReserveSoundMove {
+  variant?: string;
+  blind?: boolean;
+}
+
+/** 明留/盲留音效分流：只认 reserveCard 主片段，缺省按明留处理。 */
+export function reserveCueFor(moves: readonly ReserveSoundMove[]): SfxCue {
+  const cardMove = moves.find((move) => move.variant === "reserveCard");
+  return cardMove?.blind === true ? "reserve-blind" : "reserve-card";
+}
+
 // ---------------------------------------------------------------------------
 // 兼容旧接口（motion.ts / 既有调用点）
 // ---------------------------------------------------------------------------
