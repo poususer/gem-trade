@@ -11,6 +11,7 @@ import {
   unlock,
   playCue,
   buyCue,
+  reserveCueFor,
   configureSeats,
   setMuted,
 } from "./audio";
@@ -352,8 +353,7 @@ function playTransitionSound(event: TransitionEvent) {
     const card = primary?.piece.kind === "card" ? primary.piece.card : undefined;
     buyCue(card?.tier ?? 0, { seat, muted: muted.value });
   } else if (event.kind === "reserve") {
-    const blind = (primary as { blind?: boolean } | undefined)?.blind === true;
-    playCue(blind ? "reserve-blind" : "reserve-card", { seat, muted: muted.value });
+    playCue(reserveCueFor(event.moves), { seat, muted: muted.value });
   } else if (event.kind === "return") {
     playCue("return-gem", { seat, muted: muted.value });
   } else if (event.kind === "goal") {

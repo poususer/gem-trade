@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import shutil
@@ -22,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PUBLIC = ROOT / "public"
 FINAL = PUBLIC / "sfx"
 MIRROR = Path("C:/agent_project/gem-trade-workspace/codex/sfx-final-3cues")
+ITEM26_MIRROR = Path("C:/agent_project/gem-trade-workspace/codex/item26-polish-audit")
 
 ALL_CUES = (
     "gem-ruby",
@@ -64,10 +66,26 @@ VARIANT_CUES = (
     "return-gem",
 )
 
-NEW_CUES = ("reserve-card", "reserve-blind", "velvet-mat")
+NEW_CUES = (
+    "reserve-card",
+    "reserve-blind",
+    "velvet-mat",
+    "card-glide-down",
+    "card-glide-up",
+    "card-flip",
+)
 MIRROR_FILES = (
     "reserve-card.wav",
     "reserve-blind.wav",
+    "card-glide-down.wav",
+    "card-glide-down_2.wav",
+    "card-glide-down_3.wav",
+    "card-glide-up.wav",
+    "card-glide-up_2.wav",
+    "card-glide-up_3.wav",
+    "card-flip.wav",
+    "card-flip_2.wav",
+    "card-flip_3.wav",
     "velvet-mat.wav",
     "velvet-mat_2.wav",
     "velvet-mat_3.wav",
@@ -216,7 +234,11 @@ def place(target: np.ndarray, source: np.ndarray, start: float, gain: float = 1.
 
 def highpass(value: np.ndarray, cutoff: float, order: int = 2, zero_phase: bool = True) -> np.ndarray:
     sos = signal.butter(order, cutoff, btype="highpass", fs=SR, output="sos")
-    return signal.sosfiltfilt(sos, value) if zero_phase else signal.sosfilt(sos, value)
+    return (
+        signal.sosfiltfilt(sos, value, axis=0)
+        if zero_phase
+        else signal.sosfilt(sos, value, axis=0)
+    )
 
 
 def bandpass_biquad(value: np.ndarray, center: float, q: float) -> np.ndarray:
@@ -243,7 +265,37 @@ def high_shelf(value: np.ndarray, cutoff: float, gain_db: float) -> np.ndarray:
         np.array([b0, b1, b2], dtype=np.float64) / a0,
         np.array([1.0, a1 / a0, a2 / a0], dtype=np.float64),
         value,
+        axis=0,
     )
+
+
+def peaking_eq(value: np.ndarray, center: float, gain_db: float, q: float = 1.0) -> np.ndarray:
+    a = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * center / SR
+    alpha = math.sin(w0) / (2.0 * q)
+    cosw = math.cos(w0)
+    b0 = 1.0 + alpha * a
+    b1 = -2.0 * cosw
+    b2 = 1.0 - alpha * a
+    a0 = 1.0 + alpha / a
+    a1 = -2.0 * cosw
+    a2 = 1.0 - alpha / a
+    return signal.lfilter(
+        np.array([b0, b1, b2], dtype=np.float64) / a0,
+        np.array([1.0, a1 / a0, a2 / a0], dtype=np.float64),
+        value,
+        axis=0,
+    )
+
+
+def lowpass(value: np.ndarray, cutoff: float, order: int = 2) -> np.ndarray:
+    sos = signal.butter(order, cutoff, btype="lowpass", fs=SR, output="sos")
+    return signal.sosfiltfilt(sos, value, axis=0)
+
+
+def notch(value: np.ndarray, center: float, q: float = 12.0) -> np.ndarray:
+    b, a = signal.iirnotch(center, q, fs=SR)
+    return signal.filtfilt(b, a, value, axis=0)
 
 
 def cosine_attack(t: np.ndarray, attack: float) -> np.ndarray:
@@ -454,80 +506,133 @@ def energy_percent(noise_signal: np.ndarray, total_signal: np.ndarray) -> float:
 
 
 def build_reserve_card() -> tuple[np.ndarray, dict[str, object]]:
-    duration = 0.40
+    duration = 0.32
     output = np.zeros(sec(duration), dtype=np.float64)
     noise_layer = np.zeros_like(output)
-    l1_noise = noise_burst(0.0025, 3200.0, 2.5, 0.00075, SEED + 1)
-    place(noise_layer, l1_noise, 0.0, 0.55)
-    l1_tone = glided_tone(0.080, 1850.0, 0.006, 0.0005)
-    place(output, l1_tone, 0.0, 0.35)
 
-    l2_noise = noise_burst(0.0015, 2200.0, 3.0, 0.00045, SEED + 2)
-    place(noise_layer, l2_noise, 0.062, 0.40)
-    l2_a = glided_tone(0.120, 1210.0, 0.014, 0.0005, glide=0.04, glide_tau=0.0025)
-    l2_b = glided_tone(0.120, 1730.0, 0.010, 0.0005, glide=0.04, glide_tau=0.0025)
-    place(output, l2_a, 0.062, 0.50)
-    place(output, l2_b, 0.062, 0.30)
+    latch = glided_tone(0.060, 2460.0, 0.030, 0.0004, harmonic_2=0.35)
+    place(output, latch, 0.000, 0.55)
+    place(output, glided_tone(0.040, 3710.0, 0.018, 0.0003), 0.002, 0.28)
+    place(
+        noise_layer,
+        noise_burst(0.0035, 3200.0, 2.4, 0.00055, SEED + 301, attack=0.00015),
+        0.000,
+        0.55,
+    )
 
-    l3 = glided_tone(0.305, 2093.0 * 1.002, 0.110, 0.004)
-    l3 += glided_tone(0.305, 3136.0 * 1.002, 0.110, 0.004)
-    l3 = normalize(l3) * amp(-22.0 / 20.0) * 0.9
-    l3 = np.tanh(l3 * 1.4)
-    place(output, l3, 0.095)
+    body = glided_tone(0.090, 176.0, 0.035, 0.0008, glide=0.04, glide_tau=0.002)
+    place(output, body, 0.016, 0.34)
+    place(
+        noise_layer,
+        noise_burst(0.0028, 1400.0, 2.0, 0.00055, SEED + 302, attack=0.0002),
+        0.018,
+        0.30,
+    )
+
+    release = glided_tone(0.050, 2960.0, 0.024, 0.0003, harmonic_2=0.22)
+    place(output, release, 0.066, 0.24)
+    place(
+        noise_layer,
+        noise_burst(0.0022, 2600.0, 2.6, 0.00045, SEED + 303, attack=0.00015),
+        0.066,
+        0.28,
+    )
+    place(
+        noise_layer,
+        noise_burst(0.050, 900.0, 1.6, 0.014, SEED + 304, attack=0.002),
+        0.030,
+        0.10,
+    )
 
     dry = output + noise_layer
-    processed = highpass(dry, 380.0, 2, zero_phase=True)
-    processed = high_shelf(processed, 2800.0, 2.0)
-    processed_noise = high_shelf(highpass(noise_layer, 380.0, 2, zero_phase=True), 2800.0, 2.0)
-    processed = air_stage(processed, 0.06, 0.0, 0.12)
-    processed_noise = air_stage(processed_noise, 0.06, 0.0, 0.12)
-    return finalize(processed, duration, -16.0, tail_reserve_s=0.15), {
+    processed = highpass(dry, 110.0, 2, zero_phase=True)
+    processed_noise = highpass(noise_layer, 110.0, 2, zero_phase=True)
+    for center in (294.0, 587.0, 1174.0):
+        processed = notch(processed, center)
+        processed_noise = notch(processed_noise, center)
+    processed = high_shelf(processed, 5200.0, 1.0)
+    processed = high_shelf(processed, 7000.0, -2.0)
+    processed_noise = high_shelf(processed_noise, 5200.0, 1.0)
+    processed_noise = high_shelf(processed_noise, 7000.0, -2.0)
+    processed = air_stage(processed, 0.05, 8.0, 0.10)
+    processed_noise = air_stage(processed_noise, 0.05, 8.0, 0.10)
+    return finalize(
+        processed,
+        duration,
+        -15.5,
+        peak_ceiling_dbfs=-3.0,
+        tail_reserve_s=0.10,
+        soft_limit=True,
+    ), {
         "noise_percent": energy_percent(processed_noise, processed),
         "duration_s": duration,
-        "target_lufs": -16.0,
-        "reverb_wet": 0.06,
+        "target_lufs": -15.5,
+        "reverb_wet": 0.05,
     }
 
 
 def build_reserve_blind() -> tuple[np.ndarray, dict[str, object]]:
-    duration = 0.50
+    duration = 0.55
     output = np.zeros(sec(duration), dtype=np.float64)
     noise_layer = np.zeros_like(output)
 
-    slide_count = sec(0.110)
+    slide_count = sec(0.190)
     t = np.arange(slide_count, dtype=np.float64) / SR
-    slide = time_varying_bandpass(pink_noise(slide_count, SEED + 21), 1400.0, 2600.0, 4.0)
-    slide *= np.sin(0.5 * math.pi * np.clip(t / 0.055, 0.0, 1.0)) ** 2
-    slide = highpass(slide, 500.0, 2, zero_phase=True)
+    slide = time_varying_bandpass(pink_noise(slide_count, SEED + 321), 1250.0, 380.0, 2.4)
+    slide *= np.sin(0.5 * math.pi * np.clip(t / 0.050, 0.0, 1.0)) ** 2
+    slide *= np.exp(-np.clip((t - 0.085) / 0.085, 0.0, None))
+    slide = highpass(slide, 180.0, 2, zero_phase=True)
     slide = normalize(slide)
-    place(noise_layer, slide, 0.0, 0.25)
+    place(noise_layer, slide, 0.0, 0.30)
 
-    thunk = glided_tone(0.120, 520.0, 0.018, 0.0005, glide=700.0 / 520.0 - 1.0, glide_tau=0.0012)
-    place(output, thunk, 0.115, 0.35)
-    soft_click = noise_burst(0.0010, 1500.0, 2.5, 0.00030, SEED + 22)
-    place(noise_layer, soft_click, 0.115, 0.20)
-
-    first = glided_tone(0.160, 698.0, 0.090, 0.006, harmonic_2=amp(-18.0 / 20.0))
-    place(output, first, 0.130, 0.30)
-    second = glided_tone(
-        0.295,
-        830.0,
-        0.150,
-        0.006,
-        vibrato_hz=5.0,
-        vibrato_depth=0.006,
-        harmonic_2=amp(-18.0 / 20.0),
+    thunk = glided_tone(0.130, 138.0, 0.048, 0.0010, glide=0.10, glide_tau=0.004)
+    place(output, thunk, 0.090, 0.30)
+    place(
+        noise_layer,
+        noise_burst(0.0025, 700.0, 2.0, 0.0008, SEED + 322, attack=0.0003),
+        0.092,
+        0.16,
     )
-    place(output, second, 0.205, 0.24)
+
+    first = glided_tone(0.260, 330.0, 0.150, 0.012, harmonic_2=amp(-16.0 / 20.0))
+    place(output, first, 0.150, 0.30)
+    second = glided_tone(
+        0.360,
+        415.0,
+        0.210,
+        0.014,
+        vibrato_hz=4.2,
+        vibrato_depth=0.005,
+        harmonic_2=amp(-15.0 / 20.0),
+    )
+    place(output, second, 0.255, 0.24)
+    place(output, glided_tone(0.300, 165.0, 0.160, 0.010), 0.190, 0.10)
+    place(
+        noise_layer,
+        noise_burst(0.220, 1100.0, 1.2, 0.100, SEED + 323, attack=0.030),
+        0.300,
+        0.08,
+    )
 
     dry = output + noise_layer
-    processed = air_stage(dry, 0.08, 8.0, 0.12)
-    processed_noise = air_stage(noise_layer, 0.08, 8.0, 0.12)
-    return finalize(processed, duration, -17.0, tail_reserve_s=0.15), {
+    processed = highpass(dry, 65.0, 2, zero_phase=True)
+    processed_noise = highpass(noise_layer, 65.0, 2, zero_phase=True)
+    for center in (294.0, 587.0, 1174.0):
+        processed = notch(processed, center)
+        processed_noise = notch(processed_noise, center)
+    processed = air_stage(processed, 0.12, 12.0, 0.24)
+    processed_noise = air_stage(processed_noise, 0.12, 12.0, 0.24)
+    return finalize(
+        processed,
+        duration,
+        -17.5,
+        peak_ceiling_dbfs=-3.0,
+        tail_reserve_s=0.14,
+    ), {
         "noise_percent": energy_percent(processed_noise, processed),
         "duration_s": duration,
-        "target_lufs": -17.0,
-        "reverb_wet": 0.08,
+        "target_lufs": -17.5,
+        "reverb_wet": 0.12,
     }
 
 
@@ -580,6 +685,65 @@ def build_velvet_mat(variant: int) -> tuple[np.ndarray, dict[str, object]]:
         "q": q,
         "l3_delay_ms": l3_delay * 1000.0,
         "tau_scale": tau_scale,
+    }
+
+
+_MODERN_PACKS = None
+
+
+def modern_packs():
+    global _MODERN_PACKS
+    if _MODERN_PACKS is None:
+        path = ROOT / "scripts" / "build-modern-sfx-packs.py"
+        spec = importlib.util.spec_from_file_location("gem_trade_modern_packs", path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Cannot load {path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _MODERN_PACKS = module
+    return _MODERN_PACKS
+
+
+def polish_card_foley(value: np.ndarray, target_lufs: float) -> np.ndarray:
+    processed = highpass(value, 58.0, 2, zero_phase=True)
+    processed -= np.mean(processed, axis=0, keepdims=True)
+    processed = peaking_eq(processed, 620.0, 2.2, 0.85)
+    processed = peaking_eq(processed, 1350.0, 1.0, 1.1)
+    processed = high_shelf(processed, 3200.0, -8.0)
+    processed = lowpass(processed, 9000.0, 4)
+    processed = peaking_eq(processed, 4600.0, -1.5, 0.8)
+
+    attack = min(sec(0.0012), len(processed))
+    if attack > 1:
+        processed[:attack] *= (
+            0.5 - 0.5 * np.cos(np.linspace(0.0, math.pi, attack, endpoint=False))
+        )[:, None]
+    release = min(sec(0.005), len(processed))
+    if release > 1:
+        unit = np.linspace(0.0, 1.0, release, endpoint=False)
+        processed[-release:] *= ((0.5 + 0.5 * np.cos(math.pi * unit)) ** 4)[:, None]
+    guard = min(sec(0.0005), len(processed))
+    processed[-guard:] = 0.0
+    processed[-8:] = 0.0
+
+    processed *= amp(target_lufs - lufs(processed))
+    ceiling = amp(-3.5)
+    tp = true_peak(processed)
+    if tp > ceiling:
+        processed *= ceiling / tp
+    return processed
+
+
+def build_polished_card(cue: str, variant: int) -> tuple[np.ndarray, dict[str, object]]:
+    target = -16.5
+    value = polish_card_foley(modern_packs().render_cue("a", cue, variant), target)
+    return value, {
+        "target_lufs": target,
+        "high_shelf_hz": 3200.0,
+        "high_shelf_gain_db": -8.0,
+        "lowpass_hz": 9000.0,
+        "band_3_6k_db": round(band_rms_ratio_db(value, 3000.0, 6000.0), 2),
+        "band_6_12k_db": round(band_rms_ratio_db(value, 6000.0, 12000.0), 2),
     }
 
 
@@ -673,6 +837,22 @@ def band_energy_db(value: np.ndarray, low: float, high: float) -> float:
     return db(band / max(float(np.max(amplitude)), 1e-20))
 
 
+def band_rms_ratio_db(value: np.ndarray, low: float, high: float) -> float:
+    mono = value.mean(axis=1) if value.ndim == 2 else value
+    power = np.square(np.abs(np.fft.rfft(mono * np.hanning(len(mono)))))
+    frequencies = np.fft.rfftfreq(len(mono), 1.0 / SR)
+    band = float(np.sum(power[(frequencies >= low) & (frequencies < high)]))
+    return db(band / max(float(np.sum(power)), 1e-20))
+
+
+def peak_near_db(value: np.ndarray, center: float, half_width: float = 5.0) -> float:
+    mono = value.mean(axis=1) if value.ndim == 2 else value
+    spectrum = np.abs(np.fft.rfft(mono * np.hanning(len(mono))))
+    frequencies = np.fft.rfftfreq(len(mono), 1.0 / SR)
+    band = spectrum[(frequencies >= center - half_width) & (frequencies <= center + half_width)]
+    return db(float(np.max(band)) / max(float(np.max(spectrum)), 1e-20))
+
+
 def protected_peak_db(value: np.ndarray) -> tuple[float, float]:
     mono = value.mean(axis=1) if value.ndim == 2 else value
     spectrum = np.abs(np.fft.rfft(mono * np.hanning(len(mono))))
@@ -750,6 +930,9 @@ def measure_wav(path: Path, cue: str) -> tuple[dict[str, object], list[str]]:
         "isolated_clicks": clicks,
         "max_jump": round(max_jump, 5),
         "spectral_centroid_hz": round(spectral_centroid(value), 1),
+        "band_3_6k_db": round(band_rms_ratio_db(value, 3000.0, 6000.0), 2),
+        "band_6_12k_db": round(band_rms_ratio_db(value, 6000.0, 12000.0), 2),
+        "peak_587_rel_db": round(peak_near_db(value, 587.0, 5.0), 2),
         "below_250_db": round(band_energy_db(value, 20.0, 250.0), 2),
         "protected_peak_db": round(protected_db, 2),
         "sha256": sha256(path),
@@ -763,7 +946,7 @@ def recipe_checks(
     synthesis: dict[str, dict[str, object]],
 ) -> tuple[dict[str, object], list[str]]:
     failures: list[str] = []
-    for cue, target in (("reserve-card", 0.40), ("reserve-blind", 0.50), ("velvet-mat", 0.15)):
+    for cue, target in (("reserve-card", 0.32), ("reserve-blind", 0.55), ("velvet-mat", 0.15)):
         filenames = cue_files(cue)
         for filename in filenames:
             record = records[filename]
@@ -782,14 +965,52 @@ def recipe_checks(
 
     card = records["reserve-card.wav"]
     blind = records["reserve-blind.wav"]
-    if abs(float(card["lufs_integrated"]) - (-16.0)) > 0.35:
+    if abs(float(card["lufs_integrated"]) - (-15.5)) > 0.35:
         failures.append(f"reserve-card LUFS {card['lufs_integrated']}")
-    if abs(float(blind["lufs_integrated"]) - (-17.0)) > 0.35:
+    if abs(float(blind["lufs_integrated"]) - (-17.5)) > 0.35:
         failures.append(f"reserve-blind LUFS {blind['lufs_integrated']}")
     if float(synthesis["reserve-card.wav"]["noise_percent"]) >= 15.0:
         failures.append(f"reserve-card noise {synthesis['reserve-card.wav']['noise_percent']:.2f}%")
     if float(synthesis["reserve-blind.wav"]["noise_percent"]) >= 30.0:
         failures.append(f"reserve-blind noise {synthesis['reserve-blind.wav']['noise_percent']:.2f}%")
+    if float(blind["peak_587_rel_db"]) > -30.0:
+        failures.append(f"reserve-blind 587Hz {blind['peak_587_rel_db']}dB")
+
+    duration_gap = float(blind["duration_s"]) - float(card["duration_s"])
+    centroid_gap = float(card["spectral_centroid_hz"]) - float(blind["spectral_centroid_hz"])
+    lufs_gap = float(card["lufs_integrated"]) - float(blind["lufs_integrated"])
+    if duration_gap < 0.15:
+        failures.append(f"reserve duration gap {duration_gap:.3f}s")
+    if centroid_gap < 1500.0:
+        failures.append(f"reserve centroid gap {centroid_gap:.1f}Hz")
+    if lufs_gap < 1.0:
+        failures.append(f"reserve LUFS gap {lufs_gap:.2f}LU")
+
+    card_names = [
+        filename
+        for cue in ("card-glide-down", "card-glide-up", "card-flip")
+        for filename in cue_files(cue)
+    ]
+    card_files: dict[str, dict[str, object]] = {}
+    for name in card_names:
+        record = records[name]
+        if float(record["band_3_6k_db"]) > -10.0:
+            failures.append(f"{name} 3-6k {record['band_3_6k_db']}dB")
+        if float(record["band_6_12k_db"]) > -20.0:
+            failures.append(f"{name} 6-12k {record['band_6_12k_db']}dB")
+        if float(record["spectral_centroid_hz"]) > 2300.0:
+            failures.append(f"{name} centroid {record['spectral_centroid_hz']}Hz")
+        if not -17.2 <= float(record["lufs_integrated"]) <= -15.7:
+            failures.append(f"{name} LUFS {record['lufs_integrated']}")
+        if float(record["true_peak_dbtp"]) > -3.2:
+            failures.append(f"{name} true peak {record['true_peak_dbtp']}dBTP")
+        card_files[name] = {
+            "lufs": float(record["lufs_integrated"]),
+            "true_peak_dbtp": float(record["true_peak_dbtp"]),
+            "centroid_hz": float(record["spectral_centroid_hz"]),
+            "band_3_6k_db": float(record["band_3_6k_db"]),
+            "band_6_12k_db": float(record["band_6_12k_db"]),
+        }
 
     velvet_lufs = [float(records[name]["lufs_integrated"]) for name in cue_files("velvet-mat")]
     spread = max(velvet_lufs) - min(velvet_lufs)
@@ -807,8 +1028,8 @@ def recipe_checks(
             failures.append(f"{name} noise {synthesis[name]['noise_percent']:.2f}%")
 
     checks = {
-        "reserveCardDurationS": 0.40,
-        "reserveBlindDurationS": 0.50,
+        "reserveCardDurationS": 0.32,
+        "reserveBlindDurationS": 0.55,
         "velvetMatDurationS": 0.15,
         "reserveCardLufs": float(card["lufs_integrated"]),
         "reserveBlindLufs": float(blind["lufs_integrated"]),
@@ -825,12 +1046,35 @@ def recipe_checks(
         "velvetMatCentroidHz": [
             float(records[name]["spectral_centroid_hz"]) for name in cue_files("velvet-mat")
         ],
-        "reverbWet": {"reserve-card": 0.06, "reserve-blind": 0.08, "velvet-mat": 0.0},
-        "highpass": {"reserve-card": 380, "reserve-blind": 500, "velvet-mat": 400},
+        "reserveContrast": {
+            "durationGapS": round(duration_gap, 3),
+            "centroidGapHz": round(centroid_gap, 1),
+            "lufsGap": round(lufs_gap, 2),
+            "cardCentroidHz": float(card["spectral_centroid_hz"]),
+            "blindCentroidHz": float(blind["spectral_centroid_hz"]),
+            "blind587Db": float(blind["peak_587_rel_db"]),
+        },
+        "cardPolish": {
+            "targetLufs": -16.5,
+            "highShelfHz": 3200.0,
+            "highShelfGainDb": -8.0,
+            "lowpassHz": 9000.0,
+            "band3to6MaxDb": max(item["band_3_6k_db"] for item in card_files.values()),
+            "band6to12MaxDb": max(item["band_6_12k_db"] for item in card_files.values()),
+            "centroidMaxHz": max(item["centroid_hz"] for item in card_files.values()),
+            "lufsMin": min(item["lufs"] for item in card_files.values()),
+            "lufsMax": max(item["lufs"] for item in card_files.values()),
+            "truePeakMaxDbtp": max(item["true_peak_dbtp"] for item in card_files.values()),
+            "files": card_files,
+        },
+        "reverbWet": {"reserve-card": 0.05, "reserve-blind": 0.12, "velvet-mat": 0.0},
+        "highpass": {"reserve-card": 110, "reserve-blind": 65, "velvet-mat": 400},
         "butterworthOrder": {"reserve-card": 2, "reserve-blind": 2, "velvet-mat": 4},
         "protectedCentersHz": list(PROTECTED_HZ),
         "protectedPeakDb": {
-            filename: float(records[filename]["protected_peak_db"]) for filename in MIRROR_FILES
+            filename: float(records[filename]["protected_peak_db"])
+            for cue in ("reserve-card", "reserve-blind", "velvet-mat")
+            for filename in cue_files(cue)
         },
     }
     return checks, failures
@@ -862,6 +1106,10 @@ def make_manifest(
                     "onset_ms": record["onset_ms"],
                     "dc_offset": record["dc_offset"],
                     "clipped_samples": record["clipped_samples"],
+                    "spectral_centroid_hz": record["spectral_centroid_hz"],
+                    "band_3_6k_db": record["band_3_6k_db"],
+                    "band_6_12k_db": record["band_6_12k_db"],
+                    "peak_587_rel_db": record["peak_587_rel_db"],
                     "clicks": [],
                     "file": filename,
                     "variant": index + 1,
@@ -919,7 +1167,7 @@ def format_audit(
         "Format: 44100 Hz · 16-bit PCM · 23 groups / 47 WAV",
         "Rules: clipping=0 · last 1 ms < -65 dB · inherited TP <= -1 dBTP · new cues TP <= -3 dBTP",
         "",
-        "[THREE NEW CUES]",
+        "[NEW / POLISHED CUES]",
     ]
     for filename in MIRROR_FILES:
         record = records[filename]
@@ -943,19 +1191,20 @@ def format_audit(
         [
             "",
             "[RECIPE CHECKS]",
-            f"  reserve-card LUFS {checks['reserveCardLufs']} / target -16"
-            f" · noise {checks['reserveCardNoisePercent']}% / <15% · wet 6%",
-            f"  reserve-blind LUFS {checks['reserveBlindLufs']} / target -17"
-            f" · noise {checks['reserveBlindNoisePercent']}% / <30% · wet 8%",
+            f"  reserve-card LUFS {checks['reserveCardLufs']} / target -15.5"
+            f" · noise {checks['reserveCardNoisePercent']}% / <15% · wet 5%",
+            f"  reserve-blind LUFS {checks['reserveBlindLufs']} / target -17.5"
+            f" · noise {checks['reserveBlindNoisePercent']}% / <30% · wet 12%",
             f"  velvet-mat LUFS {checks['velvetMatLufs']} / target -22"
             f" · spread {checks['velvetMatLufsSpread']} LU / <0.5 LU",
             f"  velvet-mat noise {checks['velvetMatNoisePercent']}% / <20%"
             f" · below250 {checks['velvetMatBelow250Db']} dB / <-50",
             f"  velvet-mat centroid {checks['velvetMatCentroidHz']} Hz / >1800"
             f" · hard 4th-order Butterworth HP 400 Hz",
+            f"  reserve contrast {checks['reserveContrast']}",
+            f"  card polish {checks['cardPolish']}",
             f"  protected-band peaks {checks['protectedPeakDb']} dB",
-            f"  protected centers {checks['protectedCentersHz']} Hz; 1210 Hz deliberately used per Item 26",
-            "  blind-reserve sustained code remains 698/830 Hz; its 18 ms thunk sweep is transient by design",
+            f"  protected centers {checks['protectedCentersHz']} Hz",
             "",
             "[ALL 47 FILES]",
         ]
@@ -1006,10 +1255,11 @@ def cleanup_temporary_assets() -> None:
 
 
 def mirror_review_set(audit_text: str) -> None:
-    MIRROR.mkdir(parents=True, exist_ok=True)
-    for filename in MIRROR_FILES:
-        shutil.copy2(FINAL / filename, MIRROR / filename)
-    (MIRROR / "audit-3cues.txt").write_text(audit_text, encoding="utf-8")
+    for target in (MIRROR, ITEM26_MIRROR):
+        target.mkdir(parents=True, exist_ok=True)
+        for filename in MIRROR_FILES:
+            shutil.copy2(FINAL / filename, target / filename)
+        (target / "audit-3cues.txt").write_text(audit_text, encoding="utf-8")
 
 
 def main() -> None:
@@ -1022,6 +1272,10 @@ def main() -> None:
         "reserve-card.wav": build_reserve_card(),
         "reserve-blind.wav": build_reserve_blind(),
     }
+    for cue in ("card-glide-down", "card-glide-up", "card-flip"):
+        for variant in range(3):
+            filename = f"{cue}.wav" if variant == 0 else f"{cue}_{variant + 1}.wav"
+            generated[filename] = build_polished_card(cue, variant)
     for variant in range(3):
         filename = "velvet-mat.wav" if variant == 0 else f"velvet-mat_{variant + 1}.wav"
         generated[filename] = build_velvet_mat(variant)

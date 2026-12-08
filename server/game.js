@@ -91,6 +91,7 @@ function projectMove(move, viewerSeat, eventSeat) {
     to: move.to,
     piece,
     variant: move.variant,
+    ...(move.blind === undefined ? {} : { blind: move.blind }),
     ...(move.phase === undefined ? {} : { phase: move.phase }),
   };
 }

@@ -196,6 +196,8 @@ test("明留包含卡牌、得金与补牌段，空金池或空牌堆不产生�
   assert.equal(event.moves[0].to, "seat:0:reserve:0");
   assert.equal(event.moves[0].blind, false);
   assert.equal(event.moves[0].reserveSlot, 0);
+  assert.equal(view(game, 0).transitions[0].moves[0].blind, false);
+  assert.equal(view(game, 1).transitions[0].moves[0].blind, false);
   assert.deepEqual(movesOf(event, "reserveGold").map((move) => move.piece), [
     { kind: "gem", color: 5, count: 1 },
   ]);
@@ -238,13 +240,13 @@ test("盲留仅持有者可见牌面，对手只收到牌背", () => {
   const ownerMove = view(game, 0).transitions[0].moves[0];
   assert.equal(ownerMove.piece.kind, "card");
   assert.equal(ownerMove.piece.card.id, hidden.id);
-  assert.ok(!Object.hasOwn(ownerMove, "blind"));
+  assert.equal(ownerMove.blind, true);
   assert.ok(!Object.hasOwn(ownerMove, "reserveSlot"));
 
   const opponent = view(game, 1);
   const opponentMove = opponent.transitions[0].moves[0];
   assert.deepEqual(opponentMove.piece, { kind: "cardBack", tier: 1 });
-  assert.ok(!Object.hasOwn(opponentMove, "blind"));
+  assert.equal(opponentMove.blind, true);
   assert.ok(!Object.hasOwn(opponentMove, "reserveSlot"));
   assert.deepEqual(opponent.players[0].reserve, [
     { id: hidden.id, tier: 1, blind: true, hidden: true },
