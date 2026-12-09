@@ -55,10 +55,10 @@ test("末席领取贵族奖励达到 15 分后结算，同分时购牌较少者�
   assert.equal(g.done, true);
   assert.deepEqual(g.winners, [3]);
 });
-test("基础牌局使用 75 张发展牌与五项公开奖励，并拒绝旧订单动作", () => {
+test("基础牌局使用 90 张发展牌与五项公开奖励，并拒绝旧订单动作", () => {
   const g = createGame();
   assert.deepEqual(g.market.map((row) => row.length), [4, 4, 4]);
-  assert.deepEqual(g.decks.map((row) => row.length), [26, 21, 16]);
+  assert.deepEqual(g.decks.map((row) => row.length), [36, 26, 16]);
   assert.equal(g.goals.length, 5);
   assert.deepEqual(g.players.map((player) => player.boughtCards), [[], [], [], []]);
   for (const state of [g, view(g, 0)]) {
@@ -72,7 +72,7 @@ test("基础牌局使用 75 张发展牌与五项公开奖励，并拒绝旧订�
   assert.equal(g.players[0].score, 0);
 });
 
-test("发展牌每局随机分配 0..3 画作且各档开局四张互不重图", () => {
+test("发展牌每局随机分配 0..11 画作且各档开局四张互不重图", () => {
   const columnArts = Array.from({ length: 3 }, () =>
     Array.from({ length: 4 }, () => new Set()),
   );
@@ -83,24 +83,25 @@ test("发展牌每局随机分配 0..3 画作且各档开局四张互不重图",
       value = (1664525 * value + 1013904223) >>> 0;
       return value / 2 ** 32;
     });
+    const counts = Array(12).fill(0);
     for (let tier = 0; tier < 3; tier++) {
       const row = g.market[tier];
       assert.equal(row.length, 4);
       assert.deepEqual(
-        row.map((card) => card.art).sort((a, b) => a - b),
+        row.map((card) => card.art % 4).sort((a, b) => a - b),
         [0, 1, 2, 3],
       );
       row.forEach((card, column) => columnArts[tier][column].add(card.art));
       const cards = [...row, ...g.decks[tier]];
-      assert.equal(cards.length, [30, 25, 20][tier]);
-      const counts = [0, 0, 0, 0];
+      assert.equal(cards.length, [40, 30, 20][tier]);
       for (const card of cards) {
         assert.ok(Number.isInteger(card.art));
-        assert.ok(card.art >= 0 && card.art <= 3);
+        assert.ok(card.art >= 0 && card.art <= 11);
         counts[card.art]++;
       }
-      assert.ok(Math.max(...counts) - Math.min(...counts) <= 1);
     }
+    assert.equal(counts.reduce((a, b) => a + b, 0), 90);
+    assert.ok(Math.max(...counts) - Math.min(...counts) <= 1);
     const sample = [...g.market.flat(), ...g.decks.flat()].find(
       (card) => card.id === "c000",
     );
@@ -187,4 +188,123 @@ test("品牌统一为璀璨宝石与 SPLENDOR", async () => {
   assert.match(readme, /璀璨宝石 · SPLENDOR/);
   assert.ok(!html.includes("琉光商会"));
   assert.ok(!readme.includes("琉光商会"));
+});
+
+test("正版 90 张发展牌 40/30/20、5 色对称且全部提供永久折扣", () => {
+  const g = createGame();
+  const allCards = [0, 1, 2].flatMap((tier) => [...g.market[tier], ...g.decks[tier]]);
+  assert.equal(allCards.length, 90);
+  assert.deepEqual(
+    [0, 1, 2].map((tier) => g.market[tier].length + g.decks[tier].length),
+    [40, 30, 20],
+  );
+  for (const card of allCards) {
+    assert.ok(card.bonus >= 0 && card.bonus <= 4, `卡牌 ${card.id} 应有永久折扣`);
+    assert.ok(!card.name.includes("undefined"), `卡牌名称不应包含 undefined: ${card.name}`);
+  }
+
+  const expectedByTier = [
+    ["0:3", "0:1,2", "0:2,2", "0:1,1,2", "0:1,1,3", "0:1,1,1,1", "0:1,1,1,2", "1:4"],
+    ["1:2,2,3", "1:2,3,3", "2:5", "2:3,5", "2:1,2,4", "3:6"],
+    ["3:3,3,3,5", "4:7", "4:3,3,6", "5:3,7"],
+  ];
+  const colorTotals = Array(5).fill(0);
+  const relativeSignaturesByColor = Array.from({ length: 5 }, () => []);
+
+  for (let c = 0; c < 5; c++) {
+    const mine = allCards.filter((card) => card.bonus === c);
+    assert.equal(mine.length, 18);
+    for (let tier = 0; tier < 3; tier++) {
+      const tierCards = mine.filter((card) => card.tier === tier);
+      assert.equal(tierCards.length, [8, 6, 4][tier]);
+      const actualSignatures = tierCards
+        .map((card) => {
+          const nz = card.cost.filter((n) => n > 0).sort((a, b) => a - b);
+          return `${card.points}:${nz.join(",")}`;
+        })
+        .sort();
+      assert.deepEqual(actualSignatures, [...expectedByTier[tier]].sort());
+    }
+    for (const card of mine) {
+      card.cost.forEach((n, color) => {
+        colorTotals[color] += n;
+      });
+      const relativeCost = Array.from({ length: 5 }, (_, offset) => card.cost[(c + offset) % 5]);
+      relativeSignaturesByColor[c].push(`${card.tier}:${card.points}:${relativeCost.join(",")}`);
+    }
+    relativeSignaturesByColor[c].sort();
+  }
+
+  assert.equal(new Set(colorTotals).size, 1, "5 色总宝石需求应完全对称");
+  for (let c = 1; c < 5; c++) {
+    assert.deepEqual(relativeSignaturesByColor[c], relativeSignaturesByColor[0]);
+  }
+});
+
+test("正版 10 张官方贵族板为 5×(4+4) 与 5×(3+3+3)，每人 +3 声望", () => {
+  const seen = new Map();
+  for (let seed = 1; seed <= 40; seed++) {
+    let value = seed;
+    const g = createGame(() => {
+      value = (1664525 * value + 1013904223) >>> 0;
+      return value / 2 ** 32;
+    });
+    for (const goal of g.goals) seen.set(goal.id, goal);
+  }
+  assert.equal(seen.size, 10);
+  const pairCosts = new Set();
+  const tripleCosts = new Set();
+  for (const goal of seen.values()) {
+    const nonZero = goal.cost.filter((n) => n > 0).sort((a, b) => a - b);
+    if (nonZero.length === 2) {
+      assert.deepEqual(nonZero, [4, 4]);
+      pairCosts.add(goal.cost.join(","));
+    } else {
+      assert.deepEqual(nonZero, [3, 3, 3]);
+      tripleCosts.add(goal.cost.join(","));
+    }
+  }
+  assert.deepEqual(
+    [...pairCosts].sort(),
+    ["0,0,0,4,4", "0,0,4,4,0", "0,4,4,0,0", "4,0,0,0,4", "4,4,0,0,0"],
+  );
+  assert.deepEqual(
+    [...tripleCosts].sort(),
+    ["0,0,3,3,3", "0,3,3,3,0", "3,0,0,3,3", "3,3,0,0,3", "3,3,3,0,0"],
+  );
+});
+
+test("2/3/4 人开局缩放宝石池（4/5/7 + 5 金）与贵族数（人数 + 1）并正确结算末轮", () => {
+  for (const [playerCount, expectedGems, expectedGoals] of [
+    [2, 4, 3],
+    [3, 5, 4],
+    [4, 7, 5],
+  ]) {
+    let value = 10 + playerCount;
+    const rng = () => {
+      value = (1664525 * value + 1013904223) >>> 0;
+      return value / 2 ** 32;
+    };
+    const g1 = createGame(rng, playerCount);
+    const g2 = createGame({ playerCount });
+    for (const g of [g1, g2]) {
+      assert.equal(g.players.length, playerCount);
+      assert.deepEqual(g.bank, [
+        expectedGems,
+        expectedGems,
+        expectedGems,
+        expectedGems,
+        expectedGems,
+        5,
+      ]);
+      assert.equal(g.goals.length, expectedGoals);
+    }
+
+    // 验证末席达 15 分时按实际人数结束回合与结算
+    g2.turn = playerCount - 1;
+    g2.players[playerCount - 1].score = 15;
+    play(g2, "take:012");
+    assert.equal(g2.done, true);
+    assert.deepEqual(g2.winners, [playerCount - 1]);
+  }
 });
