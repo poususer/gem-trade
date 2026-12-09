@@ -8,6 +8,11 @@ import LobbyView from "./LobbyView.vue";
 import ModelConfigModal from "./ModelConfigModal.vue";
 import TableStage from "./TableStage.vue";
 import {
+  normalizeRoomCode,
+  planRoomEntry,
+  roomCodeFromLocation,
+} from "./room-code";
+import {
   unlock,
   playCue,
   buyCue,
@@ -35,7 +40,9 @@ const isHost = computed(() => room.value?.host === me.value),
     ),
   );
 const name = ref(localStorage.getItem("atelier-name") || ""),
-  invite = ref(location.hash.slice(1)),
+  invite = ref(
+    roomCodeFromLocation({ hash: location.hash, search: location.search }),
+  ),
   joining = ref(!!invite.value);
 const error = ref(""),
   hint = ref(""),
@@ -73,6 +80,8 @@ let animationGameId: string | null = null;
 let lastTransitionSeq = -1;
 onUnmounted(() => {
   clearTimeout(copyTimer);
+  window.removeEventListener("hashchange", handleAddressChange);
+  window.removeEventListener("popstate", handleAddressChange);
 });
 
 let ws: WebSocket | null = null,
@@ -85,6 +94,17 @@ const session = () => {
     return null;
   }
 };
+function replaceRoomAddress(code: string, clear = false) {
+  const url = new URL(location.href);
+  if (clear) {
+    url.search = "";
+    url.hash = "";
+  } else {
+    url.searchParams.delete("room");
+    url.hash = code;
+  }
+  history.replaceState(null, "", url.href);
+}
 function msg(frame: unknown) {
   if (ws?.readyState === 1) ws.send(JSON.stringify(frame));
 }
@@ -119,7 +139,7 @@ function connect(frame: Record<string, unknown>) {
         "atelier-room",
         JSON.stringify({ code: data.code, token: data.token }),
       );
-      location.hash = data.code;
+      replaceRoomAddress(data.code);
       return;
     }
     if (data.event === "error") {
@@ -212,18 +232,61 @@ function connect(frame: Record<string, unknown>) {
     } else error.value = "连接失败，请重试";
   };
 }
+function syncInviteFromLocation() {
+  const code = roomCodeFromLocation({
+    hash: location.hash,
+    search: location.search,
+  });
+  invite.value = code;
+  joining.value = !!code;
+  return code;
+}
+function autoJoin(code: string) {
+  if (!code || room.value || pending.value) return;
+  invite.value = code;
+  joining.value = true;
+  enter("join");
+}
+function handleAddressChange() {
+  const code = syncInviteFromLocation();
+  if (!code || room.value || pending.value) return;
+  const plan = planRoomEntry(code, session());
+  if (plan.kind === "resume") {
+    const saved = session();
+    if (saved) {
+      connect({ type: "resume", ...saved });
+      return;
+    }
+  }
+  if (plan.kind !== "home") autoJoin(plan.code);
+}
 onMounted(() => {
-  const s = session();
-  if (s && (!invite.value || s.code === invite.value))
-    connect({ type: "resume", ...s });
+  syncInviteFromLocation();
+  const plan = planRoomEntry(invite.value, session());
+  if (plan.kind === "resume") {
+    const saved = session();
+    if (saved) connect({ type: "resume", ...saved });
+  } else if (plan.kind === "join") {
+    autoJoin(plan.code);
+  }
+  window.addEventListener("hashchange", handleAddressChange);
+  window.addEventListener("popstate", handleAddressChange);
 });
 function enter(type: string) {
+  const code = normalizeRoomCode(invite.value);
+  invite.value = code;
+  if (type === "join" && code) {
+    const saved = session();
+    if (saved && normalizeRoomCode(saved.code) !== code)
+      sessionStorage.removeItem("atelier-room");
+  }
+  joining.value = type === "join";
   unlock();
   localStorage.setItem("atelier-name", name.value);
   connect({
     type,
     name: name.value.trim() || "访客",
-    code: invite.value.trim().toUpperCase(),
+    code,
   });
 }
 function exitRoom() {
@@ -234,7 +297,7 @@ function exitRoom() {
   sessionStorage.removeItem("atelier-room");
   ws?.close();
   room.value = null;
-  location.hash = "";
+  replaceRoomAddress("", true);
   invite.value = "";
   joining.value = false;
   starting.value = false;
@@ -270,6 +333,33 @@ function endGameNow() {
   msg({ type: "end_game" });
 }
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Older browsers and plain-HTTP LAN origins may reject the async clipboard.
+  }
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-9999px";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    try {
+      textarea.select();
+      return document.execCommand("copy");
+    } finally {
+      textarea.remove();
+    }
+  } catch {
+    return false;
+  }
+}
 async function copy() {
   clearTimeout(copyTimer);
   const origin = room.value?.inviteOrigin || location.origin;
@@ -283,7 +373,7 @@ async function copy() {
     return;
   }
   try {
-    await navigator.clipboard.writeText(url);
+    if (!(await copyText(url))) throw new Error("copy failed");
     hint.value = "已复制邀请链接";
     copyTimer = setTimeout(() => {
       if (hint.value === "已复制邀请链接") hint.value = "";

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { normalizeRoomCode } from "./room-code";
 import "./lobby-redesign.css";
 
 const props = defineProps<{
@@ -54,10 +55,10 @@ function updateName(event: Event) {
 }
 
 function updateCode(event: Event) {
-  const value = (event.target as HTMLInputElement).value
-    .replace(/\s+/g, "")
-    .toUpperCase();
-  emit("update:code", value.slice(0, 8));
+  const input = event.target as HTMLInputElement;
+  const value = normalizeRoomCode(input.value);
+  if (input.value !== value) input.value = value;
+  emit("update:code", value);
 }
 
 function rollElegantName() {
@@ -175,7 +176,6 @@ function submit() {
                 id="splendor-room-code"
                 :value="code"
                 inputmode="text"
-                maxlength="8"
                 autocomplete="off"
                 placeholder="输入邀请中的房间码"
                 @input="updateCode"
