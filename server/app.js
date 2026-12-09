@@ -1,0 +1,603 @@
+import http from "node:http";
+import { randomBytes } from "node:crypto";
+import { createReadStream, statSync } from "node:fs";
+import { resolve, extname, sep } from "node:path";
+import { WebSocketServer } from "ws";
+import { createGame, endGameEarly, play, view } from "./game.js";
+import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
+import {
+  applyModelConfig,
+  decide,
+  defaultModel,
+  getModelConfigView,
+  getProvidersView,
+  getRescueModels,
+  redactModelError,
+  refreshModels,
+} from "./models.js";
+import { decideByRules, ruleBot, ruleBotSeatName } from "./rule-bot.js";
+import { handleModelConfigApi } from "./config-api.js";
+const root = resolve("dist"),
+  rooms = new Map(),
+  port = Number(process.env.PORT || process.env.GAME_PORT || 8080);
+
+function timeoutSetting(name, fallback) {
+  const value = Number(process.env[name] || fallback);
+  return Number.isInteger(value) && value >= 0 && value <= 2 ** 31 - 1
+    ? value
+    : fallback;
+}
+const hostGraceMs = timeoutSetting("HOST_RECONNECT_GRACE_MS", 15000);
+const awayGraceMs = timeoutSetting("PLAYER_RECONNECT_GRACE_MS", 60000);
+const aiTurnDelayMs = timeoutSetting("AI_TURN_DELAY_MS", 1150);
+const emptySeat = () => ({ kind: "empty", blockOpponents: false });
+
+function seatStrategy(seat) {
+  return { strategy: normalizeStrategy(seat.strategy), blockOpponents: Boolean(seat.blockOpponents) };
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const path = decodeURIComponent(new URL(req.url, "http://game").pathname);
+    if (path.startsWith("/api/")) {
+      await handleModelConfigApi(req, res, path, {
+        getModelConfigView,
+        applyModelConfig,
+        refreshModels,
+        broadcastAll,
+      });
+      return;
+    }
+    const file = resolve(root, "." + (path === "/" ? "/index.html" : path));
+    if (!file.startsWith(root + sep) || !statSync(file).isFile()) throw Error();
+    const mime = {
+      ".html": "text/html; charset=utf-8",
+      ".js": "text/javascript",
+      ".css": "text/css",
+      ".webp": "image/webp",
+      ".png": "image/png",
+      ".svg": "image/svg+xml",
+      ".jpg": "image/jpeg",
+      ".wav": "audio/wav",
+    };
+    res.writeHead(200, {
+      "Content-Type": mime[extname(file)] || "application/octet-stream",
+    });
+    createReadStream(file)
+      .on("error", () => res.destroy())
+      .pipe(res);
+  } catch {
+    if (res.headersSent) res.destroy();
+    else {
+      res.writeHead(404);
+      res.end();
+    }
+  }
+});
+const sockets = new WebSocketServer({
+  server,
+  path: "/room",
+  maxPayload: 8192,
+});
+const send = (ws, data) => {
+  if (ws?.readyState === 1) ws.send(JSON.stringify(data));
+};
+function broadcast(r) {
+  const providers = getProvidersView();
+  const rescueModels = r.aiFault ? getRescueModels() : [];
+  const seats = r.seats.map((seat, seatIndex) => seatView(r, seat, seatIndex));
+  r.seats.forEach((s, me) =>
+    send(s.ws, {
+      event: "state",
+      code: r.code,
+      inviteOrigin: process.env.INVITE_ORIGIN || "",
+      me,
+      host: r.host,
+      busy: Boolean(r.inference),
+      hostTransfer: r.hostTransfer,
+      hostNotice: r.hostNotice,
+      aiFault: r.aiFault,
+      waitingSeat: waitingSeat(r),
+      rescueModels,
+      providers,
+      strategies: STRATEGIES,
+      seats,
+      game: r.game && view(r.game, me),
+    }),
+  );
+}
+
+function seatView(r, seat, seatIndex) {
+  const { kind, profile } = seat;
+  if (kind === "ai")
+    return { seatIndex, kind, ready: true, ...profile, name: seat.name || profile.model, ...seatStrategy(seat) };
+  if (kind === "human")
+    return {
+      seatIndex, kind, name: seat.name, online: Boolean(seat.ws), isHost: r.host === seatIndex,
+      offlinePolicy: profile ? { mode: "ai", ...profile } : { mode: "wait" },
+      ...seatStrategy(seat),
+      ...(r.game ? { away: seat.away } : {}),
+    };
+  return { seatIndex, kind, blockOpponents: false };
+}
+function broadcastAll() {
+  for (const room of rooms.values()) broadcast(room);
+}
+
+function clearHostTransfer(r) {
+  clearTimeout(r.hostTimer);
+  r.hostTransfer = null;
+}
+
+function handOffHost(r) {
+  clearHostTransfer(r);
+  const next = r.seats.findIndex((s) => s.kind === "human" && s.ws?.readyState === 1);
+  r.hostGraceExpired = next < 0;
+  if (next >= 0) {
+    r.host = next;
+    r.hostNotice = `${r.seats[next].name} 已接任房主`;
+  }
+}
+
+function scheduleHostTransfer(r) {
+  r.hostNotice = "";
+  r.hostGraceExpired = false;
+  r.hostTransfer = { pending: true, deadlineAt: Date.now() + hostGraceMs, fromSeat: r.host };
+  r.hostTimer = setTimeout(() => {
+    handOffHost(r);
+    broadcast(r);
+  }, hostGraceMs);
+}
+
+function waitingSeat(r) {
+  if (!r.game || r.game.done || r.aiFault || r.inference) return null;
+  const s = r.seats[r.game.turn];
+  return s.kind === "human" && !s.ws && !s.profile ? r.game.turn : null;
+}
+
+function playRuleTurn(r) {
+  const seat = r.game.turn;
+  const options = seatStrategy(r.seats[seat]);
+  do {
+    play(r.game, decideByRules(r.game, options));
+  } while (!r.game.done && r.game.turn === seat);
+  r.aiFault = null;
+  broadcast(r);
+  r.timer = setTimeout(() => tick(r), aiTurnDelayMs);
+}
+
+function runInference(r, attempts = 0) {
+  const { seq, turn: seatIndex, gameId } = r.game;
+  const seat = r.seats[seatIndex];
+  const profile = { ...seat.profile, ...seatStrategy(seat) };
+  const generation = r.aiGeneration ?? 0;
+  const inference = { seatIndex, controller: new AbortController() };
+  const active = () =>
+    r.inference === inference &&
+    (r.aiGeneration ?? 0) === generation &&
+    r.game?.gameId === gameId &&
+    r.game.seq === seq;
+  const { model } = profile;
+  r.inference = inference;
+  broadcast(r);
+  decide(r.game, seatIndex, profile, inference.controller.signal)
+    .then((id) => {
+      if (!active()) return;
+      play(r.game, id);
+      r.aiFault = null;
+    })
+    .catch((error) => {
+      if (!active()) return;
+      r.aiFault = {
+        seatIndex, seq, provider: profile.provider, model,
+        message: error.name === "TimeoutError" ? "请求超时" : redactModelError(error.message),
+        failedAt: Date.now(), attempts: attempts + 1, retrying: false,
+      };
+    })
+    .finally(() => {
+      if (r.inference !== inference) return;
+      r.inference = null;
+      broadcast(r);
+      r.timer = setTimeout(() => tick(r), aiTurnDelayMs);
+    });
+}
+
+function tick(r) {
+  clearTimeout(r.timer);
+  if (!r.game || r.game.done || r.inference || r.aiFault || !r.seats.some((s) => s.ws))
+    return;
+  const s = r.seats[r.game.turn];
+  if (s.kind === "human" && !s.away) {
+    if (s.ws || !s.profile) return;
+    const wait = s.deadline - Date.now();
+    if (wait > 0) {
+      r.timer = setTimeout(() => tick(r), wait);
+      return;
+    }
+    s.away = true;
+  }
+  if (!s.profile || s.profile.provider === ruleBot.provider) playRuleTurn(r);
+  else runInference(r);
+}
+
+function reclaimSeat(r, i) {
+  const s = r.seats[i];
+  s.deadline = null;
+  s.away = false;
+  if (r.inference?.seatIndex === i) {
+    r.inference.controller.abort();
+    r.inference = null;
+  }
+  if (r.aiFault?.seatIndex === i) r.aiFault = null;
+}
+
+function cancelPendingAi(r) {
+  clearTimeout(r.timer);
+  r.aiGeneration = (r.aiGeneration ?? 0) + 1;
+  if (r.inference) {
+    r.inference.controller.abort();
+    r.inference = null;
+  }
+  r.aiFault = null;
+}
+
+function rescue(r, i, m) {
+  const fault = r.aiFault;
+  if (
+    i !== r.host || !r.game || r.game.done || r.inference ||
+    m.seq !== r.game.seq || m.seat !== r.game.turn ||
+    (fault ? fault.seq !== m.seq || fault.seatIndex !== m.seat
+      : waitingSeat(r) !== m.seat || m.mode !== "ruleTurn")
+  ) throw Error("当前席位无法救援，或操作已过期");
+
+  const s = r.seats[m.seat];
+  switch (m.mode) {
+    case "retry":
+      r.aiFault = { ...fault, retrying: true };
+      runInference(r, fault.attempts);
+      break;
+    case "switch": {
+      const model = getRescueModels().find((option) =>
+        option.provider === m.provider && option.model === m.model &&
+        (option.provider !== fault.provider || option.model !== fault.model),
+      );
+      if (!model) throw Error("请选择已检测可用的其他模型");
+      const keepRuleName = s.profile?.provider === ruleBot.provider &&
+        model.provider === ruleBot.provider;
+      s.profile = model;
+      if (s.kind === "ai")
+        s.name = model.provider === ruleBot.provider
+          ? ruleBotSeatName(r.seats, m.seat, keepRuleName)
+          : model.model;
+      r.aiFault = null;
+      if (model.provider === ruleBot.provider) playRuleTurn(r);
+      else runInference(r);
+      break;
+    }
+    case "ruleGame": {
+      const keepRuleName = s.profile?.provider === ruleBot.provider;
+      s.profile = ruleBot;
+      if (s.kind === "ai")
+        s.name = ruleBotSeatName(r.seats, m.seat, keepRuleName);
+      playRuleTurn(r);
+      break;
+    }
+    case "ruleTurn":
+      playRuleTurn(r);
+      break;
+    default:
+      throw Error("未知救援方式");
+  }
+}
+function lobbySeat(r, seatIndex) {
+  if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= r.seats.length)
+    throw Error("无效席位");
+  return r.seats[seatIndex];
+}
+
+function lobbyModel(provider, model, useDefaults = false) {
+  if (useDefaults && provider === undefined && model === undefined) return defaultModel();
+  const providers = getProvidersView();
+  if (typeof provider !== "string" || !Object.hasOwn(providers, provider))
+    throw Error("未知模型供应商");
+  const choice = providers[provider];
+  if (useDefaults && model === undefined) model = choice.model;
+  if (!choice.available || !choice.models.includes(model))
+    throw Error("请选择可用的模型");
+  return { provider, model };
+}
+
+function fillEmptySeats(seats, profile) {
+  const filled = new Set();
+  const next = seats.map((seat, index) => {
+    if (seat.kind !== "empty") return seat;
+    filled.add(index);
+    return { kind: "ai", profile, name: profile.model, ...seatStrategy(seat) };
+  });
+  for (const index of filled)
+    next[index].name = profile.provider === ruleBot.provider
+      ? ruleBotSeatName(next, index)
+      : profile.model;
+  return next;
+}
+
+function refreshRuleBotNames(seats) {
+  seats.forEach((seat, index) => {
+    if (seat.kind === "ai" && seat.profile?.provider === ruleBot.provider)
+      seat.name = ruleBotSeatName(seats, index, true);
+  });
+}
+
+const lobbyCommands = new Set([
+  "assign_seat_ai", "add_rule_ai", "add_model_ai", "clear_seat_ai", "fill_empty_seats_ai",
+  "set_human_offline_policy", "set_seat_strategy", "set_seat_blocking", "start_game", "restart_game",
+  "end_game", "quick_start_rule_ai",
+]);
+
+function lobbyCommand(r, i, m) {
+  if (i !== r.host) throw Error("仅房主可操作");
+  if (m.type === "end_game") {
+    if (!r.game || r.game.done) throw Error("当前没有进行中的对局");
+    cancelPendingAi(r);
+    endGameEarly(r.game, i);
+    r.hostNotice = "";
+    return;
+  }
+  if (m.type === "restart_game") {
+    if (!r.game) throw Error("对局尚未结束");
+    if (m.immediate === true) {
+      cancelPendingAi(r);
+      r.game = createGame();
+      r.hostNotice = "";
+      r.seats.forEach((seat) => {
+        if (seat.kind !== "human") return;
+        seat.away = false;
+        seat.deadline = seat.ws ? null : Date.now() + awayGraceMs;
+      });
+      return;
+    }
+    if (!r.game?.done) throw Error("对局尚未结束");
+    cancelPendingAi(r);
+    r.game = null;
+    r.hostNotice = "";
+    r.seats.forEach((_, seat) => r.seats[seat].kind === "human" && reclaimSeat(r, seat));
+    return;
+  }
+  if (r.game) throw Error("房间已开局");
+  switch (m.type) {
+    case "assign_seat_ai":
+    case "add_rule_ai":
+    case "add_model_ai": {
+      const seat = lobbySeat(r, m.seatIndex);
+      if (seat.kind === "human") throw Error("真人席位不能被 AI 覆盖");
+      if (m.type !== "assign_seat_ai" && seat.kind !== "empty") throw Error("该席位已被占用");
+      const profile = m.type === "add_rule_ai" ? ruleBot
+        : lobbyModel(m.provider, m.model, m.type === "add_model_ai");
+      if (m.type === "add_model_ai" && profile.provider === ruleBot.provider)
+        throw Error("请选择可用的大模型");
+      const keepRuleName = seat.kind === "ai" && seat.profile?.provider === ruleBot.provider;
+      const next = {
+        kind: "ai", profile,
+        name: seat.kind === "ai" && keepRuleName ? seat.name : profile.model,
+        ...seatStrategy(seat),
+      };
+      r.seats[m.seatIndex] = next;
+      if (profile.provider === ruleBot.provider)
+        next.name = ruleBotSeatName(r.seats, m.seatIndex, keepRuleName);
+      break;
+    }
+    case "clear_seat_ai":
+      if (lobbySeat(r, m.seatIndex).kind !== "ai") throw Error("该席位没有 AI");
+      r.seats[m.seatIndex] = emptySeat();
+      break;
+    case "fill_empty_seats_ai": {
+      const profile = lobbyModel(m.provider, m.model, true);
+      r.seats = fillEmptySeats(r.seats, profile);
+      break;
+    }
+    case "quick_start_rule_ai": {
+      if (m.expectedEmptySeats !== undefined) {
+        const expected = m.expectedEmptySeats;
+        const emptySeats = r.seats.flatMap((seat, index) => seat.kind === "empty" ? [index] : []);
+        if (!Array.isArray(expected) || expected.length !== emptySeats.length ||
+            !emptySeats.every((index) => expected.includes(index))) {
+          broadcast(r);
+          throw Error("席位有变化，已更新阵容，请确认后再开局");
+        }
+      }
+      const game = createGame();
+      r.seats = fillEmptySeats(r.seats, ruleBot);
+      r.game = game;
+      break;
+    }
+    case "set_human_offline_policy": {
+      const seat = lobbySeat(r, m.seatIndex);
+      if (seat.kind !== "human") throw Error("只有真人席位可以设置掉线策略");
+      if (m.mode !== "wait" && m.mode !== "ai") throw Error("无效掉线策略");
+      seat.profile = m.mode === "ai" ? lobbyModel(m.provider, m.model, true) : null;
+      break;
+    }
+    case "set_seat_strategy":
+    case "set_seat_blocking": {
+      const seat = lobbySeat(r, m.seatIndex);
+      const setBlocking = m.type === "set_seat_blocking" || Object.hasOwn(m, "blockOpponents");
+      if (seat.kind === "empty" ||
+          (setBlocking && (seat.kind !== "ai" || typeof m.blockOpponents !== "boolean")))
+        throw Error("设置无效");
+      if (m.type === "set_seat_strategy") seat.strategy = normalizeStrategy(m.strategy);
+      if (setBlocking) seat.blockOpponents = m.blockOpponents;
+      break;
+    }
+    case "start_game":
+      if (r.seats.some((seat) => seat.kind === "empty")) throw Error("四个席位全部入座后才能开局");
+      r.game = createGame();
+      break;
+  }
+}
+function bind(ws, r, i) {
+  const s = r.seats[i],
+    old = s.ws;
+  s.ws = ws;
+  ws.room = r;
+  ws.seat = i;
+  if (old && old !== ws) {
+    send(old, { event: "replaced" });
+    old.close();
+  }
+  reclaimSeat(r, i);
+  if (r.host === i) {
+    clearHostTransfer(r);
+    r.hostGraceExpired = false;
+  } else if (r.hostGraceExpired && !r.seats[r.host]?.ws) {
+    handOffHost(r);
+  }
+  send(ws, { event: "joined", code: r.code, token: s.token });
+  broadcast(r);
+  tick(r);
+}
+sockets.on("connection", (ws, req) => {
+  if (
+    req.headers.origin &&
+    !["http://" + req.headers.host, "https://" + req.headers.host].includes(
+      req.headers.origin,
+    )
+  ) {
+    ws.close();
+    return;
+  }
+  ws.alive = true;
+  ws.on("pong", () => (ws.alive = true));
+  ws.on("error", () => ws.terminate());
+  ws.on("message", (raw) => {
+    try {
+      const m = JSON.parse(raw),
+        r = ws.room;
+      if (!r) {
+        let room, i;
+        if (m.type === "create") {
+          const code = randomBytes(5).toString("hex").toUpperCase();
+          room = {
+            code,
+            seats: Array.from({ length: 4 }, emptySeat),
+            host: 0,
+            hostTransfer: null,
+            hostNotice: "",
+            hostGraceExpired: false,
+            aiFault: null,
+            inference: null,
+            aiGeneration: 0,
+            game: null,
+            emptySince: null,
+          };
+          rooms.set(code, room);
+          i = 0;
+        } else {
+          room = rooms.get(String(m.code).toUpperCase());
+          if (!room) throw Error("房间不存在或已关闭");
+          i = room.seats.findIndex((s) => s.token && s.token === m.token);
+          if (i >= 0) {
+            bind(ws, room, i);
+            return;
+          }
+          if (m.type === "resume") throw Error("席位已失效");
+          if (m.type !== "join" || room.game) throw Error("房间已开局");
+          i = room.seats.findIndex((s) => s.kind === "empty");
+          if (i < 0) throw Error(room.seats.some((s) => s.kind === "ai")
+            ? "房间席位已满，请先让房主移出一个 AI 席位"
+            : "房间席位已满");
+        }
+        room.seats[i] = {
+          kind: "human",
+          name: String(m.name || "玩家").slice(0, 16),
+          token: randomBytes(24).toString("hex"),
+          ...seatStrategy(room.seats[i]),
+          profile: null,
+        };
+        refreshRuleBotNames(room.seats);
+        bind(ws, room, i);
+        return;
+      }
+      const i = ws.seat,
+        s = r.seats[i];
+      if (s.ws !== ws) throw Error("席位已重连");
+      if (m.type === "leave" && !r.game) {
+        r.seats[i] = emptySeat();
+        ws.room = null;
+        if (r.host === i) {
+          handOffHost(r);
+          if (r.hostGraceExpired) r.host = r.seats.findIndex((seat) => seat.kind === "human");
+        }
+        broadcast(r);
+        if (r.host < 0) rooms.delete(r.code);
+        ws.close();
+        return;
+      }
+      let humanActed = false;
+      if (lobbyCommands.has(m.type)) {
+        lobbyCommand(r, i, m);
+      } else if (
+        m.type === "act" &&
+        r.game &&
+        !r.inference &&
+        !r.aiFault &&
+        r.game.turn === i &&
+        !s.away &&
+        m.seq === r.game.seq
+      ) {
+        play(r.game, m.id);
+        humanActed = true;
+      } else if (m.type === "away" && r.game && !r.game.done) {
+        s.away = true;
+      } else if (m.type === "back" && r.game && !r.game.done) {
+        reclaimSeat(r, i);
+      } else if (m.type === "rescue") {
+        rescue(r, i, m);
+        return;
+      } else throw Error("当前无法执行该操作");
+      broadcast(r);
+      if (humanActed && aiTurnDelayMs > 0 && r.game && !r.game.done) {
+        clearTimeout(r.timer);
+        const leadInMs = Math.max(1, Math.round(aiTurnDelayMs * 0.72));
+        r.timer = setTimeout(() => tick(r), leadInMs);
+      } else {
+        tick(r);
+      }
+    } catch (e) {
+      send(ws, { event: "error", message: e.message });
+    }
+  });
+  ws.on("close", () => {
+    const r = ws.room,
+      s = r?.seats[ws.seat];
+    if (s?.ws !== ws) return;
+    s.ws = null;
+    s.deadline = Date.now() + awayGraceMs;
+    if (r.host === ws.seat) scheduleHostTransfer(r);
+    r.emptySince = Date.now();
+    broadcast(r);
+    tick(r);
+  });
+});
+setInterval(() => {
+  for (const ws of sockets.clients) {
+    if (!ws.alive) {
+      ws.terminate();
+      continue;
+    }
+    ws.alive = false;
+    ws.ping();
+  }
+  for (const [id, r] of rooms)
+    if (!r.seats.some((s) => s.ws) && Date.now() - r.emptySince > 3600000) {
+      clearTimeout(r.timer);
+      clearHostTransfer(r);
+      r.inference?.controller.abort();
+      rooms.delete(id);
+    }
+}, 15000).unref();
+await refreshModels();
+setInterval(() => refreshModels("ollama").then(broadcastAll).catch(() => {}), 60000).unref();
+setInterval(() => refreshModels("bailian").then(broadcastAll).catch(() => {}), 300000).unref();
+server.listen(port, "0.0.0.0", () =>
+  console.log("SPLENDOR listening on " + server.address().port),
+);

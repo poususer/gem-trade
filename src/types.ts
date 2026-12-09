@@ -1,0 +1,193 @@
+export interface Card {
+  id: string;
+  tier: number;
+  name: string;
+  cost: number[];
+  points: number;
+  bonus: number;
+  art: number;
+}
+export type ReserveCard = Card & { blind?: boolean };
+export type HiddenReserveCard = {
+  id?: string;
+  tier: number;
+  blind: true;
+  hidden: true;
+};
+export interface Action {
+  type: string;
+  id: string;
+  label: string;
+  target?: string;
+  c?: number;
+  cs?: number[];
+  pay?: number[];
+  t?: number;
+}
+export interface Player {
+  chips: number[];
+  bonus: number[];
+  score: number;
+  bought: number;
+  boughtCards: Card[];
+  reserve: (ReserveCard | null)[];
+  honors: string[];
+}
+export type PlayerView = Omit<Player, "reserve"> & {
+  reserve: Array<ReserveCard | HiddenReserveCard | null>;
+};
+export interface Goal {
+  id: string;
+  name: string;
+  cost: number[];
+}
+export type TransitionKind = "take" | "buy" | "reserve" | "return" | "goal";
+
+export type TransitionVariant =
+  | "taken"
+  | "paid"
+  | "returned"
+  | "reserveGold"
+  | "buyCard"
+  | "reserveCard"
+  | "refill"
+  | "noble";
+
+export type TransitionPiece =
+  | { kind: "gem"; color: number; count: number }
+  | { kind: "card"; card: Card }
+  | { kind: "cardBack"; tier: number }
+  | { kind: "noble"; goal: Goal };
+
+export interface TransitionMove {
+  id: string; // `${seq}:${idx}`
+  from: string;
+  to: string;
+  piece: TransitionPiece;
+  variant: TransitionVariant;
+  phase?: "primary" | "refill" | "after";
+  blind?: boolean;
+}
+
+export interface TransitionEvent {
+  gameId: string; // 每局唯一 ID（restart_game 重开后换新 gameId）
+  seq: number;    // 本次合法 play() 递增后的 g.seq
+  seat: number;   // 行动席位 0..3
+  kind: TransitionKind;
+  moves: TransitionMove[];
+}
+export interface Game {
+  gameId: string;
+  players: Player[];
+  market: (Card | null)[][];
+  bank: number[];
+  decks: number[];
+  turn: number;
+  round: number;
+  seq: number;
+  phase: string;
+  done: boolean;
+  endedEarly?: boolean;
+  winners: number[];
+  log: { seat: number; type: string; label: string; round: number }[];
+  actions: Action[];
+  goals: Goal[];
+  transitions?: TransitionEvent[];
+}
+export type GameView = Omit<Game, "players"> & { players: PlayerView[] };
+export type ExternalProvider = "bailian" | "ollama";
+export type ModelProvider = ExternalProvider | "builtin";
+
+export interface ProviderInfo {
+  id: ModelProvider;
+  label: string;
+  kind: "ollama" | "openai" | "builtin";
+  url: string;
+  model: string;
+  models: string[];
+  available: boolean;
+  configured: boolean;
+  hasKey: boolean;
+  keyHint: string;
+  status: "ok" | "error" | "unknown" | "unconfigured";
+  message: string;
+  latencyMs: number | null;
+  checkedAt: string | null;
+}
+export interface ModelConfig {
+  providers: Record<ExternalProvider, ProviderInfo>;
+  envIgnored: boolean;
+  strategies: string[];
+  persisted?: boolean;
+}
+export interface ModelChoice {
+  provider: ModelProvider;
+  model: string;
+}
+export type OfflinePolicy = { mode: "wait" } | ({ mode: "ai" } & ModelChoice);
+
+export type SeatStrategyMessage =
+  | { type: "set_seat_strategy"; seatIndex: number; strategy: string; blockOpponents?: boolean }
+  | { type: "set_seat_blocking"; seatIndex: number; blockOpponents: boolean };
+
+export type Seat =
+  | { seatIndex: number; kind: "empty"; blockOpponents: false }
+  | {
+      seatIndex: number;
+      kind: "human";
+      name: string;
+      online: boolean;
+      isHost: boolean;
+      offlinePolicy: OfflinePolicy;
+      strategy: string;
+      blockOpponents: boolean;
+      away?: boolean;
+    }
+  | ({
+      seatIndex: number;
+      kind: "ai";
+      ready: true;
+      name: string;
+      strategy: string;
+      blockOpponents: boolean;
+    } & ModelChoice);
+export interface AiFault extends ModelChoice {
+  seatIndex: number;
+  seq: number;
+  message: string;
+  failedAt: number;
+  attempts: number;
+  retrying: boolean;
+}
+export interface Room {
+  inviteOrigin: string;
+  code: string;
+  host: number;
+  me: number;
+  busy: boolean;
+  hostTransfer: { pending: boolean; deadlineAt: number; fromSeat: number } | null;
+  hostNotice: string;
+  aiFault: AiFault | null;
+  waitingSeat: number | null;
+  rescueModels: ModelChoice[];
+  providers: Record<ModelProvider, ProviderInfo>;
+  strategies: string[];
+  seats: Seat[];
+  game: Game | null;
+}
+export const colors = ["红晶", "蓝晶", "翡翠", "月白", "紫晶", "黄金"];
+export const arts = [
+  "ruby",
+  "sapphire",
+  "emerald",
+  "opal",
+  "obsidian",
+  "amber",
+];
+export const tiers = ["工坊", "工艺", "珍品"];
+export const labels: Record<string, string> = {
+  ollama: "Docker Ollama",
+  bailian: "百炼 API",
+  builtin: "内置规则 AI",
+  "": "等待真人",
+};

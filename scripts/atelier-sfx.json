@@ -1,0 +1,5847 @@
+{
+  "schema": "sound-effects/1",
+  "title": "琉光商会 · Daylight Atelier",
+  "seed": 20261208,
+  "notes": "琉光商会 Daylight Atelier 全套原创程序化音效 v2。暖金 D 大调五声/大九和弦体系；模态物理打击 + FM 瞬态 + 低八度共鸣 + 空气微芒；共享核桃木厅空间，高频动作 12 组各 3 变体，其余 11 组单变体；全部纯合成，无任何外部录音素材。",
+  "style": {
+    "space": {
+      "size": 0.95,
+      "decay": 0.65,
+      "mix": 0.14
+    },
+    "tilt_db": -1.2
+  },
+  "level": {
+    "mode": "match",
+    "ceiling_dbtp": -1.0,
+    "limit_db": 3.0
+  },
+  "sounds": [
+    {
+      "id": "gem_ruby",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 99.7,
+            "modes": 6,
+            "hardness": 0.82,
+            "ratios": [
+              1,
+              1.88,
+              2.74,
+              3.91,
+              5.18,
+              6.62
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0,
+          "length": 1.054,
+          "pitch": 740,
+          "gain_db": 0.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.136,
+                0.25
+              ]
+            ]
+          },
+          "start": 0,
+          "length": 0.248,
+          "pitch": 740,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.248,
+              0
+            ]
+          ],
+          "gain_db": -9.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.5,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0,
+          "length": 0.36,
+          "pitch": 230,
+          "gain_db": -5.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0,
+          "length": 0.006,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.006,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 3400,
+            "q": 1.1
+          },
+          "gain_db": -13.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": 0.0,
+      "notes": "红刚玉：晶体模态 + 核桃木盘承托 + 极短碰触，厚实温润。",
+      "vary": {
+        "pitch_cents": 22,
+        "time_pct": 2.5,
+        "gain_db": 1.0
+      }
+    },
+    {
+      "id": "gem_sapphire",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 128.9,
+            "modes": 5,
+            "hardness": 0.86,
+            "ratios": [
+              1,
+              2.04,
+              3.12,
+              4.46,
+              6.1
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0,
+          "length": 1.02,
+          "pitch": 988,
+          "gain_db": 0.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.132,
+                0.25
+              ]
+            ]
+          },
+          "start": 0,
+          "length": 0.24,
+          "pitch": 988,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.24,
+              0
+            ]
+          ],
+          "gain_db": -9.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.48,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0,
+          "length": 0.34,
+          "pitch": 280,
+          "gain_db": -8.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0,
+          "length": 0.005,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.005,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 5200,
+            "q": 1.1
+          },
+          "gain_db": -14.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": -0.3,
+      "notes": "蓝宝石：高透水晶模态 + 柔和木底，清冽不刺耳。",
+      "vary": {
+        "pitch_cents": 22,
+        "time_pct": 2.5,
+        "gain_db": 1.0
+      }
+    },
+    {
+      "id": "gem_emerald",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 87.9,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              1.76,
+              2.68,
+              3.65,
+              4.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0,
+          "length": 1.105,
+          "pitch": 622,
+          "gain_db": 0.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.143,
+                0.25
+              ]
+            ]
+          },
+          "start": 0,
+          "length": 0.26,
+          "pitch": 622,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.26,
+              0
+            ]
+          ],
+          "gain_db": -9.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.55,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0,
+          "length": 0.4,
+          "pitch": 195,
+          "gain_db": -4.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0,
+          "length": 0.006,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.006,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 3000,
+            "q": 1.1
+          },
+          "gain_db": -16.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": 0.0,
+      "notes": "祖母绿：温润绿柱石模态 + 饱满暖木腔，圆厚丝滑。",
+      "vary": {
+        "pitch_cents": 22,
+        "time_pct": 2.5,
+        "gain_db": 1.0
+      }
+    },
+    {
+      "id": "gem_diamond",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 148.1,
+            "modes": 5,
+            "hardness": 0.94,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0,
+          "length": 0.986,
+          "pitch": 1174.66,
+          "gain_db": 0.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.01,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.128,
+                0.25
+              ]
+            ]
+          },
+          "start": 0,
+          "length": 0.232,
+          "pitch": 1174.66,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.232,
+              0
+            ]
+          ],
+          "gain_db": -9.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.45,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0,
+          "length": 0.34,
+          "pitch": 240,
+          "gain_db": -7.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0,
+          "length": 0.004,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.004,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 7600,
+            "q": 1.1
+          },
+          "gain_db": -15.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": -0.4,
+      "notes": "钻石：极硬多面体微颤 + 高切柔化 + 丝绒盘底响。",
+      "vary": {
+        "pitch_cents": 20,
+        "time_pct": 2.5,
+        "gain_db": 1.0
+      },
+      "chain": {
+        "eq": {
+          "high_shelf": {
+            "hz": 5500,
+            "gain_db": -5.0
+          }
+        }
+      }
+    },
+    {
+      "id": "gem_onyx",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 46.7,
+            "modes": 4,
+            "hardness": 0.72,
+            "ratios": [
+              1,
+              1.62,
+              2.41,
+              3.38
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0,
+          "length": 0.986,
+          "pitch": 370,
+          "gain_db": 0.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.128,
+                0.25
+              ]
+            ]
+          },
+          "start": 0,
+          "length": 0.232,
+          "pitch": 370,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.232,
+              0
+            ]
+          ],
+          "gain_db": -9.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "sine"
+          },
+          "start": 0,
+          "length": 0.4,
+          "pitch": [
+            [
+              0,
+              120,
+              "exp"
+            ],
+            [
+              0.24,
+              72
+            ]
+          ],
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.002,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 264.0,
+            "q": 0.7071
+          },
+          "gain_db": -6.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0,
+          "length": 0.005,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.005,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 900,
+            "q": 1.1
+          },
+          "gain_db": -18.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0,
+          "length": 0.005,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.005,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 2400,
+            "q": 1.1
+          },
+          "gain_db": -16.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": 0.0,
+      "notes": "黑玛瑙：深沉黑瓷落座 + 120→72Hz 木桌低频 thump。",
+      "vary": {
+        "pitch_cents": 22,
+        "time_pct": 2.5,
+        "gain_db": 1.0
+      }
+    },
+    {
+      "id": "gem_gold",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 121.3,
+            "modes": 5,
+            "hardness": 0.84,
+            "ratios": [
+              1,
+              2.01,
+              3.02,
+              4.1,
+              5.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0,
+          "length": 1.615,
+          "pitch": 587.33,
+          "gain_db": 0.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.209,
+                0.25
+              ]
+            ]
+          },
+          "start": 0,
+          "length": 0.38,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.38,
+              0
+            ]
+          ],
+          "gain_db": -9.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 140.4,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.01,
+              3.02,
+              4.1,
+              5.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.004,
+          "length": 0.935,
+          "pitch": 1174.66,
+          "gain_db": -11.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.6,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0,
+          "length": 0.5,
+          "pitch": 155,
+          "gain_db": -5.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": -0.2,
+      "notes": "黄金锭：实心黄铜金锭模态 + D6 金辉长泛音，余韵完整。",
+      "vary": {
+        "pitch_cents": 18,
+        "time_pct": 2.0,
+        "gain_db": 0.8
+      }
+    },
+    {
+      "id": "dish_return",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.55,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0,
+          "length": 0.3,
+          "pitch": 260,
+          "gain_db": -5.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 86.1,
+            "modes": 5,
+            "hardness": 0.72,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.02,
+          "length": 0.81,
+          "pitch": 880.0,
+          "gain_db": -5.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 78.8,
+            "modes": 5,
+            "hardness": 0.72,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.115,
+          "length": 0.99,
+          "pitch": 659.25,
+          "gain_db": -7.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0.115,
+          "length": 0.004,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.004,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 2200,
+            "q": 1.1
+          },
+          "gain_db": -16.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": -2.0,
+      "notes": "单颗撤回：轻木敲 + A5→E5 温润下行回盘。",
+      "vary": {
+        "pitch_cents": 18,
+        "time_pct": 2.5,
+        "gain_db": 1.0
+      }
+    },
+    {
+      "id": "dish_clear",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 44,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.0,
+          "length": 0.72,
+          "pitch": 880,
+          "gain_db": -6.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 44,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.065,
+          "length": 0.72,
+          "pitch": 740,
+          "gain_db": -7.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 44,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.135,
+          "length": 0.72,
+          "pitch": 620,
+          "gain_db": -8.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "brown"
+          },
+          "start": 0.02,
+          "length": 0.42,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.02,
+              1,
+              "db"
+            ],
+            [
+              0.252,
+              0.72,
+              "db"
+            ],
+            [
+              0.42,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 340,
+            "q": 0.7071
+          },
+          "gain_db": -13.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.45,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0.13,
+          "length": 0.32,
+          "pitch": 220,
+          "gain_db": -8.0
+        }
+      ],
+      "variants": 1,
+      "channels": 1,
+      "trim_db": -1.8,
+      "notes": "清空称量盘：三颗错峰滚回木槽，880/740/620Hz。",
+      "vary": {
+        "pitch_cents": 12,
+        "time_pct": 2.0,
+        "gain_db": 0.8
+      }
+    },
+    {
+      "id": "take_confirm",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.6,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0,
+          "length": 0.4,
+          "pitch": 210,
+          "gain_db": -3.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "sine"
+          },
+          "start": 0,
+          "length": 0.35,
+          "pitch": [
+            [
+              0,
+              95,
+              "exp"
+            ],
+            [
+              0.21,
+              58
+            ]
+          ],
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.002,
+              1,
+              "db"
+            ],
+            [
+              0.35,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 209.00000000000003,
+            "q": 0.7071
+          },
+          "gain_db": -7.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 70,
+            "modes": 5,
+            "hardness": 0.82,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.04,
+          "length": 0.396,
+          "pitch": 2637.0,
+          "gain_db": -12.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 90,
+            "modes": 5,
+            "hardness": 0.82,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.048,
+          "length": 0.432,
+          "pitch": 3951.1,
+          "gain_db": -13.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 91.9,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.07,
+          "length": 1.224,
+          "pitch": 587.33,
+          "gain_db": -4.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.158,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.07,
+          "length": 0.288,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.288,
+              0
+            ]
+          ],
+          "gain_db": -13.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.07,
+          "length": 0.432,
+          "pitch": 293.67,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.432,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1879.5,
+            "q": 0.7071
+          },
+          "gain_db": -20.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 156.9,
+            "modes": 5,
+            "hardness": 0.68,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.16,
+          "length": 1.394,
+          "pitch": 880.0,
+          "gain_db": -5.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.16,
+          "length": 0.492,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.492,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -21.0
+        }
+      ],
+      "variants": 1,
+      "channels": 1,
+      "trim_db": -1.8,
+      "notes": "确认拿取：木匣扎实合落 + 宝石入袋双碰 + D5→A5 轻和声。",
+      "vary": {
+        "pitch_cents": 12,
+        "time_pct": 2.0,
+        "gain_db": 0.8
+      }
+    },
+    {
+      "id": "card_glide_down",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "noise",
+            "color": "pink"
+          },
+          "start": 0,
+          "length": 0.14,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.012,
+              1,
+              "db"
+            ],
+            [
+              0.07,
+              0.72,
+              "db"
+            ],
+            [
+              0.14,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": [
+              [
+                0,
+                1100,
+                "exp"
+              ],
+              [
+                0.13,
+                680
+              ]
+            ],
+            "q": 1.8
+          },
+          "gain_db": 2.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.55,
+            "detune_cents": 5,
+            "t_d": 10
+          },
+          "start": 0.105,
+          "length": 0.38,
+          "pitch": 290,
+          "gain_db": -4.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0.105,
+          "length": 0.006,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.006,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 1400,
+            "q": 1.1
+          },
+          "gain_db": -9.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": -5.5,
+      "notes": "点牌入工作台：亚麻纸卡贴丝绒下滑 + 纸边轻落核桃木。",
+      "vary": {
+        "pitch_cents": 18,
+        "time_pct": 3.0,
+        "gain_db": 1.2
+      },
+      "chain": {
+        "eq": {
+          "high_cut_hz": 3000
+        }
+      }
+    },
+    {
+      "id": "card_glide_up",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "noise",
+            "color": "pink"
+          },
+          "start": 0,
+          "length": 0.12,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.008,
+              1,
+              "db"
+            ],
+            [
+              0.06,
+              0.72,
+              "db"
+            ],
+            [
+              0.12,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": [
+              [
+                0,
+                650,
+                "exp"
+              ],
+              [
+                0.11,
+                1250
+              ]
+            ],
+            "q": 1.7
+          },
+          "gain_db": 2.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.5,
+            "detune_cents": 5,
+            "t_d": 10
+          },
+          "start": 0.095,
+          "length": 0.36,
+          "pitch": 320,
+          "gain_db": -5.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0.095,
+          "length": 0.005,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.005,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 1600,
+            "q": 1.1
+          },
+          "gain_db": -11.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": -6.0,
+      "notes": "卡牌退回展区：上扬轻快滑纸 + 更轻盈的落点。",
+      "vary": {
+        "pitch_cents": 18,
+        "time_pct": 3.0,
+        "gain_db": 1.2
+      },
+      "chain": {
+        "eq": {
+          "high_cut_hz": 3000
+        }
+      }
+    },
+    {
+      "id": "card_flip",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0,
+          "length": 0.012,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.012,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 2500,
+            "q": 1.1
+          },
+          "gain_db": -9.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "pink"
+          },
+          "start": 0.045,
+          "length": 0.085,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.004,
+              1,
+              "db"
+            ],
+            [
+              0.038,
+              0.72,
+              "db"
+            ],
+            [
+              0.085,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": [
+              [
+                0.045,
+                900,
+                "exp"
+              ],
+              [
+                0.13,
+                1600
+              ]
+            ],
+            "q": 1.6
+          },
+          "gain_db": 2.5
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.58,
+            "detune_cents": 5,
+            "t_d": 10
+          },
+          "start": 0.11,
+          "length": 0.38,
+          "pitch": 300,
+          "gain_db": -4.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "white"
+          },
+          "start": 0.11,
+          "length": 0.006,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0004,
+              1,
+              "db"
+            ],
+            [
+              0.006,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": 1500,
+            "q": 1.1
+          },
+          "gain_db": -9.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": -5.5,
+      "notes": "补牌翻面：指尖捻卡微弹 → 翻面轻弧 → 俐落落槽木拍。",
+      "vary": {
+        "pitch_cents": 18,
+        "time_pct": 3.0,
+        "gain_db": 1.2
+      },
+      "chain": {
+        "eq": {
+          "high_cut_hz": 3200
+        }
+      }
+    },
+    {
+      "id": "buy_tier1",
+      "category": "ui",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.55,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0,
+          "length": 0.3,
+          "pitch": 250,
+          "gain_db": -5.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 89.4,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.02,
+          "length": 1.19,
+          "pitch": 587.33,
+          "gain_db": -3.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.154,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.02,
+          "length": 0.28,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.28,
+              0
+            ]
+          ],
+          "gain_db": -12.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.02,
+          "length": 0.42,
+          "pitch": 293.67,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.42,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1879.5,
+            "q": 0.7071
+          },
+          "gain_db": -19.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 181.7,
+            "modes": 5,
+            "hardness": 0.68,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.11,
+          "length": 1.615,
+          "pitch": 880.0,
+          "gain_db": -4.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.209,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.11,
+          "length": 0.38,
+          "pitch": 880.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.38,
+              0
+            ]
+          ],
+          "gain_db": -13.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.11,
+          "length": 0.57,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.57,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -20.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 57.5,
+            "modes": 5,
+            "hardness": 0.55,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.11,
+          "length": 1.53,
+          "pitch": 293.66,
+          "gain_db": -13.0
+        }
+      ],
+      "variants": 1,
+      "channels": 1,
+      "trim_db": -1.6,
+      "notes": "买 1 级牌：纸牌落定木拍 + D5→A5 铜铃/钢片琴两音。",
+      "vary": {
+        "pitch_cents": 10,
+        "time_pct": 1.5,
+        "gain_db": 0.8
+      }
+    },
+    {
+      "id": "buy_tier2",
+      "category": "ui",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.58,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0,
+          "length": 0.36,
+          "pitch": 240,
+          "gain_db": -4.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "sine"
+          },
+          "start": 0,
+          "length": 0.32,
+          "pitch": [
+            [
+              0,
+              110,
+              "exp"
+            ],
+            [
+              0.192,
+              68
+            ]
+          ],
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.002,
+              1,
+              "db"
+            ],
+            [
+              0.32,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 242.00000000000003,
+            "q": 0.7071
+          },
+          "gain_db": -10.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 95.8,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.02,
+          "length": 1.275,
+          "pitch": 587.33,
+          "gain_db": -3.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.165,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.02,
+          "length": 0.3,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.3,
+              0
+            ]
+          ],
+          "gain_db": -12.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.02,
+          "length": 0.45,
+          "pitch": 293.67,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.45,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1879.5,
+            "q": 0.7071
+          },
+          "gain_db": -19.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 136.7,
+            "modes": 5,
+            "hardness": 0.68,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.105,
+          "length": 1.445,
+          "pitch": 739.99,
+          "gain_db": -4.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.187,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.105,
+          "length": 0.34,
+          "pitch": 739.99,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.34,
+              0
+            ]
+          ],
+          "gain_db": -13.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.105,
+          "length": 0.51,
+          "pitch": 370.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.51,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2368.0,
+            "q": 0.7071
+          },
+          "gain_db": -20.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 220.0,
+            "modes": 5,
+            "hardness": 0.66,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.19,
+          "length": 1.955,
+          "pitch": 880.0,
+          "gain_db": -4.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.253,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.19,
+          "length": 0.46,
+          "pitch": 880.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.46,
+              0
+            ]
+          ],
+          "gain_db": -13.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.19,
+          "length": 0.69,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.69,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -20.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 63.8,
+            "modes": 5,
+            "hardness": 0.55,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.19,
+          "length": 1.7,
+          "pitch": 293.66,
+          "gain_db": -12.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 95.7,
+            "modes": 5,
+            "hardness": 0.55,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.19,
+          "length": 1.7,
+          "pitch": 440.0,
+          "gain_db": -13.0
+        }
+      ],
+      "variants": 1,
+      "channels": 1,
+      "trim_db": -1.6,
+      "notes": "买 2 级牌：木匣镶嵌 + D5→F#5→A5 三音上行 + D4/A4 暖底。",
+      "vary": {
+        "pitch_cents": 10,
+        "time_pct": 1.5,
+        "gain_db": 0.8
+      },
+      "chain": {
+        "delay": {
+          "time": 0.18,
+          "feedback": 0.22,
+          "mix": 0.12,
+          "damping_hz": 3600
+        }
+      }
+    },
+    {
+      "id": "buy_tier3",
+      "category": "ui",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 54.3,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.0,
+          "length": 1.445,
+          "pitch": 293.66,
+          "gain_db": -3.0,
+          "pan": -0.25
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.187,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.0,
+          "length": 0.34,
+          "pitch": 293.66,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.34,
+              0
+            ]
+          ],
+          "gain_db": -12.0,
+          "pan": -0.25
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.0,
+          "length": 0.51,
+          "pitch": 146.83,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.51,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 939.7,
+            "q": 0.7071
+          },
+          "gain_db": -19.0,
+          "pan": -0.25
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 81.3,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.105,
+          "length": 1.445,
+          "pitch": 440.0,
+          "gain_db": -3.0,
+          "pan": 0.25
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.187,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.105,
+          "length": 0.34,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.34,
+              0
+            ]
+          ],
+          "gain_db": -12.0,
+          "pan": 0.25
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.105,
+          "length": 0.51,
+          "pitch": 220.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.51,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1408.0,
+            "q": 0.7071
+          },
+          "gain_db": -19.0,
+          "pan": 0.25
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 108.5,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.21,
+          "length": 1.445,
+          "pitch": 587.33,
+          "gain_db": -3.0,
+          "pan": -0.35
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.187,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.21,
+          "length": 0.34,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.34,
+              0
+            ]
+          ],
+          "gain_db": -12.0,
+          "pan": -0.35
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.21,
+          "length": 0.51,
+          "pitch": 293.67,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.51,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1879.5,
+            "q": 0.7071
+          },
+          "gain_db": -19.0,
+          "pan": -0.35
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 136.7,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.315,
+          "length": 1.445,
+          "pitch": 739.99,
+          "gain_db": -4.0,
+          "pan": 0.35
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.187,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.315,
+          "length": 0.34,
+          "pitch": 739.99,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.34,
+              0
+            ]
+          ],
+          "gain_db": -13.0,
+          "pan": 0.35
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.315,
+          "length": 0.51,
+          "pitch": 370.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.51,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2368.0,
+            "q": 0.7071
+          },
+          "gain_db": -20.0,
+          "pan": 0.35
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 162.6,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.43,
+          "length": 1.445,
+          "pitch": 880.0,
+          "gain_db": -4.0,
+          "pan": -0.2
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.187,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.43,
+          "length": 0.34,
+          "pitch": 880.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.34,
+              0
+            ]
+          ],
+          "gain_db": -13.0,
+          "pan": -0.2
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.43,
+          "length": 0.51,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.51,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -20.0,
+          "pan": -0.2
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 280.9,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.55,
+          "length": 1.87,
+          "pitch": 1174.66,
+          "gain_db": -4.0,
+          "pan": 0.2
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.242,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.55,
+          "length": 0.44,
+          "pitch": 1174.66,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.44,
+              0
+            ]
+          ],
+          "gain_db": -13.0,
+          "pan": 0.2
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.55,
+          "length": 0.66,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.66,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -20.0,
+          "pan": 0.2
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 86.2,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.66,
+          "length": 2.295,
+          "pitch": 293.66,
+          "gain_db": -11.0,
+          "pan": -0.15
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 129.1,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.66,
+          "length": 2.295,
+          "pitch": 440.0,
+          "gain_db": -12.0,
+          "pan": 0.15
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 172.4,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.66,
+          "length": 2.295,
+          "pitch": 587.33,
+          "gain_db": -13.0,
+          "pan": -0.05
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 217.2,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.66,
+          "length": 2.295,
+          "pitch": 739.99,
+          "gain_db": -14.0,
+          "pan": 0.05
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 150,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.72,
+          "length": 0.63,
+          "pitch": 2349.3,
+          "gain_db": -22.0,
+          "pan": -0.4
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 150,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.8,
+          "length": 0.63,
+          "pitch": 2637.0,
+          "gain_db": -24.0,
+          "pan": 0.35
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 150,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.9,
+          "length": 0.63,
+          "pitch": 3136.0,
+          "gain_db": -25.0,
+          "pan": -0.2
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 150,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 1.0,
+          "length": 0.63,
+          "pitch": 3520.0,
+          "gain_db": -26.0,
+          "pan": 0.3
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 150,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 1.1,
+          "length": 0.63,
+          "pitch": 3951.1,
+          "gain_db": -28.0,
+          "pan": 0.0
+        }
+      ],
+      "variants": 1,
+      "channels": 2,
+      "trim_db": -1.2,
+      "notes": "买 3 级典藏大牌：D4→A4→D5→F#5→A5→D6 立体声鎏金琶音，暖厅余韵。",
+      "vary": {
+        "pitch_cents": 8,
+        "time_pct": 1.2,
+        "gain_db": 0.6
+      },
+      "chain": {
+        "room": {
+          "size": 1.35,
+          "decay": 1.15,
+          "mix": 0.22
+        }
+      }
+    },
+    {
+      "id": "reserve_card",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "noise",
+            "color": "pink"
+          },
+          "start": 0,
+          "length": 0.13,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.01,
+              1,
+              "db"
+            ],
+            [
+              0.065,
+              0.72,
+              "db"
+            ],
+            [
+              0.13,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": [
+              [
+                0,
+                950,
+                "exp"
+              ],
+              [
+                0.12,
+                700
+              ]
+            ],
+            "q": 1.6
+          },
+          "gain_db": 2.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 42,
+            "modes": 6,
+            "hardness": 0.92,
+            "ratios": [
+              1,
+              2.32,
+              3.71,
+              5.18,
+              7.05,
+              9.2
+            ],
+            "detune_cents": 3
+          },
+          "start": 0.105,
+          "length": 0.22,
+          "pitch": 1480,
+          "gain_db": -7.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 42,
+            "modes": 6,
+            "hardness": 0.92,
+            "ratios": [
+              1,
+              2.32,
+              3.71,
+              5.18,
+              7.05,
+              9.2
+            ],
+            "detune_cents": 3
+          },
+          "start": 0.137,
+          "length": 0.22,
+          "pitch": 1480,
+          "gain_db": -9.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 95.8,
+            "modes": 5,
+            "hardness": 0.66,
+            "ratios": [
+              1,
+              2.01,
+              3.02,
+              4.1,
+              5.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.155,
+          "length": 1.275,
+          "pitch": 587.33,
+          "gain_db": -6.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.165,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.155,
+          "length": 0.3,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.3,
+              0
+            ]
+          ],
+          "gain_db": -15.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.155,
+          "length": 0.45,
+          "pitch": 293.67,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.45,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1879.5,
+            "q": 0.7071
+          },
+          "gain_db": -22.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 153.0,
+            "modes": 5,
+            "hardness": 0.64,
+            "ratios": [
+              1,
+              2.01,
+              3.02,
+              4.1,
+              5.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.23,
+          "length": 1.36,
+          "pitch": 880.0,
+          "gain_db": -8.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.23,
+          "length": 0.48,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.48,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -24.0
+        }
+      ],
+      "variants": 1,
+      "channels": 1,
+      "trim_db": -1.8,
+      "notes": "明留发展牌：纸牌抽滑 + 黄铜锁扣两微击 + D5/A5 金锭微鸣。",
+      "vary": {
+        "pitch_cents": 12,
+        "time_pct": 2.0,
+        "gain_db": 0.8
+      },
+      "chain": {
+        "eq": {
+          "high_cut_hz": 5200
+        }
+      }
+    },
+    {
+      "id": "reserve_blind",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "noise",
+            "color": "pink"
+          },
+          "start": 0,
+          "length": 0.14,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.014,
+              1,
+              "db"
+            ],
+            [
+              0.077,
+              0.72,
+              "db"
+            ],
+            [
+              0.14,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": [
+              [
+                0,
+                480,
+                "exp"
+              ],
+              [
+                0.13,
+                780
+              ]
+            ],
+            "q": 0.9
+          },
+          "gain_db": 2.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "brown"
+          },
+          "start": 0.02,
+          "length": 0.3,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.02,
+              1,
+              "db"
+            ],
+            [
+              0.18,
+              0.72,
+              "db"
+            ],
+            [
+              0.3,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 260,
+            "q": 0.7071
+          },
+          "gain_db": -15.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 90.9,
+            "modes": 5,
+            "hardness": 0.62,
+            "ratios": [
+              1,
+              1.76,
+              2.68,
+              3.65,
+              4.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.1,
+          "length": 1.615,
+          "pitch": 440.0,
+          "gain_db": -7.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.209,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.1,
+          "length": 0.38,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.38,
+              0
+            ]
+          ],
+          "gain_db": -16.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.1,
+          "length": 0.57,
+          "pitch": 220.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.57,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1408.0,
+            "q": 0.7071
+          },
+          "gain_db": -23.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 143.3,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              1.76,
+              2.68,
+              3.65,
+              4.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.13,
+          "length": 1.7,
+          "pitch": 659.25,
+          "gain_db": -9.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.13,
+          "length": 0.6,
+          "pitch": 329.62,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2109.6,
+            "q": 0.7071
+          },
+          "gain_db": -25.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 225.5,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.16,
+          "length": 1.785,
+          "pitch": 987.77,
+          "gain_db": -10.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.16,
+          "length": 0.63,
+          "pitch": 493.88,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.63,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -26.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 105,
+            "modes": 5,
+            "hardness": 0.55,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.22,
+          "length": 1.08,
+          "pitch": 1174.66,
+          "gain_db": -16.0
+        }
+      ],
+      "variants": 1,
+      "channels": 1,
+      "trim_db": -2.2,
+      "notes": "盲留牌堆顶牌：丝绒暗抽 + A4/E5/B5 属九悬留轻和声。",
+      "vary": {
+        "pitch_cents": 10,
+        "time_pct": 2.0,
+        "gain_db": 0.8
+      }
+    },
+    {
+      "id": "return_gem",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 80.4,
+            "modes": 5,
+            "hardness": 0.68,
+            "ratios": [
+              1,
+              1.76,
+              2.68,
+              3.65,
+              4.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0,
+          "length": 0.85,
+          "pitch": 739.99,
+          "gain_db": -1.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.11,
+                0.25
+              ]
+            ]
+          },
+          "start": 0,
+          "length": 0.2,
+          "pitch": 739.99,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.2,
+              0
+            ]
+          ],
+          "gain_db": -10.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0,
+          "length": 0.3,
+          "pitch": 370.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.3,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2368.0,
+            "q": 0.7071
+          },
+          "gain_db": -17.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 79.2,
+            "modes": 5,
+            "hardness": 0.66,
+            "ratios": [
+              1,
+              1.76,
+              2.68,
+              3.65,
+              4.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.115,
+          "length": 1.054,
+          "pitch": 587.33,
+          "gain_db": -2.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.136,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.115,
+          "length": 0.248,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.248,
+              0
+            ]
+          ],
+          "gain_db": -11.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.115,
+          "length": 0.372,
+          "pitch": 293.67,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.372,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1879.5,
+            "q": 0.7071
+          },
+          "gain_db": -18.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.5,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0.115,
+          "length": 0.3,
+          "pitch": 240,
+          "gain_db": -9.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": -2.0,
+      "notes": "超额归还：F#5→D5 克制下行的温润玉石落回。",
+      "vary": {
+        "pitch_cents": 18,
+        "time_pct": 2.5,
+        "gain_db": 1.0
+      }
+    },
+    {
+      "id": "noble_visit",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "noise",
+            "color": "pink"
+          },
+          "start": 0,
+          "length": 0.2,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.025,
+              1,
+              "db"
+            ],
+            [
+              0.1,
+              0.72,
+              "db"
+            ],
+            [
+              0.2,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": [
+              [
+                0,
+                380,
+                "exp"
+              ],
+              [
+                0.16,
+                820
+              ]
+            ],
+            "q": 0.8
+          },
+          "gain_db": 2.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 95.7,
+            "modes": 5,
+            "hardness": 0.68,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.04,
+          "length": 1.7,
+          "pitch": 440.0,
+          "gain_db": -4.0,
+          "pan": -0.22
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.22,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.04,
+          "length": 0.4,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "gain_db": -13.0,
+          "pan": -0.22
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.04,
+          "length": 0.6,
+          "pitch": 220.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1408.0,
+            "q": 0.7071
+          },
+          "gain_db": -20.0,
+          "pan": -0.22
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 127.7,
+            "modes": 5,
+            "hardness": 0.68,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.1,
+          "length": 1.7,
+          "pitch": 587.33,
+          "gain_db": -4.0,
+          "pan": 0.18
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.22,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.1,
+          "length": 0.4,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "gain_db": -13.0,
+          "pan": 0.18
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.1,
+          "length": 0.6,
+          "pitch": 293.67,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1879.5,
+            "q": 0.7071
+          },
+          "gain_db": -20.0,
+          "pan": 0.18
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 160.9,
+            "modes": 5,
+            "hardness": 0.68,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.16,
+          "length": 1.7,
+          "pitch": 739.99,
+          "gain_db": -5.0,
+          "pan": -0.15
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.22,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.16,
+          "length": 0.4,
+          "pitch": 739.99,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "gain_db": -14.0,
+          "pan": -0.15
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.16,
+          "length": 0.6,
+          "pitch": 370.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2368.0,
+            "q": 0.7071
+          },
+          "gain_db": -21.0,
+          "pan": -0.15
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 191.3,
+            "modes": 5,
+            "hardness": 0.68,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.22,
+          "length": 1.7,
+          "pitch": 880.0,
+          "gain_db": -5.0,
+          "pan": 0.22
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.22,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.22,
+          "length": 0.4,
+          "pitch": 880.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "gain_db": -14.0,
+          "pan": 0.22
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.22,
+          "length": 0.6,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -21.0,
+          "pan": 0.22
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 293.7,
+            "modes": 5,
+            "hardness": 0.68,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.28,
+          "length": 1.955,
+          "pitch": 1174.66,
+          "gain_db": -6.0,
+          "pan": -0.08
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.253,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.28,
+          "length": 0.46,
+          "pitch": 1174.66,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.46,
+              0
+            ]
+          ],
+          "gain_db": -15.0,
+          "pan": -0.08
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.28,
+          "length": 0.69,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.69,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -22.0,
+          "pan": -0.08
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 170,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.33,
+          "length": 0.72,
+          "pitch": 3136.0,
+          "gain_db": -24.0,
+          "pan": 0.3
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 170,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.4,
+          "length": 0.72,
+          "pitch": 3520.0,
+          "gain_db": -26.0,
+          "pan": -0.3
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.62,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0.42,
+          "length": 0.5,
+          "pitch": 110,
+          "gain_db": -4.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "sine"
+          },
+          "start": 0.42,
+          "length": 0.5,
+          "pitch": [
+            [
+              0,
+              110,
+              "exp"
+            ],
+            [
+              0.3,
+              65
+            ]
+          ],
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.002,
+              1,
+              "db"
+            ],
+            [
+              0.5,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 242.00000000000003,
+            "q": 0.7071
+          },
+          "gain_db": -5.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 42,
+            "modes": 6,
+            "hardness": 0.92,
+            "ratios": [
+              1,
+              2.32,
+              3.71,
+              5.18,
+              7.05,
+              9.2
+            ],
+            "detune_cents": 3
+          },
+          "start": 0.42,
+          "length": 0.22,
+          "pitch": 1480,
+          "gain_db": -13.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 95.8,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.5,
+          "length": 2.55,
+          "pitch": 293.66,
+          "gain_db": -10.0,
+          "pan": -0.18
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 143.5,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.5,
+          "length": 2.55,
+          "pitch": 440.0,
+          "gain_db": -11.0,
+          "pan": 0.18
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 191.5,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.5,
+          "length": 2.55,
+          "pitch": 587.33,
+          "gain_db": -12.0,
+          "pan": -0.1
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 241.3,
+            "modes": 5,
+            "hardness": 0.6,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.5,
+          "length": 2.55,
+          "pitch": 739.99,
+          "gain_db": -13.0,
+          "pan": 0.1
+        }
+      ],
+      "variants": 1,
+      "channels": 2,
+      "trim_db": -1.2,
+      "notes": "贵族造访：丝绒微掠 + A4→D5→F#5→A5→D6 赞歌 + 黄铜火漆印落匣。",
+      "vary": {
+        "pitch_cents": 8,
+        "time_pct": 1.2,
+        "gain_db": 0.6
+      },
+      "chain": {
+        "room": {
+          "size": 1.35,
+          "decay": 1.18,
+          "mix": 0.24
+        }
+      }
+    },
+    {
+      "id": "turn_mine",
+      "category": "ui",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.6,
+            "detune_cents": 5,
+            "material": "wood"
+          },
+          "start": 0,
+          "length": 0.3,
+          "pitch": 360,
+          "gain_db": -5.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 107.5,
+            "modes": 5,
+            "hardness": 0.68,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.0,
+          "length": 1.275,
+          "pitch": 659.25,
+          "gain_db": -4.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.165,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.0,
+          "length": 0.3,
+          "pitch": 659.25,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.3,
+              0
+            ]
+          ],
+          "gain_db": -13.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.0,
+          "length": 0.45,
+          "pitch": 329.62,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.45,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2109.6,
+            "q": 0.7071
+          },
+          "gain_db": -20.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 191.3,
+            "modes": 5,
+            "hardness": 0.66,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.095,
+          "length": 1.7,
+          "pitch": 880.0,
+          "gain_db": -3.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.22,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.095,
+          "length": 0.4,
+          "pitch": 880.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "gain_db": -12.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.095,
+          "length": 0.6,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -19.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 86.1,
+            "modes": 5,
+            "hardness": 0.55,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.095,
+          "length": 1.53,
+          "pitch": 440.0,
+          "gain_db": -12.0
+        }
+      ],
+      "variants": 1,
+      "channels": 1,
+      "trim_db": -2.0,
+      "notes": "轮到我的回合：温润木琴 + 水晶铃 E5→A5，不打扰的双音提示。",
+      "vary": {
+        "pitch_cents": 10,
+        "time_pct": 1.5,
+        "gain_db": 0.8
+      }
+    },
+    {
+      "id": "velvet_mat",
+      "category": "foley",
+      "layers": [
+        {
+          "source": {
+            "type": "noise",
+            "color": "pink"
+          },
+          "start": 0,
+          "length": 0.48,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.02,
+              1,
+              "db"
+            ],
+            [
+              0.264,
+              0.72,
+              "db"
+            ],
+            [
+              0.48,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "bandpass",
+            "cutoff": [
+              [
+                0,
+                420,
+                "exp"
+              ],
+              [
+                0.18,
+                720,
+                "cos"
+              ],
+              [
+                0.34,
+                460
+              ]
+            ],
+            "q": 0.9
+          },
+          "gain_db": 3.0
+        },
+        {
+          "source": {
+            "type": "noise",
+            "color": "brown"
+          },
+          "start": 0.02,
+          "length": 0.42,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.03,
+              1,
+              "db"
+            ],
+            [
+              0.231,
+              0.72,
+              "db"
+            ],
+            [
+              0.42,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 220,
+            "q": 0.7071
+          },
+          "gain_db": -12.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "modes": 6,
+            "hardness": 0.4,
+            "detune_cents": 5,
+            "t_d": 10
+          },
+          "start": 0.06,
+          "length": 0.32,
+          "pitch": 190,
+          "gain_db": -10.0
+        }
+      ],
+      "variants": 3,
+      "channels": 1,
+      "trim_db": -4.5,
+      "notes": "丝绒桌垫展开/切页：厚绒布轻拂 + 极轻木托框滑动。",
+      "vary": {
+        "pitch_cents": 16,
+        "time_pct": 3.0,
+        "gain_db": 1.2
+      },
+      "chain": {
+        "eq": {
+          "high_cut_hz": 2400
+        }
+      }
+    },
+    {
+      "id": "victory_fanfare",
+      "category": "ui",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 127.7,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.0,
+          "length": 1.7,
+          "pitch": 587.33,
+          "gain_db": -3.0,
+          "pan": -0.25
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.22,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.0,
+          "length": 0.4,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "gain_db": -12.0,
+          "pan": -0.25
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.0,
+          "length": 0.6,
+          "pitch": 293.67,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1879.5,
+            "q": 0.7071
+          },
+          "gain_db": -19.0,
+          "pan": -0.25
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 160.9,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.13,
+          "length": 1.7,
+          "pitch": 739.99,
+          "gain_db": -3.0,
+          "pan": 0.25
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.22,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.13,
+          "length": 0.4,
+          "pitch": 739.99,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "gain_db": -12.0,
+          "pan": 0.25
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.13,
+          "length": 0.6,
+          "pitch": 370.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2368.0,
+            "q": 0.7071
+          },
+          "gain_db": -19.0,
+          "pan": 0.25
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 191.3,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.26,
+          "length": 1.7,
+          "pitch": 880.0,
+          "gain_db": -3.0,
+          "pan": -0.1
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.22,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.26,
+          "length": 0.4,
+          "pitch": 880.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "gain_db": -12.0,
+          "pan": -0.1
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.26,
+          "length": 0.6,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -19.0,
+          "pan": -0.1
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 214.7,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.42,
+          "length": 1.7,
+          "pitch": 987.77,
+          "gain_db": -4.0,
+          "pan": 0.3
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.22,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.42,
+          "length": 0.4,
+          "pitch": 987.77,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "gain_db": -13.0,
+          "pan": 0.3
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.42,
+          "length": 0.6,
+          "pitch": 493.88,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -20.0,
+          "pan": 0.3
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 191.3,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.54,
+          "length": 1.7,
+          "pitch": 880.0,
+          "gain_db": -4.0,
+          "pan": -0.3
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.22,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.54,
+          "length": 0.4,
+          "pitch": 880.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.4,
+              0
+            ]
+          ],
+          "gain_db": -13.0,
+          "pan": -0.3
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.54,
+          "length": 0.6,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.6,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -20.0,
+          "pan": -0.3
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 370.3,
+            "modes": 5,
+            "hardness": 0.7,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.66,
+          "length": 2.465,
+          "pitch": 1174.66,
+          "gain_db": -3.0,
+          "pan": 0.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.303,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.66,
+          "length": 0.55,
+          "pitch": 1174.66,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.55,
+              0
+            ]
+          ],
+          "gain_db": -12.0,
+          "pan": 0.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.66,
+          "length": 0.75,
+          "pitch": 587.33,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.75,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 2400.0,
+            "q": 0.7071
+          },
+          "gain_db": -19.0,
+          "pan": 0.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 51.1,
+            "modes": 5,
+            "hardness": 0.55,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.0,
+          "length": 2.72,
+          "pitch": 146.83,
+          "gain_db": -12.0,
+          "pan": -0.05
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 95.8,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.66,
+          "length": 2.55,
+          "pitch": 293.66,
+          "gain_db": -9.0,
+          "pan": 0.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 197.9,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.66,
+          "length": 2.635,
+          "pitch": 587.33,
+          "gain_db": -10.0,
+          "pan": -0.2
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 249.3,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.66,
+          "length": 2.635,
+          "pitch": 739.99,
+          "gain_db": -11.0,
+          "pan": 0.2
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 296.5,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.66,
+          "length": 2.635,
+          "pitch": 880.0,
+          "gain_db": -11.0,
+          "pan": -0.1
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 395.8,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.66,
+          "length": 2.635,
+          "pitch": 1174.66,
+          "gain_db": -12.0,
+          "pan": 0.1
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 180,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.82,
+          "length": 0.9,
+          "pitch": 2349.3,
+          "gain_db": -23.0,
+          "pan": -0.35
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 180,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 0.94,
+          "length": 0.9,
+          "pitch": 2637.0,
+          "gain_db": -25.0,
+          "pan": 0.3
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 180,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              1.98,
+              3.01,
+              4.28,
+              5.8
+            ],
+            "detune_cents": 4
+          },
+          "start": 1.06,
+          "length": 0.9,
+          "pitch": 3136.0,
+          "gain_db": -26.0,
+          "pan": -0.15
+        }
+      ],
+      "variants": 1,
+      "channels": 2,
+      "trim_db": -1.0,
+      "notes": "终局胜利：D5-F#5-A5 → B5-A5-D6 两段式凯旋，D3/D4 托底，完整衰落。",
+      "vary": {
+        "pitch_cents": 8,
+        "time_pct": 1.2,
+        "gain_db": 0.6
+      },
+      "chain": {
+        "room": {
+          "size": 1.35,
+          "decay": 1.35,
+          "mix": 0.26
+        }
+      }
+    },
+    {
+      "id": "game_end",
+      "category": "ui",
+      "layers": [
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 100.4,
+            "modes": 5,
+            "hardness": 0.62,
+            "ratios": [
+              1,
+              1.76,
+              2.68,
+              3.65,
+              4.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.0,
+          "length": 1.785,
+          "pitch": 440.0,
+          "gain_db": -3.0,
+          "pan": -0.12
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.231,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.0,
+          "length": 0.42,
+          "pitch": 440.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.42,
+              0
+            ]
+          ],
+          "gain_db": -12.0,
+          "pan": -0.12
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.0,
+          "length": 0.63,
+          "pitch": 220.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.63,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1408.0,
+            "q": 0.7071
+          },
+          "gain_db": -19.0,
+          "pan": -0.12
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 84.5,
+            "modes": 5,
+            "hardness": 0.62,
+            "ratios": [
+              1,
+              1.76,
+              2.68,
+              3.65,
+              4.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.18,
+          "length": 1.785,
+          "pitch": 369.99,
+          "gain_db": -4.0,
+          "pan": 0.12
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.231,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.18,
+          "length": 0.42,
+          "pitch": 369.99,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.42,
+              0
+            ]
+          ],
+          "gain_db": -13.0,
+          "pan": 0.12
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.18,
+          "length": 0.63,
+          "pitch": 185.0,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.63,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1184.0,
+            "q": 0.7071
+          },
+          "gain_db": -20.0,
+          "pan": 0.12
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 67.0,
+            "modes": 5,
+            "hardness": 0.62,
+            "ratios": [
+              1,
+              1.76,
+              2.68,
+              3.65,
+              4.9
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.36,
+          "length": 1.785,
+          "pitch": 293.66,
+          "gain_db": -3.0,
+          "pan": 0.0
+        },
+        {
+          "source": {
+            "type": "fm",
+            "ratio": 2.0,
+            "index": [
+              [
+                0,
+                2.1,
+                "db"
+              ],
+              [
+                0.231,
+                0.25
+              ]
+            ]
+          },
+          "start": 0.36,
+          "length": 0.42,
+          "pitch": 293.66,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0015,
+              1,
+              "db"
+            ],
+            [
+              0.42,
+              0
+            ]
+          ],
+          "gain_db": -12.0,
+          "pan": 0.0
+        },
+        {
+          "source": {
+            "type": "osc",
+            "wave": "triangle"
+          },
+          "start": 0.36,
+          "length": 0.63,
+          "pitch": 146.83,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.0025,
+              1,
+              "db"
+            ],
+            [
+              0.63,
+              0
+            ]
+          ],
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 939.7,
+            "q": 0.7071
+          },
+          "gain_db": -19.0,
+          "pan": 0.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 44.7,
+            "modes": 5,
+            "hardness": 0.52,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.36,
+          "length": 2.38,
+          "pitch": 146.83,
+          "gain_db": -12.0,
+          "pan": 0.0
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 83.0,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.44,
+          "length": 2.21,
+          "pitch": 293.66,
+          "gain_db": -10.0,
+          "pan": -0.15
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 124.3,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.44,
+          "length": 2.21,
+          "pitch": 440.0,
+          "gain_db": -11.0,
+          "pan": 0.15
+        },
+        {
+          "source": {
+            "type": "modal",
+            "t_d": 166.0,
+            "modes": 5,
+            "hardness": 0.58,
+            "ratios": [
+              1,
+              2.0,
+              3.0,
+              4.02,
+              5.97
+            ],
+            "detune_cents": 4.0
+          },
+          "start": 0.44,
+          "length": 2.21,
+          "pitch": 587.33,
+          "gain_db": -12.0,
+          "pan": 0.0
+        }
+      ],
+      "variants": 1,
+      "channels": 2,
+      "trim_db": -1.2,
+      "notes": "终局收官：A4→F#4→D4 暖木琴/钢片琴轻柔落幕和弦。",
+      "vary": {
+        "pitch_cents": 8,
+        "time_pct": 1.2,
+        "gain_db": 0.6
+      },
+      "chain": {
+        "room": {
+          "size": 1.35,
+          "decay": 1.15,
+          "mix": 0.22
+        }
+      }
+    }
+  ],
+  "flows": [
+    {
+      "name": "落盘三连",
+      "sounds": [
+        "gem_ruby",
+        "gem_sapphire",
+        "gem_gold"
+      ],
+      "gap": 0.12
+    },
+    {
+      "name": "点牌翻面",
+      "sounds": [
+        "card_glide_down",
+        "card_flip",
+        "card_glide_up"
+      ],
+      "gap": 0.2
+    },
+    {
+      "name": "买牌高光",
+      "sounds": [
+        "buy_tier1",
+        "buy_tier2",
+        "buy_tier3"
+      ],
+      "gap": 0.45
+    },
+    {
+      "name": "贵族造访收官",
+      "sounds": [
+        "noble_visit",
+        "victory_fanfare",
+        "game_end"
+      ],
+      "gap": 0.6
+    }
+  ]
+}

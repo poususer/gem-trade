@@ -1,0 +1,827 @@
+/* A3 DOM 动画舞台：固定视口、完全穿透、只做 transform / opacity 合成动画。 */
+.a3-stage {
+  --a3-z: 40;
+  --dl-serif: STSong, SimSun, Georgia, serif;
+  --dl-ink: #382e25;
+  --dl-quiet: #615340;
+  --dl-rule: #c4b49b;
+  position: fixed;
+  inset: 0;
+  z-index: var(--a3-z);
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: layout style paint;
+  perspective: 1100px;
+  font-family: "Microsoft YaHei", sans-serif;
+}
+
+.a3-stage *,
+.a3-stage *::before,
+.a3-stage *::after {
+  box-sizing: border-box;
+}
+
+.a3-stage__layer {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+
+.a3-stage img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.a3-fly {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: block;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-scaler {
+  position: absolute;
+  inset: 0;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.a3-fly--card {
+  perspective: 900px;
+}
+
+/* 宝石本体与光晕 */
+.a3-fly--gem .a3-scaler {
+  display: grid;
+  place-items: center;
+}
+
+.a3-gem-halo {
+  position: absolute;
+  inset: -24%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 42% 38%, #fffdf2 0 12%, var(--a3-tint) 38%, transparent 68%);
+  opacity: 0.46;
+  filter: blur(3px);
+  mix-blend-mode: screen;
+}
+
+.a3-fly--daylight .a3-gem-halo {
+  opacity: 0.34;
+  background: radial-gradient(
+    circle at 42% 38%,
+    #fffdf2 0 13%,
+    #ffe6b0 31%,
+    var(--a3-tint) 52%,
+    transparent 69%
+  );
+  filter: blur(4px);
+}
+
+.a3-fly--gala .a3-gem-halo {
+  opacity: 0.56;
+}
+
+.a3-gem {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 5px 4px rgba(41, 23, 43, 0.32)) drop-shadow(0 0 7px var(--a3-tint));
+}
+
+.a3-count {
+  position: absolute;
+  z-index: 3;
+  top: -0.18em;
+  right: -0.52em;
+  padding: 0.14em 0.38em;
+  border: 1px solid #e3b872;
+  border-radius: 999px;
+  background: #2f332e;
+  color: #fff3d5;
+  font: 700 12px/1.1 Georgia, var(--dl-serif);
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(27, 18, 8, 0.4);
+}
+
+/* 流光拖尾 */
+.a3-trail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  border-radius: 999px;
+  opacity: 0;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-trail--daylight {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 240, 196, 0) 0%,
+    rgba(255, 218, 140, 0.2) 34%,
+    rgba(255, 231, 170, 0.65) 72%,
+    rgba(255, 253, 235, 0.92) 100%
+  );
+  filter: blur(4px) drop-shadow(0 0 6px rgba(255, 219, 146, 0.55));
+  mix-blend-mode: screen;
+}
+
+.a3-trail--gala {
+  background: linear-gradient(
+    90deg,
+    rgba(244, 122, 194, 0) 0%,
+    rgba(182, 141, 249, 0.34) 24%,
+    rgba(117, 196, 250, 0.56) 49%,
+    rgba(139, 232, 212, 0.66) 71%,
+    rgba(255, 243, 196, 0.96) 100%
+  );
+  filter: blur(2.5px) saturate(1.28) drop-shadow(0 0 8px rgba(246, 205, 255, 0.72));
+  mix-blend-mode: screen;
+}
+
+.a3-spark {
+  position: absolute;
+  z-index: 3;
+  width: 8px;
+  height: 8px;
+  opacity: 0;
+  clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%);
+  background: #fff8dd;
+  filter: drop-shadow(0 0 4px #ffe6a8);
+  transform: translate(-50%, -50%);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-spark--soft {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  clip-path: none;
+  background: #ffe9b7;
+  filter: blur(1px) drop-shadow(0 0 5px #ffd98d);
+}
+
+.a3-spark--gala {
+  background: linear-gradient(145deg, #fffdf2, #ffe29a 46%, #e7b7ff);
+  filter: drop-shadow(0 0 5px #ffdf9e) drop-shadow(0 0 8px rgba(186, 136, 255, 0.6));
+}
+
+/* 卡牌正反面 */
+.a3-card {
+  position: absolute;
+  inset: 0;
+  font-size: calc(var(--a3-card-w, 150px) * 0.08);
+  transform-style: preserve-3d;
+}
+
+.a3-card__inner {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.a3-card__side {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border: 1px solid #fff2c4;
+  border-radius: 6px;
+  background: #fbf4e8;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  box-shadow:
+    0 8px 18px rgba(48, 30, 24, 0.42),
+    0 0 10px rgba(255, 207, 119, 0.42),
+    inset 0 0 0 1px rgba(122, 89, 48, 0.2);
+}
+
+.a3-card__front {
+  transform: rotateY(0deg);
+}
+
+.a3-card__back {
+  transform: rotateY(180deg);
+}
+
+/* 工坊牌背 */
+.a3-card-back {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 5px;
+  background:
+    radial-gradient(circle at 50% 38%, rgba(255, 247, 215, 0.2), transparent 52%),
+    repeating-linear-gradient(45deg, rgba(255, 228, 160, 0.13) 0 2px, transparent 2px 10px),
+    repeating-linear-gradient(-45deg, rgba(255, 228, 160, 0.07) 0 1px, transparent 1px 9px),
+    linear-gradient(145deg, #37624f, #1e4036 54%, #17342c);
+  color: #f7e6b4;
+  text-align: center;
+}
+
+.a3-card-back::before {
+  content: "";
+  position: absolute;
+  inset: 7%;
+  border: 1px solid rgba(247, 218, 151, 0.58);
+  border-radius: 3px;
+  box-shadow:
+    inset 0 0 0 2px rgba(247, 218, 151, 0.13),
+    inset 0 0 18px rgba(255, 228, 160, 0.08);
+}
+
+.a3-card-back__rule {
+  position: absolute;
+  top: 15%;
+  left: 17%;
+  width: 66%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(247, 218, 151, 0.72), transparent);
+}
+
+.a3-card-back__rule--bottom {
+  top: auto;
+  bottom: 15%;
+}
+
+.a3-card-back__emblem {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 2.9em;
+  height: 2.9em;
+  border: 1px solid rgba(247, 218, 151, 0.72);
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 32%, rgba(255, 249, 220, 0.22), rgba(25, 52, 43, 0.58));
+  box-shadow:
+    0 0 0 0.28em rgba(247, 218, 151, 0.08),
+    0 0 10px rgba(255, 227, 157, 0.22);
+  color: #ffe8ad;
+  font: 1.38em/1 Georgia, serif;
+}
+
+.a3-card-back__tier {
+  position: absolute;
+  top: 5%;
+  right: 9%;
+  z-index: 1;
+  color: rgba(255, 235, 184, 0.92);
+  font: 700 0.9em/1 Georgia, serif;
+}
+
+.a3-card-back__label {
+  position: absolute;
+  bottom: 7%;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  color: rgba(255, 238, 193, 0.9);
+  font: 0.62em/1 var(--dl-serif);
+  letter-spacing: 0.28em;
+  text-indent: 0.28em;
+}
+
+/* 真实日光工坊卡面（复用 DaylightCardFace 的结构与类名） */
+.a3-stage .dl-art {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-position: center 42%;
+  background-size: cover;
+}
+
+.a3-stage .dl-art-canvas {
+  position: absolute;
+  inset: 0;
+  background-position: center 42%;
+  background-size: cover;
+}
+
+.a3-buy-glow {
+  position: absolute;
+  inset: -16%;
+  z-index: 0;
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 50% 46%, rgba(255, 248, 217, 0.95) 0 18%, rgba(255, 205, 110, 0.72) 44%, rgba(255, 182, 72, 0) 72%),
+    conic-gradient(from 12deg, rgba(255, 239, 181, 0.42), rgba(255, 198, 92, 0.1), rgba(255, 239, 181, 0.42));
+  filter: blur(8px);
+  opacity: 0;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+.a3-fly--reserve-focus .a3-card__side {
+  box-shadow:
+    0 8px 18px rgba(48, 30, 24, 0.42),
+    0 0 18px rgba(255, 211, 122, 0.72),
+    inset 0 0 0 1px rgba(255, 239, 191, 0.58);
+}
+
+.a3-reduced-refill-face {
+  z-index: 2;
+}
+
+.a3-stage .dl-art .dl-fame {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  z-index: 2;
+  padding: 2px 6px;
+  border-radius: 9px 3px;
+  background: #ede0ec;
+  color: #653c68;
+  box-shadow: inset 0 0 0 1px #c7a6c4;
+  font: 600 11px/1.2 Georgia, var(--dl-serif);
+  white-space: nowrap;
+}
+
+.a3-stage .dl-art .dl-bonus {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  padding: 2px;
+  object-fit: contain;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 253, 247, 0.96), rgba(239, 225, 198, 0.92));
+  border: 1px solid rgba(180, 146, 94, 0.65);
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(38, 25, 13, 0.45);
+}
+
+.a3-stage .dl-card-footer {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 18px 5px 5px;
+  background: linear-gradient(
+    to top,
+    rgba(28, 20, 12, 0.82) 0%,
+    rgba(28, 20, 12, 0.48) 54%,
+    rgba(28, 20, 12, 0) 100%
+  );
+}
+
+.a3-stage .dl-card-footer strong {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  padding: 0 2px;
+  color: #fff9eb;
+  font: 600 13px/1.15 var(--dl-serif);
+  letter-spacing: 0.06em;
+  text-overflow: ellipsis;
+  text-align: left;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(18, 12, 6, 0.8);
+}
+
+.a3-stage .dl-cost {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: #322b23;
+  font: bold 13px/1.05 Georgia, serif;
+}
+
+.a3-stage .dl-cost-medallions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.a3-stage .dl-cost-chip {
+  --gem-ring: #b4925e;
+  --gem-num: #2d2318;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 19px;
+  padding: 1px 5px 1px 2px;
+  border: 1.5px solid var(--gem-ring);
+  border-radius: 999px;
+  background: radial-gradient(circle at 32% 28%, rgba(255, 253, 246, 0.96), rgba(244, 232, 206, 0.92));
+  box-shadow: 0 2px 5px rgba(24, 15, 7, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  flex: none;
+}
+
+.a3-stage .dl-cost-chip[data-gem="0"] { --gem-ring: #be3f58; --gem-num: #7f1d32; }
+.a3-stage .dl-cost-chip[data-gem="1"] { --gem-ring: #2f66ad; --gem-num: #1c4174; }
+.a3-stage .dl-cost-chip[data-gem="2"] { --gem-ring: #227e62; --gem-num: #145340; }
+.a3-stage .dl-cost-chip[data-gem="3"] { --gem-ring: #6d85a6; --gem-num: #364a63; }
+.a3-stage .dl-cost-chip[data-gem="4"] { --gem-ring: #834da3; --gem-num: #532a6d; }
+.a3-stage .dl-cost-chip[data-gem="5"] { --gem-ring: #b58429; --gem-num: #6e4c10; }
+
+.a3-stage .dl-cost-chip img {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 1px rgba(28, 18, 8, 0.28));
+}
+
+.a3-stage .dl-cost-num {
+  color: var(--gem-num);
+  font: 700 12px/1 Georgia, serif;
+  font-style: normal;
+}
+
+.a3-stage .dl-cost-free {
+  padding: 2px 7px;
+  border: 1px solid #b89b6d;
+  border-radius: 999px;
+  background: rgba(255, 251, 240, 0.9);
+  color: #4f412e;
+  font: 600 10px/1.1 var(--dl-serif);
+}
+
+/* 贵族徽章 */
+.a3-noble {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12em;
+  font-size: calc(var(--a3-noble-w, 64px) * 0.14);
+}
+
+.a3-noble__aura {
+  position: absolute;
+  inset: -38% -30%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 46%, rgba(255, 244, 200, 0.36), transparent 34%),
+    radial-gradient(circle at 50% 50%, rgba(198, 137, 251, 0.62), rgba(198, 137, 251, 0) 70%);
+  filter: blur(2px);
+  mix-blend-mode: screen;
+}
+
+.a3-noble__cameo {
+  position: relative;
+  z-index: 1;
+  width: 4.2em;
+  height: 4.2em;
+  object-fit: cover;
+  border: 2px solid #f2d78f;
+  border-radius: 48% 48% 42% 42% / 40% 40% 55% 55%;
+  box-shadow:
+    0 0 16px rgba(157, 77, 255, 0.66),
+    0 0 5px #fadc8a,
+    inset 0 0 6px rgba(255, 246, 216, 0.85);
+}
+
+.a3-noble__name {
+  position: relative;
+  z-index: 2;
+  max-width: 7em;
+  overflow: hidden;
+  padding: 0.08em 0.38em;
+  border: 1px solid rgba(233, 198, 122, 0.8);
+  border-radius: 999px;
+  background: rgba(47, 38, 56, 0.9);
+  color: #ffeec1;
+  font: 0.9em/1.2 var(--dl-serif);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(31, 18, 45, 0.36);
+}
+
+/* 落点涟漪 */
+.a3-ripple {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--a3-tint);
+  border-radius: 50%;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  box-shadow:
+    inset 0 0 10px var(--a3-tint),
+    0 0 12px var(--a3-tint);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-ripple::before,
+.a3-ripple::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 118%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--a3-tint), transparent);
+  transform: translate(-50%, -50%);
+  opacity: 0.78;
+}
+
+.a3-ripple::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.a3-ripple--gala::before {
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.a3-ripple--gala::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+
+/* 减弱动效 / 柔光起止脉冲与温和短距淡移 */
+.a3-pulse {
+  position: absolute;
+  z-index: 4;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0 10%, var(--a3-tint) 36%, transparent 72%);
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  filter: blur(0.6px);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-pulse--origin {
+  border: 1.5px solid var(--a3-tint);
+  box-shadow: 0 0 12px var(--a3-tint);
+}
+
+.a3-pulse--target {
+  border: 2px solid var(--a3-tint);
+  box-shadow: inset 0 0 10px var(--a3-tint), 0 0 16px var(--a3-tint);
+}
+
+.a3-pulse__label {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border: 1px solid rgba(185, 150, 92, 0.72);
+  border-radius: 999px;
+  background: rgba(255, 250, 237, 0.96);
+  color: #52402a;
+  font: 600 10px/1.15 var(--dl-serif);
+  white-space: nowrap;
+  box-shadow: 0 2px 7px rgba(54, 36, 18, 0.22);
+}
+
+.a3-reduced-glide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-reduced-glide--gem {
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 253, 245, 0.72) 0 38%, transparent 74%);
+  box-shadow: 0 0 12px var(--a3-tint);
+}
+
+.a3-reduced-glide--gem img {
+  width: 82%;
+  height: 82%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 4px rgba(36, 24, 14, 0.26));
+}
+
+.a3-reduced-glide--card {
+  border: 1.5px solid #e7c989;
+  border-radius: 6px;
+  background: linear-gradient(145deg, rgba(255, 251, 240, 0.96), rgba(242, 229, 200, 0.94));
+  box-shadow: 0 4px 12px rgba(42, 28, 16, 0.26), 0 0 10px rgba(240, 198, 114, 0.42);
+  overflow: hidden;
+}
+
+.a3-reduced-glide--noble {
+  border-radius: 12px;
+  box-shadow: 0 0 14px rgba(198, 137, 251, 0.56);
+}
+
+/* 对手/AI 起终点高亮与动作胶囊 */
+.a3-origin-glow {
+  position: absolute;
+  z-index: 2;
+  border: 2px solid var(--a3-tint);
+  border-radius: 10px;
+  background: radial-gradient(circle, rgba(255, 252, 240, 0.36) 0 28%, transparent 74%);
+  box-shadow: 0 0 14px var(--a3-tint), inset 0 0 10px var(--a3-tint);
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-seat-glow {
+  position: absolute;
+  z-index: 2;
+  border: 2px solid var(--a3-tint);
+  border-radius: 10px;
+  box-shadow: 0 0 16px var(--a3-tint), inset 0 0 12px rgba(255, 243, 206, 0.45);
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-seat-pill {
+  position: absolute;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  padding: 3px 9px;
+  border: 1.5px solid var(--a3-tint);
+  border-radius: 999px;
+  background: rgba(255, 251, 241, 0.97);
+  color: #3d2e1e;
+  font: 600 11px/1.2 var(--dl-serif);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 12px rgba(45, 31, 14, 0.26), 0 0 8px rgba(240, 198, 114, 0.35);
+  transform: translate(-50%, 0);
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.a3-seat-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--a3-tint);
+  flex: none;
+}
+
+/* 手机隐藏色回退徽记旁的微气泡 */
+.a3-bubble {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 190px;
+  padding: 3px 7px 3px 4px;
+  border: 1px solid #d9bd8d;
+  border-radius: 999px;
+  background: rgba(255, 250, 238, 0.97);
+  color: #4e3a26;
+  font: 600 11px/1.15 var(--dl-serif);
+  white-space: nowrap;
+  box-shadow:
+    0 3px 10px rgba(57, 40, 20, 0.3),
+    inset 0 0 0 1px rgba(255, 253, 245, 0.9);
+  transform: translate(-50%, -100%);
+  opacity: 0;
+  pointer-events: none;
+  animation: a3-bubble-life 0.78s cubic-bezier(0.2, 0.72, 0.3, 1) both;
+}
+
+.a3-bubble img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 1px rgba(45, 30, 12, 0.26));
+}
+
+.a3-bubble b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.a3-bubble__mini-back {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 18px;
+  border: 1px solid #e2c687;
+  border-radius: 2px;
+  background:
+    repeating-linear-gradient(45deg, rgba(255, 228, 160, 0.18) 0 1px, transparent 1px 5px),
+    linear-gradient(145deg, #37624f, #1e4036);
+  color: #ffe8ad;
+  font: 9px/1 Georgia, serif;
+}
+
+.a3-bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 7px;
+  height: 7px;
+  border-right: 1px solid #d9bd8d;
+  border-bottom: 1px solid #d9bd8d;
+  background: inherit;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.a3-mote {
+  position: absolute;
+  z-index: 3;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--a3-tint);
+  filter: drop-shadow(0 0 4px var(--a3-tint));
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+@keyframes a3-bubble-life {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% + 6px)) scale(0.92);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1);
+  }
+  78% {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% - 4px)) scale(1);
+  }
+}
+
+@media (max-width: 760px) {
+  .a3-bubble {
+    max-width: 156px;
+    padding: 2px 6px 2px 3px;
+    font-size: 9px;
+  }
+
+  .a3-bubble img {
+    width: 15px;
+    height: 15px;
+  }
+
+  .a3-stage .dl-art .dl-fame {
+    padding: 1px 4px;
+    font-size: 9px;
+  }
+
+  .a3-stage .dl-art .dl-bonus {
+    width: 18px;
+    height: 18px;
+  }
+
+  .a3-stage .dl-card-footer {
+    padding: 14px 4px 4px;
+  }
+
+  .a3-stage .dl-card-footer strong {
+    font-size: 11px;
+  }
+
+  .a3-stage .dl-cost-chip {
+    height: 16px;
+    padding-right: 4px;
+  }
+
+  .a3-stage .dl-cost-chip img {
+    width: 11px;
+    height: 11px;
+  }
+
+  .a3-stage .dl-cost-num {
+    font-size: 10px;
+  }
+}

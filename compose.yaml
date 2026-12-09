@@ -1,0 +1,15 @@
+services:
+  game:
+    build: .
+    ports:
+      - "${GAME_PORT:-8080}:8080"
+    environment:
+      INVITE_ORIGIN: ${INVITE_ORIGIN:-}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11435}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:4b}
+      BAILIAN_BASE_URL: ${BAILIAN_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      BAILIAN_API_KEY: ${BAILIAN_API_KEY:-}
+      BAILIAN_MODEL: ${BAILIAN_MODEL:-qwen4-max}
+      BAILIAN_MODELS: ${BAILIAN_MODELS:-qwen4-max,glm-5.4,kimi-k3.1-pro,deepseek-v4.1-flash-1017,deepseek-v4.1-flash,qwen4-35b-a3b,qwen3.8-omni-flash}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

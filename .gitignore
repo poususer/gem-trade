@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.tmp-*
+*.log
+scripts/__pycache__/
+scripts/sfx-render-v2/

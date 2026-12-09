@@ -1,0 +1,741 @@
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { cp, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { WebSocket } from "ws";
+
+const grace = 350;
+const calls = [];
+let handleSlow, fixture, modelServer, gameServer, url;
+
+before(async () => {
+  modelServer = http.createServer(async (req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/api/tags") {
+      res.end(JSON.stringify({ models: ["failing", "healthy", "slow"].map((name) => ({ name })) }));
+      return;
+    }
+    if (req.url === "/models") {
+      res.statusCode = 503;
+      res.end(JSON.stringify({ error: { message: "fixture catalog unavailable" } }));
+      return;
+    }
+    const payload = JSON.parse(await Array.fromAsync(req).then((chunks) => Buffer.concat(chunks)));
+    const board = JSON.parse(payload.messages[1].content);
+    calls.push({ model: payload.model, seq: board.seq });
+    if (payload.model === "failing") {
+      res.statusCode = 503;
+      res.end(JSON.stringify({ error: { message: "fixture model unavailable" } }));
+      return;
+    }
+    if (payload.model === "slow") await handleSlow?.();
+    const message = { content: JSON.stringify({ action: board.actions[0][0] }) };
+    res.end(JSON.stringify(req.url === "/chat/completions" ? { choices: [{ message }] } : { message }));
+  }).listen(0, "127.0.0.1");
+  await once(modelServer, "listening");
+
+  fixture = await mkdtemp(join(tmpdir(), "gem-resilience-"));
+  await cp(new URL("../server", import.meta.url), join(fixture, "server"), { recursive: true });
+  await writeFile(join(fixture, "package.json"), '{"type":"module"}');
+  await symlink(fileURLToPath(new URL("../node_modules", import.meta.url)),
+    join(fixture, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  gameServer = spawn(process.execPath, ["server/app.js"], {
+    cwd: fixture,
+    env: {
+      PORT: "0",
+      OLLAMA_URL: `http://127.0.0.1:${modelServer.address().port}`,
+      OLLAMA_MODEL: "healthy",
+      BAILIAN_BASE_URL: `http://127.0.0.1:${modelServer.address().port}`,
+      BAILIAN_API_KEY: "fixture-bailian-key",
+      BAILIAN_MODEL: "cloud-healthy",
+      BAILIAN_MODELS: "cloud-healthy,cloud-backup",
+      HOST_RECONNECT_GRACE_MS: String(grace),
+      PLAYER_RECONNECT_GRACE_MS: "50",
+      AI_TURN_DELAY_MS: "5",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const port = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(Error("等待测试服务启动超时")), 5000);
+    gameServer.on("error", reject);
+    gameServer.on("exit", (code) => reject(Error(`测试服务退出 ${code}`)));
+    gameServer.stderr.on("data", (chunk) => reject(Error(String(chunk))));
+    let output = "";
+    gameServer.stdout.on("data", (chunk) => {
+      output += chunk;
+      const match = output.match(/SPLENDOR listening on (\d+)/);
+      if (match) {
+        clearTimeout(timeout);
+        resolve(match[1]);
+      }
+    });
+  });
+  url = `ws://127.0.0.1:${port}/room`;
+});
+
+after(async () => {
+  if (gameServer && gameServer.exitCode === null) {
+    const stopped = once(gameServer, "exit");
+    gameServer.kill();
+    await stopped;
+  }
+  modelServer?.closeAllConnections();
+  modelServer?.close();
+  if (fixture) await rm(fixture, { recursive: true, force: true });
+});
+
+async function connect(t, frame) {
+  const ws = new WebSocket(url);
+  t.after(() => ws.terminate());
+  const frames = [];
+  ws.on("message", (data) => frames.push(JSON.parse(data)));
+  await once(ws, "open");
+  const send = (data) => ws.send(JSON.stringify(data));
+  const until = async (predicate, since = 0) => {
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const match = frames.slice(since).find(predicate);
+      if (match) return match;
+      await delay(5);
+    }
+    const last = frames.at(-1);
+    assert.fail(`等待 WebSocket 消息超时，最后状态 ${JSON.stringify({
+      event: last?.event, host: last?.host, online: last?.seats?.map((seat) => seat.online),
+      turn: last?.game?.turn, seq: last?.game?.seq, fault: last?.aiFault,
+    })}`);
+  };
+  send(frame);
+  const joined = await until((item) => item.event === "joined" || item.event === "error");
+  const state = (predicate, since) => until((item) => item.event === "state" && predicate(item), since);
+  return {
+    send, state,
+    joined,
+    code: joined.code,
+    mark: () => frames.length,
+    command(data, predicate) {
+      const since = frames.length;
+      send(data);
+      return until(predicate, since);
+    },
+    async disconnect() {
+      const closed = once(ws, "close");
+      ws.terminate();
+      await closed;
+    },
+  };
+}
+
+const create = (t) => connect(t, { type: "create", name: "房主" });
+const joinRoom = (t, room, name = "客人") => connect(t, { type: "join", code: room.code, name });
+const resume = (t, player) => connect(t, { type: "resume", code: player.code, token: player.joined.token });
+const assign = (host, seatIndex, provider = "builtin", model = "rule-bot") =>
+  host.command({ type: "assign_seat_ai", seatIndex, provider, model },
+    (frame) => frame.event === "state" && frame.seats[seatIndex].kind === "ai" &&
+      frame.seats[seatIndex].provider === provider && frame.seats[seatIndex].model === model);
+const offline = (host, seatIndex, provider, model) =>
+  host.command(
+    { type: "set_human_offline_policy", seatIndex, mode: provider ? "ai" : "wait", provider, model },
+    (frame) => frame.event === "state" && frame.seats[seatIndex].offlinePolicy?.mode ===
+      (provider ? "ai" : "wait"),
+  );
+const start = (host) => host.command({ type: "start_game" }, (frame) => frame.event === "state" && frame.game);
+const act = (player, frame) => player.send({ type: "act", seq: frame.game.seq, id: frame.game.actions[0].id });
+const faultState = (seat, attempts = 1) => (frame) =>
+  frame.aiFault?.seatIndex === seat && frame.aiFault.attempts === attempts && !frame.aiFault.retrying;
+const rescue = (frame, mode, extra = {}) => ({
+  type: "rescue", seat: frame.aiFault?.seatIndex ?? frame.waitingSeat, seq: frame.game.seq, mode, ...extra,
+});
+const error = (frame) => frame.event === "error";
+
+test("房主发送旧订单开关会收到错误，候场与开局状态均无订单字段", async (t) => {
+  const host = await create(t);
+  const initial = await host.state(() => true);
+  const legacy = { type: "set_orders", orders: true };
+  const reply = await host.command(legacy, (frame) => error(frame) || frame.event === "state");
+  assert.deepEqual(reply, { event: "error", message: "当前无法执行该操作" });
+  assert.ok(!Object.hasOwn(initial, "orders"));
+
+  await host.command({ type: "fill_empty_seats_ai", provider: "builtin", model: "rule-bot" },
+    (frame) => frame.seats?.every((seat) => seat.kind !== "empty"));
+  const started = await start(host);
+  assert.ok(!Object.hasOwn(started, "orders"));
+  assert.ok(!Object.hasOwn(started.game, "orders"));
+});
+
+test("进行中的对局不能被房主重置回候场", async (t) => {
+  const host = await create(t);
+  await host.command({ type: "fill_empty_seats_ai", provider: "builtin", model: "rule-bot" },
+    (frame) => frame.seats?.every((seat) => seat.kind !== "empty"));
+  await start(host);
+  assert.equal((await host.command({ type: "restart_game" }, error)).message, "对局尚未结束");
+});
+
+test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序加入", async (t) => {
+  const host = await create(t);
+  const initial = await host.state(() => true);
+  assert.deepEqual(initial.seats, [
+    { seatIndex: 0, kind: "human", name: "房主", online: true, isHost: true,
+      offlinePolicy: { mode: "wait" }, strategy: "均衡自适应", blockOpponents: false },
+    ...[1, 2, 3].map((seatIndex) => ({ seatIndex, kind: "empty", blockOpponents: false })),
+  ]);
+  assert.deepEqual(Object.keys(initial.providers).sort(), ["bailian", "builtin", "ollama"]);
+  assert.equal(initial.providers.bailian.status, "error");
+  assert.equal(initial.providers.bailian.available, true);
+  assert.equal((await host.command({ type: "start_game" }, error)).message, "四个席位全部入座后才能开局");
+
+  const cloud = await assign(host, 1, "bailian", "cloud-healthy");
+  assert.deepEqual(cloud.seats[1], {
+    seatIndex: 1, kind: "ai", ready: true, name: "cloud-healthy",
+    provider: "bailian", model: "cloud-healthy", strategy: "均衡自适应", blockOpponents: false,
+  });
+  const guest = await joinRoom(t, host);
+  assert.equal((await guest.state(() => true)).me, 2);
+  assert.equal((await assign(host, 1)).seats[1].name, "琉璃学徒");
+  const assignment = { type: "assign_seat_ai", seatIndex: 1, provider: "builtin", model: "rule-bot" };
+  const policy = { type: "set_human_offline_policy", seatIndex: 2, mode: "ai", provider: "bailian", model: "cloud-backup" };
+  const clear = { type: "clear_seat_ai", seatIndex: 1 };
+  const fill = { type: "fill_empty_seats_ai", provider: "builtin", model: "rule-bot" };
+  for (const command of [assignment, policy, clear, fill, { type: "start_game" }])
+    assert.equal((await guest.command(command, error)).message, "仅房主可操作");
+  for (const provider of ["gpt", "deepseek", "constructor"])
+    assert.equal((await host.command({ ...assignment, provider }, error)).message, "未知模型供应商");
+  assert.equal((await host.command({ ...assignment, model: "not-in-list" }, error)).message, "请选择可用的模型");
+  assert.equal((await host.command({ ...assignment, seatIndex: "1" }, error)).message, "无效席位");
+  assert.equal((await host.command({ ...assignment, seatIndex: 2 }, error)).message, "真人席位不能被 AI 覆盖");
+  assert.equal((await host.command({ ...policy, seatIndex: 1 }, error)).message, "只有真人席位可以设置掉线策略");
+  assert.equal((await host.command({ ...clear, seatIndex: 2 }, error)).message, "该席位没有 AI");
+  const managed = await host.command(policy, (frame) => frame.seats?.[2].offlinePolicy?.mode === "ai");
+  assert.deepEqual(managed.seats[2].offlinePolicy, {
+    mode: "ai", provider: "bailian", model: "cloud-backup",
+  });
+  const waiting = await offline(host, 2);
+  assert.deepEqual(waiting.seats[2].offlinePolicy, { mode: "wait" });
+
+  const filled = await host.command(fill, (frame) => frame.seats?.every((seat) => seat.kind !== "empty"));
+  assert.deepEqual(filled.seats.map((seat) => seat.kind), ["human", "ai", "human", "ai"]);
+  assert.deepEqual(filled.seats[2], waiting.seats[2]);
+  assert.equal((await joinRoom(t, host)).joined.message, "房间席位已满，请先让房主移出一个 AI 席位");
+  const released = await host.command(clear, (frame) => frame.seats?.[1].kind === "empty");
+  assert.deepEqual(released.seats[1], { seatIndex: 1, kind: "empty", blockOpponents: false });
+  const admitted = await joinRoom(t, host, "新客人");
+  assert.equal((await admitted.state(() => true)).me, 1);
+  assert.equal((await start(host)).game.turn, 0);
+  for (const command of [assignment, policy, clear, fill])
+    assert.equal((await host.command(command, error)).message, "房间已开局");
+  assert.equal((await joinRoom(t, host)).joined.message, "房间已开局");
+});
+
+test("不指定模型时用健康模型填空并保留已就绪席位", async (t) => {
+  const host = await create(t);
+  const assigned = await assign(host, 2);
+  const filled = await host.command({ type: "fill_empty_seats_ai" },
+    (frame) => frame.seats?.every((seat) => seat.kind !== "empty"));
+  assert.deepEqual(filled.seats[2], assigned.seats[2]);
+  for (const index of [1, 3]) {
+    assert.equal(filled.seats[index].provider, "ollama");
+    assert.equal(filled.seats[index].model, "healthy");
+  }
+  await start(host);
+});
+
+test("房主快开在同一帧补规则 AI 并开局，保留已有真人和外部 AI", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2, "bailian", "cloud-backup");
+  const lineup = await host.state((frame) => frame.seats[2].model === "cloud-backup");
+  const started = await host.command(
+    { type: "quick_start_rule_ai", expectedEmptySeats: [3] },
+    (frame) => frame.event === "state" || error(frame),
+  );
+  assert.equal(started.game.turn, 0);
+  assert.deepEqual(started.seats.slice(0, 3).map(({ away, ...seat }) => seat), lineup.seats.slice(0, 3));
+  assert.deepEqual(started.seats[3], {
+    seatIndex: 3, kind: "ai", ready: true, name: "琉璃学徒",
+    provider: "builtin", model: "rule-bot", strategy: "均衡自适应", blockOpponents: false,
+  });
+  assert.deepEqual((await guest.state((frame) => frame.game)).seats, started.seats);
+  assert.equal((await host.command({ type: "quick_start_rule_ai" }, error)).message, "房间已开局");
+});
+
+test("客人不能快开，房主看到的空席被新客人占用时须重新确认", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  const frame = { type: "quick_start_rule_ai", expectedEmptySeats: [2, 3] };
+  assert.equal((await guest.command(frame, error)).message, "仅房主可操作");
+
+  const newcomer = await joinRoom(t, host, "迟来的客人");
+  assert.equal((await newcomer.state(() => true)).me, 2);
+  const current = await host.state((state) => state.seats[2].name === "迟来的客人");
+  const afterJoin = newcomer.mark();
+  assert.equal((await host.command(frame, error)).message, "席位有变化，已更新阵容，请确认后再开局");
+  const refreshed = await newcomer.state(() => true, afterJoin);
+  assert.equal(refreshed.game, null);
+  assert.deepEqual(refreshed.seats, current.seats);
+  assert.equal(refreshed.seats[3].kind, "empty");
+
+  const started = await host.command({ ...frame, expectedEmptySeats: [3] }, (state) => state.game);
+  assert.equal(started.seats[2].name, "迟来的客人");
+  assert.equal(started.seats[3].model, "rule-bot");
+});
+
+test("快开允许省略预期空席并始终使用规则 AI", async (t) => {
+  const host = await create(t);
+  await host.state(() => true);
+  const started = await host.command({ type: "quick_start_rule_ai" }, (frame) => frame.game);
+  assert.equal(started.game.turn, 0);
+  assert.deepEqual(started.seats.slice(1).map(({ provider, model }) => [provider, model]),
+    Array.from({ length: 3 }, () => ["builtin", "rule-bot"]));
+  const names = started.seats.slice(1).map((seat) => seat.name);
+  assert.equal(new Set(names).size, 3);
+  assert.ok(names.every((name) => name && name !== "rule-bot"));
+});
+
+test("手动连续指派规则 AI 时昵称互不相同且避开真人昵称", async (t) => {
+  const host = await create(t);
+  await joinRoom(t, host, "琉璃学徒");
+  const first = await assign(host, 2);
+  assert.equal(first.seats[2].name, "翡翠鉴定师");
+  const second = await assign(host, 3);
+  assert.equal(second.seats[3].name, "金库掌柜");
+  const names = second.seats.map((seat) => seat.name).filter(Boolean);
+  assert.equal(new Set(names).size, names.length);
+  assert.ok(second.seats.every((seat) =>
+    seat.kind !== "ai" || seat.name !== "rule-bot"));
+});
+
+test("真人后入座占用预设昵称时规则 AI 自动让名", async (t) => {
+  const host = await create(t);
+  await assign(host, 2);
+  await assign(host, 3);
+  const before = await host.state((frame) =>
+    frame.seats[2].kind === "ai" && frame.seats[3].kind === "ai");
+  assert.deepEqual(
+    [before.seats[2].name, before.seats[3].name],
+    ["琉璃学徒", "翡翠鉴定师"],
+  );
+  const guest = await joinRoom(t, host, "琉璃学徒");
+  const state = await guest.state((frame) => frame.seats[1].name === "琉璃学徒");
+  assert.equal(state.seats[2].name, "金库掌柜");
+  assert.equal(state.seats[3].name, "翡翠鉴定师");
+  const names = state.seats.map((seat) => seat.name).filter(Boolean);
+  assert.equal(new Set(names).size, names.length);
+});
+
+test("百炼目录失败时仍可用已保存的百炼模型救援", async (t) => {
+  const host = await create(t);
+  await assign(host, 1, "ollama", "failing");
+  await assign(host, 2);
+  await assign(host, 3);
+  act(host, await start(host));
+  const paused = await host.state(faultState(1));
+  const selected = { provider: "bailian", model: "cloud-backup" };
+  assert.equal(paused.providers.bailian.status, "error");
+  assert.ok(paused.rescueModels.some((model) =>
+    model.provider === selected.provider && model.model === selected.model));
+  const mark = host.mark();
+  host.send(rescue(paused, "switch", selected));
+  const recovered = await host.state((frame) => frame.game.seq > paused.game.seq, mark);
+  assert.equal(recovered.aiFault, null);
+  assert.equal(recovered.seats[1].provider, selected.provider);
+  assert.equal(recovered.seats[1].name, selected.model);
+  assert.equal(recovered.game.log.at(-1).seat, 1);
+});
+
+test("原房主在宽限期内重连保住身份，主动离房立即交接", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await host.disconnect();
+  const pending = await guest.state((frame) => frame.hostTransfer?.pending);
+  assert.equal(pending.hostTransfer.fromSeat, 0);
+  assert.ok(pending.hostTransfer.deadlineAt > Date.now());
+  const returned = await resume(t, host);
+  await returned.state((frame) => frame.host === 0 && frame.hostTransfer === null);
+  await delay(grace + 30);
+  await assign(returned, 2);
+  const mark = guest.mark();
+  returned.send({ type: "leave" });
+  await guest.state((frame) => frame.host === 1 && frame.hostTransfer === null, mark);
+});
+
+test("房主超时后按在线真人席位顺序交接，凭据只恢复原席位", async (t) => {
+  const host = await create(t);
+  const first = await joinRoom(t, host, "甲");
+  const second = await joinRoom(t, host, "乙");
+  await host.disconnect();
+  const transferred = await second.state((frame) => frame.host === 1);
+  assert.equal(transferred.hostTransfer, null);
+  assert.match(transferred.hostNotice, /甲.*房主/);
+  const returned = await resume(t, host);
+  const state = await returned.state((frame) => frame.seats[0].online);
+  assert.equal(state.me, 0);
+  assert.equal(state.host, 1);
+  await assign(first, 3);
+  await start(first);
+  assert.equal((await joinRoom(t, host)).joined.event, "error");
+});
+
+test("全桌离线超时后首名归来的客人接管房间", async (t) => {
+  const host = await create(t);
+  const first = await joinRoom(t, host, "先入席");
+  const second = await joinRoom(t, host, "先重连");
+  await Promise.all([host.disconnect(), first.disconnect(), second.disconnect()]);
+  await delay(grace + 90);
+  const returned = await resume(t, second);
+  const state = await returned.state((frame) => frame.host === 2);
+  assert.equal(state.hostTransfer, null);
+  const original = await resume(t, host);
+  assert.equal((await original.state((frame) => frame.seats[0].online)).host, 2);
+});
+
+test("外部失败保留 seq，拒绝越权和过期救援，交接后可重试和热切", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2, "ollama", "failing");
+  await assign(host, 3);
+  act(host, await start(host));
+  act(guest, await guest.state((frame) => frame.game?.turn === 1));
+  const paused = await guest.state(faultState(2));
+  assert.equal(paused.game.seq, paused.aiFault.seq);
+  assert.equal(paused.aiFault.provider, "ollama");
+  assert.equal(paused.aiFault.model, "failing");
+  assert.match(paused.aiFault.message, /HTTP 503.*fixture model unavailable/);
+  assert.ok(paused.aiFault.failedAt > 0);
+  const error = (frame) => frame.event === "error";
+  await guest.command(rescue(paused, "ruleGame"), error);
+  await host.command(rescue(paused, "ruleTurn", { seq: paused.game.seq - 1 }), error);
+  await host.command(rescue(paused, "switch", { provider: "ollama", model: "unlisted" }), error);
+  await host.command(rescue(paused, "switch", { provider: "ollama", model: "failing" }), error);
+  await host.disconnect();
+  await guest.state((frame) => frame.host === 1 && frame.aiFault?.seq === paused.game.seq);
+  let mark = guest.mark();
+  guest.send(rescue(paused, "retry"));
+  await guest.state((frame) => frame.aiFault?.retrying, mark);
+  const repeated = await guest.state(faultState(2, 2), mark);
+  assert.equal(repeated.game.seq, paused.game.seq);
+  assert.ok(repeated.rescueModels.some((choice) => choice.provider === "builtin"));
+  mark = guest.mark();
+  guest.send(rescue(repeated, "switch", { provider: "ollama", model: "healthy" }));
+  const played = await guest.state((frame) => frame.game.seq > paused.game.seq, mark);
+  assert.equal(played.aiFault, null);
+  assert.equal(played.seats[2].model, "healthy");
+  assert.equal(played.game.log.at(-1).seat, 2);
+  assert.deepEqual(calls.at(-1), { model: "healthy", seq: paused.game.seq });
+});
+
+test("规则 AI 可只代打一个回合，也能持续托管纯 AI 席", async (t) => {
+  const host = await create(t);
+  await assign(host, 1, "ollama", "failing");
+  await assign(host, 2);
+  await assign(host, 3);
+  act(host, await start(host));
+  const first = await host.state(faultState(1));
+  let mark = host.mark();
+  host.send(rescue(first, "ruleTurn"));
+  const once = await host.state((frame) => frame.game?.seq > first.game.seq, mark);
+  assert.equal(once.aiFault, null);
+  assert.equal(once.seats[1].model, "failing");
+  assert.equal(once.seats[1].name, "failing");
+  assert.equal(once.game.log.at(-1).seat, 1);
+  act(host, await host.state((frame) => frame.game?.round === 2 && frame.game.turn === 0));
+  const second = await host.state((frame) => faultState(1)(frame) && frame.game.round === 2);
+  mark = host.mark();
+  const callCount = calls.length;
+  host.send(rescue(second, "ruleGame"));
+  const permanent = await host.state((frame) => frame.game?.seq > second.game.seq, mark);
+  assert.equal(permanent.seats[1].model, "rule-bot");
+  assert.equal(permanent.seats[1].name, "金库掌柜");
+  assert.equal(permanent.game.log.at(-1).seat, 1);
+  act(host, await host.state((frame) => frame.game?.round === 3 && frame.game.turn === 0));
+  const next = await host.state((frame) => frame.game?.round === 3 && frame.game.turn === 2);
+  assert.equal(next.game.log.at(-1).seat, 1);
+  assert.equal(calls.length, callCount);
+});
+
+test("等待离线真人可由规则 AI 走完一回合，重连后恢复真人控制", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await offline(host, 1);
+  await assign(host, 2);
+  await assign(host, 3);
+  const game = await start(host);
+  await guest.disconnect();
+  act(host, game);
+  const waiting = await host.state((frame) => frame.waitingSeat === 1);
+  const mark = host.mark();
+  host.send(rescue(waiting, "ruleTurn"));
+  const advanced = await host.state((frame) => frame.game?.seq > waiting.game.seq, mark);
+  assert.deepEqual(advanced.seats[1].offlinePolicy, { mode: "wait" });
+  assert.equal(advanced.waitingSeat, null);
+  const returned = await resume(t, guest);
+  act(host, await host.state((frame) => frame.game?.round === 2 && frame.game.turn === 0));
+  const turn = await returned.state((frame) => frame.game?.turn === 1);
+  assert.equal(turn.seats[1].away, false);
+  act(returned, turn);
+  await returned.state((frame) => frame.game?.seq > turn.game.seq);
+});
+
+test("断线真人托管失败后可切换模型，重连会取消尚未完成的推理", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await offline(host, 1, "ollama", "failing");
+  await assign(host, 2, "ollama", "healthy");
+  await assign(host, 3);
+  const game = await start(host);
+  await guest.disconnect();
+  act(host, game);
+  const paused = await host.state(faultState(1));
+  assert.equal(paused.seats[1].away, true);
+  assert.equal(paused.waitingSeat, null);
+  const { promise: requested, resolve: started } = Promise.withResolvers();
+  const { promise: release, resolve: complete } = Promise.withResolvers();
+  handleSlow = () => { started(); return release; };
+  t.after(() => { complete(); handleSlow = null; });
+  host.send(rescue(paused, "switch", { provider: "ollama", model: "slow" }));
+  await Promise.race([requested, delay(2500, null, { ref: false })]);
+  assert.deepEqual(calls.at(-1), { model: "slow", seq: paused.game.seq });
+  const returned = await resume(t, guest);
+  const turn = await returned.state((frame) => frame.game?.seq === paused.game.seq && !frame.busy);
+  assert.equal(turn.me, 1);
+  assert.equal(turn.aiFault, null);
+  assert.equal(turn.seats[1].away, false);
+  const mark = returned.mark();
+  complete();
+  act(returned, turn);
+  const advanced = await returned.state((frame) => frame.game.seq === turn.game.seq + 1, mark);
+  assert.equal(advanced.game.log.filter((entry) => entry.seat === 1).length, 1);
+});
+
+test("断线真人可从剩余对局的规则托管拿回原席，规则 AI 也可从模型列表热切", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await offline(host, 1, "ollama", "failing");
+  await assign(host, 2, "ollama", "failing");
+  await assign(host, 3);
+  const game = await start(host);
+  await guest.disconnect();
+  act(host, game);
+  const offlineFault = await host.state(faultState(1));
+  host.send(rescue(offlineFault, "ruleGame"));
+  const botFault = await host.state(faultState(2));
+  assert.equal(botFault.game.seq, offlineFault.game.seq + 1);
+  assert.equal(botFault.seats[1].offlinePolicy.provider, "builtin");
+  assert.equal(botFault.game.log.at(-1).seat, 1);
+  const returned = await resume(t, guest);
+  const reunited = await returned.state((frame) => frame.seats[1].online);
+  assert.equal(reunited.me, 1);
+  assert.equal(reunited.seats[1].away, false);
+  assert.equal(reunited.aiFault.seatIndex, 2);
+  const mark = host.mark();
+  host.send(rescue(botFault, "switch", { provider: "builtin", model: "rule-bot" }));
+  const switched = await host.state((frame) => frame.game?.seq > botFault.game.seq, mark);
+  assert.equal(switched.aiFault, null);
+  assert.equal(switched.seats[2].provider, "builtin");
+  assert.equal(switched.game.log.at(-1).seat, 2);
+  act(host, await host.state((frame) => frame.game?.round === 2 && frame.game.turn === 0));
+  const ownTurn = await returned.state((frame) => frame.game?.round === 2 && frame.game.turn === 1);
+  assert.equal(ownTurn.seats[1].kind, "human");
+  act(returned, ownTurn);
+  await returned.state((frame) => frame.game.seq > ownTurn.game.seq);
+});
+
+test("故障救援切换规则 AI 时使用未占用昵称且不与真人重名", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host, "琉璃学徒");
+  await assign(host, 2);
+  await assign(host, 3, "ollama", "failing");
+  act(host, await start(host));
+  act(guest, await guest.state((frame) => frame.game?.turn === 1));
+  const paused = await host.state(faultState(3));
+  const mark = host.mark();
+  host.send(rescue(paused, "switch", { provider: "builtin", model: "rule-bot" }));
+  const switched = await host.state((frame) => frame.game?.seq > paused.game.seq, mark);
+  assert.equal(switched.aiFault, null);
+  assert.equal(switched.seats[3].provider, "builtin");
+  assert.equal(switched.seats[3].model, "rule-bot");
+  assert.equal(switched.seats[3].name, "金库掌柜");
+  const names = switched.seats.map((seat) => seat.name).filter(Boolean);
+  assert.equal(new Set(names).size, names.length);
+  assert.ok(switched.seats[3].name !== "琉璃学徒");
+});
+
+test("WebSocket 广播按接收席裁剪盲留牌面", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2);
+  await assign(host, 3);
+  const started = await start(host);
+  const blind = started.game.actions.find((action) => action.type === "blind");
+  assert.ok(blind);
+
+  const hostMark = host.mark();
+  const guestMark = guest.mark();
+  host.send({ type: "act", seq: started.game.seq, id: blind.id });
+  const [hostState, guestState] = await Promise.all([
+    host.state((frame) => frame.game?.seq === 1, hostMark),
+    guest.state((frame) => frame.game?.seq === 1, guestMark),
+  ]);
+  const hiddenId = hostState.game.transitions[0].moves[0].piece.card.id;
+  assert.equal(hostState.game.players[0].reserve[0].id, hiddenId);
+  assert.deepEqual(guestState.game.players[0].reserve, [
+    { id: hiddenId, tier: blind.t, blind: true, hidden: true },
+  ]);
+  assert.deepEqual(guestState.game.transitions[0].moves[0].piece, {
+    kind: "cardBack",
+    tier: blind.t,
+  });
+  assert.ok(!Object.hasOwn(guestState.game.players[0].reserve[0], "name"));
+});
+
+test("房主可在对局中提前结束并原地重开，非房主无权", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2);
+  await assign(host, 3);
+  const started = await start(host);
+  const originalGameId = started.game.gameId;
+
+  assert.equal((await guest.command({ type: "end_game" }, error)).message, "仅房主可操作");
+  assert.equal(
+    (await guest.command({ type: "restart_game", immediate: true }, error)).message,
+    "仅房主可操作",
+  );
+
+  const guestMark = guest.mark();
+  const ended = await host.command(
+    { type: "end_game" },
+    (frame) => frame.event === "state" && frame.game?.done === true,
+  );
+  const guestEnded = await guest.state(
+    (frame) => frame.game?.done === true && frame.game.endedEarly === true,
+    guestMark,
+  );
+  assert.equal(ended.game.endedEarly, true);
+  assert.deepEqual(guestEnded.game.winners, ended.game.winners);
+  assert.ok(ended.game.winners.length >= 1);
+  assert.deepEqual(ended.game.actions, []);
+  assert.match(ended.game.log.at(-1).label, /房主提前结束/);
+  assert.equal(ended.busy, false);
+
+  const guestRestartMark = guest.mark();
+  const restarted = await host.command(
+    { type: "restart_game", immediate: true },
+    (frame) =>
+      frame.event === "state" &&
+      frame.game &&
+      frame.game.gameId !== originalGameId,
+  );
+  assert.notEqual(restarted.game.gameId, originalGameId);
+  assert.equal(restarted.game.endedEarly, undefined);
+  assert.equal(restarted.game.done, false);
+  assert.equal(restarted.game.turn, 0);
+  assert.equal(restarted.game.seq, 0);
+  assert.deepEqual(
+    restarted.game.players.map((player) => player.boughtCards),
+    [[], [], [], []],
+  );
+  assert.equal(restarted.seats[1].kind, "human");
+  assert.equal(restarted.seats[2].kind, "ai");
+  assert.equal(restarted.seats[2].model, "rule-bot");
+  assert.equal(restarted.seats[3].kind, "ai");
+  const guestRestarted = await guest.state(
+    (frame) => frame.game?.gameId === restarted.game.gameId,
+    guestRestartMark,
+  );
+  assert.equal(guestRestarted.game.turn, 0);
+});
+
+test("即时重开会立刻触发新局先手 AI", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host, "接任房主");
+  host.send({ type: "leave" });
+  await guest.state((frame) => frame.host === 1 && frame.game === null);
+  await assign(guest, 0);
+  await assign(guest, 2);
+  await assign(guest, 3);
+  const started = await start(guest);
+  const firstGameId = started.game.gameId;
+  await guest.command(
+    { type: "end_game" },
+    (frame) => frame.event === "state" && frame.game?.done === true,
+  );
+
+  const mark = guest.mark();
+  const restarted = await guest.command(
+    { type: "restart_game", immediate: true },
+    (frame) =>
+      frame.event === "state" &&
+      frame.game &&
+      frame.game.gameId !== firstGameId,
+  );
+  const moved = await guest.state(
+    (frame) =>
+      frame.game?.gameId === restarted.game.gameId && frame.game.seq > 0,
+    mark,
+  );
+  assert.equal(moved.game.log[0].seat, 0);
+});
+
+test("终局后仅房主可发起 restart_game，返回候场并保留席位配置且清空 hostNotice", async (t) => {
+  const originalHost = await create(t);
+  const guest = await joinRoom(t, originalHost, "接任房主");
+  await offline(originalHost, 1, "bailian", "cloud-backup");
+  await assign(originalHost, 2, "ollama", "healthy");
+  await originalHost.command(
+    { type: "set_seat_strategy", seatIndex: 2, strategy: "抢分优先" },
+    (frame) => frame.event === "state" && frame.seats[2].strategy === "抢分速攻",
+  );
+  await assign(originalHost, 3);
+
+  await originalHost.disconnect();
+  const handedOff = await guest.state((frame) => frame.host === 1 && Boolean(frame.hostNotice));
+  assert.match(handedOff.hostNotice, /接任房主.*房主/);
+  const returned = await resume(t, originalHost);
+  await returned.state((frame) => frame.seats[0].online && frame.host === 1);
+
+  const started = await start(guest);
+  assert.match(started.game.gameId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(started.game.transitions, []);
+  returned.send({ type: "away" });
+  guest.send({ type: "away" });
+  const finished = await guest.state((frame) => frame.game?.done === true);
+  const originalGameId = finished.game.gameId;
+  assert.ok(finished.game.winners.length >= 1);
+  assert.match(finished.hostNotice, /接任房主.*房主/);
+
+  assert.equal((await returned.command({ type: "restart_game" }, error)).message, "仅房主可操作");
+
+  const restarted = await guest.command(
+    { type: "restart_game" },
+    (frame) => frame.event === "state" && frame.game === null,
+  );
+  assert.equal(restarted.game, null);
+  assert.equal(restarted.host, 1);
+  assert.equal(restarted.hostNotice, "");
+  assert.equal(restarted.seats[0].kind, "human");
+  assert.equal(restarted.seats[0].name, "房主");
+  assert.equal(restarted.seats[0].away, undefined);
+  assert.equal(restarted.seats[1].kind, "human");
+  assert.equal(restarted.seats[1].isHost, true);
+  assert.deepEqual(restarted.seats[1].offlinePolicy, {
+    mode: "ai",
+    provider: "bailian",
+    model: "cloud-backup",
+  });
+  assert.equal(restarted.seats[2].kind, "ai");
+  assert.equal(restarted.seats[2].provider, "ollama");
+  assert.equal(restarted.seats[2].model, "healthy");
+  assert.equal(restarted.seats[2].strategy, "抢分速攻");
+  assert.equal(restarted.seats[3].kind, "ai");
+  assert.equal(restarted.seats[3].provider, "builtin");
+  assert.equal(restarted.seats[3].model, "rule-bot");
+
+  const replayed = await start(guest);
+  assert.notEqual(replayed.game.gameId, originalGameId);
+  assert.deepEqual(replayed.game.transitions, []);
+});
