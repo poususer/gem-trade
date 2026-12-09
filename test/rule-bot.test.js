@@ -37,14 +37,19 @@ test("规则 AI 取石靠近目标并在超限时保留所需筹码", () => {
 });
 
 test("规则 AI 在多副牌局的每一步都确定性选择合法动作", () => {
-  for (const seed of [3, 16, 53, 200]) {
-    let value = seed;
-    const game = createGame(() => {
-      value = (1664525 * value + 1013904223) >>> 0;
-      return value / 2 ** 32;
-    });
-    while (!game.done && game.seq < 300) play(game, pick(game).id);
-    assert.ok(game.done, `牌局未结束: seed=${seed}`);
-    assert.ok(game.round > 3);
+  for (const playerCount of [2, 3, 4]) {
+    for (const seed of [3, 16, 53, 200]) {
+      let value = seed;
+      const game = createGame(
+        () => {
+          value = (1664525 * value + 1013904223) >>> 0;
+          return value / 2 ** 32;
+        },
+        playerCount,
+      );
+      while (!game.done && game.seq < 300) play(game, pick(game).id);
+      assert.ok(game.done, `牌局未结束: playerCount=${playerCount}, seed=${seed}`);
+      assert.ok(game.round > 3);
+    }
   }
 });
