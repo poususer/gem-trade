@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
 import type { Room, Action, SeatStrategyMessage, TransitionEvent } from "./types";
-import DaylightTable from "./DaylightTable.vue";
+import PortraitTable from "./PortraitTable.vue";
 import GemStone from "./GemStone.vue";
 import HomeLanding from "./HomeLanding.vue";
 import LobbyView from "./LobbyView.vue";
@@ -74,7 +74,7 @@ const tableStage = ref<{
   clear(): void;
   whenIdle(): Promise<void>;
 } | null>(null);
-const daylightTable = ref<{
+const portraitTable = ref<{
   captureTransitionSources(events: readonly TransitionEvent[]): {
     events: TransitionEvent[];
     sourceOverrides: Map<string, AnchorBox>;
@@ -201,16 +201,16 @@ function connect(frame: Record<string, unknown>) {
               lastTransitionSeq = nextGame.seq;
             } else {
               const snapshotRects = captureAnchorSnapshot(document);
-              daylightTable.value?.stageTransitions(fresh);
-              const local = daylightTable.value?.captureTransitionSources(fresh);
+          portraitTable.value?.stageTransitions(fresh);
+          const local = portraitTable.value?.captureTransitionSources(fresh);
               playback = {
                 events: local?.events ?? fresh,
                 options: {
                   snapshotRects,
                   sourceOverrides: local?.sourceOverrides ?? new Map(),
                   onEventStart: (event, ctx) =>
-                    daylightTable.value?.beginTransitionEvent(event, ctx),
-                  onClear: () => daylightTable.value?.clearStagedTransitions(),
+                    portraitTable.value?.beginTransitionEvent(event, ctx),
+                  onClear: () => portraitTable.value?.clearStagedTransitions(),
                 },
               };
               lastTransitionSeq = Math.max(
@@ -226,7 +226,7 @@ function connect(frame: Record<string, unknown>) {
         clearStages = true;
       }
       if (clearStages) {
-        daylightTable.value?.clearStagedTransitions();
+        portraitTable.value?.clearStagedTransitions();
         tableStage.value?.clear();
       }
       room.value = data;
@@ -243,7 +243,7 @@ function connect(frame: Record<string, unknown>) {
         const targetGameId = queued.events[0]?.gameId ?? null;
         void nextTick(() => {
           if (!tableStage.value || (targetGameId && animationGameId !== targetGameId)) {
-            daylightTable.value?.clearStagedTransitions();
+            portraitTable.value?.clearStagedTransitions();
             return;
           }
           tableStage.value.play(
@@ -332,7 +332,7 @@ function exitRoom() {
   clearTimeout(toastTimer);
   sessionStorage.removeItem("atelier-room");
   ws?.close();
-  daylightTable.value?.clearStagedTransitions();
+  portraitTable.value?.clearStagedTransitions();
   tableStage.value?.clear();
   room.value = null;
   replaceRoomAddress("", true);
@@ -747,9 +747,9 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @set-seat-blocking="setSeatBlocking"
       @start="startGame"
     />
-    <DaylightTable
+    <PortraitTable
       v-else
-      ref="daylightTable"
+      ref="portraitTable"
       :room="room"
       :online="online"
       :pending="pending"
@@ -773,6 +773,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @gem-returned="flyReturn"
       @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
+      @copy-invite="copy"
     >
       <template #bank-stone="{ color, count, disabled }">
         <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />
@@ -780,7 +781,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       <template #dish-stone="{ color, index }">
         <GemStone :color="color" size="dish" :seed="index" />
       </template>
-    </DaylightTable>
+    </PortraitTable>
     <TableStage
       v-if="g"
       ref="tableStage"

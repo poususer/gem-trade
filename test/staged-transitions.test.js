@@ -346,9 +346,9 @@ test("真实牌局连续两步买牌事件在 cancelAll / clear 时立刻释放�
   assert.equal(pendingRefillSlots.size, 0);
 });
 
-test("DaylightTable 与 App.vue 已接入逐事件展示态推进并在退出/重开/提前结束时清理", () => {
+test("PortraitTable 与 App.vue 已接入逐事件展示态推进并在退出/重开/提前结束时清理", () => {
   const tableSrc = readFileSync(
-    new URL("../src/DaylightTable.vue", import.meta.url),
+    new URL("../src/PortraitTable.vue", import.meta.url),
     "utf8",
   );
   assert.match(tableSrc, /displayMarket/);

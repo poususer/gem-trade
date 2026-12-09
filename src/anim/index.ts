@@ -29,7 +29,7 @@ export interface AnimationStyleOption {
 
 export const ANIMATION_STYLES: readonly AnimationStyleOption[] = [
   { id: "gpu", label: "GPU 华彩", shortLabel: "GPU" },
-  { id: "daylight", label: "日光清雅 (60fps)", shortLabel: "日光" },
+  { id: "daylight", label: "日光清雅", shortLabel: "日光" },
   { id: "gala", label: "盛典华彩", shortLabel: "盛典" },
   { id: "reduced", label: "减弱动效", shortLabel: "减弱" },
 ];
