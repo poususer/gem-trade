@@ -29,7 +29,7 @@ import {
   type PlayLocalOptions,
 } from "./anim";
 import { captureAnchorSnapshot, rectToAnchorBox } from "./anim/anchors";
-import type { AnchorBox } from "./anim/types";
+import type { AnchorBox, PlaybackContext } from "./anim/types";
 const room = ref<Room | null>(null),
   g = computed(() => room.value?.game),
   me = computed(() => room.value?.me ?? -1);
@@ -45,6 +45,7 @@ const name = ref(localStorage.getItem("atelier-name") || ""),
   ),
   joining = ref(!!invite.value);
 const error = ref(""),
+  toast = ref(""),
   hint = ref(""),
   guide = ref(false),
   muted = ref(localStorage.getItem("atelier-muted") === "1"),
@@ -52,7 +53,10 @@ const error = ref(""),
   starting = ref(false),
   online = ref(false);
 const configOpen = ref(false),
-  configDenied = ref(false);
+  configDenied = ref(false),
+  configGuide = ref(""),
+  manualCopyUrl = ref(""),
+  manualCopyInput = ref<HTMLInputElement | null>(null);
 const canConfigure = computed(
   () => isLocalClient.value && !configDenied.value,
 );
@@ -75,11 +79,15 @@ const daylightTable = ref<{
     events: TransitionEvent[];
     sourceOverrides: Map<string, AnchorBox>;
   };
+  stageTransitions(events: readonly TransitionEvent[]): void;
+  beginTransitionEvent(event: TransitionEvent, ctx: PlaybackContext): void;
+  clearStagedTransitions(): void;
 } | null>(null);
 let animationGameId: string | null = null;
 let lastTransitionSeq = -1;
 onUnmounted(() => {
   clearTimeout(copyTimer);
+  clearTimeout(toastTimer);
   window.removeEventListener("hashchange", handleAddressChange);
   window.removeEventListener("popstate", handleAddressChange);
 });
@@ -165,6 +173,7 @@ function connect(frame: Record<string, unknown>) {
         options: PlayAnimationOptions;
       } | null = null;
       let syncGame: { gameId: string; seq: number } | null = null;
+      let clearStages = false;
       const nextGame = data.game as Room["game"];
       if (nextGame) {
         const sameGame = animationGameId === nextGame.gameId;
@@ -173,6 +182,10 @@ function connect(frame: Record<string, unknown>) {
           animationGameId = nextGame.gameId;
           lastTransitionSeq = nextGame.seq;
           syncGame = { gameId: nextGame.gameId, seq: nextGame.seq };
+          clearStages = true;
+        } else if (nextGame.endedEarly) {
+          lastTransitionSeq = Math.max(lastTransitionSeq, nextGame.seq);
+          clearStages = true;
         } else {
           const fresh = (nextGame.transitions ?? [])
             .filter((event) =>
@@ -182,24 +195,39 @@ function connect(frame: Record<string, unknown>) {
             )
             .sort((a, b) => a.seq - b.seq);
           if (fresh.length) {
-            const snapshotRects = captureAnchorSnapshot(document);
-            const local = daylightTable.value?.captureTransitionSources(fresh);
-            playback = {
-              events: local?.events ?? fresh,
-              options: {
-                snapshotRects,
-                sourceOverrides: local?.sourceOverrides ?? new Map(),
-              },
-            };
-            lastTransitionSeq = Math.max(
-              lastTransitionSeq,
-              ...fresh.map((event) => event.seq),
-            );
+            if (fresh[0].seq - lastTransitionSeq > 16) {
+              clearStages = true;
+              syncGame = { gameId: nextGame.gameId, seq: nextGame.seq };
+              lastTransitionSeq = nextGame.seq;
+            } else {
+              const snapshotRects = captureAnchorSnapshot(document);
+              daylightTable.value?.stageTransitions(fresh);
+              const local = daylightTable.value?.captureTransitionSources(fresh);
+              playback = {
+                events: local?.events ?? fresh,
+                options: {
+                  snapshotRects,
+                  sourceOverrides: local?.sourceOverrides ?? new Map(),
+                  onEventStart: (event, ctx) =>
+                    daylightTable.value?.beginTransitionEvent(event, ctx),
+                  onClear: () => daylightTable.value?.clearStagedTransitions(),
+                },
+              };
+              lastTransitionSeq = Math.max(
+                lastTransitionSeq,
+                ...fresh.map((event) => event.seq),
+              );
+            }
           }
         }
       } else {
         animationGameId = null;
         lastTransitionSeq = -1;
+        clearStages = true;
+      }
+      if (clearStages) {
+        daylightTable.value?.clearStagedTransitions();
+        tableStage.value?.clear();
       }
       room.value = data;
       pending.value = false;
@@ -212,10 +240,17 @@ function connect(frame: Record<string, unknown>) {
       }
       if (playback) {
         const queued = playback;
-        void nextTick(() => tableStage.value?.play(
-          queued.events,
-          queued.options,
-        ));
+        const targetGameId = queued.events[0]?.gameId ?? null;
+        void nextTick(() => {
+          if (!tableStage.value || (targetGameId && animationGameId !== targetGameId)) {
+            daylightTable.value?.clearStagedTransitions();
+            return;
+          }
+          tableStage.value.play(
+            queued.events,
+            queued.options,
+          );
+        });
       }
     }
   };
@@ -294,8 +329,11 @@ function exitRoom() {
   manual = true;
   clearTimeout(reconnect);
   clearTimeout(copyTimer);
+  clearTimeout(toastTimer);
   sessionStorage.removeItem("atelier-room");
   ws?.close();
+  daylightTable.value?.clearStagedTransitions();
+  tableStage.value?.clear();
   room.value = null;
   replaceRoomAddress("", true);
   invite.value = "";
@@ -303,6 +341,8 @@ function exitRoom() {
   starting.value = false;
   hint.value = "";
   error.value = "";
+  toast.value = "";
+  manualCopyUrl.value = "";
 }
 // A finished game returns the room to the lobby; only the host may reset it.
 function restart() {
@@ -333,6 +373,16 @@ function endGameNow() {
   msg({ type: "end_game" });
 }
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function showToast(message: string, durationMs = 5000) {
+  clearTimeout(toastTimer);
+  toast.value = message;
+  if (durationMs > 0) {
+    toastTimer = setTimeout(() => {
+      if (toast.value === message) toast.value = "";
+    }, durationMs);
+  }
+}
 async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -347,49 +397,80 @@ async function copyText(text: string): Promise<boolean> {
     textarea.value = text;
     textarea.setAttribute("readonly", "");
     textarea.style.position = "fixed";
-    textarea.style.top = "-9999px";
-    textarea.style.opacity = "0";
+    textarea.style.top = "0";
+    textarea.style.left = "0";
+    textarea.style.width = "2em";
+    textarea.style.height = "2em";
+    textarea.style.padding = "0";
+    textarea.style.border = "none";
+    textarea.style.outline = "none";
+    textarea.style.boxShadow = "none";
+    textarea.style.background = "transparent";
+    textarea.style.opacity = "0.01";
+    textarea.style.fontSize = "16px";
     document.body.appendChild(textarea);
+    const activeElement = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
     try {
+      textarea.focus({ preventScroll: true });
       textarea.select();
+      textarea.setSelectionRange(0, 99999);
       return document.execCommand("copy");
     } finally {
       textarea.remove();
+      activeElement?.focus?.({ preventScroll: true });
     }
   } catch {
     return false;
   }
 }
+function selectManualCopy() {
+  const input = manualCopyInput.value;
+  if (!input) return;
+  input.focus();
+  input.select();
+  input.setSelectionRange(0, input.value.length);
+}
 async function copy() {
   clearTimeout(copyTimer);
   const origin = room.value?.inviteOrigin || location.origin;
   const url = new URL("/#" + room.value!.code, origin).href;
-  if (
-    !room.value?.inviteOrigin &&
-    ["localhost", "127.0.0.1"].includes(location.hostname)
-  ) {
-    hint.value =
-      "请用局域网 IP 打开大厅，或在 .env 设置 INVITE_ORIGIN 后分享链接";
-    return;
-  }
-  try {
-    if (!(await copyText(url))) throw new Error("copy failed");
+  const ok = await copyText(url);
+  if (ok) {
+    manualCopyUrl.value = "";
     hint.value = "已复制邀请链接";
     copyTimer = setTimeout(() => {
       if (hint.value === "已复制邀请链接") hint.value = "";
     }, 3500);
-  } catch {
-    hint.value = `复制失败，请手动复制 ${url}`;
+    return;
   }
+  hint.value = "";
+  manualCopyUrl.value = url;
+  await nextTick();
+  selectManualCopy();
 }
-function openConfig() {
-  if (!canConfigure.value) return;
+function openConfig(reason?: string) {
+  if (!isLocalClient.value) {
+    configGuide.value = "";
+    showToast(
+      reason === "need-model"
+        ? "外部大模型尚未配置，请由房主在宿主机本机（127.0.0.1）打开模型配置；内置规则 AI 随时可用"
+        : "模型密钥配置仅支持在宿主机本机（127.0.0.1）打开修改",
+    );
+    return;
+  }
+  configDenied.value = false;
+  configGuide.value =
+    reason === "need-model"
+      ? "外部大模型尚未就绪：请配置阿里云百炼 API Key 或启动本机 Ollama 服务；内置规则 AI 随时可用。"
+      : "";
   configOpen.value = true;
 }
 function handleConfigDenied(message: string) {
   configDenied.value = true;
   configOpen.value = false;
-  error.value = message;
+  showToast(message || "仅本机回环地址可查看或修改模型配置");
 }
 function sendLobby(frame: Record<string, unknown>) {
   if (!isHost.value || !online.value || pending.value || starting.value) return;
@@ -649,7 +730,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @create="enter('create')"
       @join="enter('join')"
       @open-guide="guide = true"
-      @open-model-config="openConfig"
+      @open-model-config="openConfig()"
     />
     <LobbyView
       v-else-if="!g"
@@ -661,7 +742,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :copy-hint="hint"
       @copy="copy"
       @exit="exitRoom"
-      @open-config="openConfig"
+      @open-config="openConfig($event)"
       @send="sendLobby"
       @set-seat-blocking="setSeatBlocking"
       @start="startGame"
@@ -682,7 +763,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :is-host="isHost"
       @act="act"
       @send="msg"
-      @open-config="openConfig"
+      @open-config="openConfig()"
       @toggle-muted="toggle"
       @restart="restart"
       @restart-immediate="restartImmediate"
@@ -739,11 +820,80 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
     </div>
     <ModelConfigModal
       :open="configOpen"
+      :notice="configGuide"
       @close="configOpen = false"
       @denied="handleConfigDenied"
     />
-    <div class="toast" v-if="error && room" role="alert">
-      {{ error }} <button @click="error = ''">关闭</button>
+    <div
+      v-if="manualCopyUrl"
+      class="shade"
+      @click.self="manualCopyUrl = ''"
+      @keydown.esc="manualCopyUrl = ''"
+    >
+      <section
+        class="modal copy-fallback-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="manual-copy-title"
+      >
+        <button type="button" class="close" @click="manualCopyUrl = ''">关闭</button>
+        <span class="overline">INVITE LINK</span>
+        <h2 id="manual-copy-title">手动复制邀请链接</h2>
+        <p>当前浏览器限制脚本写入剪贴板，请直接按 Ctrl+C / Cmd+C 或长按复制下方已全选的邀请链接：</p>
+        <input
+          ref="manualCopyInput"
+          class="copy-fallback-input"
+          type="text"
+          readonly
+          :value="manualCopyUrl"
+          aria-label="邀请链接"
+          @focus="selectManualCopy"
+          @click="selectManualCopy"
+        />
+        <div class="copy-fallback-actions">
+          <button type="button" @click="selectManualCopy">全选链接</button>
+          <button type="button" @click="manualCopyUrl = ''">关闭</button>
+        </div>
+      </section>
+    </div>
+    <div class="toast" v-if="toast || (error && room)" role="alert">
+      {{ toast || error }}
+      <button type="button" @click="toast ? (toast = '') : (error = '')">关闭</button>
     </div>
   </div>
 </template>
+<style>
+.shade {
+  z-index: 50;
+}
+.toast {
+  z-index: 60;
+  max-width: min(560px, calc(100vw - 24px));
+}
+.copy-fallback-modal {
+  display: grid;
+  gap: 10px;
+}
+.copy-fallback-modal h2 {
+  margin: 4px 0 2px;
+}
+.copy-fallback-modal p {
+  margin: 0;
+}
+.copy-fallback-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #bca681);
+  border-radius: 6px;
+  background: var(--panel, #fffbf1);
+  color: var(--ink, #382e25);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+.copy-fallback-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+</style>

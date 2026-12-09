@@ -650,7 +650,10 @@ class DomTransitionEngine implements DomTransitionEngineController {
     if (session.cancelled) return;
     const source = this.resolveSource(move, ctx);
     const target = this.resolveTarget(move, ctx);
-    if (!target) return;
+    if (!target) {
+      announceRefillArrival(move);
+      return;
+    }
     const start = source ?? target;
 
     if (ctx.reducedMotion) {

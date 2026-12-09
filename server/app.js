@@ -1,7 +1,9 @@
 import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { createReadStream, statSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { resolve, extname, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { createGame, endGameEarly, play, view } from "./game.js";
 import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
@@ -20,6 +22,43 @@ import { handleModelConfigApi } from "./config-api.js";
 const root = resolve("dist"),
   rooms = new Map(),
   port = Number(process.env.PORT || process.env.GAME_PORT || 8080);
+
+export function detectLanIpv4(interfaces = networkInterfaces()) {
+  const candidates = [];
+  for (const entries of Object.values(interfaces || {})) {
+    for (const entry of entries || []) {
+      const isIpv4 = entry?.family === "IPv4" || entry?.family === 4;
+      if (!isIpv4 || entry.internal || !entry.address) continue;
+      if (entry.address.startsWith("169.254.")) continue;
+      candidates.push(entry.address);
+    }
+  }
+  return (
+    candidates.find((ip) => ip.startsWith("192.168.")) ||
+    candidates.find((ip) => ip.startsWith("10.")) ||
+    candidates.find((ip) => /^172\.(1[6-9]|2\d|3[01])\./.test(ip)) ||
+    candidates[0] ||
+    ""
+  );
+}
+
+let cachedLanIpv4;
+export function resolveInviteOrigin({
+  envOrigin = process.env.INVITE_ORIGIN,
+  port: serverPort,
+  interfaces,
+} = {}) {
+  const configured = String(envOrigin || "").trim();
+  if (configured) return configured;
+  const ip = interfaces !== undefined
+    ? detectLanIpv4(interfaces)
+    : (cachedLanIpv4 ??= detectLanIpv4());
+  if (!ip) return "";
+  const effectivePort = Number(serverPort) > 0 ? Number(serverPort) : port;
+  return effectivePort && effectivePort !== 80
+    ? `http://${ip}:${effectivePort}`
+    : `http://${ip}`;
+}
 
 function timeoutSetting(name, fallback) {
   const value = Number(process.env[name] || fallback);
@@ -86,11 +125,14 @@ function broadcast(r) {
   const providers = getProvidersView();
   const rescueModels = r.aiFault ? getRescueModels() : [];
   const seats = r.seats.map((seat, seatIndex) => seatView(r, seat, seatIndex));
+  const inviteOrigin = resolveInviteOrigin({
+    port: server.listening ? server.address()?.port : port,
+  });
   r.seats.forEach((s, me) =>
     send(s.ws, {
       event: "state",
       code: r.code,
-      inviteOrigin: process.env.INVITE_ORIGIN || "",
+      inviteOrigin,
       me,
       host: r.host,
       busy: Boolean(r.inference),
@@ -578,26 +620,34 @@ sockets.on("connection", (ws, req) => {
     tick(r);
   });
 });
-setInterval(() => {
-  for (const ws of sockets.clients) {
-    if (!ws.alive) {
-      ws.terminate();
-      continue;
+const entryPath = process.argv[1] ? resolve(process.argv[1]) : "";
+const modulePath = resolve(fileURLToPath(import.meta.url));
+const isMainModule = process.platform === "win32"
+  ? entryPath.toLowerCase() === modulePath.toLowerCase()
+  : entryPath === modulePath;
+
+if (isMainModule) {
+  setInterval(() => {
+    for (const ws of sockets.clients) {
+      if (!ws.alive) {
+        ws.terminate();
+        continue;
+      }
+      ws.alive = false;
+      ws.ping();
     }
-    ws.alive = false;
-    ws.ping();
-  }
-  for (const [id, r] of rooms)
-    if (!r.seats.some((s) => s.ws) && Date.now() - r.emptySince > 3600000) {
-      clearTimeout(r.timer);
-      clearHostTransfer(r);
-      r.inference?.controller.abort();
-      rooms.delete(id);
-    }
-}, 15000).unref();
-await refreshModels();
-setInterval(() => refreshModels("ollama").then(broadcastAll).catch(() => {}), 60000).unref();
-setInterval(() => refreshModels("bailian").then(broadcastAll).catch(() => {}), 300000).unref();
-server.listen(port, "0.0.0.0", () =>
-  console.log("SPLENDOR listening on " + server.address().port),
-);
+    for (const [id, r] of rooms)
+      if (!r.seats.some((s) => s.ws) && Date.now() - r.emptySince > 3600000) {
+        clearTimeout(r.timer);
+        clearHostTransfer(r);
+        r.inference?.controller.abort();
+        rooms.delete(id);
+      }
+  }, 15000).unref();
+  await refreshModels();
+  setInterval(() => refreshModels("ollama").then(broadcastAll).catch(() => {}), 60000).unref();
+  setInterval(() => refreshModels("bailian").then(broadcastAll).catch(() => {}), 300000).unref();
+  server.listen(port, "0.0.0.0", () =>
+    console.log("SPLENDOR listening on " + server.address().port),
+  );
+}

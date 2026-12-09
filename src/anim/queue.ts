@@ -1,4 +1,5 @@
 import { createAnchorResolver } from "./anchors";
+import type { Card } from "../types";
 import type {
   AnchorBox,
   PlaybackContext,
@@ -26,6 +27,8 @@ export interface TransitionQueueOptions {
   onError?: (error: unknown, event: TransitionEvent) => void;
   /** Fired once when a fresh event starts playing, before engine work begins. */
   onEventStart?: (event: TransitionEvent, ctx: PlaybackContext) => void;
+  /** Fired when active or queued flights are cleared/cancelled. */
+  onClear?: () => void;
   /** Automatically cancel active/queued flights on viewport resize or page hide. Default: true */
   autoCancelOnViewportChange?: boolean;
 }
@@ -36,6 +39,103 @@ export interface EnqueueOptions {
   reducedMotion?: boolean;
   isOpponent?: boolean;
   onArrive?: (move: TransitionMove, target: AnchorBox) => void;
+  onEventStart?: (event: TransitionEvent, ctx: PlaybackContext) => void;
+  onClear?: () => void;
+}
+
+const MARKET_ANCHOR_RE = /^market:(\d+):(\d+)$/;
+
+export interface MarketTransitionInfo {
+  preMarketCards: Map<string, Card>;
+  refillKeys: string[];
+}
+
+export function extractMarketTransitionInfo(event: TransitionEvent): MarketTransitionInfo {
+  const preMarketCards = new Map<string, Card>();
+  const refillKeys: string[] = [];
+  for (const move of event.moves) {
+    const isRefill = move.phase === "refill" || move.variant === "refill";
+    if (!isRefill && move.piece.kind === "card" && MARKET_ANCHOR_RE.test(move.from)) {
+      preMarketCards.set(move.from, move.piece.card);
+    }
+    if (isRefill && MARKET_ANCHOR_RE.test(move.to) && !refillKeys.includes(move.to)) {
+      refillKeys.push(move.to);
+    }
+  }
+  return { preMarketCards, refillKeys };
+}
+
+export interface StagedMarketEntry {
+  gameId: string;
+  seq: number;
+  preMarketCards: Map<string, Card>;
+  refillKeys: string[];
+}
+
+export class StagedMarketTracker {
+  private gameId: string | null = null;
+  private entries: StagedMarketEntry[] = [];
+
+  stage(events: TransitionEvent | readonly TransitionEvent[]): void {
+    const list = (Array.isArray(events) ? events : [events])
+      .filter((ev): ev is TransitionEvent => Boolean(ev && ev.gameId && Number.isFinite(ev.seq)))
+      .slice()
+      .sort((a, b) => a.seq - b.seq);
+    if (!list.length) return;
+
+    for (const event of list) {
+      if (this.gameId !== null && this.gameId !== event.gameId) {
+        this.entries = [];
+      }
+      this.gameId = event.gameId;
+      if (this.entries.some((entry) => entry.gameId === event.gameId && entry.seq === event.seq)) {
+        continue;
+      }
+      const { preMarketCards, refillKeys } = extractMarketTransitionInfo(event);
+      this.entries.push({
+        gameId: event.gameId,
+        seq: event.seq,
+        preMarketCards,
+        refillKeys,
+      });
+    }
+    this.entries.sort((a, b) => a.seq - b.seq);
+  }
+
+  getPendingCount(): number {
+    return this.entries.length;
+  }
+
+  getDisplayCard(
+    market: readonly (readonly (Card | null)[])[] | null | undefined,
+    tier: number,
+    slot: number,
+  ): Card | null {
+    const key = `market:${tier}:${slot}`;
+    for (const entry of this.entries) {
+      if (entry.preMarketCards.has(key)) {
+        return entry.preMarketCards.get(key) ?? null;
+      }
+    }
+    return market?.[tier]?.[slot] ?? null;
+  }
+
+  beginEvent(event: TransitionEvent): { refillKeys: string[] } {
+    if (this.gameId !== null && this.gameId !== event.gameId) {
+      this.entries = [];
+      this.gameId = event.gameId;
+    }
+    this.entries = this.entries.filter(
+      (entry) => !(entry.gameId === event.gameId && entry.seq <= event.seq),
+    );
+    const { refillKeys } = extractMarketTransitionInfo(event);
+    return { refillKeys };
+  }
+
+  clear(): void {
+    this.entries = [];
+    this.gameId = null;
+  }
 }
 
 interface QueuedEvent {
@@ -88,7 +188,9 @@ export class TransitionQueue {
   private readonly isReducedMotion?: () => boolean;
   private readonly onError?: (error: unknown, event: TransitionEvent) => void;
   private readonly onEventStart?: (event: TransitionEvent, ctx: PlaybackContext) => void;
+  private readonly onClear?: () => void;
   private readonly autoCancelOnViewportChange: boolean;
+  private readonly clearCallbacks = new Set<() => void>();
   private readonly handleWindowResize = (): void => {
     if (this.running || this.pending.length > 0) this.cancelAll();
   };
@@ -119,6 +221,7 @@ export class TransitionQueue {
     this.isReducedMotion = options.isReducedMotion;
     this.onError = options.onError;
     this.onEventStart = options.onEventStart;
+    this.onClear = options.onClear;
     this.autoCancelOnViewportChange = options.autoCancelOnViewportChange !== false;
     if (this.autoCancelOnViewportChange && typeof window !== "undefined") {
       window.addEventListener("resize", this.handleWindowResize, { passive: true });
@@ -240,13 +343,19 @@ export class TransitionQueue {
     // Deduplicate within the incoming batch itself
     let cursor = highestKnownSeq;
     const localSeat = this.getLocalSeat?.() ?? null;
+    if (options.onClear) this.clearCallbacks.add(options.onClear);
     for (const event of fresh) {
       if (event.seq <= cursor) continue;
       cursor = event.seq;
       const isOpponent = options.isOpponent ?? (localSeat !== null && event.seat !== localSeat);
       this.pending.push({
         event,
-        options: { ...options, isOpponent },
+        options: {
+          ...options,
+          sourceOverrides: options.sourceOverrides ? new Map(options.sourceOverrides) : undefined,
+          snapshotRects: options.snapshotRects ? new Map(options.snapshotRects) : undefined,
+          isOpponent,
+        },
         estimatedMs: estimateEventDurationMs(event, isOpponent),
       });
     }
@@ -275,6 +384,20 @@ export class TransitionQueue {
       resolve();
     }
     this.safeCancelEngine();
+    const callbacks = [...this.clearCallbacks];
+    this.clearCallbacks.clear();
+    try {
+      this.onClear?.();
+    } catch {
+      // Presentation cleanup must never throw into game logic
+    }
+    for (const cb of callbacks) {
+      try {
+        cb();
+      } catch {
+        // Presentation cleanup must never throw into game logic
+      }
+    }
     this.flushIdle();
   }
 
@@ -352,6 +475,11 @@ export class TransitionQueue {
 
         try {
           try {
+            options.onEventStart?.(event, ctx);
+          } catch {
+            // Staged reveal hooks never block queue execution.
+          }
+          try {
             this.onEventStart?.(event, ctx);
           } catch {
             // Sound and diagnostics hooks never block state or presentation.
@@ -392,6 +520,7 @@ export class TransitionQueue {
         this.running = false;
         this.activeEstimatedRemainingMs = 0;
         this.activeStartedAt = 0;
+        this.clearCallbacks.clear();
         this.flushIdle();
       }
     }

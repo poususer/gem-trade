@@ -8,8 +8,9 @@ import WorkshopTray from "./WorkshopTray.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import { colors, labels, type Action, type Card, type Goal, type ModelChoice, type Player, type Room, type Seat } from "./types";
 import { ANIMATION_STYLES, REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim";
-import { measureAnchorElement, rectToAnchorBox } from "./anim/anchors";
-import type { AnchorBox, TransitionEvent } from "./anim/types";
+import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
+import { StagedMarketTracker } from "./anim/queue";
+import type { AnchorBox, PlaybackContext, TransitionEvent } from "./anim/types";
 import "./daylight-table.css";
 
 type RescueFrame = { type: "rescue"; seat: number; seq: number } & (
@@ -385,8 +386,15 @@ const returningSlots = ref<string[]>([]);
 const activeCardFlights = new Map<string, ActiveCardFlight>();
 const pendingRefillSlots = ref<string[]>([]);
 const refillRevealTimers = new Map<string, number>();
-let refillTrackGameId: string | null = null;
-let lastMarketIds: (string | null)[][] = [];
+const stagedMarket = new StagedMarketTracker();
+const stagedMarketVersion = ref(0);
+const displayMarket = computed(() => {
+  void stagedMarketVersion.value;
+  const market = game.value?.market;
+  return [0, 1, 2].map((tier) =>
+    [0, 1, 2, 3].map((slot) => stagedMarket.getDisplayCard(market, tier, slot)),
+  );
+});
 let flightSeq = 0;
 let inspectSeq = 0;
 
@@ -435,33 +443,36 @@ function onRefillArrived(event: Event) {
   revealRefillSlot(anchor);
 }
 
-function snapshotMarketIds(market: readonly (readonly (Card | null)[])[]) {
-  return market.map((row) => row.map((card) => card?.id ?? null));
+function stageTransitions(events: readonly TransitionEvent[]) {
+  stagedMarket.stage(events);
+  stagedMarketVersion.value++;
 }
 
-watch(
-  () => game.value,
-  (state) => {
-    const gameId = state?.gameId ?? null;
-    if (!state || gameId !== refillTrackGameId) {
-      refillTrackGameId = gameId;
-      lastMarketIds = state ? snapshotMarketIds(state.market) : [];
-      revealAllRefillSlots();
-      return;
+function beginTransitionEvent(event: TransitionEvent, ctx: PlaybackContext) {
+  if (tableRoot.value) {
+    if (!ctx.sourceOverrides) ctx.sourceOverrides = new Map();
+    if (!ctx.snapshotRects) ctx.snapshotRects = new Map();
+    for (const move of event.moves) {
+      if (move.from && !ctx.sourceOverrides.has(move.from)) {
+        const box = resolveAnchor(move.from, { root: tableRoot.value });
+        if (box && !box.fallback) ctx.sourceOverrides.set(move.from, box);
+      }
+      if (move.to && move.to.startsWith("market:")) {
+        const box = resolveAnchor(move.to, { root: tableRoot.value });
+        if (box && !box.fallback) ctx.snapshotRects.set(move.to, box);
+      }
     }
-    if (state.done) return;
-    const keys: string[] = [];
-    state.market.forEach((row, tier) => {
-      row.forEach((card, slot) => {
-        const before = lastMarketIds[tier]?.[slot] ?? null;
-        if (card && before && before !== card.id) keys.push(refillSlotKey(tier, slot));
-      });
-    });
-    lastMarketIds = snapshotMarketIds(state.market);
-    if (keys.length) markPendingRefills(keys);
-  },
-  { deep: true, immediate: true, flush: "pre" },
-);
+  }
+  const { refillKeys } = stagedMarket.beginEvent(event);
+  stagedMarketVersion.value++;
+  if (refillKeys.length) markPendingRefills(refillKeys);
+}
+
+function clearStagedTransitions() {
+  stagedMarket.clear();
+  stagedMarketVersion.value++;
+  revealAllRefillSlots();
+}
 
 function slotKey(target: Inspection) {
   return target.kind === "blind" ? `blind:${target.tier}` : `${target.kind}:${target.id}`;
@@ -1006,6 +1017,7 @@ function clearDraft() {
 watch(
   [() => props.room.code, () => props.room.me, () => game.value?.gameId],
   () => {
+    clearStagedTransitions();
     cancelFlights();
     draftItems.value = [];
     if (inspection.value) takeMode(false, true);
@@ -1067,7 +1079,7 @@ onBeforeUnmount(() => {
   clearTimeout(closeTimer);
   cancelFlights();
   cancelCardGlide();
-  revealAllRefillSlots();
+  clearStagedTransitions();
 });
 
 function onGlobalKeydown(event: KeyboardEvent) {
@@ -1230,7 +1242,12 @@ function captureTransitionSources(events: readonly TransitionEvent[]) {
   return { events: adjusted, sourceOverrides };
 }
 
-defineExpose({ captureTransitionSources });
+defineExpose({
+  captureTransitionSources,
+  stageTransitions,
+  beginTransitionEvent,
+  clearStagedTransitions,
+});
 </script>
 
 <template>
@@ -1276,7 +1293,7 @@ defineExpose({ captureTransitionSources });
           <button type="button" :aria-pressed="muted" @click="menuAction('toggle-muted')">
             {{ muted ? '开启声音' : '静音' }}
           </button>
-          <button v-if="canConfigure" type="button" @click="menuAction('open-config')">模型配置</button>
+          <button type="button" @click="menuAction('open-config')">模型配置</button>
           <button
             v-if="mySeat?.kind === 'human' && !game.done"
             type="button"
@@ -1389,7 +1406,7 @@ defineExpose({ captureTransitionSources });
                 <span v-if="isSlotCarved('blind:' + tier)" class="dl-slot-label" aria-hidden="true">检视中</span>
               </button>
               <template v-for="index in shownSlots" :key="index">
-                <template v-for="card in [game.market[tier]?.[index]]" :key="card?.id ?? index">
+                <template v-for="card in [displayMarket[tier]?.[index]]" :key="card?.id ?? index">
                   <button
                     v-if="card"
                     type="button"
