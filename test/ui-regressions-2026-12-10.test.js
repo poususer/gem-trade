@@ -33,16 +33,16 @@ test("贵族肖像裁为满幅后共用同一圈金环", async () => {
 });
 
 test("牌桌间距、竖卡铺图与候场厅提示保持本轮自查规格", async () => {
-  const [portraitCss, brassCss, lobbyCss] = await Promise.all([
+  const [portraitCss, sharedCss, brassCss, lobbyCss] = await Promise.all([
     read("portrait-table.css"),
+    read("daylight-table.css"),
     read("brass-dialog.css"),
     read("lobby-redesign.css"),
   ]);
 
-  assert.match(
-    portraitCss,
-    /\.pt-table \.pt-face__art \{\s*background-size:\s*contain;\s*background-repeat:\s*no-repeat;\s*background-position:\s*center;\s*background-color:\s*#2f251c;/,
-  );
+  assert.match(sharedCss, /\.dl-art-canvas \{[^}]*background-size:\s*cover;/s);
+  assert.doesNotMatch(portraitCss, /\.pt-table \.pt-face__art \{[^}]*background-size:/s);
+  assert.match(portraitCss, /\.dl-art\.pt-face \{[^}]*border-radius:\s*5px;/s);
   assert.match(portraitCss, /\.pt-menu-bar \{[^}]*gap:\s*9px;/s);
   assert.doesNotMatch(portraitCss, /\.pt-menu-bar \.dl-round \{[^}]*margin-inline:/s);
   assert.match(portraitCss, /\.pt-right-rail \{[^}]*padding:\s*8px 6px;/s);

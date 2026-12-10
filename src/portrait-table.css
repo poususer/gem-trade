@@ -173,12 +173,6 @@
   border-radius: 6px;
 }
 .dl-art.pt-face { border-radius: 5px; }
-.pt-table .pt-face__art {
-  background-size: contain;
-  background-repeat: no-repeat;
-  background-position: center;
-  background-color: #2f251c;
-}
 .dl-art.pt-face .dl-fame {
   top: 4px;
   left: 5px;
