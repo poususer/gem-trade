@@ -78,3 +78,52 @@ test("只有对手席位可点，自己的席位保留状态且没有查看详�
   assert.match(rival, /title="工坊 · 点击查看对手详情"/);
   assert.match(rival, /aria-label="工坊，声望 0，筹码 3 枚，已购 0 张，预留 0 张，AI 托管，点击查看对手详情"/);
 });
+
+test("横竖版共用菜单、房主二次确认及对手详情，并移除可购图例", async () => {
+  const [horizontal, portrait, menu, css] = await Promise.all(
+    ["DaylightTable.vue", "PortraitTable.vue", "TableMenu.vue", "style.css"].map(fromSource),
+  );
+  const menuBinding = (source) => source.match(/<TableMenu[\s\S]*?\/>/)?.[0].replace(/\r?\n\s+/g, "\n");
+  assert.ok(menuBinding(horizontal));
+  assert.equal(menuBinding(horizontal), menuBinding(portrait));
+  for (const table of [horizontal, portrait]) {
+    assert.match(table, /<RivalPortraitModal\s/);
+    assert.match(table, /'dl-sheet-rival': sheet\?\.kind === 'compare'/);
+    assert.doesNotMatch(table, /青边可购买|affordableLegend|dl-affordable-legend/);
+  }
+  const header = horizontal.match(/<header class="dl-head">[\s\S]*?<\/header>/)[0];
+  assert.doesNotMatch(header, /TABLE_COPY\.(?:host|buttons\.(?:restart|end|aiAway|aiBack))/);
+  assert.match(menu, /v-if="isHost"[\s\S]*?requestHostAction\('restart'\)[\s\S]*?requestHostAction\('end'\)[\s\S]*?v-if="hostConfirm"[\s\S]*?confirmHostAction/);
+  assert.match(menu, /TABLE_COPY\.host\.confirmRestart : TABLE_COPY\.host\.confirmEnd/);
+  assert.match(css, /\*\s*\{[^}]*scrollbar-width: thin;[^}]*scrollbar-color:/);
+  assert.match(css, /::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px/);
+});
+
+test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省去筹码比较", async () => {
+  const source = await fromSource("RivalPortraitModal.vue");
+  const { descriptor, errors } = parse(source, { filename: "RivalPortraitModal.vue" });
+  assert.deepEqual(errors, []);
+  const { content } = compileScript(descriptor, { id: "rival-detail", inlineTemplate: true });
+  const { default: RivalDetail } = evaluateTypeScript(content, {
+    "./types": types,
+    "./table-copy": copy,
+    "./audio": { playCue() {} },
+    "./PortraitCardFace.vue": { __esModule: true, default: { props: ["card"], template: "<span>{{ card.name }}</span>" } },
+  });
+  const card = { id: "public-card", name: "公开蓝宝石牌", bonus: 1, cost: [1], points: 1, tier: 0 };
+  const player = {
+    score: 3, bought: 1, boughtCards: [card], chips: [3, 0, 2, 0, 0, 1], bonus: [0, 1, 0, 0, 0],
+    reserve: [{ ...card, id: "open", name: "明留宝石牌" }, { ...card, id: "hidden", name: "保密宝石牌", hidden: true }],
+    honors: ["琉璃师之印"],
+  };
+  const html = await renderToString(createSSRApp(RivalDetail, {
+    rivals: [{ seat: 1, player }, { seat: 2, player }],
+    activeSeat: 1, meScore: 2, seatName: (seat) => "对手" + seat,
+    seatStatus: () => "AI", gemImages: ["/gem.png"], titleId: "test-rival",
+  }));
+  assert.match(html, /role="tab"[^>]*aria-selected="true"[\s\S]*对手1[\s\S]*对手2/);
+  for (const text of ["公开蓝宝石牌", "明留宝石牌", "盲留", "琉璃师之印"]) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.doesNotMatch(html, /保密宝石牌|筹码|pt-rival__compare/);
+});

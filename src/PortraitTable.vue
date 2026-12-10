@@ -4,9 +4,10 @@ import { playCue, gemCue, unlock } from "./audio";
 import PortraitCardFace from "./PortraitCardFace.vue";
 import RivalPortraitModal from "./RivalPortraitModal.vue";
 import RivalSeatTray from "./RivalSeatTray.vue";
+import TableMenu from "./TableMenu.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import { colors, labels, type Action, type Card, type Goal, type ModelChoice, type Player, type Room, type Seat } from "./types";
-import { ANIMATION_STYLES, REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim";
+import { REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim";
 import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
 import { StagedMarketTracker } from "./anim/queue";
 import type { AnchorBox, PlaybackContext, TransitionEvent } from "./anim/types";
@@ -140,16 +141,7 @@ const player = computed(() => game.value?.players[props.room.me]);
 const reserved = computed(() => player.value?.reserve ?? []);
 const rivals = computed(() => (game.value?.players ?? []).flatMap((rival, seat) =>
   seat === props.room.me ? [] : [{ seat, player: rival }]));
-const seatRows = computed(() => {
-  const players = game.value?.players ?? [];
-  const meIdx = props.room.me;
-  const rows: { seat: number; player: Player; isSelf: boolean }[] = [];
-  if (players[meIdx]) rows.push({ seat: meIdx, player: players[meIdx], isSelf: true });
-  for (let seat = 0; seat < players.length; seat++) {
-    if (seat !== meIdx) rows.push({ seat, player: players[seat], isSelf: false });
-  }
-  return rows;
-});
+const tableSeats = computed(() => player.value ? [{ seat: props.room.me, player: player.value }, ...rivals.value] : []);
 const mySeat = computed(() => props.room.seats[props.room.me]);
 const isHost = computed(() => props.isHost ?? (props.room.host === props.room.me));
 const isAway = computed(() => mySeat.value?.kind === "human" && mySeat.value.away === true);
@@ -163,20 +155,6 @@ const nobleChoices = computed(() => (game.value?.goals ?? []).flatMap((goal) => 
   return action ? [{ goal, action }] : [];
 }));
 const pass = computed(() => moves.value.find((action) => action.type === "pass"));
-
-const hostConfirm = ref<"restart" | "end" | null>(null);
-function requestHostAction(action: "restart" | "end") {
-  if (!isHost.value || !props.online || props.pending) return;
-  hostConfirm.value = hostConfirm.value === action ? null : action;
-}
-
-function confirmHostAction() {
-  const action = hostConfirm.value;
-  hostConfirm.value = null;
-  if (!action || !isHost.value || !props.online || props.pending) return;
-  if (action === "restart") emit("restartImmediate");
-  else emit("endGame");
-}
 
 function seatName(seat: number) {
   return formatSeatName(props.room.seats[seat]);
@@ -1019,43 +997,24 @@ watch(
   { flush: "pre" },
 );
 watch([() => props.online, () => props.pending, isAway, fault], () => { hint.value = ""; });
-function onGlobalPointerDown(event: PointerEvent) {
-  if (!menuOpen.value) return;
-  if (event.target instanceof Node && menuWrap.value?.contains(event.target)) return;
-  menuOpen.value = false;
-  hostConfirm.value = null;
-}
-
 onMounted(() => {
   window.addEventListener(REFILL_ARRIVED_EVENT, onRefillArrived as EventListener);
   document.addEventListener("visibilitychange", cancelCardGlide);
-  document.addEventListener("pointerdown", onGlobalPointerDown);
   window.addEventListener("resize", cancelCardGlide);
   window.addEventListener("scroll", cancelCardGlide, { passive: true });
-  window.addEventListener("keydown", onGlobalKeydown);
 });
 onBeforeUnmount(() => {
   window.removeEventListener(REFILL_ARRIVED_EVENT, onRefillArrived as EventListener);
   document.removeEventListener("visibilitychange", cancelCardGlide);
-  document.removeEventListener("pointerdown", onGlobalPointerDown);
   window.removeEventListener("resize", cancelCardGlide);
   window.removeEventListener("scroll", cancelCardGlide);
-  window.removeEventListener("keydown", onGlobalKeydown);
   clearTimeout(closeTimer);
   cancelFlights();
   cancelCardGlide();
   clearStagedTransitions();
 });
 
-function onGlobalKeydown(event: KeyboardEvent) {
-  if (event.key === "Escape") {
-    hostConfirm.value = null;
-    menuOpen.value = false;
-  }
-}
-
-const menuOpen = ref(false);
-const menuWrap = ref<HTMLElement | null>(null);
+const menu = ref<InstanceType<typeof TableMenu> | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
 const dialogClosing = ref(false);
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1077,11 +1036,12 @@ const rankings = computed(() => {
 function openSheet(content: Sheet) {
   clearTimeout(closeTimer);
   dialogClosing.value = false;
-  if (document.activeElement instanceof HTMLElement && !dialog.value?.contains(document.activeElement)) {
+  const menuTrigger = menu.value?.close();
+  if (menuTrigger) {
+    lastTrigger.value = menuTrigger;
+  } else if (document.activeElement instanceof HTMLElement && !dialog.value?.contains(document.activeElement)) {
     lastTrigger.value = document.activeElement;
   }
-  menuOpen.value = false;
-  hostConfirm.value = null;
   sheet.value = content;
   void nextTick(() => {
     if (dialog.value && !dialog.value.open) dialog.value.showModal();
@@ -1132,16 +1092,6 @@ watch(() => game.value?.done, (done) => {
   if (done) openSheet({ kind: "results" });
   else if (sheet.value?.kind === "results") closeSheet();
 }, { immediate: true });
-
-function changeControl() {
-  if (!props.online || props.pending || mySeat.value?.kind !== "human" || game.value?.done) return;
-  menuOpen.value = false;
-  emit("send", { type: isAway.value ? "back" : "away" });
-}
-
-function chooseAnimationStyle(style: AnimationStyleId) {
-  emit("set-animation-style", style);
-}
 
 function captureTransitionSources(events: readonly TransitionEvent[]) {
   const sourceOverrides = new Map<string, AnchorBox>();
@@ -1259,10 +1209,13 @@ defineExpose({
     </div>
 
     <main class="pt-left">
+      <div class="dl-brand">
+        <h1>{{ TABLE_COPY.brand.title }}</h1>
+        <span class="dl-collection">{{ TABLE_COPY.brand.collection }}</span>
+      </div>
       <div class="pt-mid">
         <!-- 3 级 × 4 列标准竖版发展牌阵 + 3 个竖版牌堆 -->
-        <section class="pt-market" aria-label="发展牌">
-          <small class="dl-affordable-legend" :title="TABLE_COPY.dock.affordableLegendTitle"><i></i>{{ TABLE_COPY.dock.affordableLegend }}</small>
+        <section class="pt-market" :aria-label="TABLE_COPY.sections.market">
           <div v-for="tier in shownTiers" :key="tier" class="pt-shelf" :data-tier="tier">
             <button
               type="button"
@@ -1319,8 +1272,8 @@ defineExpose({
         </section>
 
         <!-- 竖列 6 叠宝石池（保留 Three.js 3D 宝石锚点 data-bank-color） -->
-        <section class="pt-bank-col" aria-label="宝石池">
-          <div class="pt-bank-col__head">宝石池</div>
+        <section class="pt-bank-col" :aria-label="TABLE_COPY.sections.bank">
+          <div class="pt-bank-col__head">{{ TABLE_COPY.sections.bank }}</div>
           <div class="pt-bank">
             <button
               v-for="(src, color) in gemImages"
@@ -1348,15 +1301,15 @@ defineExpose({
               <span
                 class="pt-stone__label"
                 :class="{ 'pt-stone__label--gold': color === GOLD }"
-              >{{ color === GOLD ? '预留' : colors[color] }}</span>
+              >{{ color === GOLD ? TABLE_COPY.dock.reserveStoneLabel : colors[color] }}</span>
             </button>
           </div>
         </section>
       </div>
 
       <!-- 底部：称量盘拉长对齐上方「牌阵+宝石池」总宽，保留 1:1 竖卡审视位 -->
-      <section class="pt-bottom" :class="{ 'is-mine': isMyTurn && !game.done && !isAway }" aria-label="称量盘">
-        <section class="dl-sample" aria-label="称量盘">
+      <section class="pt-bottom" :class="{ 'is-mine': isMyTurn && !game.done && !isAway }" :aria-label="TABLE_COPY.dock.dishTitle">
+        <section class="dl-sample" :aria-label="TABLE_COPY.dock.dishTitle">
           <span class="dl-hardware" aria-hidden="true"></span>
           <span
             v-if="(inspecting && !returnPhase && !noblePhase) || returnPhase || noblePhase"
@@ -1489,7 +1442,7 @@ defineExpose({
                   :data-dish-index="index"
                   :data-fly-anchor="'dish:' + index"
                   :disabled="pending"
-                  :aria-label="'撤回' + colors[entry.color]"
+                  :aria-label="TABLE_COPY.dock.undoStone(entry.color)"
                   @click="undo(index)"
                 >
                   <span class="dl-dish-gem">
@@ -1524,11 +1477,42 @@ defineExpose({
       </section>
     </main>
 
-    <!-- 右侧合并竖栏：全员席位（我在第 1 位）/ 贵族区 / 菜单与切换横版 / 底部预留区 -->
-    <aside class="pt-right-rail" aria-label="玩家与对手信息">
-      <section class="dl-rivals pt-players" aria-label="玩家席位">
+    <!-- 右侧合并竖栏：菜单与切换横版 / 全员席位（我在第 1 位）/ 贵族区 / 底部预留区 -->
+    <aside class="pt-right-rail" :aria-label="TABLE_COPY.sections.rail">
+      <div class="pt-menu-bar">
+        <TableMenu
+          ref="menu"
+          :seat="mySeat"
+          :online="online"
+          :pending="pending"
+          :muted="muted"
+          :done="game.done"
+          :is-host="isHost"
+          :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
+          :animation-style="animationStyle"
+          :animation-context-lost="animationContextLost"
+          :animation-status="animationStatus"
+          @rules="openSheet({ kind: 'rules' })"
+          @log="openSheet({ kind: 'log' })"
+          @copy-invite="emit('copy-invite')"
+          @toggle-muted="emit('toggle-muted')"
+          @set-animation-style="emit('set-animation-style', $event)"
+          @control="emit('send', { type: $event })"
+          @restart="emit('restartImmediate')"
+          @end="emit('endGame')"
+        />
+        <span class="dl-round">{{ TABLE_COPY.brand.roundLabel(game.round) }}</span>
+        <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">{{ TABLE_COPY.buttons.rules }}</button>
+        <button
+          type="button"
+          class="dl-head-btn dl-layout-toggle"
+          :title="TABLE_COPY.layout.toHorizontalTitle"
+          @click="emit('toggle-layout')"
+        >{{ TABLE_COPY.layout.toHorizontal }}</button>
+      </div>
+      <section class="dl-rivals pt-players" :aria-label="TABLE_COPY.sections.seats">
         <RivalSeatTray
-          v-for="entry in seatRows"
+          v-for="entry in tableSeats"
           :key="entry.seat"
           :seat="entry.seat"
           :name="seatName(entry.seat)"
@@ -1536,13 +1520,13 @@ defineExpose({
           :active="!game.done && game.turn === entry.seat"
           :player="entry.player"
           :gem-images="gemImages"
-          :is-self="entry.isSelf"
-          @inspect="(seat) => { if (seat !== room.me) openSheet({ kind: 'compare', seat }); }"
+          :is-self="entry.seat === room.me"
+          @inspect="(seat) => openSheet({ kind: 'compare', seat })"
         />
       </section>
 
-      <section class="dl-cameos" aria-label="贵族">
-        <h2>贵族</h2>
+      <section class="dl-cameos" :aria-label="TABLE_COPY.sections.nobles">
+        <h2>{{ TABLE_COPY.sections.nobles }}</h2>
         <div class="dl-nobles" data-fly-anchor="noble:cabinet">
           <button
             v-for="goal in game.goals"
@@ -1567,107 +1551,7 @@ defineExpose({
         </div>
       </section>
 
-      <div ref="menuWrap" class="pt-menu-wrap">
-        <div v-if="menuOpen" class="pt-menu-drawer" role="dialog" :aria-label="TABLE_COPY.buttons.menuAria">
-          <div class="pt-menu-drawer__grid">
-            <button
-              type="button"
-              class="pt-tool"
-              :aria-pressed="muted"
-              @click="emit('toggle-muted')"
-            >{{ muted ? '🔇 ' + TABLE_COPY.buttons.unmute : '🔊 ' + TABLE_COPY.buttons.mute }}</button>
-            <button
-              type="button"
-              class="pt-tool"
-              @click="openSheet({ kind: 'rules' })"
-            >📖 {{ TABLE_COPY.buttons.rules }}</button>
-            <button
-              v-if="mySeat?.kind === 'human' && !game.done"
-              type="button"
-              class="pt-tool"
-              :class="{ 'is-on': isAway }"
-              :disabled="!online || pending"
-              @click="changeControl"
-            >{{ isAway ? '↩ ' + TABLE_COPY.buttons.aiBack : '🤖 ' + TABLE_COPY.buttons.aiAway }}</button>
-            <button
-              type="button"
-              class="pt-tool"
-              @click="emit('copy-invite'); menuOpen = false"
-            >🔗 {{ TABLE_COPY.buttons.copyInvite }}</button>
-            <button
-              type="button"
-              class="pt-tool"
-              :title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
-              @click="openSheet({ kind: 'log' })"
-            >📜 {{ TABLE_COPY.buttons.log }}</button>
-          </div>
-
-          <div class="pt-menu-drawer__section">
-            <span class="pt-menu__title">{{ TABLE_COPY.anim.title }}</span>
-            <div class="pt-menu__options" role="group" :aria-label="TABLE_COPY.anim.title">
-              <button
-                v-for="option in ANIMATION_STYLES"
-                :key="option.id"
-                type="button"
-                :class="{ 'is-active': (animationStyle || 'gpu') === option.id }"
-                :aria-pressed="(animationStyle || 'gpu') === option.id"
-                @click="chooseAnimationStyle(option.id)"
-              >{{ option.label }}</button>
-            </div>
-            <p
-              v-if="animationStatus || (animationContextLost && animationStyle === 'gpu')"
-              class="pt-menu__status"
-              role="status"
-            >{{ animationStatus || TABLE_COPY.anim.gpuDegraded }}</p>
-          </div>
-
-          <div v-if="isHost" class="pt-menu-drawer__section pt-host-controls" @keydown.esc="hostConfirm = null">
-            <span class="pt-menu__title">{{ TABLE_COPY.host.controlsTitle }}</span>
-            <div class="pt-menu-drawer__host-btns">
-              <button
-                type="button"
-                class="pt-tool"
-                :disabled="!online || pending"
-                :title="TABLE_COPY.host.restartTitle"
-                @click="requestHostAction('restart')"
-              >{{ TABLE_COPY.buttons.restartFull }}</button>
-              <button
-                type="button"
-                class="pt-tool pt-tool--warn"
-                :disabled="!online || pending || game.done"
-                :title="game.done ? TABLE_COPY.host.doneTitle : TABLE_COPY.host.endTitle"
-                @click="requestHostAction('end')"
-              >{{ TABLE_COPY.buttons.endFull }}</button>
-            </div>
-            <div v-if="hostConfirm" class="pt-host-confirm" role="dialog" aria-live="polite">
-              <span>{{ hostConfirm === "restart" ? TABLE_COPY.host.confirmRestart : TABLE_COPY.host.confirmEnd }}</span>
-              <button type="button" @click="confirmHostAction">{{ TABLE_COPY.buttons.confirm }}</button>
-              <button type="button" @click="hostConfirm = null">{{ TABLE_COPY.buttons.cancel }}</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="pt-menu-bar">
-          <button
-            type="button"
-            class="pt-menu-trigger"
-            :aria-expanded="menuOpen"
-            aria-haspopup="dialog"
-            @click="menuOpen = !menuOpen"
-          >
-            <span>{{ TABLE_COPY.buttons.menuWithIcon }}</span>
-            <span aria-hidden="true">{{ menuOpen ? '▴' : '▾' }}</span>
-          </button>
-          <button
-            type="button"
-            class="pt-layout-toggle"
-            :title="TABLE_COPY.layout.toHorizontalTitle"
-            @click="emit('toggle-layout')"
-          >{{ TABLE_COPY.layout.toHorizontal }}</button>
-        </div>
-      </div>
-
-      <section class="dl-reserves" aria-label="我的预留">
+      <section class="dl-reserves" :aria-label="TABLE_COPY.sections.reserves">
         <span
           class="dl-reserve-pill"
           :class="{ 'dl-reserve-pill-full': reserveFull }"
@@ -1715,7 +1599,7 @@ defineExpose({
       ref="dialog"
       class="dl-sheet"
       :class="{
-        'pt-sheet--rival': sheet?.kind === 'compare',
+        'dl-sheet-rival': sheet?.kind === 'compare',
         'dl-sheet-noble': sheet?.kind === 'noble',
         'dl-sheet-closing': dialogClosing,
       }"
@@ -1731,7 +1615,7 @@ defineExpose({
         v-if="sheet?.kind === 'compare'"
         :rivals="rivals"
         :active-seat="sheet.seat"
-        :me-player="player"
+        :me-score="player.score"
         :seat-name="seatName"
         :seat-status="(s) => seatStatus(room.seats[s])"
         :gem-images="gemImages"
@@ -1790,7 +1674,7 @@ defineExpose({
           <tbody>
             <tr v-for="{ rank, seat, player: result } in rankings" :key="seat" :class="{ 'dl-focus': game.winners.includes(seat) }">
               <td>{{ rank }}</td><th scope="row">{{ seatName(seat) }}</th>
-              <td><span class="dl-fame">声望 {{ result.score }}</span></td><td>{{ result.bought }}</td>
+              <td><span class="dl-fame">{{ TABLE_COPY.cards.fame(result.score) }}</span></td><td>{{ result.bought }}</td>
             </tr>
           </tbody>
         </table>

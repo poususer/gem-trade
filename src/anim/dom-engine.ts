@@ -1788,7 +1788,6 @@ class DomTransitionEngine implements DomTransitionEngineController {
     clone.removeAttribute("data-fly-anchor");
     clone.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
     clone.querySelectorAll(".dl-slot-label").forEach((node) => node.remove());
-    clone.classList.remove("dl-art--reserve");
     clone.classList.add("a3-cloned-face");
     return clone;
   }

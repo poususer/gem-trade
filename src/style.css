@@ -17,12 +17,27 @@
   --plum-paper: #ede0ec;
   --clay: #833d30;
   --clay-paper: #f8e8df;
+  --scroll-track: #f2e4c9;
+  --scroll-thumb: #a58256;
+  --scroll-thumb-hover: #825d35;
   --serif: "STSong", "SimSun", "Songti SC", Georgia, serif;
 }
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) var(--scroll-track);
 }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner { background: var(--scroll-track); }
+::-webkit-scrollbar-thumb {
+  border: 2px solid var(--scroll-track);
+  border-radius: 999px;
+  background: var(--scroll-thumb);
+}
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
 
 html,
 body,

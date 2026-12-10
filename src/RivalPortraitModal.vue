@@ -31,7 +31,7 @@ type ReserveSlotView = {
 const props = defineProps<{
   rivals: readonly { seat: number; player: MatPlayer }[];
   activeSeat: number;
-  mePlayer: Player;
+  meScore: number;
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
   gemImages: readonly string[];
@@ -49,7 +49,6 @@ const GOLD = 5;
 const COLOR_ORDER = [0, 1, 2, 3, 4] as const;
 const reserveSlots = [0, 1, 2] as const;
 
-const comparedColor = ref<number | null>(null);
 const slideDirection = ref<"left" | "right">("left");
 
 // 绒布盘打开 / 跨席位切换 / 关闭：极轻柔的丝绒轻擦 + 木托盘微滑声。
@@ -84,53 +83,22 @@ const current = computed(
 );
 
 const rivalName = computed(() =>
-  current.value ? props.seatName(current.value.seat) : "对手",
+  current.value ? props.seatName(current.value.seat) : TABLE_COPY.rivalModal.fallbackName,
 );
 
 const rivalStatus = computed(() =>
   current.value ? props.seatStatus(current.value.seat) : "",
 );
 
-const rivalTotalChips = computed(() =>
-  (current.value?.player.chips ?? []).reduce((sum, count) => sum + count, 0),
-);
-
 const scoreDiff = computed(
-  () => (current.value?.player.score ?? 0) - props.mePlayer.score,
+  () => (current.value?.player.score ?? 0) - props.meScore,
 );
 
 const prestigeGapLabel = computed(() => formatPrestigeGap(scoreDiff.value));
 
-const comparedCaption = computed(() => {
-  const c = comparedColor.value;
-  const rival = current.value?.player;
-  if (c == null || !rival) return TABLE_COPY.rivalModal.compareIdle;
-  const myChips = props.mePlayer.chips[c] || 0;
-  if (c === GOLD) {
-    return TABLE_COPY.rivalModal.compareGold(
-      myChips,
-      props.mePlayer.bought,
-      rival.chips[GOLD] || 0,
-      rival.bought,
-    );
-  }
-  const myBonus = props.mePlayer.bonus[c] || 0;
-  return TABLE_COPY.rivalModal.compareColor(
-    c,
-    myChips,
-    myBonus,
-    rival.chips[c] || 0,
-    rival.bonus[c] || 0,
-  );
-});
-
 function monogram(seat: number) {
   const trimmed = props.seatName(seat).trim();
   return Array.from(trimmed)[0]?.toUpperCase() || String(seat + 1);
-}
-
-function toggleCompare(color: number) {
-  comparedColor.value = comparedColor.value === color ? null : color;
 }
 
 function honorCameo(honorName: string, index: number) {
@@ -246,81 +214,17 @@ function boughtCardTitle(card: Card) {
 
     <Transition :name="matTransitionName" mode="out-in">
       <div :key="current.seat" class="pt-rival__body">
-        <!-- 顶部紧凑对手声望 + 宝石筹码条 -->
         <section class="pt-rival__banner" :aria-label="TABLE_COPY.rivalModal.bannerAria">
           <div class="pt-rival__flags">
-            <span class="pt-rival__flag-me">你 <b>{{ mePlayer.score }}</b> 声望</span>
+            <span class="pt-rival__flag-me">{{ TABLE_COPY.rivalModal.selfScore(meScore) }}</span>
             <span class="pt-rival__sep" aria-hidden="true">/</span>
-            <span class="pt-rival__flag-rival">TA <b>{{ current.player.score }}</b> 声望</span>
+            <span class="pt-rival__flag-rival">{{ TABLE_COPY.rivalModal.rivalScore(current.player.score) }}</span>
             <span
               class="pt-rival__verdict"
               :class="{ 'is-ahead': scoreDiff < 0, 'is-behind': scoreDiff > 0 }"
             >· {{ prestigeGapLabel }}</span>
           </div>
-          <div class="pt-rival__caps">
-            <span v-if="rivalStatus" class="pt-rival__status">{{ rivalStatus }}</span>
-            <span class="pt-rival__total" :class="{ 'is-near': rivalTotalChips >= 9 }">
-              {{ TABLE_COPY.rivalModal.chipsTotal(rivalTotalChips) }}
-            </span>
-          </div>
-        </section>
-
-        <section class="pt-rival__tray" :aria-label="TABLE_COPY.rivalModal.trayAria">
-          <div class="pt-rival__slots">
-            <button
-              v-for="(_, color) in gemImages"
-              :key="color"
-              type="button"
-              class="pt-rival__slot"
-              :class="{ 'is-compared': comparedColor === color }"
-              :data-gem="color"
-              :aria-pressed="comparedColor === color"
-              :aria-label="color < GOLD
-                ? colors[color] + '：TA 有 ' + (current.player.chips[color] || 0) + ' 筹码、' + (current.player.bonus[color] || 0) + ' 折扣；你有 ' + (mePlayer.chips[color] || 0) + ' 筹码、' + (mePlayer.bonus[color] || 0) + ' 折扣'
-                : '黄金与总藏品：TA 有 ' + (current.player.chips[GOLD] || 0) + ' 黄金、已购 ' + current.player.bought + ' 张；你有 ' + (mePlayer.chips[GOLD] || 0) + ' 黄金、已购 ' + mePlayer.bought + ' 张'"
-              @mouseenter="comparedColor = color"
-              @focus="comparedColor = color"
-              @click="toggleCompare(color)"
-            >
-              <span
-                v-if="color < GOLD"
-                class="pt-rival__clasp"
-                :class="{
-                  'is-empty': !current.player.bonus[color],
-                  'is-stacked': (current.player.bonus[color] ?? 0) >= 2,
-                }"
-                :data-gem="color"
-              >
-                <img :src="gemImages[color]" alt="" draggable="false" />
-                <b v-if="current.player.bonus[color]">{{ current.player.bonus[color] }}</b>
-                <i v-else class="pt-deboss-dot" aria-hidden="true"></i>
-              </span>
-              <span
-                v-else
-                class="pt-rival__clasp pt-rival__collection"
-                :class="{ 'is-empty': !current.player.bought }"
-              >
-                <i class="pt-folio-glyph" aria-hidden="true"></i>
-                <b>{{ current.player.bought }}<small>张</small></b>
-              </span>
-
-              <span
-                class="pt-rival__well"
-                :class="{
-                  'is-empty': !current.player.chips[color],
-                  'is-stack': (current.player.chips[color] ?? 0) >= 2,
-                }"
-                :data-gem="color"
-              >
-                <span class="pt-rival__coin">
-                  <img :src="gemImages[color]" alt="" draggable="false" />
-                </span>
-                <b v-if="current.player.chips[color]" class="pt-rival__num">{{ current.player.chips[color] }}</b>
-                <i v-else class="pt-deboss-dot" aria-hidden="true"></i>
-              </span>
-            </button>
-          </div>
-          <p class="pt-rival__compare" role="status" aria-live="polite">{{ comparedCaption }}</p>
+          <span v-if="rivalStatus" class="pt-rival__status">{{ rivalStatus }}</span>
         </section>
 
         <!-- 已购发展牌：按 5 色列竖卡叠放，露出每张卡顶的折扣与声望 -->
@@ -539,13 +443,10 @@ function boughtCardTitle(card: Card) {
   color: #4f4334;
   font: 600 12px/1.3 var(--pt-serif);
 }
-.pt-rival__flags b { font: 700 15px/1 Georgia, serif; color: #5b3d12; }
 .pt-rival__verdict { color: #7a6242; }
 .pt-rival__verdict.is-ahead { color: #1f6b56; }
 .pt-rival__verdict.is-behind { color: #8f3a26; }
-.pt-rival__caps { display: flex; align-items: center; gap: 5px; flex: none; }
-.pt-rival__status,
-.pt-rival__total {
+.pt-rival__status {
   padding: 1px 7px;
   border: 1px solid #c9b68f;
   border-radius: 999px;
@@ -554,110 +455,6 @@ function boughtCardTitle(card: Card) {
   font: 700 10px/1.5 Georgia, var(--pt-serif);
   white-space: nowrap;
 }
-.pt-rival__total.is-near { border-color: #c98a22; color: #6b4308; }
-
-.pt-rival__tray {
-  display: grid;
-  gap: 5px;
-  padding: 6px 8px;
-  border: 1px solid #c9b68f;
-  border-radius: 6px;
-  background: linear-gradient(120deg, #faf3dce8, #ece8cfef);
-}
-.pt-rival__slots {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 4px;
-}
-.pt-rival__slot {
-  display: grid;
-  justify-items: center;
-  gap: 3px;
-  padding: 4px 2px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-}
-.pt-rival__slot.is-compared { border-color: #c9a05a; background: #fff8e3cc; }
-.pt-rival__clasp {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: min(100%, 38px);
-  height: 20px;
-  border: 1px solid var(--gem-ring, #a98345);
-  border-radius: 2px 6px 2px 2px;
-  background:
-    linear-gradient(180deg, var(--gem-ring, #a98345) 0 2px, transparent 2px),
-    linear-gradient(180deg, #fffaf0, var(--gem-wash, #f4e8d2));
-  box-shadow: inset 0 1px 0 #fff, 0 1px 1px #3a26132e;
-  color: var(--gem-deep, #6f5126);
-  font: 700 11px/1 Georgia, serif;
-}
-.pt-rival__clasp img { width: 12px; height: 12px; object-fit: contain; }
-.pt-rival__clasp.is-empty { opacity: .58; }
-.pt-rival__collection {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  overflow: hidden;
-  font-size: 10px;
-}
-.pt-rival__collection b {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 1px;
-  font: 700 10px/1 Georgia, var(--pt-serif);
-  line-height: 1;
-}
-.pt-rival__collection small {
-  color: inherit;
-  font-size: 8px;
-  line-height: 1;
-}
-.pt-rival__well {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: min(100%, 38px);
-  aspect-ratio: 1;
-  border: 1px solid var(--gem-ring, #a98345);
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 30%, #fffdf7 0 18%, var(--gem-wash, #f4e8d2) 62%, #e6d7bd 100%);
-  box-shadow: inset 0 2px 3px #4a311f2e, inset 0 -2px 3px #6d4f2b1f, 0 1px 2px #38240f2e;
-}
-.pt-rival__well.is-empty { opacity: .58; }
-.pt-rival__well.is-empty .pt-rival__coin { display: none; }
-.pt-rival__coin img {
-  display: block;
-  width: 74%;
-  height: 74%;
-  object-fit: contain;
-  filter: drop-shadow(0 1px 1px #3a281433);
-}
-.pt-rival__num {
-  position: absolute;
-  right: -4px;
-  bottom: -4px;
-  min-width: 17px;
-  height: 16px;
-  padding: 0 2px;
-  border-radius: 999px;
-  background: #2f271a;
-  color: #fff8e8;
-  box-shadow: 0 0 0 1.5px #f8efdb, 0 1px 2px #28170a4d;
-  font: 700 12px/16px Georgia, serif;
-  text-align: center;
-}
-.pt-rival :is(.pt-rival__clasp, .pt-rival__well)[data-gem="0"] { --gem-ring: #bd3d56; --gem-wash: #f7dfe3; --gem-deep: #821f34; }
-.pt-rival :is(.pt-rival__clasp, .pt-rival__well)[data-gem="1"] { --gem-ring: #2f66ad; --gem-wash: #dfe8f6; --gem-deep: #1c4174; }
-.pt-rival :is(.pt-rival__clasp, .pt-rival__well)[data-gem="2"] { --gem-ring: #227e62; --gem-wash: #dcefe4; --gem-deep: #145340; }
-.pt-rival :is(.pt-rival__clasp, .pt-rival__well)[data-gem="3"] { --gem-ring: #6d85a6; --gem-wash: #e8eef5; --gem-deep: #364a63; }
-.pt-rival :is(.pt-rival__clasp, .pt-rival__well)[data-gem="4"] { --gem-ring: #834da3; --gem-wash: #eee1f5; --gem-deep: #532a6d; }
-.pt-rival :is(.pt-rival__clasp, .pt-rival__well)[data-gem="5"] { --gem-ring: #b58429; --gem-wash: #f7eccd; --gem-deep: #6e4c10; }
-.pt-rival__compare { color: #5c5445; font-size: 11px; line-height: 1.35; }
-
 .pt-rival__subhead {
   display: flex;
   align-items: baseline;
@@ -844,22 +641,6 @@ function boughtCardTitle(card: Card) {
   color: #b3a079;
   font: 700 10px/1 var(--pt-serif);
 }
-.pt-folio-glyph {
-  display: block;
-  width: 9px;
-  height: 11px;
-  border: 1px solid currentColor;
-  border-radius: 1px;
-}
-.pt-deboss-dot {
-  display: block;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #d8c8ae;
-  box-shadow: inset 0 1px 2px #6b523666;
-}
-
 /* 席位切换过渡 */
 .pt-mat-slide-left-enter-active,
 .pt-mat-slide-left-leave-active,

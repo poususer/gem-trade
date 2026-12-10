@@ -90,10 +90,11 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(tableSrc, /:title="deckTitle\(tier\)"/);
   assert.match(tableSrc, /formatDeckTitle\(\{[\s\S]*?reserveFull: reserveFull\.value/);
 
-  // 发展牌与审视槽共享 5:7 尺寸，牌堆沿用横版窄列与 65% 高度
+  // 发展牌与审视槽共享 5:7 尺寸，牌堆改为 5:7 缩微牌背，横版保留 65% 高度
   assert.match(css, /--pt-card-w:\s*calc\(var\(--pt-card-h\)\s*\*\s*5\s*\/\s*7\)/);
   assert.match(css, /grid-template-columns:\s*var\(--pt-deck-w\) repeat\(4, var\(--pt-card-w\)\)/);
-  assert.match(sharedCss, /:is\(\.dl-shelf, \.pt-shelf\) > \.dl-deck \{ align-self: center; height: 65%;/);
+  assert.match(sharedCss, /\.dl-table \.dl-shelf > \.dl-deck \{ align-self: center; height: 65%;/);
+  assert.match(css, /\.pt-table \.pt-shelf > \.dl-deck \{[^}]*aspect-ratio: 5 \/ 7;/);
   assert.match(css, /\.pt-table \.pt-bottom \.dl-docked-card[\s\S]*width:\s*var\(--pt-card-w\);\s*height:\s*var\(--pt-card-h\)/);
 
   // 青翠动态流动光边 + 减弱动效下的静态高对比双光边
@@ -111,21 +112,11 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.doesNotMatch(tableSrc, /详情\s*›/);
   assert.doesNotMatch(tableSrc, /已购\s*\{\{.*?\}\}\s*张/);
 
-  // 右栏顺序：复用 RivalSeatTray（己方第 1 位）→ 贵族（.dl-cameos）→ 菜单与切换横版 → 预留区（.dl-reserves）
-  assert.match(tableSrc, /<RivalSeatTray/);
-  assert.match(tableSrc, /:is-self="entry\.isSelf"/);
-  assert.match(tableSrc, /class="dl-rivals pt-players"/);
-  assert.match(tableSrc, /class="dl-cameos"/);
-  assert.match(tableSrc, /class="dl-nobles"/);
-  assert.match(tableSrc, /class="dl-reserves"/);
-  assert.match(tableSrc, /TABLE_COPY\.buttons\.menuWithIcon/);
-  assert.match(tableSrc, /TABLE_COPY\.layout\.toHorizontal/);
-  assert.ok(
-    tableSrc.indexOf('class="dl-rivals pt-players"') < tableSrc.indexOf('class="dl-cameos"') &&
-    tableSrc.indexOf('class="dl-cameos"') < tableSrc.indexOf('class="pt-menu-wrap"') &&
-    tableSrc.indexOf('class="pt-menu-wrap"') < tableSrc.indexOf('class="dl-reserves"'),
-    "右栏顺序应为：玩家席位 → 贵族 → 菜单与切换按钮 → 预留区",
-  );
+  // 顶部控制行 → 以己方为首的席位 → 贵族 → 三格预留
+  assert.match(tableSrc, /:is-self="entry\.seat === room\.me"/);
+  assert.match(tableSrc, /class="pt-menu-bar">\s*<TableMenu[\s\S]*?TABLE_COPY\.brand\.roundLabel[\s\S]*?TABLE_COPY\.buttons\.rules[\s\S]*?TABLE_COPY\.layout\.toHorizontal/);
+  assert.match(tableSrc, /class="pt-right-rail"[^>]+>\s*<div class="pt-menu-bar">[\s\S]*?<section class="dl-rivals pt-players"[\s\S]*?<section class="dl-cameos"[\s\S]*?class="dl-nobles"[\s\S]*?<section class="dl-reserves"/);
+  assert.match(tableSrc, /class="pt-left">\s*<div class="dl-brand">[\s\S]*?TABLE_COPY\.brand\.title[\s\S]*?TABLE_COPY\.brand\.collection/);
 
   // 底部左侧全宽拉长原版称量盘（.dl-sample），对齐上方牌阵 + 宝石池总宽
   assert.match(tableSrc, /<section class="pt-bottom"[\s\S]*<section class="dl-sample"/);
@@ -146,7 +137,7 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(css, /overflow-x:\s*hidden/);
 });
 
-test("横版 DaylightTable 补修：暖金回合高亮、dl-flow 流光绿边、顶栏外露与静音去重、精简贵族弹层", async () => {
+test("横版工作台同排四席、右侧横版留牌复用市场卡面与尺寸，保留回合高亮", async () => {
   const dlSrc = await readFile(
     new URL("../src/DaylightTable.vue", import.meta.url),
     "utf8",
@@ -155,19 +146,18 @@ test("横版 DaylightTable 补修：暖金回合高亮、dl-flow 流光绿边、
     new URL("../src/daylight-table.css", import.meta.url),
     "utf8",
   );
-  assert.match(dlSrc, /dl-turn" :class="\{ 'is-mine': isMyTurn && !game\.done && !isAway \}"/);
+  assert.doesNotMatch(dlSrc, /dl-turn|WorkshopTray|rotated-art/);
   assert.match(dlSrc, /dl-workbench"[\s\S]*?:class="\{ 'is-mine': isMyTurn && !game\.done && !isAway \}"/);
-  assert.match(dlCss, /\.dl-turn\.is-mine/);
   assert.match(dlCss, /\.dl-workbench\.is-mine/);
-  assert.match(dlCss, /dl-mine-breathe/);
   assert.match(dlCss, /dl-bench-breathe/);
   assert.match(dlCss, /\.dl-card\.dl-affordable:not\(\.dl-inspected-slot\)::after[\s\S]*conic-gradient[\s\S]*dl-flow/);
-
-  // 顶栏外露玩法指南、交给 AI 托管、切换竖版与唯一静音图标；菜单内仅保留动画风格
-  assert.match(dlSrc, /dl-head-tools[\s\S]*TABLE_COPY\.buttons\.rules[\s\S]*TABLE_COPY\.buttons\.aiAway[\s\S]*TABLE_COPY\.layout\.toPortrait/);
-  const menuBlock = dlSrc.match(/<details ref="menu"[\s\S]*?<\/details>/)?.[0] ?? "";
-  assert.match(menuBlock, /TABLE_COPY\.anim\.title/);
-  assert.doesNotMatch(menuBlock, /TABLE_COPY\.buttons\.(rules|unmute|mute|aiAway)|模型配置/);
+  assert.match(dlSrc, /const tableSeats = computed\(\(\) => player\.value \? \[\{ seat: props\.room\.me, player: player\.value \}, \.\.\.rivals\.value]/);
+  assert.match(dlSrc, /class="dl-rivals"[\s\S]*?<RivalSeatTray[\s\S]*?:is-self="entry\.seat === room\.me"/);
+  assert.match(dlCss, /\.dl-rivals \{[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(dlSrc, /class="dl-workbench"[\s\S]*?:style="marketCardSize"[\s\S]*?class="dl-sample"[\s\S]*?class="dl-reserves"[\s\S]*?class="dl-reserve-cards"[\s\S]*?v-for="slot in reserveSlots"[\s\S]*?class="dl-card"[\s\S]*?<DaylightCardFace/);
+  assert.match(dlSrc, /ResizeObserver\([\s\S]*?slot\.getBoundingClientRect\(\)/);
+  assert.match(dlCss, /\.dl-workbench \.dl-reserve-cards \{[^}]*repeat\(3, var\(--dl-market-card-w/);
+  assert.match(dlCss, /\.dl-workbench \.dl-reserve-cards > :is\(\.dl-card, \.dl-reserve-empty\) \{[^}]*height: var\(--dl-market-card-h/);
 
   // 贵族弹层收紧顶部留白并精简为自动来访短句
   assert.match(dlSrc, /'dl-sheet-noble': sheet\?\.kind === 'noble'/);
@@ -222,7 +212,7 @@ test("对手弹框已购竖卡使用紧凑尺寸并避免页面级 pt-table 高�
   assert.match(rivalSrc, /height: calc\(112px \+ \(var\(--stack-count, 1\) - 1\) \* 26px\)/);
   assert.match(rivalSrc, /top: calc\(var\(--stack-index\) \* 26px\)/);
   assert.match(rivalSrc, /aspect-ratio: 5 \/ 7/);
-  assert.match(rivalSrc, /\.pt-rival__collection \{\s*display: flex;/);
+  assert.doesNotMatch(rivalSrc, /pt-rival__(?:tray|compare|well|total)/);
   assert.doesNotMatch(traySrc, /pt-tray__fame/);
   assert.doesNotMatch(traySrc, /class="pt-table pt-gallery__card"/);
 });

@@ -841,6 +841,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @gem-returned="flyReturn"
       @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
+      @copy-invite="copy"
       @toggle-layout="toggleTableLayout"
     >
       <template #bank-stone="{ color, count, disabled }">

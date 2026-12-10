@@ -17,6 +17,15 @@ export const TABLE_COPY = {
     collection: "日光橱窗",
     roundLabel: (round: number) => `第 ${round} 轮`,
   },
+  sections: {
+    seats: "玩家席位",
+    market: "发展牌",
+    bank: "宝石池",
+    nobles: "贵族",
+    workbench: "推拉工作台",
+    rail: "玩家与对手信息",
+    reserves: "我的预留",
+  },
   layout: {
     toPortrait: "切换竖版",
     toPortraitTitle: "切换到竖卡牌桌",
@@ -38,9 +47,7 @@ export const TABLE_COPY = {
     closeWithSymbol: "关闭 ×",
     confirm: "确定",
     cancel: "取消",
-    restart: "重开",
     restartFull: "重开一局",
-    end: "结束",
     endFull: "提前结束",
     rules: "玩法指南",
     aiAway: "交给 AI 托管",
@@ -50,7 +57,6 @@ export const TABLE_COPY = {
     copyInvite: "复制邀请链接",
     mute: "静音",
     unmute: "开启声音",
-    menu: "菜单",
     menuWithIcon: "☰ 牌桌菜单",
     menuAria: "牌桌菜单",
   },
@@ -67,6 +73,11 @@ export const TABLE_COPY = {
     title: "动画风格",
     gpuDegraded: "GPU 已降级为 DOM 流光",
   },
+  cards: {
+    fame: (score: number) => "声望 " + score,
+    bonusTitle: (color: number) => "永久" + colors[color] + "折扣",
+    free: "免费",
+  },
   slots: {
     inspecting: "已取下检视",
     confirming: "确认中",
@@ -77,6 +88,8 @@ export const TABLE_COPY = {
   actionPending: "正在提交行动，请稍候",
   dock: {
     dishTitle: "称量盘",
+    undoStone: (color: number) => "撤回" + colors[color],
+    reserveStoneLabel: "预留",
     dishEmpty: "待取石",
     dishSelected: (count: number) => `已选 ${count} 枚`,
     draftBadge: (count: number) => `已暂存 ${count} 枚宝石`,
@@ -89,8 +102,6 @@ export const TABLE_COPY = {
       stones: "彩石实付",
       gold: "黄金补差",
     },
-    affordableLegend: "青边可购买",
-    affordableLegendTitle: "可用当前永久折扣、彩石和黄金付清",
     blindDockNote: (tier: number, remaining: number) =>
       `盲留 ${GRADES[tier]} 级牌堆顶牌（余 ${remaining} 张）· 牌面不可见`,
   },
@@ -157,8 +168,10 @@ export const TABLE_COPY = {
     title: (name: string) => `${name} 的对手席位`,
     tabsAria: "切换对手",
     closeAria: "关闭对手详情",
-    bannerAria: "声望与筹码态势",
-    trayAria: "对手六色筹码与折扣紧凑条",
+    fallbackName: "对手",
+    bannerAria: "声望对照",
+    selfScore: (score: number) => "你 · 声望 " + score,
+    rivalScore: (score: number) => "对手 · 声望 " + score,
     boughtAria: "对手已购发展牌公开卡廊",
     boughtHeading: "已购发展牌 · 公开卡面",
     boughtCount: (count: number) => `${count} 张`,
@@ -173,18 +186,6 @@ export const TABLE_COPY = {
     honorsBoughtBadge: (count: number) => `已购 ${count} 张`,
     noHonors: "尚无贵族到访",
     emptySeal: "印",
-    chipsTotal: (total: number) => `筹码 ${total}/10`,
-    compareIdle: "点按或悬停任意宝石格，同格即时浮现「你有 K 筹码 · D 折扣」对照",
-    compareGold: (myChips: number, myBought: number, rivalChips: number, rivalBought: number) =>
-      `黄金与藏品 · 你有 ${myChips} 筹码 · 已购 ${myBought} 张（TA 有 ${rivalChips} 筹码 · 已购 ${rivalBought} 张）`,
-    compareColor: (
-      color: number,
-      myChips: number,
-      myBonus: number,
-      rivalChips: number,
-      rivalBonus: number,
-    ) =>
-      `${colors[color]}对照 · 你有 ${myChips} 筹码 · ${myBonus} 折扣（TA 有 ${rivalChips} 筹码 · ${rivalBonus} 折扣）`,
   },
 } as const;
 
