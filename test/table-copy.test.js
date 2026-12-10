@@ -51,7 +51,7 @@ test("横竖版对牌堆、称量盘、规则、贵族和结算使用同一套�
   }
 });
 
-test("只有对手席位可点，自己的席位保留状态且没有查看详情的提示", async () => {
+test("自己与对手席位都可点开详情，自己的席位使用己方语气", async () => {
   const source = await fromSource("RivalSeatTray.vue");
   const { descriptor, errors } = parse(source, { filename: "RivalSeatTray.vue" });
   assert.deepEqual(errors, []);
@@ -68,15 +68,27 @@ test("只有对手席位可点，自己的席位保留状态且没有查看详�
   };
   const self = await buttonTag(true);
   assert.match(self, /dl-self-seat/);
-  assert.match(self, /(?:^|\s)disabled(?:\s|>)/);
-  assert.match(self, /title="工坊 · AI 托管"/);
-  assert.match(self, /aria-label="工坊，声望 0，筹码 3 枚，已购 0 张，预留 0 张，AI 托管"/);
+  assert.doesNotMatch(self, /(?:^|\s)disabled(?:\s|>)/);
+  assert.match(self, /title="工坊 · AI 托管 · 点击查看我的发展牌与预留"/);
+  assert.match(self, /aria-label="工坊，声望 0，筹码 3 枚，已购 0 张，预留 0 张，AI 托管，点击查看我的发展牌与预留"/);
   assert.doesNotMatch(self, /点击查看对手详情/);
 
   const rival = await buttonTag(false);
   assert.doesNotMatch(rival, /dl-self-seat|(?:^|\s)disabled(?:\s|>)/);
   assert.match(rival, /title="工坊 · 点击查看对手详情"/);
   assert.match(rival, /aria-label="工坊，声望 0，筹码 3 枚，已购 0 张，预留 0 张，AI 托管，点击查看对手详情"/);
+});
+
+test("称量盘白话提示直接说明连拿条件", () => {
+  assert.equal(copy.formatTakeGuide({
+    mainActionBlock: "",
+    hasTakeActions: true,
+    pairPicked: false,
+    hasTakeChoice: false,
+    draftLength: 0,
+    canPickFirstDraft: false,
+    maxDistinct: 3,
+  }), "任拿 3 颗不同色宝石，或同色余量 ≥4 时连拿 2 颗。");
 });
 
 test("横竖版共用菜单、房主二次确认及对手详情，并移除可购图例", async () => {
@@ -93,6 +105,7 @@ test("横竖版共用菜单、房主二次确认及对手详情，并移除可�
   }
   const header = horizontal.match(/<header class="dl-head">[\s\S]*?<\/header>/)[0];
   assert.doesNotMatch(header, /TABLE_COPY\.(?:host|buttons\.(?:restart|end|aiAway|aiBack))/);
+  assert.doesNotMatch(menu, /buttons\.rules|copyInvite|emit\('rules'\)|copy-invite/);
   assert.match(menu, /v-if="isHost"[\s\S]*?requestHostAction\('restart'\)[\s\S]*?requestHostAction\('end'\)[\s\S]*?v-if="hostConfirm"[\s\S]*?confirmHostAction/);
   assert.match(menu, /TABLE_COPY\.host\.confirmRestart : TABLE_COPY\.host\.confirmEnd/);
   assert.match(css, /\*\s*\{[^}]*scrollbar-width: thin;[^}]*scrollbar-color:/);

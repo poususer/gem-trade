@@ -96,7 +96,6 @@ const emit = defineEmits<{
   "gem-returned": [flight: ReturnFlight];
   "gems-cleared": [flights: ReturnFlight[]];
   "set-animation-style": [style: AnimationStyleId];
-  "copy-invite": [];
   "toggle-layout": [];
 }>();
 defineSlots<{
@@ -1492,9 +1491,7 @@ defineExpose({
           :animation-style="animationStyle"
           :animation-context-lost="animationContextLost"
           :animation-status="animationStatus"
-          @rules="openSheet({ kind: 'rules' })"
           @log="openSheet({ kind: 'log' })"
-          @copy-invite="emit('copy-invite')"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
           @control="emit('send', { type: $event })"
@@ -1613,8 +1610,9 @@ defineExpose({
       </form>
       <RivalPortraitModal
         v-if="sheet?.kind === 'compare'"
-        :rivals="rivals"
+        :rivals="tableSeats"
         :active-seat="sheet.seat"
+        :me-seat="room.me"
         :me-score="player.score"
         :seat-name="seatName"
         :seat-status="(s) => seatStatus(room.seats[s])"

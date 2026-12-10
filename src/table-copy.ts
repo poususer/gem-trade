@@ -54,7 +54,6 @@ export const TABLE_COPY = {
     aiBack: "收回席位",
     results: "对局结算",
     log: "行动记录",
-    copyInvite: "复制邀请链接",
     mute: "静音",
     unmute: "开启声音",
     menuWithIcon: "☰ 牌桌菜单",
@@ -152,6 +151,7 @@ export const TABLE_COPY = {
   },
   seatTray: {
     inspectHint: "点击查看对手详情",
+    inspectSelfHint: "点击查看我的发展牌与预留",
     fame: (score: number) => `声望 ${score}`,
     boughtShort: (count: number) => `${count}牌`,
     boughtTitle: (count: number) => `已购发展牌 ${count} 张`,
@@ -165,23 +165,26 @@ export const TABLE_COPY = {
     mobileReserve: (count: number) => `预留 ${count}/3`,
   },
   rivalModal: {
-    title: (name: string) => `${name} 的对手席位`,
-    tabsAria: "切换对手",
+    title: (name: string, isSelf = false) =>
+      isSelf ? `${name} 的席位详情` : `${name} 的对手席位`,
+    tabsAria: "切换席位",
     closeAria: "关闭对手详情",
     fallbackName: "对手",
     bannerAria: "声望对照",
     selfScore: (score: number) => "你 · 声望 " + score,
     rivalScore: (score: number) => "对手 · 声望 " + score,
-    boughtAria: "对手已购发展牌公开卡廊",
-    boughtHeading: "已购发展牌 · 公开卡面",
+    boughtAria: (isSelf = false) => (isSelf ? "我的已购发展牌" : "对手已购发展牌公开卡廊"),
+    boughtHeading: (isSelf = false) => (isSelf ? "已购发展牌 · 卡面" : "已购发展牌 · 公开卡面"),
     boughtCount: (count: number) => `${count} 张`,
     boughtColorGroupAria: (color: number, count: number) => `${colors[color]}发展牌 ${count} 张`,
-    boughtEmpty: (hasBought: boolean) => `尚未公开购牌${hasBought ? "，等待状态同步…" : ""}`,
-    reservesAria: (count: number) => `对手预留牌 ${count} 张，上限 3 张`,
+    boughtEmpty: (hasBought: boolean, isSelf = false) =>
+      `${isSelf ? "尚未购入发展牌" : "尚未公开购牌"}${hasBought ? "，等待状态同步…" : ""}`,
+    reservesAria: (count: number, isSelf = false) =>
+      `${isSelf ? "我的" : "对手"}预留牌 ${count} 张，上限 3 张`,
     reservesHeading: "预留牌 · 明留 / 盲留",
     visibleTag: "明留",
     blindTag: "盲留",
-    honorsAria: "对手贵族印章与购牌收藏",
+    honorsAria: (isSelf = false) => `${isSelf ? "我的" : "对手"}贵族印章与购牌收藏`,
     honorsHeading: "贵族印章",
     honorsBoughtBadge: (count: number) => `已购 ${count} 张`,
     noHonors: "尚无贵族到访",
@@ -328,7 +331,7 @@ export function formatTakeGuide(params: {
   if (!params.draftLength) {
     return params.maxDistinct < 3
       ? `池中只剩 ${params.maxDistinct} 种颜色，每色可拿一枚。`
-      : "可取三色各一，或在库存至少四枚的一色取两枚。";
+      : "任拿 3 颗不同色宝石，或同色余量 ≥4 时连拿 2 颗。";
   }
   return params.draftLength === 1 && params.canPickFirstDraft
     ? "可再取一枚同色，或继续选其他颜色。"
@@ -449,11 +452,13 @@ export function formatSeatAriaSummary(params: {
   isSelf?: boolean;
 }): string {
   const statusPart = params.statusText ? `，${params.statusText}` : "";
-  const actionPart = params.isSelf ? "" : `，${TABLE_COPY.seatTray.inspectHint}`;
+  const actionPart = `，${params.isSelf ? TABLE_COPY.seatTray.inspectSelfHint : TABLE_COPY.seatTray.inspectHint}`;
   return `${params.name}，声望 ${params.score}，筹码 ${params.totalChips} 枚，已购 ${params.bought} 张，预留 ${params.reserveCount} 张${statusPart}${actionPart}`;
 }
 
 export function formatSeatTitle(name: string, statusText?: string, isSelf?: boolean): string {
-  if (isSelf) return name + (statusText ? ` · ${statusText}` : "");
+  if (isSelf) {
+    return `${name}${statusText ? ` · ${statusText}` : ""} · ${TABLE_COPY.seatTray.inspectSelfHint}`;
+  }
   return `${name} · ${TABLE_COPY.seatTray.inspectHint}`;
 }

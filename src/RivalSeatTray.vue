@@ -73,10 +73,9 @@ const ariaSummary = computed(() =>
     type="button"
     class="dl-seat"
     :class="{ 'dl-active-seat': active, 'dl-self-seat': isSelf }"
-    :disabled="!!isSelf"
     :title="formatSeatTitle(name, statusText, isSelf)"
     :aria-label="ariaSummary"
-    @click="!isSelf && emit('inspect', seat)"
+    @click="emit('inspect', seat)"
   >
     <span class="dl-seat-identity">
       <span

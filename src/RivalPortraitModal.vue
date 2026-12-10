@@ -31,6 +31,7 @@ type ReserveSlotView = {
 const props = defineProps<{
   rivals: readonly { seat: number; player: MatPlayer }[];
   activeSeat: number;
+  meSeat?: number;
   meScore: number;
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
@@ -81,6 +82,8 @@ const matTransitionName = computed(() =>
 const current = computed(
   () => props.rivals.find((r) => r.seat === props.activeSeat) ?? props.rivals[0],
 );
+
+const isSelf = computed(() => current.value?.seat === props.meSeat);
 
 const rivalName = computed(() =>
   current.value ? props.seatName(current.value.seat) : TABLE_COPY.rivalModal.fallbackName,
@@ -185,7 +188,7 @@ function boughtCardTitle(card: Card) {
 
 <template>
   <div v-if="current" class="pt-rival">
-    <h2 :id="titleId" class="pt-sr-only">{{ TABLE_COPY.rivalModal.title(rivalName) }}</h2>
+    <h2 :id="titleId" class="pt-sr-only">{{ TABLE_COPY.rivalModal.title(rivalName, isSelf) }}</h2>
 
     <header class="pt-rival__head">
       <div class="pt-rival__tabs" role="tablist" :aria-label="TABLE_COPY.rivalModal.tabsAria">
@@ -216,10 +219,11 @@ function boughtCardTitle(card: Card) {
       <div :key="current.seat" class="pt-rival__body">
         <section class="pt-rival__banner" :aria-label="TABLE_COPY.rivalModal.bannerAria">
           <div class="pt-rival__flags">
-            <span class="pt-rival__flag-me">{{ TABLE_COPY.rivalModal.selfScore(meScore) }}</span>
-            <span class="pt-rival__sep" aria-hidden="true">/</span>
-            <span class="pt-rival__flag-rival">{{ TABLE_COPY.rivalModal.rivalScore(current.player.score) }}</span>
+            <span v-if="!isSelf" class="pt-rival__flag-me">{{ TABLE_COPY.rivalModal.selfScore(meScore) }}</span>
+            <span v-if="!isSelf" class="pt-rival__sep" aria-hidden="true">/</span>
+            <span class="pt-rival__flag-rival">{{ isSelf ? TABLE_COPY.rivalModal.selfScore(current.player.score) : TABLE_COPY.rivalModal.rivalScore(current.player.score) }}</span>
             <span
+              v-if="!isSelf"
               class="pt-rival__verdict"
               :class="{ 'is-ahead': scoreDiff < 0, 'is-behind': scoreDiff > 0 }"
             >· {{ prestigeGapLabel }}</span>
@@ -228,9 +232,9 @@ function boughtCardTitle(card: Card) {
         </section>
 
         <!-- 已购发展牌：按 5 色列竖卡叠放，露出每张卡顶的折扣与声望 -->
-        <section class="pt-rival__bought" :aria-label="TABLE_COPY.rivalModal.boughtAria">
+        <section class="pt-rival__bought" :aria-label="TABLE_COPY.rivalModal.boughtAria(isSelf)">
           <div class="pt-rival__subhead">
-            <span>{{ TABLE_COPY.rivalModal.boughtHeading }}</span>
+            <span>{{ TABLE_COPY.rivalModal.boughtHeading(isSelf) }}</span>
             <b>{{ TABLE_COPY.rivalModal.boughtCount(boughtCards.length || current.player.bought) }}</b>
           </div>
           <div v-if="boughtCards.length" class="pt-rival__columns">
@@ -269,14 +273,14 @@ function boughtCardTitle(card: Card) {
             </section>
           </div>
           <div v-else class="pt-rival__empty-note">
-            {{ TABLE_COPY.rivalModal.boughtEmpty(current.player.bought > 0) }}
+            {{ TABLE_COPY.rivalModal.boughtEmpty(current.player.bought > 0, isSelf) }}
           </div>
         </section>
 
         <!-- 预留牌：标准竖版比例 5:7 -->
         <section
           class="pt-rival__reserves"
-          :aria-label="TABLE_COPY.rivalModal.reservesAria(current.player.reserve.length)"
+          :aria-label="TABLE_COPY.rivalModal.reservesAria(current.player.reserve.length, isSelf)"
         >
           <div class="pt-rival__subhead">
             <span>{{ TABLE_COPY.rivalModal.reservesHeading }}</span>
@@ -320,7 +324,7 @@ function boughtCardTitle(card: Card) {
         </section>
 
         <!-- 底部紧凑贵族印章 -->
-        <section class="pt-rival__honors" :aria-label="TABLE_COPY.rivalModal.honorsAria">
+        <section class="pt-rival__honors" :aria-label="TABLE_COPY.rivalModal.honorsAria(isSelf)">
           <div class="pt-rival__subhead">
             <span>{{ TABLE_COPY.rivalModal.honorsHeading }}</span>
             <b>{{ TABLE_COPY.rivalModal.honorsBoughtBadge(current.player.bought) }}</b>

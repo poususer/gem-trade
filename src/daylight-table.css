@@ -111,10 +111,16 @@
 :is(.dl-table, .pt-table) .dl-head-btn:hover:enabled {
   background: linear-gradient(180deg, #fffdf6, #f1deb9);
 }
-:is(.dl-table, .pt-table) .dl-layout-toggle {
-  border-color: #9f8252;
-  background: linear-gradient(180deg, #f8edd6, #ebd4aa);
-  font-weight: 700;
+@media (min-width: 761px) {
+  .dl-table .dl-head .dl-menu { width: 116px; }
+}
+@media (min-width: 1200px) {
+  .pt-table .pt-menu-bar .dl-layout-toggle {
+    position: fixed;
+    top: 11px;
+    right: calc((100vw - min(96vw, 1520px)) / 2 + 14px);
+    z-index: 40;
+  }
 }
 .dl-menu { position: relative; min-width: 0; z-index: 3; }
 :is(.dl-table, .pt-table) .dl-menu-trigger {
@@ -224,13 +230,7 @@
   border-radius: 4px 10px;
   transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease, background-image .18s ease;
 }
-:is(.dl-table, .pt-table) .dl-seat.dl-self-seat,
-:is(.dl-table, .pt-table) .dl-seat.dl-self-seat:disabled {
-  opacity: 1;
-  color: var(--dl-ink);
-  cursor: default;
-}
-:is(.dl-table, .pt-table) .dl-seat:not(.dl-self-seat):hover {
+:is(.dl-table, .pt-table) .dl-seat:hover {
   border-color: #9e773c;
   background: linear-gradient(118deg, #fffef8, #f7ecd6 58%, #eedfc1);
   box-shadow: inset 0 0 0 2px #fff7e6, 0 4px 10px #3c2b192e;
@@ -240,7 +240,7 @@
   border-color: #6d9a86;
   box-shadow: inset 0 0 0 2px #d9e7d8, 0 2px 4px #3c2b191c;
 }
-:is(.dl-table, .pt-table) .dl-seat.dl-active-seat:not(.dl-self-seat):hover {
+:is(.dl-table, .pt-table) .dl-seat.dl-active-seat:hover {
   border-color: #4f856e;
   box-shadow: inset 0 0 0 2px #d9e7d8, 0 4px 10px #2a4a3a2e;
 }

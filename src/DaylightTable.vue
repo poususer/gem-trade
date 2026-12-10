@@ -98,7 +98,6 @@ const emit = defineEmits<{
   "gems-cleared": [flights: ReturnFlight[]];
   "set-animation-style": [style: AnimationStyleId];
   "toggle-layout": [];
-  "copy-invite": [];
 }>();
 defineSlots<{
   "bank-stone"(props: { color: number; count: number; disabled: boolean }): unknown;
@@ -1210,6 +1209,25 @@ defineExpose({
       <div class="dl-head-tools">
         <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">{{ TABLE_COPY.buttons.rules }}</button>
         <button v-if="game.done" type="button" class="dl-head-btn" @click="openSheet({ kind: 'results' })">{{ TABLE_COPY.buttons.results }}</button>
+        <TableMenu
+          ref="menu"
+          :seat="mySeat"
+          :online="online"
+          :pending="pending"
+          :muted="muted"
+          :done="game.done"
+          :is-host="isHost"
+          :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
+          :animation-style="animationStyle"
+          :animation-context-lost="animationContextLost"
+          :animation-status="animationStatus"
+          @log="openSheet({ kind: 'log' })"
+          @toggle-muted="emit('toggle-muted')"
+          @set-animation-style="emit('set-animation-style', $event)"
+          @control="emit('send', { type: $event })"
+          @restart="emit('restartImmediate')"
+          @end="emit('endGame')"
+        />
         <button
           type="button"
           class="dl-head-btn dl-layout-toggle"
@@ -1217,27 +1235,6 @@ defineExpose({
           @click="emit('toggle-layout')"
         >{{ TABLE_COPY.layout.toPortrait }}</button>
       </div>
-      <TableMenu
-        ref="menu"
-        :seat="mySeat"
-        :online="online"
-        :pending="pending"
-        :muted="muted"
-        :done="game.done"
-        :is-host="isHost"
-        :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
-        :animation-style="animationStyle"
-        :animation-context-lost="animationContextLost"
-        :animation-status="animationStatus"
-        @rules="openSheet({ kind: 'rules' })"
-        @log="openSheet({ kind: 'log' })"
-        @copy-invite="emit('copy-invite')"
-        @toggle-muted="emit('toggle-muted')"
-        @set-animation-style="emit('set-animation-style', $event)"
-        @control="emit('send', { type: $event })"
-        @restart="emit('restartImmediate')"
-        @end="emit('endGame')"
-      />
     </header>
 
     <main class="dl-layout">
@@ -1654,8 +1651,9 @@ defineExpose({
       <form v-if="sheet?.kind !== 'compare'" method="dialog" class="dl-sheet-close" @submit.prevent="closeSheet"><button :aria-label="TABLE_COPY.buttons.close">{{ TABLE_COPY.buttons.closeWithSymbol }}</button></form>
       <RivalPortraitModal
         v-if="sheet?.kind === 'compare'"
-        :rivals="rivals"
+        :rivals="tableSeats"
         :active-seat="sheet.seat"
+        :me-seat="room.me"
         :me-score="player.score"
         :seat-name="seatName"
         :seat-status="(s) => seatStatus(room.seats[s])"

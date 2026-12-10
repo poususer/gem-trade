@@ -18,9 +18,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  rules: [];
   log: [];
-  "copy-invite": [];
   "toggle-muted": [];
   "set-animation-style": [style: AnimationStyleId];
   control: [type: "away" | "back"];
@@ -101,14 +99,12 @@ defineExpose({ close });
         <button type="button" :aria-pressed="muted" @click="emit('toggle-muted')">
           {{ muted ? TABLE_COPY.buttons.unmute : TABLE_COPY.buttons.mute }}
         </button>
-        <button type="button" @click="emit('rules')">{{ TABLE_COPY.buttons.rules }}</button>
         <button
           v-if="seat?.kind === 'human' && !done"
           type="button"
           :disabled="!online || pending"
           @click="changeControl"
         >{{ seat.away ? TABLE_COPY.buttons.aiBack : TABLE_COPY.buttons.aiAway }}</button>
-        <button type="button" @click="closeAndFocus(); emit('copy-invite')">{{ TABLE_COPY.buttons.copyInvite }}</button>
         <button type="button" :title="lastActionTitle" @click="emit('log')">{{ TABLE_COPY.buttons.log }}</button>
       </div>
 
