@@ -17,7 +17,7 @@
   --dl-serif: STSong, SimSun, Georgia, serif;
   --dl-wood: linear-gradient(100deg, #fff2c563, #71380715), url("/window/maple.webp");
   --dl-felt: url("/window/felt.webp");
-  --dl-head-w: min(96vw, 1520px);
+  --dl-head-w: min(96vw, max(1520px, calc(var(--pt-total-w) + 220px)));
   /* 与竖版右栏共用几何，保证横竖切换按钮屏幕坐标一致。 */
   --pt-rail-w: clamp(340px, 27vw, 380px);
   --pt-card-h: min(
@@ -71,7 +71,7 @@
 .dl-table .dl-head,
 .dl-table .dl-layout {
   width: 96%;
-  max-width: 1520px;
+  max-width: var(--dl-head-w);
   min-width: 0;
   margin: 0 auto;
 }
@@ -122,7 +122,7 @@
   background: linear-gradient(180deg, #fffdf6, #f1deb9);
 }
 @media (min-width: 761px) {
-  .dl-table .dl-head { padding-right: 0; }
+  .dl-table .dl-head { padding-right: 14px; }
   .dl-table .dl-head > .dl-round {
     display: flex;
     align-items: center;
@@ -130,8 +130,8 @@
     transform: translateY(5px);
   }
   .dl-table .dl-head .dl-menu {
-    flex: 0 0 var(--dl-head-right);
-    width: var(--dl-head-right);
+    flex: 0 0 calc(var(--dl-head-right) - 14px);
+    width: calc(var(--dl-head-right) - 14px);
     margin-left: -5px;
   }
 }

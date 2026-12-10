@@ -231,23 +231,13 @@
 }
 .brass-guide-turn-card p { margin: 0; color: #f4e6c7; font-size: 12.5px; line-height: 1.6; }
 .brass-guide-turn-card .brass-guide-gems { grid-column: 2; margin-top: 0; }
-.brass-guide-actions, .brass-guide-rules { display: grid; gap: 14px; }
-.brass-guide-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.brass-guide-rules { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 16px; }
-.brass-guide-action, .brass-noble {
+.brass-noble {
   border: 1px solid #e8c97a33;
   border-radius: 7px;
   background: linear-gradient(180deg, #ffffff12, #0000001c);
 }
-.brass-guide-action { padding: 12px 14px 14px; }
-.brass-guide-action h3, .brass-guide-rules h3 { margin-bottom: 6px; letter-spacing: .1em; }
-.brass-guide-action p { min-height: 62px; }
-.brass-guide-action .brass-medallion { width: 34px; height: 34px; margin-bottom: 8px; font-size: 18px; }
 .brass-guide-gems { display: flex; gap: 2px; margin-top: 10px; }
 .brass-guide-gems img { width: 34px; height: 34px; object-fit: contain; }
-.brass-guide-rules section { padding: 2px 14px; border-left: 3px solid var(--brass-gold); }
-.brass-guide-rules h3 { font-size: 15px; }
-.brass-guide-actions p, .brass-guide-rules p { font-size: 12.5px; line-height: 1.65; }
 
 .brass-noble { display: grid; justify-items: center; gap: 8px; padding: 16px 12px; text-align: center; }
 .brass-cameo {
@@ -340,7 +330,6 @@
 }
 @media (max-width: 760px) {
   .brass-results, .brass-config .configgrid { grid-template-columns: minmax(0, 1fr); }
-  .brass-guide-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .brass-guide-turn-cards { grid-template-columns: minmax(0, 1fr); }
   .brass-index { padding-inline: 12px; }
   .brass-index button { padding-inline: 5px; gap: 3px; }
@@ -354,7 +343,6 @@
   .brass-header .brass-plaque { font-size: 16px; letter-spacing: .1em; padding-inline: 8px; gap: 6px; }
   .brass-index i { display: none; }
   .brass-index b, .brass-index small { font-size: 11px; }
-  .brass-guide-rules { grid-template-columns: minmax(0, 1fr); }
   .brass-rankings li { grid-template-columns: 16px minmax(0, 1fr) auto auto auto; gap: 5px; padding-inline: 6px; }
   .brass-rankings i { display: none; }
   .brass-log li { grid-template-columns: 46px 5em 1fr; gap: 6px; }

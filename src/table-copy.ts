@@ -185,7 +185,7 @@ export const TABLE_COPY = {
       {
         number: "贰",
         title: "买牌变强",
-        body: "发绿光的就是现在买得起的；买下永久减 1 颗对应颜色费用。",
+        body: "发绿光的就是现在买得起的；买下卡牌，下次购买永久减 1 颗卡牌右上角宝石颜色费用。",
         gems: ["moonstone", "ruby"],
       },
       {
@@ -194,17 +194,6 @@ export const TABLE_COPY = {
         body: "预留 1 张牌，最多 3 张，同时白拿 1 颗可顶任意颜色的万能黄金。",
         gems: ["gold"],
       },
-    ],
-    guideActions: [
-      { number: "壹", title: "取三色各一", body: "从宝石池取三色各一枚。若不足三色，取所有可用颜色各一枚。", gems: ["ruby", "sapphire", "emerald"] },
-      { number: "贰", title: "同色取两枚", body: "某色库存至少 4 枚时，可一次取走 2 枚同色宝石。", gems: ["amethyst", "amethyst"] },
-      { number: "叁", title: "预留一张牌", body: "可预留明牌，或把牌堆顶牌移入称量盘确认盲留。金池有余量时得 1 枚黄金，预留上限 3 张。", gems: ["gold"] },
-      { number: "肆", title: "购买发展牌", body: "绿光牌现在可买。先扣永久折扣，再用彩石和黄金支付。购牌后对应颜色折扣加 1。", gems: ["moonstone", "ruby"] },
-    ],
-    guideRules: [
-      { title: "手持上限 10", body: "回合末若持有超过 10 枚宝石，须归还超出的部分。" },
-      { title: "贵族来访", body: "达到永久折扣门槛，回合结束可获 3 声望。同一回合满足多位时，选一位来访。" },
-      { title: "终局与胜负", body: "有人达 15 声望后打完本轮。声望高者胜，同分时购牌较少者胜。" },
     ],
   },
   rules: {

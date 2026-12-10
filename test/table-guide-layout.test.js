@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const read = (path) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
 
-test("玩法指南顶部新增目标条与三张动作卡，并完整保留原有规则", async () => {
+test("玩法指南仅保留目标条与三张动作卡，并明确折扣宝石位置", async () => {
   const [copySrc, rulebookSrc] = await Promise.all([read("table-copy.ts"), read("TableRulebook.vue")]);
 
   assert.match(
@@ -13,27 +13,31 @@ test("玩法指南顶部新增目标条与三张动作卡，并完整保留原�
   );
   assert.match(copySrc, /guideTurnTitle:\s*"轮到你了，每回合只做 1 件事"/);
   assert.match(copySrc, /title:\s*"拿宝石"[\s\S]*?最多留 10 颗/);
-  assert.match(copySrc, /title:\s*"买牌变强"[\s\S]*?永久减 1 颗对应颜色费用/);
+  assert.match(copySrc, /title:\s*"买牌变强"[\s\S]*?下次购买永久减 1 颗卡牌右上角宝石颜色费用/);
   assert.match(copySrc, /title:\s*"预留 \+ 拿万能金"[\s\S]*?最多 3 张[\s\S]*?万能黄金/);
-  assert.match(copySrc, /guideActions:\s*\[/);
-  assert.match(copySrc, /guideRules:\s*\[/);
+  assert.match(copySrc, /guideTurnActions:\s*\[/);
+  assert.doesNotMatch(copySrc, /guideActions:|guideRules:/);
 
   assert.match(rulebookSrc, /class="brass-guide-goal"/);
   assert.match(rulebookSrc, /class="brass-guide-turn"/);
+  assert.match(rulebookSrc, /class="brass-guide-turn-cards"/);
   assert.match(rulebookSrc, /v-for="\{ number, title, body, gems \} in guideTurnActions"/);
-  assert.match(rulebookSrc, /class="brass-guide-actions"/);
-  assert.match(rulebookSrc, /class="brass-guide-rules"/);
+  assert.doesNotMatch(rulebookSrc, /guideActions|guideRules|brass-guide-actions|brass-guide-rules/);
   assert.doesNotMatch(rulebookSrc, /踩坑|3 步开局口诀/);
 });
 
-test("横版顶栏按轮次/指南/切换/菜单排列，菜单自适应拉到席位栏右端", async () => {
+test("横版顶栏按轮次/指南/切换/菜单排列，菜单右侧留出与品牌对称的呼吸间距", async () => {
   const [daylightSrc, css] = await Promise.all([read("DaylightTable.vue"), read("daylight-table.css")]);
 
   assert.match(
     daylightSrc,
     /class="dl-head-tools">\s*<button[\s\S]*?TABLE_COPY\.buttons\.rules[\s\S]*?class="dl-head-btn dl-layout-toggle"[\s\S]*?<TableMenu/,
   );
-  assert.match(css, /\.dl-table \.dl-head \.dl-menu \{\s*flex: 0 0 var\(--dl-head-right\);\s*width: var\(--dl-head-right\);\s*margin-left: -5px;/);
+  assert.match(css, /\.dl-table \.dl-head \{ padding-right: 14px; \}/);
+  assert.match(
+    css,
+    /\.dl-table \.dl-head \.dl-menu \{\s*flex: 0 0 calc\(var\(--dl-head-right\) - 14px\);\s*width: calc\(var\(--dl-head-right\) - 14px\);\s*margin-left: -5px;/,
+  );
   assert.match(css, /\.dl-table \.dl-head > \.dl-round \{[^}]*height: 28px;[^}]*transform: translateY\(5px\);/);
 });
 
@@ -67,12 +71,12 @@ test("横版盲留牌背飞入称量盘时旋转 90 度并停靠为横版比例"
   assert.match(motionSrc, /rotate\(\$\{endRotation\.toFixed\(2\)\}deg\)/);
 });
 
-test("竖版右栏下移顶边对齐横版切换按钮，并压缩贵族区保持底部齐平", async () => {
+test("竖版右栏恢复顶部内边距并保持横竖切换按钮坐标一致", async () => {
   const css = await read("portrait-table.css");
 
   assert.match(
     css,
-    /\.pt-right-rail \{[^}]*height:\s*calc\(100% - 8px\);[^}]*margin-top:\s*8px;[^}]*padding:\s*0 6px 0;[^}]*border-top-width:\s*0;/s,
+    /\.pt-right-rail \{[^}]*height:\s*100%;[^}]*margin-top:\s*0;[^}]*padding:\s*8px 6px 0;[^}]*border-top-width:\s*0;/s,
   );
   assert.match(css, /\.pt-right-rail \.dl-cameos \{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*0;/);
   assert.match(css, /\.pt-right-rail \.dl-reserves \{[^}]*flex:\s*none;[^}]*align-self:\s*stretch;/);
