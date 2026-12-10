@@ -124,7 +124,18 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(sharedCss, /@media \(min-width: 761px\) \{\s*\.dl-table \.dl-head \.dl-menu \{ width: var\(--dl-menu-w\); \}/);
   assert.match(sharedCss, /--dl-head-right: calc\(\(var\(--dl-head-w\) - var\(--pt-total-w\)\) \/ 2 \+ 7px\)/);
   assert.doesNotMatch(sharedCss, /\.pt-menu-bar \.dl-layout-toggle \{[^}]*position: fixed/);
-  assert.match(sharedCss, /\.dl-table \.dl-head \.dl-layout-toggle \{[^}]*top: 3\.5px;/);
+  assert.match(sharedCss, /\.dl-head-btn \{[^}]*height:\s*28px;/);
+  assert.match(sharedCss, /\.dl-menu-trigger \{[^}]*height:\s*28px;/);
+  assert.match(sharedCss, /\.dl-head-tools \{[^}]*transform:\s*translateY\(4px\);/);
+  assert.match(sharedCss, /padding-right:\s*max\(6px,\s*var\(--dl-head-right\)\)/);
+  assert.doesNotMatch(sharedCss, /\.dl-table \.dl-head \.dl-layout-toggle \{[^}]*top:/);
+
+  // 右栏纵向弹性布局：工具条固定、玩家条随高度紧凑、贵族吃满中段、预留区锁底。
+  assert.match(css, /\.pt-right-rail \{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/);
+  assert.match(css, /\.pt-right-rail \.dl-seat \{[^}]*height:\s*clamp\(52px,\s*7\.4dvh,\s*62px\);/);
+  assert.match(css, /\.pt-right-rail \.dl-cameos \{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*0;/);
+  assert.match(css, /\.pt-right-rail \.dl-nobles \{[^}]*height:\s*100%;[^}]*align-content:\s*center;[^}]*overflow:\s*hidden;/);
+  assert.match(css, /\.pt-right-rail \.dl-reserves \{[^}]*flex:\s*none;[^}]*align-self:\s*stretch;/);
 
   // 底部左侧全宽拉长原版称量盘（.dl-sample），对齐上方牌阵 + 宝石池总宽
   assert.match(tableSrc, /<section class="pt-bottom"[\s\S]*<section class="dl-sample"/);

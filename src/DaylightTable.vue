@@ -1180,12 +1180,6 @@ defineExpose({
       <div class="dl-head-tools">
         <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">{{ TABLE_COPY.buttons.rules }}</button>
         <button v-if="game.done" type="button" class="dl-head-btn" @click="openSheet({ kind: 'results' })">{{ TABLE_COPY.buttons.results }}</button>
-        <button
-          type="button"
-          class="dl-head-btn dl-layout-toggle"
-          :title="TABLE_COPY.layout.toPortraitTitle"
-          @click="emit('toggle-layout')"
-        >{{ TABLE_COPY.layout.toPortrait }}</button>
         <TableMenu
           ref="menu"
           :seat="mySeat"
@@ -1205,6 +1199,12 @@ defineExpose({
           @restart="emit('restartImmediate')"
           @end="emit('endGame')"
         />
+        <button
+          type="button"
+          class="dl-head-btn dl-layout-toggle"
+          :title="TABLE_COPY.layout.toPortraitTitle"
+          @click="emit('toggle-layout')"
+        >{{ TABLE_COPY.layout.toPortrait }}</button>
       </div>
     </header>
 

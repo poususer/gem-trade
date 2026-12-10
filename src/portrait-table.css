@@ -315,18 +315,16 @@
   font: inherit;
 }
 .pt-right-rail {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr);
-  align-content: start;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
   width: var(--pt-rail-w);
   min-width: 0;
   min-height: 0;
   height: 100%;
-  padding: 6px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  padding: 6px 6px 0;
+  overflow: hidden;
   border: 1px solid #96643a;
   border-radius: 8px;
   background:
@@ -339,19 +337,20 @@
 }
 .pt-table .pt-right-rail > * {
   grid-area: auto;
+  flex: none;
   min-width: 0;
 }
 .pt-table .pt-right-rail .pt-players {
   display: grid;
   grid-area: auto;
   grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
+  gap: clamp(3px, .55dvh, 5px);
   min-width: 0;
 }
 .pt-table .pt-right-rail .dl-seat {
   width: 100%;
-  height: auto;
-  min-height: 62px;
+  height: clamp(52px, 7.4dvh, 62px);
+  min-height: 0;
   grid-template-columns: clamp(108px, 34%, 122px) minmax(0, 1fr);
   gap: 5px;
   padding: 4px 7px;
@@ -381,17 +380,25 @@
   font: 700 13px/17px Georgia, serif;
 }
 .pt-table .pt-right-rail .dl-cameos {
+  flex: 1 1 0;
+  min-height: 0;
   padding: 6px 8px;
+  overflow: hidden;
 }
 .pt-table .pt-right-rail .dl-cameos h2 {
   font-size: 15px;
   margin-bottom: 3px;
 }
 .pt-table .pt-right-rail .dl-nobles {
+  height: 100%;
   min-height: 112px;
+  grid-template-rows: repeat(2, minmax(0, 58px));
+  align-content: center;
+  overflow: hidden;
 }
 .pt-table .pt-right-rail .dl-reserves {
-  align-self: end;
+  flex: none;
+  align-self: stretch;
   width: 100%;
   padding: 6px;
 }
@@ -429,14 +436,17 @@
   .pt-right-rail { gap: 4px; }
   .pt-right-rail .pt-players { gap: 3px; }
   .pt-right-rail .dl-seat {
-    min-height: 54px;
+    height: clamp(52px, 7.4dvh, 58px);
     padding: 3px 7px;
   }
   .pt-right-rail .dl-rival-slot { grid-template-rows: 27px 15px; }
   .pt-right-rail .dl-rival-chip { width: 25px; height: 25px; }
   .pt-right-rail .dl-rival-coin img { width: 18px; height: 18px; }
   .pt-right-rail .dl-cameos { padding: 4px 7px; }
-  .pt-right-rail .dl-nobles { min-height: 98px; }
+  .pt-right-rail .dl-nobles {
+    min-height: 0;
+    grid-template-rows: repeat(2, minmax(0, 52px));
+  }
   .pt-right-rail .dl-reserves { padding: 5px; }
 }
 
@@ -504,10 +514,12 @@
     grid-template-columns: calc(var(--pt-card-w) + 12px) minmax(0, 1fr);
   }
   .pt-right-rail {
+    display: grid;
     grid-template-rows: auto auto auto auto;
     width: 100%;
     height: auto;
     margin-top: 8px;
+    padding: 6px;
     overflow: visible;
   }
   .dl-card-footer.pt-face__footer {
