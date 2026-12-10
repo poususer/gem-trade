@@ -71,6 +71,13 @@ export function noticesForRoom(previous: Room | null, next: Room, resumed: boole
   const wasAway = previousSeat?.kind === "human" && !!previousSeat.away;
   const messages: TableNotice[] = [];
 
+  if (next.hostNotice && next.hostNotice !== previous?.hostNotice) {
+    messages.push(notices.hostHandoff(next.hostNotice));
+  }
+  if (next.hostTransfer?.pending &&
+      next.hostTransfer.deadlineAt !== previous?.hostTransfer?.deadlineAt) {
+    messages.push(notices.hostTransfer(Math.ceil((next.hostTransfer.deadlineAt - Date.now()) / 1000)));
+  }
   if (!sameGame && before) messages.push(notices.restarted);
   if (sameGame && away !== wasAway && previousSeat?.kind === "human" && currentSeat?.kind === "human") {
     messages.push(away ? notices.away : notices.back);

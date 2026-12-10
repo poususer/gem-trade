@@ -228,6 +228,34 @@ test("真实房态变化只触发一次轮次、贵族、终局、还石与席�
   assert.deepEqual(noticesForRoom(fault, fault, false), []);
 });
 
+test("房主交接与离线倒计时只在新房态时各触发一次棱镜提示", () => {
+  const seats = [{ kind: "human", name: "工坊" }, { kind: "human", name: "对手" }];
+  const game = {
+    gameId: "game", round: 2, turn: 0, seq: 4, phase: "act",
+    players: [{ score: 3 }, { score: 5 }], transitions: [],
+  };
+  const previous = { me: 0, seats, game, hostNotice: "", hostTransfer: null };
+  const handoff = { ...previous, hostNotice: "对手 已接任房主" };
+
+  assert.deepEqual(noticesForRoom(previous, handoff, false), [
+    notices.hostHandoff("对手 已接任房主"),
+  ]);
+  assert.deepEqual(noticesForRoom(handoff, handoff, false), []);
+  assert.deepEqual(noticesForRoom(previous, handoff, true), []);
+
+  const transfer = {
+    ...handoff,
+    hostTransfer: { pending: true, deadlineAt: Date.now() + 2500, fromSeat: 0 },
+  };
+  const messages = noticesForRoom(handoff, transfer, false);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].kind, "warn");
+  assert.equal(messages[0].title, "房主暂时离线");
+  assert.match(messages[0].detail, /^\d+ 秒后自动移交房主$/);
+  assert.deepEqual(noticesForRoom(transfer, transfer, false), []);
+  assert.deepEqual(noticesForRoom(transfer, { ...transfer, hostTransfer: null }, false), []);
+});
+
 test("牌桌事件和 App 统一使用蓝晶、红晶与翡翠三种模板", async () => {
   const [portrait, horizontal, app, component, css] = await Promise.all(
     ["PortraitTable.vue", "DaylightTable.vue", "App.vue", "DaylightNotice.vue", "daylight-notice.css"].map(fromSource),

@@ -24,7 +24,6 @@ import {
   formatCardAriaLabel,
   formatDeckAriaLabel,
   formatDeckTitle,
-  formatHostTransferNotice,
   formatMainActionBlock,
   formatMarketCardTitle,
   formatNobleAriaLabel,
@@ -197,17 +196,6 @@ function act(action?: Action) {
     emit("act", action);
   }
 }
-
-const now = ref(Date.now());
-const deadline = computed(() => props.room.hostTransfer?.pending ? props.room.hostTransfer.deadlineAt : null);
-const hostStatus = computed(() => deadline.value == null ? props.room.hostNotice :
-  formatHostTransferNotice(Math.ceil((deadline.value - now.value) / 1000)));
-watch(deadline, (time, _, onCleanup) => {
-  now.value = Date.now();
-  if (time == null) return;
-  const timer = setInterval(() => { now.value = Date.now(); }, 250);
-  onCleanup(() => clearInterval(timer));
-}, { immediate: true });
 
 const rescueChoice = ref("");
 const modelKey = ({ provider, model }: ModelChoice) => JSON.stringify([provider, model]);
@@ -1142,8 +1130,7 @@ defineExpose({
     class="pt-table"
     :class="{ 'pt-reduced-motion': isReducedMotion }"
   >
-    <div v-if="hostStatus || fault || room.waitingSeat != null" class="pt-notices">
-      <p v-if="hostStatus" class="pt-host-status" :role="deadline == null ? 'status' : 'timer'">{{ hostStatus }}</p>
+    <div v-if="fault || room.waitingSeat != null" class="pt-notices">
       <section v-if="fault || room.waitingSeat != null" class="pt-rescue" :aria-label="TABLE_COPY.rescue.ariaLabel">
         <div class="pt-rescue__copy" role="status">
           <template v-if="fault">

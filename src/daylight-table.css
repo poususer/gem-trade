@@ -527,7 +527,6 @@
 }
 
 .dl-notices { grid-area: notice; min-width: 0; display: grid; gap: 5px; font-size: 12px; }
-.dl-table .dl-host-status,
 .dl-rescue {
   padding: 4px 8px;
   border: 1px solid #be9b62;

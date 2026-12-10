@@ -379,6 +379,7 @@ function boughtCardTitle(card: Card) {
 
 /* 已购：5 色列竖卡叠放 */
 .pt-rival__bought { grid-area: bought; }
+.pt-rival__bought .pt-rival__subhead { margin-bottom: 0; }
 .pt-rival__reserves { grid-area: reserve; }
 .pt-rival__honors { grid-area: honors; }
 .pt-rival__columns {
@@ -386,6 +387,7 @@ function boughtCardTitle(card: Card) {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 5px;
   align-items: start;
+  padding-top: 10px;
 }
 .pt-rival__column {
   display: grid;
@@ -394,6 +396,8 @@ function boughtCardTitle(card: Card) {
   min-width: 0;
 }
 .pt-rival__column-head {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -414,7 +418,7 @@ function boughtCardTitle(card: Card) {
   max-width: 94px;
   /* 竖卡叠放：每张卡仅露出顶部一条（折扣色带 + 声望） */
   height: calc(132px + (var(--stack-count, 1) - 1) * 26px);
-  overflow: clip;
+  overflow: visible;
 }
 .pt-rival__stack-card {
   position: absolute;
@@ -429,7 +433,7 @@ function boughtCardTitle(card: Card) {
   box-shadow: 0 6px 10px #0008;
   overflow: hidden;
 }
-.pt-rival__stack-card:hover { z-index: calc(var(--stack-count) + 1); transform: translateY(-3px); }
+.pt-rival__stack-card:hover { z-index: 40; transform: translateY(-3px); }
 .pt-rival__stack-card .pt-face__footer { display: none; }
 .pt-rival__stack-card .pt-face__art { opacity: .82; }
 .pt-rival__empty { color: var(--brass-soft); font-size: 12px; }
@@ -523,7 +527,7 @@ function boughtCardTitle(card: Card) {
   font: 700 13px var(--brass-ui);
 }
 .pt-rival__honor-seal img {
-  width: 54px;
+  width: 42px;
   height: 54px;
   object-fit: cover;
   border: 3px solid #d8b868;

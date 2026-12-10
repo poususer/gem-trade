@@ -153,6 +153,8 @@ export const TABLE_COPY = {
     away: hintNotice("已交给 AI 托管"),
     restarted: hintNotice("已重开新局"),
     reopenedLobby: hintNotice("已回到候场", "房主可开始新局"),
+    hostHandoff: (notice: string) => hintNotice(notice, "房主交接"),
+    hostTransfer: (seconds: number) => warning("房主暂时离线", `${Math.max(0, seconds)} 秒后自动移交房主`),
   },
   overlays: {
     seatTitle: "席位详情",
