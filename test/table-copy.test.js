@@ -33,8 +33,12 @@ test("牌桌文案区分有金、无金、预留满、空牌堆和阶段限制",
   assert.equal(copy.formatBlindReserveLabel(0), "确认盲留 · 仅预留");
   assert.equal(copy.formatMainActionBlock("", "return"), "请先归还超出的筹码");
   assert.equal(copy.formatShortage([2, 1, 0, 0, 0], 2, 1), "还差 2 枚（可补 红晶×2、蓝晶×1）");
-  assert.equal(copy.formatCardAriaLabel({ name: "刻印", points: 0, cost: [0, 0, 0, 0, 0], bonus: 0 }, true),
-    "刻印，声望 0，原价 免费，永久红晶折扣，可直接购买");
+  assert.equal(copy.formatCardAriaLabel({ tier: 0, name: "刻印", points: 0, cost: [0, 0, 0, 0, 0], bonus: 0 }, true),
+    "Ⅰ级 0分 红晶牌，声望 0，原价 免费，永久红晶折扣，可直接购买");
+  assert.equal(copy.formatCardShortName({ tier: 2, name: "刻印", points: 4, cost: [0, 0, 0, 0, 0], bonus: 1 }), "Ⅲ级 4分 蓝晶牌");
+  assert.equal(copy.formatSeatStatus({ kind: "ai", name: "规则AI" }), "");
+  assert.equal(copy.formatSeatStatus({ kind: "human", name: "玩家", online: true, away: true }), "AI 托管");
+  assert.equal(copy.formatSeatStatus({ kind: "human", name: "玩家", online: false, away: false }), "离线");
 });
 
 test("横竖版对牌堆、称量盘、规则、贵族和结算使用同一套文案绑定", async () => {

@@ -17,6 +17,21 @@
   --dl-serif: STSong, SimSun, Georgia, serif;
   --dl-wood: linear-gradient(100deg, #fff2c563, #71380715), url("/window/maple.webp");
   --dl-felt: url("/window/felt.webp");
+  --dl-head-w: min(96vw, 1520px);
+  --dl-menu-w: 116px;
+  /* 与竖版右栏共用几何，保证横竖切换按钮屏幕坐标一致。 */
+  --pt-rail-w: clamp(340px, 27vw, 380px);
+  --pt-card-h: min(
+    calc((100dvh - 88px) / 4),
+    calc((100vw - var(--pt-rail-w) - 140px) / 25 * 7)
+  );
+  --pt-card-w: calc(var(--pt-card-h) * 5 / 7);
+  --pt-deck-w: min(56px, var(--pt-card-w));
+  --pt-stage-w: calc(
+    var(--pt-deck-w) + var(--pt-card-w) * 4 + 24px + 18px + 64px + 8px
+  );
+  --pt-total-w: calc(var(--pt-stage-w) + 10px + var(--pt-rail-w));
+  --dl-head-right: calc((var(--dl-head-w) - var(--pt-total-w)) / 2 + 7px);
   display: grid;
   grid-template-rows: 51px minmax(0, 1fr);
   min-height: 680px;
@@ -63,6 +78,7 @@
 }
 
 .dl-table .dl-head {
+  width: var(--dl-head-w);
   position: relative;
   z-index: 2;
   display: flex;
@@ -71,6 +87,7 @@
   gap: 10px;
   height: 100%;
   padding: 0 14px;
+  padding-right: max(6px, calc(var(--dl-head-right) - var(--dl-menu-w) - 5px));
   background: #fffbf1ed;
   border-bottom: 1px solid #c4ab86;
 }
@@ -81,14 +98,6 @@
   flex: none;
 }
 .dl-brand h1 { font-size: 27px; letter-spacing: 3px; white-space: nowrap; }
-.dl-collection {
-  padding-left: 15px;
-  border-left: 1px solid #bfad8f;
-  color: #736045;
-  font: 15px var(--dl-serif);
-  letter-spacing: .14em;
-  white-space: nowrap;
-}
 .dl-round { margin-left: auto; color: #594a38; white-space: nowrap; }
 .dl-head-tools {
   display: flex;
@@ -112,18 +121,12 @@
   background: linear-gradient(180deg, #fffdf6, #f1deb9);
 }
 @media (min-width: 761px) {
-  .dl-table .dl-head .dl-menu { width: 116px; }
+  .dl-table .dl-head .dl-menu { width: var(--dl-menu-w); }
 }
 @media (min-width: 1200px) {
   .dl-table .dl-head .dl-layout-toggle {
     position: relative;
-    top: -1px;
-  }
-  .pt-table .pt-menu-bar .dl-layout-toggle {
-    position: fixed;
-    top: 11px;
-    right: calc((100vw - min(96vw, 1520px)) / 2 + 14px);
-    z-index: 40;
+    top: 3.5px;
   }
 }
 .dl-menu { position: relative; min-width: 0; z-index: 3; }
@@ -808,19 +811,6 @@
     rgba(28, 20, 12, 0) 100%
   );
 }
-.dl-card-footer strong {
-  display: block;
-  width: 100%;
-  overflow: hidden;
-  padding: 0 2px;
-  color: #fff9eb;
-  font: 600 14px/1.15 var(--dl-serif);
-  letter-spacing: .07em;
-  text-overflow: ellipsis;
-  text-align: left;
-  white-space: nowrap;
-  text-shadow: 0 1px 3px rgba(18, 12, 6, 0.8);
-}
 .dl-cost {
   display: flex;
   justify-content: center;
@@ -1353,7 +1343,6 @@
   .dl-table .dl-head { height: 44px; gap: 5px; padding: 0 6px; }
   .dl-head .dl-brand h1 { font-size: 20px; letter-spacing: 1px; }
   .dl-table .dl-host-confirm button { height: 21px; padding: 0 6px; font-size: 9px; }
-  .dl-collection { font-size: 11px; padding-left: 5px; letter-spacing: .03em; }
   .dl-round { font-size: 11px; }
   .dl-table .dl-layout,
   .dl-table .dl-layout:not(:has(.dl-notices)) { display: flex; flex-direction: column; gap: 5px; padding: 5px; }
@@ -1442,14 +1431,12 @@
 
 @media (max-width: 520px) {
   .dl-table .dl-head { gap: 4px; }
-  .dl-head .dl-collection { display: none; }
 }
 
 @container (max-width: 145px) {
   .dl-art .dl-fame { top: 3px; left: 3px; padding: 1px 3px; font-size: 10px; }
   .dl-art .dl-bonus { top: 3px; right: 3px; width: 17px; height: 17px; padding: 1px; }
   .dl-card-footer { gap: 2px; padding: 10px 3px 4px; }
-  .dl-card-footer strong { padding: 0; font-size: 11px; letter-spacing: 0; }
   .dl-art .dl-cost-medallions { gap: 2px; }
   .dl-art .dl-cost-chip { height: 15px; padding: 0 3px 0 1px; gap: 1px; border-width: 1px; }
   .dl-art .dl-cost-chip img { width: 10px; height: 10px; }
@@ -1459,7 +1446,6 @@
   .dl-art .dl-fame { top: 2px; left: 2px; font-size: 9px; }
   .dl-art .dl-bonus { top: 2px; right: 2px; width: 15px; height: 15px; }
   .dl-card-footer { padding: 8px 3px 4px; }
-  .dl-card-footer strong { font-size: 10px; }
   .dl-art .dl-cost-medallions { gap: 5px 3px; padding-bottom: 2px; }
   .dl-art .dl-cost-chip { position: relative; width: 14px; height: 14px; padding: 0; justify-content: center; }
   .dl-art .dl-cost-num {

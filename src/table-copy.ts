@@ -27,7 +27,6 @@ const hintNotice = (title: string, detail?: string): TableNotice => ({ kind: "hi
 export const TABLE_COPY = {
   brand: {
     title: "璀璨宝石",
-    collection: "日光橱窗",
     roundLabel: (round: number) => `第 ${round} 轮`,
   },
   sections: {
@@ -43,7 +42,7 @@ export const TABLE_COPY = {
     toPortrait: "切换竖版",
     toPortraitTitle: "切换到竖卡牌桌",
     toHorizontal: "切换横版",
-    toHorizontalTitle: "切换到横版日光橱窗",
+    toHorizontalTitle: "切换到横版牌桌",
   },
   buttons: {
     buy: "购买",
@@ -255,7 +254,6 @@ export function formatSeatName(seatData?: Seat): string {
 }
 
 export function formatSeatStatus(seatData?: Seat): string {
-  if (seatData?.kind === "ai") return "AI";
   if (seatData?.kind === "human") {
     if (seatData.away) return "AI 托管";
     if (!seatData.online) return "离线";
@@ -420,19 +418,25 @@ export function formatCostText(counts: readonly number[]): string {
   return counts.flatMap((count, color) => (count ? [`${colors[color]} ${count}`] : [])).join("、");
 }
 
+export function formatCardShortName(card: Card): string {
+  const tier = GRADES[card.tier] ?? GRADES[0];
+  const bonus = card.bonus >= 0 ? colors[card.bonus] : "发展";
+  return `${tier}级 ${card.points}分 ${bonus}牌`;
+}
+
 export function formatCardAriaLabel(card: Card, affordable?: boolean): string {
   const cost = formatCostText(card.cost) || "免费";
   const bonus = card.bonus >= 0 ? `，永久${colors[card.bonus]}折扣` : "";
   const buyable = affordable ? "，可直接购买" : "";
-  return `${card.name}，声望 ${card.points}，原价 ${cost}${bonus}${buyable}`;
+  return `${formatCardShortName(card)}，声望 ${card.points}，原价 ${cost}${bonus}${buyable}`;
 }
 
 export function formatMarketCardTitle(card: Card, affordable: boolean): string {
-  return affordable ? "绿光牌：现在就能买" : `${card.name} · 点击检视`;
+  return affordable ? "绿光牌：现在就能买" : `${formatCardShortName(card)} · 点击检视`;
 }
 
 export function formatReserveCardTitle(card: Card, affordable: boolean): string {
-  return affordable ? "绿光预留牌：现在就能买" : card.name;
+  return affordable ? "绿光预留牌：现在就能买" : formatCardShortName(card);
 }
 
 export function formatReservePillText(reserveFull: boolean, count: number): string {
@@ -491,13 +495,13 @@ export function formatPrestigeGap(scoreDiff: number): string {
 }
 
 export function formatVisibleReserveTitle(card: Card): string {
-  return `${card.name} · ${TABLE_COPY.rivalModal.visibleTag} · 声望 ${card.points}`;
+  return `${formatCardShortName(card)} · ${TABLE_COPY.rivalModal.visibleTag} · 声望 ${card.points}`;
 }
 
 export function formatBoughtCardTitle(card: Card): string {
   const price = card.cost.reduce((total, count) => total + count, 0);
   const cost = price ? `需 ${price} 宝石` : "免费";
-  return `${card.name} · 声望 ${card.points} · ${cost}`;
+  return `${formatCardShortName(card)} · 声望 ${card.points} · ${cost}`;
 }
 
 export function formatSeatAriaSummary(params: {

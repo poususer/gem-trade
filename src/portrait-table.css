@@ -92,7 +92,7 @@
 .pt-left > .dl-brand {
   position: fixed;
   inset-block-start: 8px;
-  inset-inline-start: 8px;
+  inset-inline-start: calc((100vw - min(96vw, 1520px)) / 2 + 14px);
   z-index: 35;
 }
 .pt-mid {
@@ -183,20 +183,18 @@
     rgba(28, 20, 12, 0) 100%
   );
 }
-.dl-card-footer.pt-face__footer strong {
-  font-size: 12px;
-  letter-spacing: .05em;
-}
 .dl-cost.pt-face__cost {
+  flex-direction: column;
+  align-items: flex-start;
   gap: 3px;
 }
-.pt-face--compact .dl-card-footer.pt-face__footer strong { font-size: 10px; }
-.pt-face .dl-cost-chip {
-  height: 19px;
-  padding: 1px 5px 1px 2px;
+.pt-table .pt-face .dl-cost-chip {
+  height: 21px;
+  padding: 1px 6px 1px 3px;
+  gap: 2px;
 }
-.pt-face .dl-cost-chip img { width: 13px; height: 13px; }
-.pt-face .dl-cost-num { font-size: 12px; }
+.pt-table .pt-face .dl-cost-chip img { width: 15px; height: 15px; }
+.pt-table .pt-face .dl-cost-num { font-size: 13px; }
 .pt-face .dl-cost-free { font-size: 10px; }
 .pt-right-rail .dl-noble .dl-portrait {
   width: 22px;
@@ -516,8 +514,6 @@
     gap: 1px;
     padding: 9px 3px 3px;
   }
-  .dl-card-footer.pt-face__footer strong { font-size: 8.5px; }
-  .pt-face--compact .dl-card-footer.pt-face__footer strong { font-size: 8px; }
   .pt-table .pt-face .dl-cost-chip {
     height: 15px;
     padding: 0 3px 0 1px;

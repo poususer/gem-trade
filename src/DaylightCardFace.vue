@@ -28,7 +28,6 @@ const hasCost = computed(() => props.card.cost.some((count) => count > 0));
       alt=""
     />
     <span class="dl-card-footer">
-      <strong :title="card.name">{{ card.name }}</strong>
       <span class="dl-cost dl-cost-medallions">
         <template v-for="(count, color) in card.cost" :key="color">
           <span

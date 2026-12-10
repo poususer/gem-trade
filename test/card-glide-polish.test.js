@@ -116,14 +116,15 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(tableSrc, /:is-self="entry\.seat === room\.me"/);
   assert.match(tableSrc, /class="pt-menu-bar">\s*<TableMenu[\s\S]*?TABLE_COPY\.brand\.roundLabel[\s\S]*?TABLE_COPY\.buttons\.rules[\s\S]*?TABLE_COPY\.layout\.toHorizontal/);
   assert.match(tableSrc, /class="pt-right-rail"[^>]+>\s*<div class="pt-menu-bar">[\s\S]*?<section class="dl-rivals pt-players"[\s\S]*?<section class="dl-cameos"[\s\S]*?class="dl-nobles"[\s\S]*?<section class="dl-reserves"/);
-  assert.match(tableSrc, /class="pt-left">\s*<div class="dl-brand">[\s\S]*?TABLE_COPY\.brand\.title[\s\S]*?TABLE_COPY\.brand\.collection/);
-  assert.match(css, /\.pt-left > \.dl-brand \{[^}]*position: fixed;[^}]*inset-block-start: 8px;[^}]*inset-inline-start: 8px;/);
+  assert.match(tableSrc, /class="pt-left">\s*<div class="dl-brand">\s*<h1>\{\{ TABLE_COPY\.brand\.title \}\}<\/h1>\s*<\/div>/);
+  assert.doesNotMatch(tableSrc, /brand\.collection|dl-collection|日光橱窗/);
+  assert.match(css, /\.pt-left > \.dl-brand \{[^}]*position: fixed;[^}]*inset-block-start: 8px;[^}]*inset-inline-start: calc\(\(100vw - min\(96vw, 1520px\)\) \/ 2 \+ 14px\);/);
   assert.doesNotMatch(css, /\.pt-left \.dl-brand h1/);
-  assert.match(sharedCss, /@media \(min-width: 761px\) \{\s*\.dl-table \.dl-head \.dl-menu \{ width: 116px; \}/);
-  assert.match(
-    sharedCss,
-    /@media \(min-width: 1200px\) \{[^@]*?\.pt-table \.pt-menu-bar \.dl-layout-toggle \{[\s\S]*?position: fixed;[\s\S]*?top: 11px;[\s\S]*?right: calc\(\(100vw - min\(96vw, 1520px\)\) \/ 2 \+ 14px\);/,
-  );
+  assert.match(sharedCss, /--dl-menu-w:\s*116px;/);
+  assert.match(sharedCss, /@media \(min-width: 761px\) \{\s*\.dl-table \.dl-head \.dl-menu \{ width: var\(--dl-menu-w\); \}/);
+  assert.match(sharedCss, /--dl-head-right: calc\(\(var\(--dl-head-w\) - var\(--pt-total-w\)\) \/ 2 \+ 7px\)/);
+  assert.doesNotMatch(sharedCss, /\.pt-menu-bar \.dl-layout-toggle \{[^}]*position: fixed/);
+  assert.match(sharedCss, /\.dl-table \.dl-head \.dl-layout-toggle \{[^}]*top: 3\.5px;/);
 
   // 底部左侧全宽拉长原版称量盘（.dl-sample），对齐上方牌阵 + 宝石池总宽
   assert.match(tableSrc, /<section class="pt-bottom"[\s\S]*<section class="dl-sample"/);
@@ -136,8 +137,23 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(tableSrc, /<GameTableSheet\s/);
   assert.match(sheet, /<p class="brass-noble-note">\{\{ NOBLE_TIP \}\}<\/p>/);
   assert.match(drawerCss, /\.brass-dialog\.is-closing \{[^}]*pointer-events: none/);
+  assert.match(drawerCss, /\.brass-dialog \{[^}]*padding: 24px 12px 14px/);
+  assert.match(drawerCss, /\.brass-dialog\[open\] \{[^}]*align-items: flex-start/);
   assert.match(tableSrc, /class="pt-bottom" :class="\{ 'is-mine': isMyTurn && !game\.done && !isAway \}"/);
   assert.match(sharedCss, /\.pt-bottom\.is-mine > \.dl-sample \{[\s\S]*?animation: dl-bench-breathe/);
+
+  // 卡面不再渲染文字名称；竖版费用竖排，并复用横版筹码尺寸。
+  const [daylightFace, portraitFace] = await Promise.all([
+    readFile(new URL("../src/DaylightCardFace.vue", import.meta.url), "utf8"),
+    readFile(new URL("../src/PortraitCardFace.vue", import.meta.url), "utf8"),
+  ]);
+  for (const face of [daylightFace, portraitFace]) {
+    assert.doesNotMatch(face, /<strong|card\.name/);
+  }
+  assert.match(css, /\.dl-cost\.pt-face__cost \{\s*flex-direction: column;/);
+  assert.match(css, /\.pt-table \.pt-face \.dl-cost-chip \{\s*height: 21px;/);
+  assert.match(css, /\.pt-table \.pt-face \.dl-cost-chip img \{ width: 15px; height: 15px; \}/);
+  assert.match(css, /\.pt-table \.pt-face \.dl-cost-num \{ font-size: 13px; \}/);
 
   // 手机纵向重排并禁止横向溢出
   assert.match(css, /@media \(max-width: 820px\)/);

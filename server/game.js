@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 export const colors = ["红", "蓝", "绿", "白", "紫", "金"];
+const cardColors = ["红晶", "蓝晶", "翡翠", "月白", "紫晶", "黄金"];
+const grades = ["Ⅰ", "Ⅱ", "Ⅲ"];
 const zero = () => Array(6).fill(0);
 const total = (a) => a.reduce((x, y) => x + y, 0);
 const transitionLimit = 32;
@@ -14,6 +16,8 @@ const rotate = (v, n) =>
   Array.from({ length: 5 }, (_, i) => v[(i + 5 - n) % 5]);
 const titles = ["露台工坊", "潮汐工坊", "玻璃花房", "晨星工坊", "暮光工坊"];
 const works = ["切面镜", "刻花杯", "星盘", "棱镜灯", "珐琅匣", "镶嵌环", "日晷仪", "万花筒"];
+const cardLabel = (card) =>
+  `${grades[card.tier] ?? grades[0]}级 ${card.points}分 ${cardColors[card.bonus] ?? "发展"}牌`;
 const bankGemsByPlayers = { 2: 4, 3: 5, 4: 7 };
 const patterns = [
   [
@@ -222,12 +226,12 @@ export function actions(g) {
     const pay = cost.map((n, i) => Math.min(n, p.chips[i]));
     const gold = total(cost) - total(pay);
     if (gold <= p.chips[5])
-      add("buy", card.id, "购买 " + card.name, {
+      add("buy", card.id, "购买 " + cardLabel(card), {
         target: card.id,
         pay: [...pay, gold],
       });
     if (p.reserve.length < 3 && !p.reserve.includes(card))
-      add("reserve", card.id, "预留 " + card.name, { target: card.id });
+      add("reserve", card.id, "预留 " + cardLabel(card), { target: card.id });
   }
   if (p.reserve.length < 3)
     g.decks.forEach((d, t) => {

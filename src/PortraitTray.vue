@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import PortraitCardFace from "./PortraitCardFace.vue";
+import { formatCardShortName } from "./table-copy";
 import { colors, type Card, type Player } from "./types";
 
 const props = defineProps<{
@@ -201,7 +202,7 @@ onBeforeUnmount(() => {
                 :key="card.id"
                 class="pt-gallery__card"
                 :style="{ '--stack-index': index }"
-                :title="card.name + ' · 声望 ' + card.points"
+                :title="formatCardShortName(card) + ' · 声望 ' + card.points"
               >
                 <PortraitCardFace
                   :card="card"

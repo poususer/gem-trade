@@ -5,7 +5,7 @@ import { colors, type Card } from "./types";
 
 /**
  * 标准桌游竖版卡面（牌高 > 牌宽）。
- * 顶带：左上声望 / 右上永久折扣；底部：名称 + 宝石费用筹码徽章。
+ * 顶带：左上声望 / 右上永久折扣；底部：竖排宝石费用筹码徽章。
  * 类名沿用 dl-* 以兼容 DOM/GPU 动画引擎的卡面克隆契约。
  */
 const props = defineProps<{
@@ -34,7 +34,6 @@ const hasCost = computed(() => props.card.cost.some((count) => count > 0));
       alt=""
     />
     <span class="dl-card-footer pt-face__footer">
-      <strong :title="card.name">{{ card.name }}</strong>
       <span class="dl-cost dl-cost-medallions pt-face__cost">
         <template v-for="(count, color) in card.cost" :key="color">
           <span

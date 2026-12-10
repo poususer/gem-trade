@@ -16,14 +16,14 @@
   max-width: none;
   max-height: none;
   margin: 0;
-  padding: 10px 12px 14px;
+  padding: 24px 12px 14px;
   border: 0;
   background: transparent;
   color: #eadfc0;
   overflow: clip;
   font: 14px/1.5 var(--brass-ui);
 }
-.brass-dialog[open] { display: flex; justify-content: center; align-items: end; }
+.brass-dialog[open] { display: flex; justify-content: center; align-items: flex-start; }
 .brass-dialog::backdrop {
   background: linear-gradient(0deg, #1a0f06e6, #1a0f06aa 45%, #1a0f0666);
   backdrop-filter: blur(1.5px) brightness(.85);
