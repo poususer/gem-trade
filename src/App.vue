@@ -8,6 +8,11 @@ import HomeLanding from "./HomeLanding.vue";
 import LobbyView from "./LobbyView.vue";
 import ModelConfigModal from "./ModelConfigModal.vue";
 import TableStage from "./TableStage.vue";
+import BrassDialog from "./BrassDialog.vue";
+import TableRulebook from "./TableRulebook.vue";
+import DaylightNotice from "./DaylightNotice.vue";
+import { createNoticeQueue, noticesForRoom, type ActiveNotice } from "./table-notices";
+import { TABLE_COPY } from "./table-copy";
 import {
   normalizeRoomCode,
   planRoomEntry,
@@ -22,6 +27,7 @@ import {
   setMuted,
 } from "./audio";
 import {
+  ANIMATION_STYLES,
   normalizeAnimationStyle,
   readAnimationStyle,
   type AnimationStatus,
@@ -46,13 +52,16 @@ const name = ref(localStorage.getItem("atelier-name") || ""),
   ),
   joining = ref(!!invite.value);
 const error = ref(""),
-  toast = ref(""),
   hint = ref(""),
   guide = ref(false),
   muted = ref(localStorage.getItem("atelier-muted") === "1"),
   pending = ref(false),
   starting = ref(false),
   online = ref(false);
+const activeNotice = ref<ActiveNotice | null>(null);
+const notices = createNoticeQueue((notice) => { activeNotice.value = notice; });
+const { notices: noticeCopy } = TABLE_COPY;
+
 const configOpen = ref(false),
   configDenied = ref(false),
   configGuide = ref(""),
@@ -100,7 +109,7 @@ let animationGameId: string | null = null;
 let lastTransitionSeq = -1;
 onUnmounted(() => {
   clearTimeout(copyTimer);
-  clearTimeout(toastTimer);
+  notices.clear();
   window.removeEventListener("hashchange", handleAddressChange);
   window.removeEventListener("popstate", handleAddressChange);
 });
@@ -140,19 +149,24 @@ function connect(frame: Record<string, unknown>) {
       "/room",
   );
   ws = sock;
+  let firstState = true;
   sock.onopen = () => {
+    if (sock !== ws) return;
     online.value = true;
     status.value = "";
     msg(frame);
   };
   sock.onmessage = (event) => {
+    if (sock !== ws) return;
     const data = JSON.parse(event.data);
     if (data.event === "replaced") {
       manual = true;
       sessionStorage.removeItem("atelier-room");
       room.value = null;
       starting.value = false;
-      error.value = "该席位已在其他页面连接";
+      notices.clear();
+      notices.push(noticeCopy.replaced);
+      error.value = noticeCopy.replaced.detail ?? noticeCopy.replaced.title;
       return;
     }
     if (data.event === "joined") {
@@ -167,6 +181,7 @@ function connect(frame: Record<string, unknown>) {
       pending.value = false;
       starting.value = false;
       error.value = data.message;
+      if (room.value) notices.push(noticeCopy.rejected(data.message));
       if (
         !room.value ||
         data.message === "房间不存在或已关闭" ||
@@ -242,6 +257,11 @@ function connect(frame: Record<string, unknown>) {
         activeTable.value?.clearStagedTransitions();
         tableStage.value?.clear();
       }
+      if (g.value && g.value.gameId !== nextGame?.gameId) notices.clear();
+      for (const notice of noticesForRoom(room.value, data, firstState && frame.type === "resume")) {
+        notices.push(notice);
+      }
+      firstState = false;
       room.value = data;
       pending.value = false;
       if (data.game) starting.value = false;
@@ -342,7 +362,7 @@ function exitRoom() {
   manual = true;
   clearTimeout(reconnect);
   clearTimeout(copyTimer);
-  clearTimeout(toastTimer);
+  notices.clear();
   sessionStorage.removeItem("atelier-room");
   ws?.close();
   activeTable.value?.clearStagedTransitions();
@@ -354,14 +374,13 @@ function exitRoom() {
   starting.value = false;
   hint.value = "";
   error.value = "";
-  toast.value = "";
   manualCopyUrl.value = "";
 }
 // A finished game returns the room to the lobby; only the host may reset it.
 function restart() {
   if (!online.value || pending.value) return;
   if (!isHost.value) {
-    error.value = "等待房主再开一局";
+    notices.push(noticeCopy.rejected(TABLE_COPY.host.waitHostRestart));
     return;
   }
   pending.value = true;
@@ -386,16 +405,6 @@ function endGameNow() {
   msg({ type: "end_game" });
 }
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-function showToast(message: string, durationMs = 5000) {
-  clearTimeout(toastTimer);
-  toast.value = message;
-  if (durationMs > 0) {
-    toastTimer = setTimeout(() => {
-      if (toast.value === message) toast.value = "";
-    }, durationMs);
-  }
-}
 async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -447,9 +456,12 @@ function selectManualCopy() {
 }
 async function copy() {
   clearTimeout(copyTimer);
-  const origin = room.value?.inviteOrigin || location.origin;
-  const url = new URL("/#" + room.value!.code, origin).href;
+  const currentRoom = room.value;
+  if (!currentRoom) return;
+  const origin = currentRoom.inviteOrigin || location.origin;
+  const url = new URL("/#" + currentRoom.code, origin).href;
   const ok = await copyText(url);
+  if (room.value?.code !== currentRoom.code) return;
   if (ok) {
     manualCopyUrl.value = "";
     hint.value = "已复制邀请链接";
@@ -466,11 +478,9 @@ async function copy() {
 function openConfig(reason?: string) {
   if (!isLocalClient.value) {
     configGuide.value = "";
-    showToast(
-      reason === "need-model"
-        ? "外部大模型尚未配置，请由房主在宿主机本机（127.0.0.1）打开模型配置；内置规则 AI 随时可用"
-        : "模型密钥配置仅支持在宿主机本机（127.0.0.1）打开修改",
-    );
+    notices.push(noticeCopy.configDenied(
+      reason === "need-model" ? noticeCopy.configNeedModel : noticeCopy.configRemote,
+    ));
     return;
   }
   configDenied.value = false;
@@ -483,7 +493,7 @@ function openConfig(reason?: string) {
 function handleConfigDenied(message: string) {
   configDenied.value = true;
   configOpen.value = false;
-  showToast(message || "仅本机回环地址可查看或修改模型配置");
+  notices.push(noticeCopy.configDenied(message));
 }
 function sendLobby(frame: Record<string, unknown>) {
   if (!isHost.value || !online.value || pending.value || starting.value) return;
@@ -513,6 +523,7 @@ function toggle() {
   unlock();
   muted.value = !muted.value;
   setMuted(muted.value);
+  notices.push(noticeCopy.mute(muted.value));
   if (!muted.value) playCue("buy-tier1");
 }
 function setTableLayout(next: TableLayout) {
@@ -520,6 +531,7 @@ function setTableLayout(next: TableLayout) {
   activeTable.value?.clearStagedTransitions();
   tableStage.value?.clear();
   tableLayout.value = next;
+  notices.push(noticeCopy.layout(next));
   try {
     localStorage.setItem(TABLE_LAYOUT_KEY, next);
   } catch {
@@ -535,7 +547,12 @@ function toggleTableLayout() {
   setTableLayout(tableLayout.value === "portrait" ? "horizontal" : "portrait");
 }
 function changeAnimationStyle(style: AnimationStyleId | string) {
-  animationStyle.value = normalizeAnimationStyle(style);
+  const next = normalizeAnimationStyle(style);
+  if (animationStyle.value !== next) {
+    const label = ANIMATION_STYLES.find(({ id }) => id === next)?.label ?? next;
+    notices.push(noticeCopy.animation(label));
+  }
+  animationStyle.value = next;
   if (animationStyle.value !== "gpu") {
     animationStatus.value = "";
     animationContextLost.value = false;
@@ -745,7 +762,6 @@ function flyClear(flights: {
     durationOverrideMs: animationStyle.value === "reduced" ? 270 : animationStyle.value === "gala" ? 350 : 330,
   });
 }
-watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement>(".guide-modal .close")?.focus()));
 </script>
 <template>
   <div class="shell">
@@ -794,6 +810,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :animation-status="animationStatus"
       :is-host="isHost"
       @act="act"
+      @notice="notices.push"
       @send="msg"
       @open-config="openConfig()"
       @toggle-muted="toggle"
@@ -829,6 +846,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :animation-status="animationStatus"
       :is-host="isHost"
       @act="act"
+      @notice="notices.push"
       @send="msg"
       @open-config="openConfig()"
       @toggle-muted="toggle"
@@ -859,109 +877,32 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @status="handleAnimationStatus"
       @event="playTransitionSound"
     />
-    <div
-      v-if="guide"
-      class="shade"
-      @click.self="guide = false"
-      @keydown.esc="guide = false"
-    >
-      <section class="modal guide-modal" role="dialog" aria-modal="true" aria-labelledby="guide-title">
-        <button class="close" @click="guide = false">关闭</button>
-        <span class="overline">RULEBOOK</span>
-        <h2 id="guide-title">玩法指南</h2>
-        <p>
-          每回合执行一次行动。先达 15 分触发最后一轮，同分时购牌较少者胜。
-        </p>
-        <h3>拿取</h3>
-        <p>
-          选三种不同宝石各一枚，颜色不足时取所有可用颜色。库存至少四枚时，也可取两枚同色。回合末最多留十枚。
-        </p>
-        <h3>购买与预留</h3>
-        <p>
-          购买时先扣永久折扣，再用宝石和万能黄金付差额。预留一张明牌或盲抽，并在库存允许时获得一枚黄金。最多预留三张。
-        </p>
-        <h3>声望</h3>
-        <p>
-          卡面分值计入声望。达到贵族门槛的永久折扣组合可领取三分，每回合最多一个。
-        </p>
-      </section>
-    </div>
+    <BrassDialog :open="guide" :title="TABLE_COPY.rules.title" @close="guide = false">
+      <TableRulebook />
+    </BrassDialog>
     <ModelConfigModal
       :open="configOpen"
       :notice="configGuide"
       @close="configOpen = false"
       @denied="handleConfigDenied"
     />
-    <div
-      v-if="manualCopyUrl"
-      class="shade"
-      @click.self="manualCopyUrl = ''"
-      @keydown.esc="manualCopyUrl = ''"
-    >
-      <section
-        class="modal copy-fallback-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="manual-copy-title"
-      >
-        <button type="button" class="close" @click="manualCopyUrl = ''">关闭</button>
-        <span class="overline">INVITE LINK</span>
-        <h2 id="manual-copy-title">手动复制邀请链接</h2>
-        <p>当前浏览器限制脚本写入剪贴板，请直接按 Ctrl+C / Cmd+C 或长按复制下方已全选的邀请链接：</p>
-        <input
-          ref="manualCopyInput"
-          class="copy-fallback-input"
-          type="text"
-          readonly
-          :value="manualCopyUrl"
-          aria-label="邀请链接"
-          @focus="selectManualCopy"
-          @click="selectManualCopy"
-        />
-        <div class="copy-fallback-actions">
-          <button type="button" @click="selectManualCopy">全选链接</button>
-          <button type="button" @click="manualCopyUrl = ''">关闭</button>
-        </div>
-      </section>
-    </div>
-    <div class="toast" v-if="toast || (error && room)" role="alert">
-      {{ toast || error }}
-      <button type="button" @click="toast ? (toast = '') : (error = '')">关闭</button>
-    </div>
+    <BrassDialog :open="!!manualCopyUrl" :title="TABLE_COPY.overlays.copyTitle" @close="manualCopyUrl = ''">
+      <p>{{ TABLE_COPY.overlays.copyHelp }}</p>
+      <input
+        v-if="manualCopyUrl"
+        ref="manualCopyInput"
+        class="copy-fallback-input"
+        type="text"
+        readonly
+        :value="manualCopyUrl"
+        :aria-label="TABLE_COPY.overlays.inviteLink"
+        @focus="selectManualCopy"
+        @click="selectManualCopy"
+      />
+      <div class="brass-actions">
+        <button type="button" class="brass-primary" @click="selectManualCopy">{{ TABLE_COPY.overlays.selectLink }}</button>
+      </div>
+    </BrassDialog>
+    <DaylightNotice :notice="activeNotice" />
   </div>
 </template>
-<style>
-.shade {
-  z-index: 50;
-}
-.toast {
-  z-index: 60;
-  max-width: min(560px, calc(100vw - 24px));
-}
-.copy-fallback-modal {
-  display: grid;
-  gap: 10px;
-}
-.copy-fallback-modal h2 {
-  margin: 4px 0 2px;
-}
-.copy-fallback-modal p {
-  margin: 0;
-}
-.copy-fallback-input {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--line, #bca681);
-  border-radius: 6px;
-  background: var(--panel, #fffbf1);
-  color: var(--ink, #382e25);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
-}
-.copy-fallback-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 4px;
-}
-</style>

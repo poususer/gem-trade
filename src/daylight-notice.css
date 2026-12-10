@@ -1,0 +1,120 @@
+/* App-wide overlay. Preserve the approved C prism, fracture and iris. */
+.daylight-notices {
+  --f-ui: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --f-num: "Bahnschrift", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  overflow: clip;
+  pointer-events: none;
+}
+.daylight-notices .tw { margin-top: 12px; }
+.daylight-notices .tw-turn { margin-top: 60px; }
+.daylight-notices .tw-hint { margin-top: 58px; }
+.daylight-notices .tw img { display: block; object-fit: contain; }
+.daylight-notices .tc-prism .txt { text-align: center; padding-inline: 16px; }
+.daylight-notices .tc-prism small { overflow-wrap: anywhere; }
+
+/* ═════ 方案 C · 日光棱镜 —— 提示系统 ═════
+   隐喻：威尼斯窗棂里折射的日光与切面宝石。三类提示 = 三种宝石：蓝晶(轮到你) / 红晶(警示) / 翡翠(指引)。 */
+.daylight-notices .tw-turn,.daylight-notices .tw-warn,.daylight-notices .tw-hint{--sap:#3d7be0;--rub:#d9385a;--emr:#1fa87a}
+.daylight-notices .tc-prism{position:relative;width:min(700px, calc(100vw - 24px));height:130px;display:grid;place-items:center;filter:drop-shadow(0 14px 20px #2a5a9a66)}
+.daylight-notices .tc-prism .rays{position:absolute;left:50%;top:50%;width:560px;height:560px;margin:-280px 0 0 -280px;border-radius:50%;pointer-events:none;
+  background:repeating-conic-gradient(#fff3b8aa 0 5deg,#0000 5deg 22deg);-webkit-mask:radial-gradient(circle,#000 0,#0000 68%);mask:radial-gradient(circle,#000 0,#0000 68%);opacity:0}
+.daylight-notices .tw-turn .rays{animation:cRays 2.9s ease-out both}
+@keyframes cRays{0%{opacity:0;transform:scale(.3) rotate(0)}18%{opacity:.95}100%{opacity:0;transform:scale(1.1) rotate(38deg)}}
+.daylight-notices .tc-prism .flash{position:absolute;left:50%;top:50%;width:200px;height:200px;margin:-100px 0 0 -100px;border-radius:50%;border:3px solid #fff;opacity:0;box-shadow:0 0 30px 10px #bfe3ff}
+.daylight-notices .tw-turn .flash{animation:cFlash .8s ease-out .28s both}
+@keyframes cFlash{0%{opacity:.9;transform:scale(.2)}100%{opacity:0;transform:scale(3.4)}}
+.daylight-notices .stone{position:relative;width:min(580px, 100%);height:98px;display:grid;place-items:center;clip-path:polygon(5% 0,95% 0,100% 50%,95% 100%,5% 100%,0 50%);
+  background:linear-gradient(180deg,#ffffff88 0,#ffffff00 46%),linear-gradient(90deg,#4c92e8,#8cd0f6 28%,#e3f6ff 50%,#92cdf4 72%,#4887e0)}
+.daylight-notices .stone::before{content:"";position:absolute;inset:0;background:linear-gradient(115deg,#fff0 34%,#fffd 47%,#fff0 60%);transform:translateX(-120%)}
+.daylight-notices .tw-turn .stone::before{animation:cSweep 1.1s cubic-bezier(.4,0,.2,1) .75s both}
+@keyframes cSweep{to{transform:translateX(120%)}}
+.daylight-notices .stone i{position:absolute;inset:0;pointer-events:none}
+.daylight-notices .stone .fa{background:#ffffff4a;clip-path:polygon(0 50%,5% 0,22% 0,14% 50%)}
+.daylight-notices .stone .fb{background:#ffffff2e;clip-path:polygon(22% 0,78% 0,70% 50%,30% 50%)}
+.daylight-notices .stone .fc{background:#0a3a8a2e;clip-path:polygon(0 50%,14% 50%,22% 100%,5% 100%)}
+.daylight-notices .stone .txt{position:relative;display:grid;justify-items:center;gap:2px;color:#0b2a58}
+.daylight-notices .stone .txt small{font:700 11px var(--f-num);letter-spacing:.34em;color:#2a5a9a}
+.daylight-notices .stone .txt b{font:300 46px/1.05 var(--f-ui);letter-spacing:.2em;padding-left:.2em;color:#0b2a58;text-shadow:0 1px 0 #fff9}
+.daylight-notices .stone .txt em{font:italic 15px Georgia,serif;letter-spacing:.34em;color:#1f4a86}
+.daylight-notices .tw-turn .stone{animation:cSpin .95s cubic-bezier(.2,.9,.3,1.1) both}
+@keyframes cSpin{0%{opacity:0;transform:perspective(900px) rotateY(-200deg) scale(.25)}55%{opacity:1;transform:perspective(900px) rotateY(14deg) scale(1.06)}78%{transform:perspective(900px) rotateY(-4deg) scale(.99)}100%{transform:none}}
+.daylight-notices .tw-turn .txt b{animation:cChroma 1.1s ease-out .3s both}
+@keyframes cChroma{0%{text-shadow:-9px 0 #ff4d6dcc,9px 0 #3de0ffcc;opacity:.2;letter-spacing:.5em}70%{opacity:1}100%{text-shadow:0 1px 0 #fff9;letter-spacing:.2em}}
+.daylight-notices .tc-prism .sp{position:absolute;left:50%;top:50%;width:0;height:0}
+.daylight-notices .sp i{position:absolute;left:-7px;top:-7px;width:14px;height:14px;background:#fff;clip-path:polygon(50% 0,60% 40%,100% 50%,60% 60%,50% 100%,40% 60%,0 50%,40% 40%);opacity:0;filter:drop-shadow(0 0 4px #fff)}
+.daylight-notices .tw-turn .sp i{animation:cSpark 1.1s ease-out calc(.5s + var(--t)) both}
+@keyframes cSpark{0%{opacity:0;transform:rotate(var(--a)) translateX(60px) scale(.2)}25%{opacity:1}100%{opacity:0;transform:rotate(var(--a)) translateX(calc(var(--d) + 270px)) scale(var(--s))}}
+.daylight-notices .tw-turn.out .tc-prism{animation:cDissolve .52s ease-in both}
+@keyframes cDissolve{to{opacity:0;filter:blur(10px) brightness(1.8);transform:scale(1.07)}}
+
+/* 预留槽已满：红晶碎裂 */
+.daylight-notices .tw-warn{filter:drop-shadow(0 0 1px #b21e3e) drop-shadow(0 12px 14px #7a102666)}
+.daylight-notices .tc-glass{position:relative;display:flex;align-items:center;gap:14px;width:min(520px, calc(100vw - 24px));padding:13px 28px 13px 20px;color:#5a0f1e;
+  clip-path:polygon(0 14%,2.5% 0,40% 5%,100% 0,98.5% 52%,100% 100%,62% 94%,21% 100%,1.5% 90%);
+  background:linear-gradient(115deg,#fff0f2f2,#ffc0cde8 48%,#ff93a8e6)}
+.daylight-notices .tc-glass::before{content:"";position:absolute;inset:0;background:linear-gradient(100deg,#fff0 25%,#fffa 38%,#fff0 50%);transform:translateX(-100%)}
+.daylight-notices .tw-warn .tc-glass::before{animation:cSweep 1s ease-out .45s both}
+.daylight-notices .tc-glass .crack{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.daylight-notices .crack path{fill:none;stroke:#fff;stroke-width:1.6;stroke-linejoin:bevel;stroke-dasharray:1;stroke-dashoffset:1;filter:drop-shadow(0 0 1px #9a1030)}
+.daylight-notices .tw-warn .crack path{animation:cCrack .4s ease-out .34s forwards}
+.daylight-notices .tw-warn .crack path+path{animation-delay:.5s}
+@keyframes cCrack{to{stroke-dashoffset:0}}
+.daylight-notices .tc-glass .ic img{width:38px;height:38px;filter:drop-shadow(0 3px 4px #7a1026aa)}
+.daylight-notices .tw-warn .ic{animation:cBob 1.4s ease-in-out infinite}
+@keyframes cBob{50%{transform:translateY(-3px) rotate(6deg)}}
+.daylight-notices .tc-glass .tx{flex:1}
+.daylight-notices .tc-glass .tx b{display:block;font:700 20px/1.1 var(--f-ui);letter-spacing:.1em}
+.daylight-notices .tc-glass .tx small{display:block;margin-top:4px;font-size:12px;color:#8a2a3e}
+.daylight-notices .dm{display:flex;align-items:center;gap:9px}
+.daylight-notices .dm u{width:14px;height:14px;transform:rotate(45deg) scale(0);background:linear-gradient(135deg,#f0506e,#a8142f);box-shadow:0 0 0 1.5px #fff9}
+.daylight-notices .dm em{font:italic 700 22px Georgia,serif;margin-left:6px;color:#b0143a}
+.daylight-notices .tw-warn .dm u{animation:cDm .3s cubic-bezier(.3,1.6,.5,1) both}
+.daylight-notices .tw-warn .dm u:nth-child(1){animation-delay:.45s}.daylight-notices .tw-warn .dm u:nth-child(2){animation-delay:.58s}.daylight-notices .tw-warn .dm u:nth-child(3){animation-delay:.71s}
+@keyframes cDm{to{transform:rotate(45deg) scale(1)}}
+.daylight-notices .tw-warn{animation:cSlam .75s cubic-bezier(.2,.8,.3,1) both}
+@keyframes cSlam{0%{opacity:0;transform:scale(1.5);filter:blur(8px) drop-shadow(0 0 1px #b21e3e)}30%{opacity:1;transform:scale(.96);filter:blur(0) drop-shadow(0 0 1px #b21e3e) drop-shadow(0 12px 14px #7a102666)}40%{transform:translate(-7px,2px) rotate(-.6deg)}52%{transform:translate(6px,-2px) rotate(.5deg)}64%{transform:translate(-4px,1px)}78%{transform:translate(2px)}100%{transform:none}}
+.daylight-notices .tw-warn.out{animation:cFall .42s ease-in both}
+@keyframes cFall{to{opacity:0;transform:translateY(20px) rotate(1.6deg) scale(.98);filter:blur(3px)}}
+
+/* 宝石不足：翡翠光圈 */
+.daylight-notices .tw-hint{filter:drop-shadow(0 10px 14px #0d5a4655)}
+.daylight-notices .tc-iris{clip-path:circle(0 at 34px 50%)}
+.daylight-notices .tw-hint .tc-iris{animation:cIris .8s cubic-bezier(.3,.9,.3,1) both}
+@keyframes cIris{to{clip-path:circle(100% at 34px 50%)}}
+.daylight-notices .tc-iris .in{position:relative;display:flex;align-items:center;gap:12px;width:max-content;min-width:min(310px, calc(100vw - 24px));max-width:min(440px, calc(100vw - 24px));padding:9px 22px 9px 14px;border-radius:34px 10px 10px 34px;color:#07382a;
+  background:linear-gradient(115deg,#ffffffee,#d4f6e6ee 55%,#9be4c6ee);box-shadow:inset 0 0 0 1.5px #fff,inset 0 -3px 0 #1fa87a33}
+.daylight-notices .tc-iris .gm{display:flex;padding:3px 8px 3px 6px;border-radius:16px;background:#ffffffaa;box-shadow:inset 0 0 0 1px #1fa87a44}
+.daylight-notices .tc-iris .gm img{width:20px;height:20px;margin-right:-4px}
+.daylight-notices .tc-iris .tx b{display:block;font:700 14px/1.2 var(--f-ui)}
+.daylight-notices .tc-iris .tx small{font-size:12px;color:#1c6a52}
+.daylight-notices .tc-iris .tx em{font:italic 700 18px Georgia,serif;color:#b0143a}
+.daylight-notices .tw-hint.out{animation:cIrisOut .4s ease-in both}
+@keyframes cIrisOut{to{opacity:0;transform:translateY(8px) scale(.97);filter:blur(3px)}}
+
+@media (max-width: 580px) {
+  .daylight-notices .stone .txt b { font-size: clamp(21px, 6vw, 36px); }
+  .daylight-notices .tc-glass { gap: 8px; padding-inline: 10px; }
+  .daylight-notices .tc-glass .tx b { font-size: 16px; }
+  .daylight-notices .dm { gap: 4px; }
+  .daylight-notices .dm u { width: 8px; height: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .daylight-notices *,
+  .daylight-notices *::before { animation: none !important; }
+  .daylight-notices .tc-iris { clip-path: none; }
+  .daylight-notices .dm u { transform: rotate(45deg); }
+  .daylight-notices .crack path { stroke-dashoffset: 0; }
+  .daylight-notices .tw.out { opacity: 0; }
+}

@@ -972,26 +972,8 @@ textarea {
   font-size: 14px;
 }
 
-/* Model configuration structure; daylight-lobby.css supplies its material. */
-.configModal {
-  width: min(940px, 100%);
-}
-
-.configHint {
-  margin-top: -4px;
-  font-size: 13px;
-}
-
-.configTitlebar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.configTitlebar h2 {
-  margin: 0;
-}
+/* Model configuration form layout. */
+.configHint { font-size: 13px; }
 
 .configbar {
   display: flex;
@@ -1212,70 +1194,6 @@ textarea {
   color: var(--jade);
 }
 
-/* Shared overlays */
-.shade {
-  position: fixed;
-  inset: 0;
-  z-index: 8;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: #342b21a6;
-}
-
-.modal {
-  position: relative;
-  width: min(480px, 100%);
-  max-height: 85vh;
-  overflow: auto;
-  padding: 25px;
-  border: 1px solid var(--edge);
-  border-radius: 10px;
-  background: linear-gradient(125deg, var(--panel), var(--cream));
-  box-shadow: 0 20px 60px #38241240;
-}
-
-.close {
-  position: relative;
-  z-index: 1;
-  float: right;
-}
-
-.guide-modal h2 {
-  margin: 10px 0 15px;
-}
-
-.guide-modal h3 {
-  margin: 18px 0 5px;
-}
-
-.guide-modal p {
-  margin: 6px 0;
-}
-
-.toast {
-  position: fixed;
-  bottom: 20px;
-  left: 50%;
-  z-index: 10;
-  padding: 12px 18px;
-  border: 1px solid #c4907c;
-  border-radius: 8px;
-  background: var(--clay-paper);
-  color: var(--clay);
-  box-shadow: 0 6px 18px #38241230;
-  transform: translateX(-50%);
-}
-
-.toast button {
-  margin-left: 8px;
-  padding: 3px 7px;
-  border-color: #c4907c;
-  background: transparent;
-  color: inherit;
-  font-size: 12px;
-}
-
 @media (max-width: 900px) {
   .homegrid,
   .configgrid {
@@ -1390,10 +1308,6 @@ textarea {
 
   .launchActions button {
     flex: 1;
-  }
-
-  .toast {
-    width: calc(100% - 24px);
   }
 }
 

@@ -12,6 +12,22 @@ import ts from "typescript";
 import { WebSocket } from "ws";
 import { detectLanIpv4, resolveInviteOrigin } from "../server/app.js";
 
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+
+function loadSource(name, imports = {}) {
+  const source = readFileSync(new URL(`../src/${name}.ts`, import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const exports = {};
+  new Function("require", "exports", outputText)((id) => imports[id] ?? require(id), exports);
+  return exports;
+}
+
+const tableCopy = loadSource("table-copy", { "./types": loadSource("types") });
+const { createNoticeQueue } = loadSource("table-notices", { "./table-copy": tableCopy });
+
 test("detectLanIpv4 忽略回环与 APIPA，优先返回局域网 IPv4 地址", () => {
   assert.equal(
     detectLanIpv4({
@@ -278,12 +294,14 @@ async function runAppSetup({
     "readAnimationStyle",
     "captureAnchorSnapshot",
     "rectToAnchorBox",
+    "createNoticeQueue",
+    "TABLE_COPY",
     `
     ${js}
     return {
-      room, error, toast, hint, configOpen, configDenied, configGuide, canConfigure,
+      room, error, activeNotice, hint, configOpen, configDenied, configGuide, canConfigure,
       manualCopyUrl, manualCopyInput,
-      openConfig, handleConfigDenied, copyText, copy, showToast,
+      openConfig, handleConfigDenied, copyText, copy,
     };
     `,
   );
@@ -323,6 +341,8 @@ async function runAppSetup({
     () => "gpu",
     () => new Map(),
     () => null,
+    createNoticeQueue,
+    tableCopy.TABLE_COPY,
   );
   ctx.manualCopyInput.value = fakeInput;
   const dispose = () => {
@@ -339,11 +359,12 @@ test("openConfig 非本机提示 Toast、本机再次点击重置 configDenied �
   t.after(() => remote.dispose());
   remote.ctx.openConfig();
   assert.equal(remote.ctx.configOpen.value, false);
-  assert.match(remote.ctx.toast.value, /127\.0\.0\.1/);
+  assert.match(remote.ctx.activeNotice.value.detail, /127\.0\.0\.1/);
 
+  remote.dispose();
   remote.ctx.openConfig("need-model");
   assert.equal(remote.ctx.configOpen.value, false);
-  assert.match(remote.ctx.toast.value, /内置规则 AI 随时可用/);
+  assert.match(remote.ctx.activeNotice.value.detail, /内置规则 AI 随时可用/);
 
   const local = await runAppSetup({
     hostname: "127.0.0.1",
@@ -353,7 +374,7 @@ test("openConfig 非本机提示 Toast、本机再次点击重置 configDenied �
   local.ctx.handleConfigDenied("仅本机可查看或修改模型配置");
   assert.equal(local.ctx.configDenied.value, true);
   assert.equal(local.ctx.configOpen.value, false);
-  assert.match(local.ctx.toast.value, /仅本机/);
+  assert.match(local.ctx.activeNotice.value.detail, /仅本机/);
 
   // 再次主动点击模型配置应复位 configDenied 并重新打开弹窗
   local.ctx.openConfig("need-model");

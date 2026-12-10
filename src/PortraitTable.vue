@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { playCue, gemCue, unlock } from "./audio";
 import PortraitCardFace from "./PortraitCardFace.vue";
-import RivalPortraitModal from "./RivalPortraitModal.vue";
+import GameTableSheet, { type TableSheet } from "./GameTableSheet.vue";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import TableMenu from "./TableMenu.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
@@ -14,8 +14,8 @@ import type { AnchorBox, PlaybackContext, TransitionEvent } from "./anim/types";
 import {
   GRADES,
   NOBLE_FAME_TEXT,
-  NOBLE_TIP,
   TABLE_COPY,
+  type TableNotice,
   formatBankStoneAria,
   formatBankStoneTitle,
   formatBlindDockAriaLabel,
@@ -28,7 +28,6 @@ import {
   formatMainActionBlock,
   formatMarketCardTitle,
   formatNobleAriaLabel,
-  formatNobleRequirement,
   formatPickBlock,
   formatRecentAction,
   formatRecentActionTitle,
@@ -67,8 +66,6 @@ type ReturnFlight = {
   destination: HTMLElement;
 };
 type Inspection = { kind: "market" | "reserve"; id: string } | { kind: "blind"; tier: number };
-type Sheet = { kind: "compare"; seat: number } | { kind: "noble"; goal: Goal } |
-  { kind: "log" | "rules" | "results" };
 
 const props = withDefaults(defineProps<{
   room: Room;
@@ -97,6 +94,7 @@ const emit = defineEmits<{
   "gems-cleared": [flights: ReturnFlight[]];
   "set-animation-style": [style: AnimationStyleId];
   "toggle-layout": [];
+  notice: [notice: TableNotice];
 }>();
 defineSlots<{
   "bank-stone"(props: { color: number; count: number; disabled: boolean }): unknown;
@@ -273,10 +271,16 @@ function deckTitle(tier: number) {
 
 /** 盲留：点击牌堆将牌背滑飞入称量盘进入二次确认态，确认后再飞入预留区。 */
 function blindReserve(tier: number, event: MouseEvent) {
-  if (returnPhase.value || noblePhase.value) return;
   if (!canBlind(tier)) {
     hint.value = deckTitle(tier);
+    emit("notice", mainActionBlock.value ? blockedNotice() :
+      reserveFull.value ? TABLE_COPY.notices.reserveFull :
+      !game.value?.decks[tier] ? TABLE_COPY.notices.emptyDeck(tier) :
+      TABLE_COPY.notices.blocked(hint.value));
     return;
+  }
+  if (inspection.value?.kind !== "blind" || inspection.value.tier !== tier) {
+    emit("notice", TABLE_COPY.notices.blindReserve);
   }
   inspect({ kind: "blind", tier }, event);
 }
@@ -312,6 +316,27 @@ const selectedReserveBlock = computed(() =>
     hasReserveAction: !!reserveAction.value,
   }),
 );
+function blockedNotice() {
+  if (returnPhase.value) return TABLE_COPY.notices.overflow;
+  if (!props.online) return TABLE_COPY.notices.disconnected;
+  if (!isMyTurn.value && !game.value?.done) return TABLE_COPY.notices.notYourTurn(mainActionBlock.value);
+  return TABLE_COPY.notices.blocked(mainActionBlock.value);
+}
+
+function buySelected() {
+  if (!buyBlock.value) act(buyAction.value);
+  else emit("notice", mainActionBlock.value ? blockedNotice() :
+    shortage.value ? TABLE_COPY.notices.cannotBuy(shortage.value) : TABLE_COPY.notices.blocked(buyBlock.value));
+}
+
+function reserveSelected() {
+  if (!selectedReserveBlock.value) act(reserveAction.value);
+  else emit("notice", mainActionBlock.value ? blockedNotice() :
+    reserveFull.value ? TABLE_COPY.notices.reserveFull :
+    blindTier.value != null && !game.value?.decks[blindTier.value] ? TABLE_COPY.notices.emptyDeck(blindTier.value) :
+    TABLE_COPY.notices.blocked(selectedReserveBlock.value));
+}
+
 const reserveReadyHint = computed(() => formatReserveReadyHint(game.value?.bank[GOLD] ?? 0));
 const dockNotes = computed(() => {
   const reservation = inspection.value?.kind === "market" ? selectedReserveBlock.value : "";
@@ -829,21 +854,34 @@ function animateDishFlip(prevRects: Map<number, DOMRect>) {
 }
 
 async function pick(color: number, event: MouseEvent) {
+  if (mainActionBlock.value) {
+    hint.value = mainActionBlock.value;
+    emit("notice", blockedNotice());
+    return;
+  }
   if (color === GOLD) {
-    if (mainActionBlock.value) {
-      hint.value = mainActionBlock.value;
+    if (reserveFull.value) {
+      hint.value = TABLE_COPY.slots.reserveFullTitle;
+      emit("notice", TABLE_COPY.notices.reserveFull);
       return;
     }
     reserveMode.value = !reserveMode.value;
     hint.value = reserveMode.value ? TABLE_COPY.dock.reserveTargetHighlighted : "";
     return;
   }
-  if (returnPhase.value || noblePhase.value) return;
   takeMode(true);
+  const stock = game.value?.bank[color] ?? 0;
   if (!canPick(color)) {
     hint.value = pickBlock(color);
+    const sameColor = draftCount(color) > 0;
+    emit("notice", sameColor && draft.value.length === 1 && stock < 4
+      ? TABLE_COPY.notices.pairShort(color, stock)
+      : sameColor && draft.value.length > 1 && !pairPicked.value
+        ? TABLE_COPY.notices.distinctOnly
+        : TABLE_COPY.notices.blocked(hint.value));
     return;
   }
+  if (!draft.value.length && stock < 4) emit("notice", TABLE_COPY.notices.lowStock(gemImages[color]));
   const source = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(".dl-bank-gem");
   const sourceRect = source?.getBoundingClientRect();
   const prevDishRects = captureDishRects();
@@ -1007,89 +1045,23 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", cancelCardGlide);
   window.removeEventListener("resize", cancelCardGlide);
   window.removeEventListener("scroll", cancelCardGlide);
-  clearTimeout(closeTimer);
   cancelFlights();
   cancelCardGlide();
   clearStagedTransitions();
 });
 
 const menu = ref<InstanceType<typeof TableMenu> | null>(null);
-const dialog = ref<HTMLDialogElement | null>(null);
-const dialogClosing = ref(false);
-let closeTimer: ReturnType<typeof setTimeout> | undefined;
-const lastTrigger = ref<HTMLElement | null>(null);
-const sheet = ref<Sheet | null>(null);
-const sheetTitle = `${useId()}-portrait-sheet`;
+const sheet = ref<TableSheet | null>(null);
 const lastAction = computed(() => game.value?.log.at(-1));
-const rankings = computed(() => {
-  const sorted = (game.value?.players ?? []).map((player, seat) => ({ player, seat }))
-    .sort((a, b) => b.player.score - a.player.score || a.player.bought - b.player.bought);
-  let rank = 1;
-  return sorted.map((entry, index) => {
-    const previous = sorted[index - 1]?.player;
-    if (previous && (previous.score !== entry.player.score || previous.bought !== entry.player.bought)) rank = index + 1;
-    return { ...entry, rank };
-  });
-});
 
-function openSheet(content: Sheet) {
-  clearTimeout(closeTimer);
-  dialogClosing.value = false;
-  const menuTrigger = menu.value?.close();
-  if (menuTrigger) {
-    lastTrigger.value = menuTrigger;
-  } else if (document.activeElement instanceof HTMLElement && !dialog.value?.contains(document.activeElement)) {
-    lastTrigger.value = document.activeElement;
-  }
+function openSheet(content: TableSheet) {
+  menu.value?.close()?.focus({ preventScroll: true });
   sheet.value = content;
-  void nextTick(() => {
-    if (dialog.value && !dialog.value.open) dialog.value.showModal();
-  });
 }
 
-function closeSheet() {
-  const el = dialog.value;
-  if (!el || !el.open) {
-    sheet.value = null;
-    return;
-  }
-  if (dialogClosing.value) return;
-  dialogClosing.value = true;
-  clearTimeout(closeTimer);
-  const duration = isReducedMotion.value ? 130 : 170;
-  closeTimer = setTimeout(() => {
-    dialogClosing.value = false;
-    if (el.open) el.close();
-  }, duration);
-}
-
-function onDialogClose() {
-  clearTimeout(closeTimer);
-  dialogClosing.value = false;
-  sheet.value = null;
-  const trigger = lastTrigger.value;
-  lastTrigger.value = null;
-  if (trigger?.isConnected) {
-    void nextTick(() => trigger.focus({ preventScroll: true }));
-  }
-}
-
-function onDialogClick(event: MouseEvent) {
-  const el = dialog.value;
-  if (!el || event.target !== el || (event.clientX === 0 && event.clientY === 0)) return;
-  const rect = el.getBoundingClientRect();
-  if (
-    event.clientX < rect.left ||
-    event.clientX > rect.right ||
-    event.clientY < rect.top ||
-    event.clientY > rect.bottom
-  ) {
-    closeSheet();
-  }
-}
 watch(() => game.value?.done, (done) => {
   if (done) openSheet({ kind: "results" });
-  else if (sheet.value?.kind === "results") closeSheet();
+  else if (sheet.value?.kind === "results") sheet.value = null;
 }, { immediate: true });
 
 function captureTransitionSources(events: readonly TransitionEvent[]) {
@@ -1362,14 +1334,14 @@ defineExpose({
                   <p v-if="dockNotes">{{ dockNotes }}</p>
                 </div>
                 <div class="dl-buttons">
-                  <button type="button" class="dl-primary" :disabled="!!buyBlock" @click="act(buyAction)">{{ TABLE_COPY.buttons.buy }}</button>
+                  <button type="button" class="dl-primary" :aria-disabled="!!buyBlock" @click="buySelected">{{ TABLE_COPY.buttons.buy }}</button>
                   <button
                     v-if="inspection?.kind === 'market'"
                     type="button"
                     class="dl-reserve-submit"
-                    :disabled="!!selectedReserveBlock"
+                    :aria-disabled="!!selectedReserveBlock"
                     :title="reserveReadyHint"
-                    @click="act(reserveAction)"
+                    @click="reserveSelected"
                   >{{ reservationLabel }}</button>
                   <button type="button" @click="takeMode(true)">{{ TABLE_COPY.buttons.backToTake }}</button>
                 </div>
@@ -1383,9 +1355,9 @@ defineExpose({
                   <button
                     type="button"
                     class="dl-primary dl-reserve-submit"
-                    :disabled="!!selectedReserveBlock"
+                    :aria-disabled="!!selectedReserveBlock"
                     :title="reserveReadyHint"
-                    @click="act(reserveAction)"
+                    @click="reserveSelected"
                   >{{ blindReserveLabel }}</button>
                   <button type="button" @click="takeMode(true)">{{ TABLE_COPY.buttons.cancelBlind }}</button>
                 </div>
@@ -1592,102 +1564,26 @@ defineExpose({
       </section>
     </aside>
 
-    <dialog
-      ref="dialog"
-      class="dl-sheet"
-      :class="{
-        'dl-sheet-rival': sheet?.kind === 'compare',
-        'dl-sheet-noble': sheet?.kind === 'noble',
-        'dl-sheet-closing': dialogClosing,
-      }"
-      :aria-labelledby="sheetTitle"
-      @click="onDialogClick"
-      @cancel.prevent="closeSheet"
-      @close="onDialogClose"
-    >
-      <form v-if="sheet?.kind !== 'compare'" method="dialog" class="dl-sheet-close" @submit.prevent="closeSheet">
-        <button :aria-label="TABLE_COPY.buttons.close">{{ TABLE_COPY.buttons.closeWithSymbol }}</button>
-      </form>
-      <RivalPortraitModal
-        v-if="sheet?.kind === 'compare'"
-        :rivals="tableSeats"
-        :active-seat="sheet.seat"
-        :me-seat="room.me"
-        :me-score="player.score"
-        :seat-name="seatName"
-        :seat-status="(s) => seatStatus(room.seats[s])"
-        :gem-images="gemImages"
-        :title-id="sheetTitle"
-        :reduced-motion="isReducedMotion"
-        :card-art="cardArt"
-        @select-seat="(s) => (sheet = { kind: 'compare', seat: s })"
-        @close="closeSheet"
-      />
-      <template v-else-if="sheet?.kind === 'noble'">
-        <h2 :id="sheetTitle">{{ sheet.goal.name }} <span class="dl-fame">{{ NOBLE_FAME_TEXT }}</span></h2>
-        <div class="dl-noble-detail">
-          <img class="dl-portrait" :src="nobleArt(sheet.goal)" alt="" />
-          <div>
-            <p>{{ NOBLE_TIP }}</p>
-            <ul>
-              <template v-for="(count, color) in sheet.goal.cost" :key="color">
-                <li v-if="count">{{ formatNobleRequirement(color, player.bonus[color] || 0, count) }}</li>
-              </template>
-            </ul>
-          </div>
-        </div>
-        <button
-          v-if="noblePhase && actionFor('goal', sheet.goal.id)"
-          type="button"
-          class="dl-primary"
-          :disabled="!!actionBlock"
-          @click="act(actionFor('goal', sheet.goal.id)); dialog?.close()"
-        >{{ TABLE_COPY.buttons.claimNoble }}</button>
-      </template>
-      <template v-else-if="sheet?.kind === 'log'">
-        <h2 :id="sheetTitle">{{ TABLE_COPY.buttons.log }}</h2>
-        <ol v-if="game.log.length" class="dl-log">
-          <li v-for="(entry, index) in game.log.slice().reverse()" :key="index">
-            <small>{{ TABLE_COPY.brand.roundLabel(entry.round) }}</small>
-            <span>{{ formatRecentAction(seatName(entry.seat), entry.label) }}</span>
-          </li>
-        </ol>
-        <p v-else>{{ TABLE_COPY.empty.noLog }}</p>
-      </template>
-      <template v-else-if="sheet?.kind === 'rules'">
-        <h2 :id="sheetTitle">{{ TABLE_COPY.rules.title }}</h2>
-        <p>{{ TABLE_COPY.rules.summary }}</p>
-        <h3>{{ TABLE_COPY.rules.takeTitle }}</h3>
-        <p>{{ TABLE_COPY.rules.takeBody }}</p>
-        <h3>{{ TABLE_COPY.rules.buyTitle }}</h3>
-        <p>{{ TABLE_COPY.rules.buyBody }}</p>
-        <h3>{{ TABLE_COPY.rules.nobleTitle }}</h3>
-        <p>{{ TABLE_COPY.rules.nobleBody }}</p>
-      </template>
-      <template v-else-if="sheet?.kind === 'results'">
-        <h2 :id="sheetTitle">{{ TABLE_COPY.results.title }}</h2>
-        <p>{{ TABLE_COPY.results.winnerPrefix }}<strong>{{ game.winners.map(seatName).join('、') }}</strong></p>
-        <table>
-          <thead><tr><th v-for="col in TABLE_COPY.results.columns" :key="col" scope="col">{{ col }}</th></tr></thead>
-          <tbody>
-            <tr v-for="{ rank, seat, player: result } in rankings" :key="seat" :class="{ 'dl-focus': game.winners.includes(seat) }">
-              <td>{{ rank }}</td><th scope="row">{{ seatName(seat) }}</th>
-              <td><span class="dl-fame">{{ TABLE_COPY.cards.fame(result.score) }}</span></td><td>{{ result.bought }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="dl-buttons dl-result-actions">
-          <button type="button" @click="emit('exit')">{{ TABLE_COPY.buttons.backToLobby }}</button>
-          <button
-            type="button"
-            class="dl-primary"
-            :disabled="!online || pending || !isHost"
-            :title="!isHost ? TABLE_COPY.host.waitHostRestart : undefined"
-            @click="emit('restart')"
-          >{{ TABLE_COPY.buttons.playAgain }}</button>
-        </div>
-        <p v-if="!isHost" class="dl-result-note" role="status">{{ TABLE_COPY.host.waitHostRestart }}</p>
-      </template>
-    </dialog>
+    <GameTableSheet
+      :sheet="sheet"
+      :seats="tableSeats"
+      :me="room.me"
+      :player="player"
+      :game="game"
+      :seat-name="seatName"
+      :seat-status="(s) => seatStatus(room.seats[s])"
+      :gem-images="gemImages"
+      :card-art="cardArt"
+      :noble-art="nobleArt"
+      :can-claim="sheet?.kind === 'noble' && noblePhase && !actionBlock && !!actionFor('goal', sheet.goal.id)"
+      :can-restart="online && !pending && isHost"
+      :is-host="isHost"
+      :reduced-motion="isReducedMotion"
+      @close="sheet = null"
+      @select-seat="(seat) => (sheet = { kind: 'compare', seat })"
+      @claim="(goal) => act(actionFor('goal', goal.id))"
+      @exit="emit('exit')"
+      @restart="emit('restart')"
+    />
   </div>
 </template>

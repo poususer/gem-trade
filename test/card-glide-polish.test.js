@@ -122,7 +122,7 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(sharedCss, /@media \(min-width: 761px\) \{\s*\.dl-table \.dl-head \.dl-menu \{ width: 116px; \}/);
   assert.match(
     sharedCss,
-    /@media \(min-width: 1200px\) \{\s*\.pt-table \.pt-menu-bar \.dl-layout-toggle \{[\s\S]*?position: fixed;[\s\S]*?top: 11px;[\s\S]*?right: calc\(\(100vw - min\(96vw, 1520px\)\) \/ 2 \+ 14px\);/,
+    /@media \(min-width: 1200px\) \{[^@]*?\.pt-table \.pt-menu-bar \.dl-layout-toggle \{[\s\S]*?position: fixed;[\s\S]*?top: 11px;[\s\S]*?right: calc\(\(100vw - min\(96vw, 1520px\)\) \/ 2 \+ 14px\);/,
   );
 
   // 底部左侧全宽拉长原版称量盘（.dl-sample），对齐上方牌阵 + 宝石池总宽
@@ -130,12 +130,12 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(css, /--pt-rail-w:\s*clamp\(340px,\s*27vw,\s*380px\)/);
   assert.match(css, /\.pt-bottom\s*\{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\);[\s\S]*width:\s*var\(--pt-stage-w\)/);
 
-  // 贵族弹层紧缩顶部留白 + 简洁说明
-  assert.match(tableSrc, /NOBLE_TIP/);
-  assert.match(tableSrc, /<p>\{\{ NOBLE_TIP \}\}<\/p>/);
-  assert.match(tableSrc, /'dl-sheet-noble': sheet\?\.kind === 'noble'/);
-  assert.match(tableSrc, /'dl-sheet-closing': dialogClosing/);
-  assert.match(sharedCss, /\.dl-sheet\.dl-sheet-closing \{[\s\S]*?pointer-events: none/);
+  // 贵族说明经共享抽屉提供紧凑说明，并保留离场期间的点击保护。
+  const sheet = await readFile(new URL("../src/GameTableSheet.vue", import.meta.url), "utf8");
+  const drawerCss = await readFile(new URL("../src/brass-dialog.css", import.meta.url), "utf8");
+  assert.match(tableSrc, /<GameTableSheet\s/);
+  assert.match(sheet, /<p class="brass-noble-note">\{\{ NOBLE_TIP \}\}<\/p>/);
+  assert.match(drawerCss, /\.brass-dialog\.is-closing \{[^}]*pointer-events: none/);
   assert.match(tableSrc, /class="pt-bottom" :class="\{ 'is-mine': isMyTurn && !game\.done && !isAway \}"/);
   assert.match(sharedCss, /\.pt-bottom\.is-mine > \.dl-sample \{[\s\S]*?animation: dl-bench-breathe/);
 
@@ -167,9 +167,8 @@ test("横版工作台同排四席、右侧横版留牌复用市场卡面与尺�
   assert.match(dlCss, /\.dl-workbench \.dl-reserve-cards > :is\(\.dl-card, \.dl-reserve-empty\) \{[^}]*height: var\(--dl-market-card-h/);
 
   // 贵族弹层收紧顶部留白并精简为自动来访短句
-  assert.match(dlSrc, /'dl-sheet-noble': sheet\?\.kind === 'noble'/);
-  assert.match(dlSrc, /<p>\{\{ NOBLE_TIP \}\}<\/p>/);
-  assert.match(dlCss, /\.dl-sheet-noble \.dl-sheet-close/);
+  assert.match(dlSrc, /@claim="\(goal\) => act\(actionFor\('goal', goal.id\)\)"/);
+  assert.match(dlSrc, /:noble-art="nobleArt"/);
 });
 
 test("App.vue 支持横竖版持久化记忆与局内无缝一键切换（不丢队列/Three.js 锚点同步）", async () => {
@@ -216,7 +215,7 @@ test("对手弹框已购竖卡使用紧凑尺寸并避免页面级 pt-table 高�
   );
   assert.doesNotMatch(rivalSrc, /class="pt-table pt-rival__stack-card"/);
   assert.doesNotMatch(rivalSrc, /class="pt-table pt-rival__reserve-face"/);
-  assert.match(rivalSrc, /height: calc\(112px \+ \(var\(--stack-count, 1\) - 1\) \* 26px\)/);
+  assert.match(rivalSrc, /height: calc\(132px \+ \(var\(--stack-count, 1\) - 1\) \* 26px\)/);
   assert.match(rivalSrc, /top: calc\(var\(--stack-index\) \* 26px\)/);
   assert.match(rivalSrc, /aspect-ratio: 5 \/ 7/);
   assert.doesNotMatch(rivalSrc, /pt-rival__(?:tray|compare|well|total)/);

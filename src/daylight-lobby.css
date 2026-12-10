@@ -1,6 +1,5 @@
-/* Materials shared by the room controls, seat cards and model configuration. */
-body:has(.daylight-lobby),
-.daylight-config {
+/* Materials shared by the room controls and seat cards. */
+body:has(.daylight-lobby) {
   --day-ink: #382e25;
   --day-muted: #655643;
   --day-edge: #b48e5c;
@@ -54,31 +53,31 @@ body:has(.daylight-lobby) {
   color: var(--day-plum);
 }
 
-:is(.daylight-lobby, .daylight-config) :is(p, label) {
+.daylight-lobby :is(p, label) {
   color: var(--day-muted);
 }
 
-:is(.daylight-lobby, .daylight-config) :is(button, input, select, textarea),
+.daylight-lobby :is(button, input, select, textarea),
 .shell:has(> .daylight-lobby) > header button {
   border-color: var(--day-border);
   background: var(--day-paper);
   color: var(--day-ink);
 }
 
-:is(.daylight-lobby, .daylight-config) :is(button, input, select, textarea):focus-visible,
+.daylight-lobby :is(button, input, select, textarea):focus-visible,
 .shell:has(> .daylight-lobby) > header :is(a, button):focus-visible {
   outline: 2px solid var(--day-jade-hover);
   outline-offset: 2px;
 }
 
-:is(.daylight-lobby, .daylight-config) button:hover:enabled,
+.daylight-lobby button:hover:enabled,
 .shell:has(> .daylight-lobby) > header button:hover:enabled {
   border-color: var(--day-jade-hover);
   background: var(--day-jade-paper);
   color: var(--day-jade);
 }
 
-:is(.daylight-lobby, .daylight-config) button:disabled {
+.daylight-lobby button:disabled {
   color: var(--day-muted);
   background: var(--day-cream);
   opacity: 0.72;
@@ -94,8 +93,7 @@ body:has(.daylight-lobby) {
   box-shadow: var(--day-inlay);
 }
 
-.daylight-lobby :is(.roomHeaderBar, .launchBar, .invitation),
-.daylight-config .providerCard {
+.daylight-lobby :is(.roomHeaderBar, .launchBar, .invitation) {
   min-width: 0;
   border: 1px solid var(--day-border);
   border-radius: 6px 12px;
@@ -271,8 +269,7 @@ body:has(.daylight-lobby) {
   font: 700 16px var(--day-serif);
 }
 
-.daylight-lobby :is(.pill, .statusChip),
-.daylight-config .badge {
+.daylight-lobby :is(.pill, .statusChip) {
   border-color: var(--day-border);
   background: var(--day-cream);
   color: var(--day-muted);
@@ -284,8 +281,7 @@ body:has(.daylight-lobby) {
   color: var(--day-plum);
 }
 
-.daylight-lobby :is(.pill-me, .pill-ollama, .statusChip.online),
-.daylight-config .badge.ok {
+.daylight-lobby :is(.pill-me, .pill-ollama, .statusChip.online) {
   border-color: #90a999;
   background: var(--day-jade-paper);
   color: var(--day-jade);
@@ -305,8 +301,7 @@ body:has(.daylight-lobby) {
   background: #bbdbbe;
 }
 
-.daylight-lobby :is(.statusChip.offline, .dangerGhostBtn),
-.daylight-config :is(.badge.error, .configError) {
+.daylight-lobby :is(.statusChip.offline, .dangerGhostBtn) {
   border-color: #c4907c;
   color: var(--day-clay);
   background: var(--day-clay-paper);
@@ -422,8 +417,7 @@ body:has(.daylight-lobby) {
   color: var(--day-muted);
 }
 
-.daylight-lobby :is(.invitation-details button[aria-pressed="true"], .invitation-models .current, .copyBtn),
-.daylight-config :is(.chipBtn.active, .configMsg) {
+.daylight-lobby :is(.invitation-details button[aria-pressed="true"], .invitation-models .current, .copyBtn) {
   border-color: #829f8b;
   background: var(--day-jade-paper);
   color: var(--day-jade);
@@ -438,119 +432,16 @@ body:has(.daylight-lobby) {
   min-height: 52px;
 }
 
-.daylight-lobby :is(.startBtn, .rule-seat):enabled,
-.daylight-config .saveConfigBtn:enabled {
+.daylight-lobby :is(.startBtn, .rule-seat):enabled {
   color: var(--day-paper);
   border-color: var(--day-jade);
   background: var(--day-jade);
   font-weight: 700;
 }
 
-.daylight-lobby :is(.startBtn, .rule-seat):hover:enabled,
-.daylight-config .saveConfigBtn:hover:enabled {
+.daylight-lobby :is(.startBtn, .rule-seat):hover:enabled {
   border-color: var(--day-jade-hover);
   background: var(--day-jade-hover);
-}
-
-.daylight-config :is(.configTitlebar h2, .providerHead h3) {
-  color: var(--day-ink);
-  font-family: var(--day-serif);
-}
-
-.daylight-config .modelchipsWrap {
-  border-color: #d7c7ac;
-}
-
-.daylight-config .configbar {
-  border-color: var(--day-border);
-  background: var(--day-cream);
-}
-
-.daylight-config .chipBtn {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.shade.daylight-config {
-  background: #342b21a6;
-  --muted: var(--day-muted);
-}
-
-.daylight-config .configModal {
-  width: min(940px, 100%);
-  max-height: min(88dvh, calc(100dvh - 32px));
-  padding: clamp(12px, 2.5vw, 24px);
-  border: 1px solid var(--day-edge);
-  border-radius: 10px;
-  background: var(--day-wood);
-  box-shadow: var(--day-inlay), 0 24px 56px #2f211752;
-}
-
-.daylight-config .configTitlebar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.daylight-config .configTitlebar h2,
-.daylight-config .providerHead h3 {
-  margin: 0;
-}
-
-.daylight-config .providerHead h3 {
-  font-size: 17px;
-}
-
-.daylight-config .badge.unconfigured {
-  border-color: #c7a6c4;
-  background: var(--day-plum-paper);
-  color: var(--day-plum);
-}
-
-.daylight-config .configHint {
-  margin: 6px 0 0;
-}
-
-.daylight-config :is(.providerHint, .modelchips .empty) {
-  color: var(--day-muted);
-}
-
-.daylight-config .providerHint code {
-  color: var(--day-plum);
-}
-
-.daylight-config .providerCard input:disabled {
-  background: #eee4d1;
-}
-
-.daylight-config .providerMeta {
-  overflow-wrap: anywhere;
-}
-
-.daylight-config .clearKeyCheck {
-  color: var(--day-clay);
-}
-
-.daylight-config input[type="checkbox"] {
-  width: auto;
-  accent-color: var(--day-jade);
-}
-
-.daylight-config .configbar .check {
-  display: flex;
-  align-items: center;
-}
-
-.daylight-config .configMsg {
-  border: 1px solid #829f8b;
-}
-
-
-@media (max-width: 900px) {
-  .daylight-config .configgrid {
-    gap: 10px;
-  }
 }
 
 @media (max-width: 600px) {
@@ -670,35 +561,10 @@ body:has(.daylight-lobby) {
   .daylight-lobby .startBtn {
     flex: 2 1 0;
   }
-
-  .shell:has(> .daylight-lobby) .toast {
-    bottom: calc(var(--lobby-dock-height) + 6px);
-  }
-
-  .daylight-config {
-    padding: 10px;
-  }
-
-  .daylight-config .configModal {
-    max-height: calc(100dvh - 20px);
-  }
-
-  .daylight-config :is(.providerCard, .configbar) {
-    padding: 10px;
-  }
-
-  .daylight-config .configbar .check,
-  .daylight-config .configActions {
-    flex: 1 0 100%;
-  }
-
-  .daylight-config .configActions button {
-    flex: 1;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.daylight-lobby, .daylight-config) button:hover:enabled,
+  .daylight-lobby button:hover:enabled,
   .shell:has(> .daylight-lobby) > header button:hover:enabled {
     transform: none;
   }

@@ -11,6 +11,19 @@ export const NOBLE_PREFIXES = ["雕金师", "琉璃师", "镶嵌师", "星图师
 export const NOBLE_FAME_TEXT = "声望 3";
 export const NOBLE_TIP = "集齐永久折扣后回合结束自动来访 +3 声望，无需宝石购买。";
 
+export type TableNotice = {
+  kind: "turn" | "warn" | "hint";
+  title: string;
+  detail?: string;
+  mark?: string;
+  suffix?: string;
+  gem?: string;
+};
+
+const turnNotice = (title: string, detail: string, mark: string): TableNotice => ({ kind: "turn", title, detail, mark });
+const warning = (title: string, detail?: string, mark?: string): TableNotice => ({ kind: "warn", title, detail, mark });
+const hintNotice = (title: string, detail?: string): TableNotice => ({ kind: "hint", title, detail });
+
 export const TABLE_COPY = {
   brand: {
     title: "璀璨宝石",
@@ -44,7 +57,6 @@ export const TABLE_COPY = {
     backToLobby: "返回大厅",
     playAgain: "再开一局",
     close: "关闭",
-    closeWithSymbol: "关闭 ×",
     confirm: "确定",
     cancel: "取消",
     restartFull: "重开一局",
@@ -110,18 +122,70 @@ export const TABLE_COPY = {
     nobleTitle: "领取贵族",
     nobleGuide: "选择一位已达门槛的贵族。",
   },
+  notices: {
+    turn: (round: number) => turnNotice("轮到你了", `ROUND ${String(round).padStart(2, "0")} · 第 ${round} 轮`, "YOUR TURN"),
+    noble: (seat: string, noble: string) => turnNotice("贵族来访 +3 声望", `${noble} · ${seat}`, "NOBLE VISIT"),
+    finalRound: turnNotice("最后一轮", "已有席位达到 15 声望 · 完成本轮后结算", "FINAL ROUND"),
+    back: turnNotice("已收回席位", "由你继续操作", "SEAT RECLAIMED"),
+    reserveFull: warning("预留槽已满", "购买一张预留牌后可再预留", "3/3"),
+    pairShort: (color: number, count: number) => warning("同色余量不足 4 枚", `${colors[color]}拿取前有 ${count} 枚，本回合不能连拿两枚`),
+    overflow: warning("持石超过 10 枚", "请先归还超出的宝石"),
+    cannotBuy: (detail: string) => warning("宝石不足，无法购买", detail),
+    emptyDeck: (tier: number) => warning("牌堆已空", `${GRADES[tier]} 级已无可盲留的发展牌`),
+    notYourTurn: (detail: string) => warning("非你的回合，暂不可操作", detail),
+    blocked: (detail: string) => warning("暂不可操作", detail),
+    rejected: (detail: string) => warning("操作未完成", detail),
+    disconnected: warning("连接中断", "正在重连…"),
+    connectionFailed: warning("连接失败", "请重试"),
+    replaced: warning("连接已替换", "该席位已在其他页面连接"),
+    aiFault: (seat: string) => warning("AI 行动暂停", `${seat}的模型未能完成操作`),
+    configDenied: (detail?: string) => warning("模型配置不可用", detail || "仅本机回环地址可查看或修改模型配置"),
+    configRemote: "模型密钥配置仅支持在宿主机本机（127.0.0.1）打开修改",
+    configNeedModel: "外部大模型尚未配置，请由房主在宿主机本机（127.0.0.1）打开模型配置。内置规则 AI 随时可用",
+    lowStock: (gem: string): TableNotice => ({
+      kind: "hint", title: "该色库存不足 4 枚", detail: "只能取 ", mark: "1", suffix: " 枚", gem,
+    }),
+    distinctOnly: hintNotice("每种颜色各限一枚", "请继续取不同色的宝石"),
+    blindReserve: hintNotice("牌堆顶牌已放上称量盘", "请确认盲留"),
+    copied: hintNotice("已复制邀请链接"),
+    layout: (layout: "portrait" | "horizontal") => hintNotice(`已切换${layout === "portrait" ? "竖版" : "横版"}`),
+    animation: (label: string) => hintNotice("已切换动画风格", label),
+    mute: (muted: boolean) => hintNotice(muted ? "已开启静音" : "已关闭静音"),
+    away: hintNotice("已交给 AI 托管"),
+    restarted: hintNotice("已重开新局"),
+    reopenedLobby: hintNotice("已回到候场", "房主可开始新局"),
+  },
+  overlays: {
+    seatTitle: "席位详情",
+    nobleTitle: "贵族说明",
+    modelTitle: "模型 API 配置",
+    copyTitle: "手动复制邀请链接",
+    copyHelp: "按 Ctrl+C / Cmd+C 或长按，复制下方已全选的邀请链接。",
+    inviteLink: "邀请链接",
+    selectLink: "全选链接",
+    you: "你",
+    seatTab: (name: string, score: number, own: boolean) => `${name}，声望 ${score}${own ? "，你的席位" : ""}`,
+    prestige: "声望",
+    winner: "本局胜者",
+    rankings: "最终排名",
+    viewTable: "查看牌桌",
+    devCards: (count: number) => `发展牌 ${count}`,
+    nobleCount: (count: number) => `贵族 ${count}`,
+    logCount: (count: number) => `共 ${count} 条`,
+    guideActions: [
+      { number: "壹", title: "取三色各一", body: "从宝石池取三色各一枚。若不足三色，取所有可用颜色各一枚。", gems: ["ruby", "sapphire", "emerald"] },
+      { number: "贰", title: "同色取两枚", body: "某色库存至少 4 枚时，可一次取走 2 枚同色宝石。", gems: ["amethyst", "amethyst"] },
+      { number: "叁", title: "预留一张牌", body: "可预留明牌，或把牌堆顶牌移入称量盘确认盲留。金池有余量时得 1 枚黄金，预留上限 3 张。", gems: ["gold"] },
+      { number: "肆", title: "购买发展牌", body: "绿光牌现在可买。先扣永久折扣，再用彩石和黄金支付。购牌后对应颜色折扣加 1。", gems: ["moonstone", "ruby"] },
+    ],
+    guideRules: [
+      { title: "手持上限 10", body: "回合末若持有超过 10 枚宝石，须归还超出的部分。" },
+      { title: "贵族来访", body: "达到永久折扣门槛，回合结束可获 3 声望。同一回合满足多位时，选一位来访。" },
+      { title: "终局与胜负", body: "有人达 15 声望后打完本轮。声望高者胜，同分时购牌较少者胜。" },
+    ],
+  },
   rules: {
     title: "玩法指南",
-    summary: "达到 15 声望触发最后一轮。同分时，购牌较少者胜。",
-    takeTitle: "拿取宝石",
-    takeBody:
-      "取三色各一枚，池中颜色不足三种时取每个可用颜色各一枚。拿取前一色至少有四枚时，也可只拿该色两枚。回合结束最多持有十枚。",
-    buyTitle: "购买与预留",
-    buyBody:
-      "购买时先扣永久折扣，再付彩石和替补用黄金。牌面亮起翡翠绿光即表示现在就能买。每人最多预留三张，可预留明牌或点牌堆将顶牌移入称量盘确认盲留，金池有余量时另得一枚黄金。",
-    nobleTitle: "领取贵族",
-    nobleBody:
-      "集齐已购发展牌提供的永久折扣门槛后，回合结束自动来访 +3 声望，无需宝石购买。每回合最多一位。",
   },
   empty: {
     noLog: "暂无行动记录。",
@@ -146,8 +210,6 @@ export const TABLE_COPY = {
   },
   results: {
     title: "对局结算",
-    winnerPrefix: "胜者 · ",
-    columns: ["排名", "工坊", "声望", "购牌"] as const,
   },
   seatTray: {
     inspectHint: "点击查看对手详情",
@@ -165,10 +227,7 @@ export const TABLE_COPY = {
     mobileReserve: (count: number) => `预留 ${count}/3`,
   },
   rivalModal: {
-    title: (name: string, isSelf = false) =>
-      isSelf ? `${name} 的席位详情` : `${name} 的对手席位`,
     tabsAria: "切换席位",
-    closeAria: "关闭对手详情",
     fallbackName: "对手",
     bannerAria: "声望对照",
     selfScore: (score: number) => "你 · 声望 " + score,
@@ -186,7 +245,6 @@ export const TABLE_COPY = {
     blindTag: "盲留",
     honorsAria: (isSelf = false) => `${isSelf ? "我的" : "对手"}贵族印章与购牌收藏`,
     honorsHeading: "贵族印章",
-    honorsBoughtBadge: (count: number) => `已购 ${count} 张`,
     noHonors: "尚无贵族到访",
     emptySeal: "印",
   },

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { playCue } from "./audio";
 import PortraitCardFace from "./PortraitCardFace.vue";
 import {
@@ -36,21 +36,13 @@ const props = defineProps<{
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
   gemImages: readonly string[];
-  titleId: string;
   reducedMotion?: boolean;
   cardArt?: (card: Card) => string;
-}>();
-
-const emit = defineEmits<{
-  "select-seat": [seat: number];
-  close: [];
 }>();
 
 const GOLD = 5;
 const COLOR_ORDER = [0, 1, 2, 3, 4] as const;
 const reserveSlots = [0, 1, 2] as const;
-
-const slideDirection = ref<"left" | "right">("left");
 
 // 绒布盘打开 / 跨席位切换 / 关闭：极轻柔的丝绒轻擦 + 木托盘微滑声。
 let lastMatCueAt = 0;
@@ -70,13 +62,12 @@ watch(
     if (prevSeat == null || nextSeat === prevSeat) return;
     const prevIdx = props.rivals.findIndex((r) => r.seat === prevSeat);
     const nextIdx = props.rivals.findIndex((r) => r.seat === nextSeat);
-    slideDirection.value = nextIdx >= prevIdx ? "left" : "right";
-    playMatCue(slideDirection.value === "left" ? 1.06 : 0.96);
+    playMatCue(nextIdx >= prevIdx ? 1.06 : 0.96);
   },
 );
 
 const matTransitionName = computed(() =>
-  props.reducedMotion ? "pt-mat-fade" : `pt-mat-slide-${slideDirection.value}`,
+  props.reducedMotion ? "pt-mat-fade" : "pt-mat-swap",
 );
 
 const current = computed(
@@ -98,11 +89,6 @@ const scoreDiff = computed(
 );
 
 const prestigeGapLabel = computed(() => formatPrestigeGap(scoreDiff.value));
-
-function monogram(seat: number) {
-  const trimmed = props.seatName(seat).trim();
-  return Array.from(trimmed)[0]?.toUpperCase() || String(seat + 1);
-}
 
 function honorCameo(honorName: string, index: number) {
   const matched = NOBLE_PREFIXES.findIndex((prefix) => honorName.startsWith(prefix));
@@ -188,36 +174,17 @@ function boughtCardTitle(card: Card) {
 
 <template>
   <div v-if="current" class="pt-rival">
-    <h2 :id="titleId" class="pt-sr-only">{{ TABLE_COPY.rivalModal.title(rivalName, isSelf) }}</h2>
-
-    <header class="pt-rival__head">
-      <div class="pt-rival__tabs" role="tablist" :aria-label="TABLE_COPY.rivalModal.tabsAria">
-        <button
-          v-for="rival in rivals"
-          :key="rival.seat"
-          type="button"
-          role="tab"
-          class="pt-rival__tab"
-          :class="{ 'is-active': rival.seat === current.seat }"
-          :aria-selected="rival.seat === current.seat"
-          @click="emit('select-seat', rival.seat)"
-        >
-          <span class="pt-rival__seal" aria-hidden="true">{{ monogram(rival.seat) }}</span>
-          <span class="pt-rival__tab-name" :title="seatName(rival.seat)">{{ seatName(rival.seat) }}</span>
-          <span class="pt-rival__tab-score">★{{ rival.player.score }}</span>
-        </button>
-      </div>
-      <button
-        type="button"
-        class="pt-rival__close"
-        :aria-label="TABLE_COPY.rivalModal.closeAria"
-        @click="playMatCue(0.92); emit('close')"
-      >{{ TABLE_COPY.buttons.closeWithSymbol }}</button>
-    </header>
-
     <Transition :name="matTransitionName" mode="out-in">
       <div :key="current.seat" class="pt-rival__body">
         <section class="pt-rival__banner" :aria-label="TABLE_COPY.rivalModal.bannerAria">
+          <div class="pt-rival__score brass-medallion">
+            <small>{{ TABLE_COPY.overlays.prestige }}</small>
+            <b>{{ current.player.score }}</b>
+          </div>
+          <div class="pt-rival__identity">
+            <strong>{{ rivalName }}</strong>
+            <span v-if="rivalStatus">{{ rivalStatus }}</span>
+          </div>
           <div class="pt-rival__flags">
             <span v-if="!isSelf" class="pt-rival__flag-me">{{ TABLE_COPY.rivalModal.selfScore(meScore) }}</span>
             <span v-if="!isSelf" class="pt-rival__sep" aria-hidden="true">/</span>
@@ -228,7 +195,6 @@ function boughtCardTitle(card: Card) {
               :class="{ 'is-ahead': scoreDiff < 0, 'is-behind': scoreDiff > 0 }"
             >· {{ prestigeGapLabel }}</span>
           </div>
-          <span v-if="rivalStatus" class="pt-rival__status">{{ rivalStatus }}</span>
         </section>
 
         <!-- 已购发展牌：按 5 色列竖卡叠放，露出每张卡顶的折扣与声望 -->
@@ -327,7 +293,7 @@ function boughtCardTitle(card: Card) {
         <section class="pt-rival__honors" :aria-label="TABLE_COPY.rivalModal.honorsAria(isSelf)">
           <div class="pt-rival__subhead">
             <span>{{ TABLE_COPY.rivalModal.honorsHeading }}</span>
-            <b>{{ TABLE_COPY.rivalModal.honorsBoughtBadge(current.player.bought) }}</b>
+            <b>{{ TABLE_COPY.overlays.nobleCount(current.player.honors.length) }}</b>
           </div>
           <div v-if="current.player.honors.length" class="pt-rival__seals">
             <span
@@ -351,142 +317,70 @@ function boughtCardTitle(card: Card) {
 </template>
 
 <style>
-.pt-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.pt-rival {
-  --pt-ink: #382e25;
-  --pt-quiet: #615340;
-  --pt-rule: #c4b49b;
-  --pt-serif: STSong, SimSun, Georgia, serif;
+.pt-rival__body {
   display: grid;
-  gap: 8px;
-  color: var(--pt-ink);
-  font: 13px/1.25 "Microsoft YaHei", sans-serif;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 340px);
+  grid-template-areas: "summary summary" "bought reserve" "bought honors";
+  gap: 6px 28px;
 }
-.pt-rival *,
-.pt-rival *::before,
-.pt-rival *::after { box-sizing: border-box; }
-.pt-rival :is(h2, h3, p) { margin: 0; }
-.pt-rival button { font: inherit; color: inherit; cursor: pointer; }
-
-.pt-rival__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 7px;
-  border-bottom: 1px solid #cdb893;
-}
-.pt-rival__tabs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.pt-rival__tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 9px 0 4px;
-  border: 1px solid #c9b68f;
-  border-radius: 999px;
-  background: #fff8e9;
-  color: #2f2418;
-  font: 700 12px/1 var(--pt-serif);
-  white-space: nowrap;
-}
-.pt-rival__tab.is-active {
-  border-color: #6b4a1f;
-  background: linear-gradient(180deg, #7a5730, #5a3f1d);
-  color: #fff8e6;
-  box-shadow: inset 0 1px 0 #b58d55;
-}
-.pt-rival__seal {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 28%, #5f8f7c, #2f6154 62%, #1d463c);
-  color: #fff7e3;
-  font: 700 11px/1 Georgia, var(--pt-serif);
-}
-.pt-rival__tab-name { max-width: 8ch; overflow: hidden; text-overflow: ellipsis; }
-.pt-rival__tab-score { color: inherit; opacity: .9; font-size: 11px; }
-.pt-rival__close {
-  flex: none;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid #b18a4e;
-  border-radius: 999px;
-  background: #f4e5c8;
-  color: #4a3720;
-  font-size: 12px;
-}
-
-.pt-rival__body { display: grid; gap: 8px; }
-
-.pt-rival__banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border: 1px solid #c9b68f;
-  border-radius: 6px;
-  background: linear-gradient(180deg, #fffdf6, #f6ecd4);
-}
+.pt-rival__banner { grid-area: summary; display: flex; align-items: center; gap: 16px; padding: 2px 0 8px; }
+.pt-rival__score { flex: none; width: 62px; height: 62px; align-content: center; }
+.pt-rival__score small { font-size: 10px; letter-spacing: .2em; }
+.pt-rival__score b { font: 700 26px/1.2 var(--brass-num); }
+.pt-rival__identity { min-width: 0; overflow-wrap: anywhere; }
+.pt-rival__identity strong { display: block; color: #fff4d0; font-size: 22px; letter-spacing: .12em; }
+.pt-rival__identity span { color: var(--brass-soft); font-size: 12px; }
 .pt-rival__flags {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
   gap: 6px;
-  color: #4f4334;
-  font: 600 12px/1.3 var(--pt-serif);
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 12px;
+  color: #f1dfa0;
+  background: #0000002e;
+  font-size: 12px;
 }
-.pt-rival__verdict { color: #7a6242; }
-.pt-rival__verdict.is-ahead { color: #1f6b56; }
-.pt-rival__verdict.is-behind { color: #8f3a26; }
-.pt-rival__status {
-  padding: 1px 7px;
-  border: 1px solid #c9b68f;
-  border-radius: 999px;
-  background: #fff9ea;
-  color: #5f513c;
-  font: 700 10px/1.5 Georgia, var(--pt-serif);
-  white-space: nowrap;
-}
+.pt-rival__verdict.is-ahead { color: #aee3be; }
+.pt-rival__verdict.is-behind { color: #ffd0c1; }
 .pt-rival__subhead {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  margin-bottom: 4px;
-  color: #4a3d2a;
-  font: 700 11px/1.3 var(--pt-serif);
-  letter-spacing: .04em;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: #f1dfa0;
+  font: 800 14px/1.1 var(--brass-ui);
+  letter-spacing: .14em;
+}
+.pt-rival__subhead::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--brass-line);
+}
+.pt-rival__subhead span::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #fff3c0, #a57f34);
 }
 .pt-rival__subhead b {
-  padding: 0 6px;
-  border-radius: 999px;
-  background: #efe6d2;
-  color: #6b5a41;
-  font: 700 10px/1.6 Georgia, var(--pt-serif);
+  order: 1;
+  padding: 3px 9px;
+  border: 1px solid var(--brass-line);
+  border-radius: 11px;
+  background: #0000002e;
+  font: 700 11px var(--brass-num);
   white-space: nowrap;
 }
 
 /* 已购：5 色列竖卡叠放 */
-.pt-rival__bought,
-.pt-rival__reserves,
-.pt-rival__honors {
-  padding: 6px 8px 8px;
-  border: 1px solid #c9b68f;
-  border-radius: 6px;
-  background: linear-gradient(120deg, #fffdf6, #f7eed8);
-}
+.pt-rival__bought { grid-area: bought; }
+.pt-rival__reserves { grid-area: reserve; }
+.pt-rival__honors { grid-area: honors; }
 .pt-rival__columns {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -503,8 +397,8 @@ function boughtCardTitle(card: Card) {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: #4a3d2a;
-  font: 600 10px/1.2 var(--pt-serif);
+  color: #f1dfa0;
+  font: 700 11px/1.2 var(--brass-ui);
   white-space: nowrap;
 }
 .pt-rival__column-head i {
@@ -513,13 +407,13 @@ function boughtCardTitle(card: Card) {
   border-radius: 2px;
   background: var(--gem-ring, #a98345);
 }
-.pt-rival__column-head b { color: #7a6242; font: 700 10px/1 Georgia, serif; }
+.pt-rival__column-head b { padding: 1px 6px; border-radius: 8px; background: #0000003a; font: 700 11px var(--brass-num); }
 .pt-rival__stack {
   position: relative;
   width: 100%;
-  max-width: 80px;
+  max-width: 94px;
   /* 竖卡叠放：每张卡仅露出顶部一条（折扣色带 + 声望） */
-  height: calc(112px + (var(--stack-count, 1) - 1) * 26px);
+  height: calc(132px + (var(--stack-count, 1) - 1) * 26px);
   overflow: clip;
 }
 .pt-rival__stack-card {
@@ -529,17 +423,26 @@ function boughtCardTitle(card: Card) {
   z-index: calc(var(--stack-index) + 1);
   width: 100%;
   aspect-ratio: 5 / 7;
-  border: 2px solid #fcf1d5;
+  border: 2px solid #ffffffc0;
   border-radius: 6px;
   background: #2f251c;
-  box-shadow: 0 2px 5px #3a291757;
+  box-shadow: 0 6px 10px #0008;
   overflow: hidden;
 }
-.pt-rival__stack-card:hover { z-index: 5; }
+.pt-rival__stack-card:hover { z-index: calc(var(--stack-count) + 1); transform: translateY(-3px); }
 .pt-rival__stack-card .pt-face__footer { display: none; }
 .pt-rival__stack-card .pt-face__art { opacity: .82; }
-.pt-rival__empty { color: #b3a079; font-size: 12px; }
-.pt-rival__empty-note { color: #7a6242; font-size: 12px; text-align: center; }
+.pt-rival__empty { color: var(--brass-soft); font-size: 12px; }
+.pt-rival__empty-note, .pt-rival__no-honors {
+  display: grid;
+  place-content: center;
+  min-height: 128px;
+  border: 1.5px dashed var(--brass-line);
+  border-radius: 7px;
+  text-align: center;
+  color: var(--brass-soft);
+  font-size: 12px;
+}
 
 /* 预留牌：标准竖版 5:7 */
 .pt-rival__reserve-list {
@@ -557,10 +460,10 @@ function boughtCardTitle(card: Card) {
 .pt-rival__reserve-face {
   width: 100%;
   aspect-ratio: 5 / 7;
-  border: 2px solid #fcf1d5;
+  border: 2px solid #ffffffc0;
   border-radius: 6px;
   background: #2f251c;
-  box-shadow: 0 2px 5px #3a291757;
+  box-shadow: 0 6px 10px #0008;
   overflow: hidden;
 }
 .pt-rival__reserve-tag {
@@ -569,7 +472,7 @@ function boughtCardTitle(card: Card) {
   border-radius: 999px;
   background: #fff9ea;
   color: #5f513c;
-  font: 700 10px/1.5 Georgia, var(--pt-serif);
+  font: 700 10px/1.5 Georgia, var(--brass-song);
 }
 .pt-rival__reserve-tag.is-blind {
   border-color: #a9782f;
@@ -592,9 +495,10 @@ function boughtCardTitle(card: Card) {
   color: #f7e6b4;
 }
 .pt-rival__cardback {
-  border: 1px dashed #a89773;
-  background: repeating-linear-gradient(135deg, #e9e2c9 0 6px, #efe8d2 6px 12px);
-  box-shadow: inset 0 2px 5px #6a552f26;
+  border: 1px dashed #e8c97a55;
+  background: repeating-linear-gradient(45deg, #ffffff0d 0 4px, #0000 4px 9px);
+  color: #e8c97a88;
+  box-shadow: none;
 }
 .pt-rival__blind-tier {
   position: absolute;
@@ -606,58 +510,47 @@ function boughtCardTitle(card: Card) {
 .pt-rival__blind-label {
   position: absolute;
   bottom: 7%;
-  font: 11px/1 var(--pt-serif);
+  font: 11px/1 var(--brass-song);
   letter-spacing: .2em;
 }
 
-.pt-rival__seals { display: flex; flex-wrap: wrap; gap: 6px; }
+.pt-rival__seals { display: flex; flex-wrap: wrap; gap: 18px; }
 .pt-rival__honor-seal {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px 2px 3px;
-  border: 1px solid #c9a05a;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #fffaf0, #f6e6c2);
-  color: #4a3720;
-  font: 600 11px/1.4 var(--pt-serif);
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  color: #fff4d0;
+  font: 700 13px var(--brass-ui);
 }
 .pt-rival__honor-seal img {
-  width: 18px;
-  height: 22px;
+  width: 54px;
+  height: 54px;
   object-fit: cover;
+  border: 3px solid #d8b868;
   border-radius: 50%;
+  box-shadow: 0 0 0 2px #4a320e, 0 4px 6px #000a;
 }
-.pt-rival__no-honors {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: #7a6242;
-  font-size: 12px;
-}
+.pt-rival__no-honors { display: flex; align-items: center; gap: 10px; min-height: 80px; }
 .pt-rival__empty-seal {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 1px dashed #b3a079;
+  width: 28px;
+  height: 28px;
+  border: 1.5px dashed var(--brass-line);
   border-radius: 50%;
-  color: #b3a079;
-  font: 700 10px/1 var(--pt-serif);
+  font: 12px var(--brass-song);
 }
-/* 席位切换过渡 */
-.pt-mat-slide-left-enter-active,
-.pt-mat-slide-left-leave-active,
-.pt-mat-slide-right-enter-active,
-.pt-mat-slide-right-leave-active {
-  transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+@media (max-width: 720px) {
+  .pt-rival__body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "summary" "bought" "reserve" "honors";
+  }
+  .pt-rival__banner { flex-wrap: wrap; }
+  .pt-rival__flags { margin-left: 0; }
+  .pt-rival__column-head { flex-wrap: wrap; justify-content: center; white-space: normal; }
 }
-.pt-mat-slide-left-enter-from { opacity: 0; transform: translateX(14px); }
-.pt-mat-slide-left-leave-to { opacity: 0; transform: translateX(-14px); }
-.pt-mat-slide-right-enter-from { opacity: 0; transform: translateX(-14px); }
-.pt-mat-slide-right-leave-to { opacity: 0; transform: translateX(14px); }
-.pt-mat-fade-enter-active,
-.pt-mat-fade-leave-active { transition: opacity 140ms ease; }
-.pt-mat-fade-enter-from,
-.pt-mat-fade-leave-to { opacity: 0; }
+.pt-mat-swap-enter-active { transition: opacity .36s cubic-bezier(.2, .8, .3, 1), transform .36s cubic-bezier(.2, .8, .3, 1); }
+.pt-mat-swap-enter-from { opacity: 0; transform: translateY(8px); }
+.pt-mat-fade-enter-active, .pt-mat-fade-leave-active { transition: opacity 140ms ease; }
+.pt-mat-fade-enter-from, .pt-mat-fade-leave-to { opacity: 0; }
 </style>

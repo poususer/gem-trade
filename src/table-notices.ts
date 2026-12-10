@@ -1,0 +1,100 @@
+import { TABLE_COPY, formatSeatName, type TableNotice } from "./table-copy";
+import type { Room } from "./types";
+
+const { notices } = TABLE_COPY;
+const priority = { warn: 0, turn: 1, hint: 2 };
+const timings = {
+  turn: [2900, 520],
+  warn: [3400, 420],
+  hint: [3800, 420],
+} as const;
+
+export type ActiveNotice = TableNotice & { id: number; leaving: boolean };
+
+export function createNoticeQueue(
+  publish: (notice: ActiveNotice | null) => void,
+  schedule = setTimeout,
+  cancel = clearTimeout,
+) {
+  let active: ActiveNotice | null = null;
+  let serial = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waiting: TableNotice[] = [];
+  const sameNotice = (a: TableNotice, b: TableNotice) =>
+    a.kind === b.kind && a.title === b.title && a.detail === b.detail;
+
+  function advance() {
+    const notice = waiting.shift();
+    active = notice ? { ...notice, id: ++serial, leaving: false } : null;
+    publish(active);
+    if (!active) return;
+    const [dwell, exit] = timings[active.kind];
+    timer = schedule(() => {
+      if (!active) return;
+      active = { ...active, leaving: true };
+      publish(active);
+      timer = schedule(advance, exit);
+    }, dwell);
+  }
+
+  return {
+    push(notice: TableNotice) {
+      if ((active && !active.leaving && sameNotice(active, notice)) ||
+          waiting.some((item) => sameNotice(item, notice))) return;
+      waiting.push(notice);
+      waiting.sort((a, b) => priority[a.kind] - priority[b.kind]);
+      if (waiting.length > 6) waiting.pop();
+      // A rule warning can replace lightweight feedback immediately.
+      if (!active || (active.kind === "hint" && notice.kind === "warn")) {
+        cancel(timer);
+        advance();
+      }
+    },
+    clear() {
+      cancel(timer);
+      waiting.length = 0;
+      active = null;
+      publish(null);
+    },
+  };
+}
+
+export function noticesForRoom(previous: Room | null, next: Room, resumed: boolean): TableNotice[] {
+  const game = next.game;
+  if (!game) return previous?.game?.done && !resumed ? [notices.reopenedLobby] : [];
+  if (resumed) return [];
+  const before = previous?.game;
+  const sameGame = before?.gameId === game.gameId;
+  const currentSeat = next.seats[next.me];
+  const previousSeat = previous?.seats[next.me];
+  const away = currentSeat?.kind === "human" && !!currentSeat.away;
+  const wasAway = previousSeat?.kind === "human" && !!previousSeat.away;
+  const messages: TableNotice[] = [];
+
+  if (!sameGame && before) messages.push(notices.restarted);
+  if (sameGame && away !== wasAway && previousSeat?.kind === "human" && currentSeat?.kind === "human") {
+    messages.push(away ? notices.away : notices.back);
+  }
+  if (sameGame && game.seq > before.seq) {
+    for (const event of game.transitions ?? []) {
+      if (event.gameId !== game.gameId || event.seq <= before.seq || event.seq > game.seq) continue;
+      const noble = event.moves.find((move) => move.piece.kind === "noble")?.piece;
+      if (noble?.kind === "noble") {
+        messages.push(notices.noble(formatSeatName(next.seats[event.seat]), noble.goal.name));
+      }
+    }
+    if (before.players.every(({ score }) => score < 15) &&
+        game.players.some(({ score }) => score >= 15)) messages.push(notices.finalRound);
+  }
+  if (!game.done && !away && game.turn === next.me && (!sameGame || before.turn !== next.me)) {
+    messages.push(notices.turn(game.round));
+  }
+  if (!game.done && !away && game.turn === next.me && game.phase === "return" &&
+      (!sameGame || before.phase !== "return" || before.turn !== next.me)) {
+    messages.push(notices.overflow);
+  }
+  if (next.aiFault && next.aiFault.failedAt !== previous?.aiFault?.failedAt) {
+    messages.push(notices.aiFault(formatSeatName(next.seats[next.aiFault.seatIndex])));
+  }
+  return messages;
+}
