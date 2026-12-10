@@ -130,9 +130,8 @@
     transform: translateY(5px);
   }
   .dl-table .dl-head .dl-menu {
-    flex: 0 0 calc(var(--dl-head-right) - 14px);
-    width: calc(var(--dl-head-right) - 14px);
-    margin-left: -5px;
+    flex: 0 0 calc(var(--dl-head-right) - 19px);
+    width: calc(var(--dl-head-right) - 19px);
   }
 }
 .dl-menu { position: relative; min-width: 0; z-index: 3; }
@@ -921,11 +920,10 @@
   width: auto;
   object-fit: cover;
   object-position: center;
-  border-radius: 50%;
   display: block;
   justify-self: center;
   align-self: center;
-  box-shadow: 0 0 0 1px #d8b868, 1px 2px 3px #463c2b63;
+  filter: var(--cameo-ring);
 }
 .dl-noble .dl-fame { font-size: 10px; }
 .dl-noble .dl-cost { justify-self: center; grid-column: span 2; gap: 1px; min-height: 14px; font-size: 12px; }

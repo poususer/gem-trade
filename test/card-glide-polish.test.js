@@ -122,7 +122,7 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.doesNotMatch(css, /\.pt-left \.dl-brand h1/);
   assert.doesNotMatch(sharedCss, /--dl-menu-w/);
   assert.match(sharedCss, /@media \(min-width: 761px\) \{\s*\.dl-table \.dl-head \{ padding-right: 14px; \}/);
-  assert.match(sharedCss, /\.dl-table \.dl-head \.dl-menu \{\s*flex: 0 0 calc\(var\(--dl-head-right\) - 14px\);\s*width: calc\(var\(--dl-head-right\) - 14px\);/);
+  assert.match(sharedCss, /\.dl-table \.dl-head \.dl-menu \{\s*flex: 0 0 calc\(var\(--dl-head-right\) - 19px\);\s*width: calc\(var\(--dl-head-right\) - 19px\);/);
   assert.match(sharedCss, /--dl-head-right: calc\(\(var\(--dl-head-w\) - var\(--pt-total-w\)\) \/ 2 \+ 7px\)/);
   assert.doesNotMatch(sharedCss, /\.pt-menu-bar \.dl-layout-toggle \{[^}]*position: fixed/);
   assert.match(sharedCss, /\.dl-head-btn \{[^}]*height:\s*28px;/);

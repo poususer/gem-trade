@@ -21,6 +21,11 @@
   --scroll-thumb: #a58256;
   --scroll-thumb-hover: #825d35;
   --serif: "STSong", "SimSun", "Songti SC", Georgia, serif;
+  /* 贵族印章裁成满幅后统一使用的金环，横版牌桌、弹层与对手详情共用。 */
+  --cameo-ring:
+    drop-shadow(0 0 1px #d8b868)
+    drop-shadow(0 0 1px #4a320e)
+    drop-shadow(0 2px 3px #0008);
 }
 
 * {

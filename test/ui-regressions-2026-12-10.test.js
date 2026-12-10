@@ -4,25 +4,50 @@ import { readFile } from "node:fs/promises";
 
 const read = (path) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
 
-test("贵族肖像外框、阴影与高亮环贴合头像宽高比", async () => {
-  const [drawerCss, rivalSrc, sharedCss] = await Promise.all([
+test("贵族肖像裁为满幅后共用同一圈金环", async () => {
+  const [drawerCss, rivalSrc, sharedCss, styleCss, stageCss] = await Promise.all([
     read("brass-dialog.css"),
     read("RivalPortraitModal.vue"),
     read("daylight-table.css"),
+    read("style.css"),
+    read("anim/stage.css"),
   ]);
 
+  assert.match(styleCss, /--cameo-ring:\s*drop-shadow\(/);
   assert.match(
     drawerCss,
-    /\.brass-cameo \{[^}]*width:\s*auto;[^}]*height:\s*82px;[^}]*object-position:\s*center;[^}]*border:\s*0;[^}]*border-radius:\s*50%/s,
+    /\.brass-cameo \{[^}]*width:\s*auto;[^}]*height:\s*82px;[^}]*object-position:\s*center;[^}]*border:\s*0;[^}]*filter:\s*var\(--cameo-ring\);/s,
   );
   assert.match(
     rivalSrc,
-    /\.pt-rival__honor-seal img \{[^}]*height:\s*54px;[^}]*width:\s*auto;[^}]*object-position:\s*center;[^}]*border:\s*0;[^}]*border-radius:\s*50%/s,
+    /\.pt-rival__honor-seal img \{[^}]*height:\s*54px;[^}]*width:\s*auto;[^}]*object-position:\s*center;[^}]*border:\s*0;[^}]*filter:\s*var\(--cameo-ring\);/s,
   );
   assert.match(
     sharedCss,
-    /\.dl-portrait \{[^}]*height:\s*clamp\([^)]*\);[^}]*width:\s*auto;[^}]*object-position:\s*center;[^}]*border-radius:\s*50%;[^}]*justify-self:\s*center;[^}]*align-self:\s*center;/s,
+    /\.dl-portrait \{[^}]*height:\s*clamp\([^)]*\);[^}]*width:\s*auto;[^}]*object-position:\s*center;[^}]*justify-self:\s*center;[^}]*align-self:\s*center;[^}]*filter:\s*var\(--cameo-ring\);/s,
   );
+  assert.match(
+    stageCss,
+    /\.a3-noble__cameo \{[^}]*object-fit:\s*contain;[^}]*filter:\s*var\(--cameo-ring\)/s,
+  );
+});
+
+test("牌桌间距、竖卡铺图与候场厅提示保持本轮自查规格", async () => {
+  const [portraitCss, brassCss, lobbyCss] = await Promise.all([
+    read("portrait-table.css"),
+    read("brass-dialog.css"),
+    read("lobby-redesign.css"),
+  ]);
+
+  assert.match(
+    portraitCss,
+    /\.pt-table \.pt-face__art \{\s*background-size:\s*contain;\s*background-repeat:\s*no-repeat;\s*background-position:\s*center;\s*background-color:\s*#2f251c;/,
+  );
+  assert.match(portraitCss, /\.pt-menu-bar \{[^}]*gap:\s*9px;/s);
+  assert.doesNotMatch(portraitCss, /\.pt-menu-bar \.dl-round \{[^}]*margin-inline:/s);
+  assert.match(portraitCss, /\.pt-right-rail \{[^}]*padding:\s*8px 6px;/s);
+  assert.match(brassCss, /\.brass-actions \+ p \{ margin-top: 8px; \}/);
+  assert.match(lobbyCss, /\.splendor-copy-feedback \{[^}]*margin:\s*2px 0 0;/s);
 });
 
 test("弹框仅对纯键盘开闭保留焦点，鼠标操作关闭后清理残留焦点环", async () => {

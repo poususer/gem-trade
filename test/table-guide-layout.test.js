@@ -36,8 +36,9 @@ test("横版顶栏按轮次/指南/切换/菜单排列，菜单右侧留出与�
   assert.match(css, /\.dl-table \.dl-head \{ padding-right: 14px; \}/);
   assert.match(
     css,
-    /\.dl-table \.dl-head \.dl-menu \{\s*flex: 0 0 calc\(var\(--dl-head-right\) - 14px\);\s*width: calc\(var\(--dl-head-right\) - 14px\);\s*margin-left: -5px;/,
+    /\.dl-table \.dl-head \.dl-menu \{\s*flex: 0 0 calc\(var\(--dl-head-right\) - 19px\);\s*width: calc\(var\(--dl-head-right\) - 19px\);/,
   );
+  assert.doesNotMatch(css, /\.dl-table \.dl-head \.dl-menu \{[^}]*margin-left:\s*-5px/);
   assert.match(css, /\.dl-table \.dl-head > \.dl-round \{[^}]*height: 28px;[^}]*transform: translateY\(5px\);/);
 });
 
@@ -76,7 +77,7 @@ test("竖版右栏恢复顶部内边距并保持横竖切换按钮坐标一致",
 
   assert.match(
     css,
-    /\.pt-right-rail \{[^}]*height:\s*100%;[^}]*margin-top:\s*0;[^}]*padding:\s*8px 6px 0;[^}]*border-top-width:\s*0;/s,
+    /\.pt-right-rail \{[^}]*height:\s*100%;[^}]*margin-top:\s*0;[^}]*padding:\s*8px 6px;[^}]*border-top-width:\s*0;/s,
   );
   assert.match(css, /\.pt-right-rail \.dl-cameos \{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*0;/);
   assert.match(css, /\.pt-right-rail \.dl-reserves \{[^}]*flex:\s*none;[^}]*align-self:\s*stretch;/);

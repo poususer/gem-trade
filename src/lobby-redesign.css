@@ -1029,7 +1029,7 @@ body:has(.splendor-lobby) {
 
 .splendor-copy-feedback {
   flex: 1 0 100%;
-  margin: -3px 0 0;
+  margin: 2px 0 0;
   overflow-wrap: anywhere;
   color: #3e6d58;
   font-size: 0.72rem;

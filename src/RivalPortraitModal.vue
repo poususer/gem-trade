@@ -532,9 +532,8 @@ function boughtCardTitle(card: Card) {
   object-fit: cover;
   object-position: center;
   border: 0;
-  border-radius: 50%;
   display: block;
-  box-shadow: 0 0 0 3px #d8b868, 0 0 0 5px #4a320e, 0 4px 6px #000a;
+  filter: var(--cameo-ring);
 }
 .pt-rival__no-honors { display: flex; align-items: center; gap: 10px; min-height: 80px; }
 .pt-rival__empty-seal {

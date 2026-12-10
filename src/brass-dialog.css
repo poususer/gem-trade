@@ -186,6 +186,7 @@
 .brass-felt p { color: var(--brass-soft); }
 .brass-felt button { min-height: 38px; padding: 4px 16px; border-radius: 7px; font-weight: 700; }
 .brass-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.brass-actions + p { margin-top: 8px; }
 .brass-medallion {
   display: grid;
   place-items: center;
@@ -246,9 +247,8 @@
   object-fit: cover;
   object-position: center;
   border: 0;
-  border-radius: 50%;
   display: block;
-  box-shadow: 0 0 0 3px #d8b868, 0 0 0 5px #4a320e, 0 4px 6px #000a;
+  filter: var(--cameo-ring);
 }
 .brass-noble > b { padding: 2px 9px; border-radius: 9px; background: #e6d9f6; color: #4b2a7a; font-size: 11px; }
 .brass-noble ul { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }

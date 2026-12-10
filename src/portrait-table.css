@@ -173,6 +173,12 @@
   border-radius: 6px;
 }
 .dl-art.pt-face { border-radius: 5px; }
+.pt-table .pt-face__art {
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-color: #2f251c;
+}
 .dl-art.pt-face .dl-fame {
   top: 4px;
   left: 5px;
@@ -336,7 +342,7 @@
   min-height: 0;
   height: 100%;
   margin-top: 0;
-  padding: 8px 6px 0;
+  padding: 8px 6px;
   overflow: hidden;
   border: 1px solid #96643a;
   border-top-width: 0;
@@ -434,10 +440,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
-  gap: 5px;
+  gap: 9px;
 }
 .pt-menu-bar .dl-round {
-  margin-inline: 4px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
