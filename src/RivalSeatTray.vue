@@ -9,6 +9,7 @@ const props = defineProps<{
   active: boolean;
   player: Player;
   gemImages: readonly string[];
+  isSelf?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -55,7 +56,8 @@ const topBonus = computed(() => {
 
 const ariaSummary = computed(() => {
   const statusPart = props.statusText ? `，${props.statusText}` : "";
-  return `${props.name}，声望 ${props.player.score}，筹码 ${totalChips.value} 枚，已购 ${props.player.bought} 张，预留 ${props.player.reserve.length} 张${statusPart}，点击掀开对手丝绒桌垫`;
+  const actionPart = props.isSelf ? "" : "，点击掀开对手丝绒桌垫";
+  return `${props.name}，声望 ${props.player.score}，筹码 ${totalChips.value} 枚，已购 ${props.player.bought} 张，预留 ${props.player.reserve.length} 张${statusPart}${actionPart}`;
 });
 </script>
 
@@ -63,8 +65,8 @@ const ariaSummary = computed(() => {
   <button
     type="button"
     class="dl-seat"
-    :class="{ 'dl-active-seat': active }"
-    :title="name + ' · 点击掀开对手丝绒桌垫'"
+    :class="{ 'dl-active-seat': active, 'dl-self-seat': isSelf }"
+    :title="isSelf ? name + (statusText ? ' · ' + statusText : '') : name + ' · 点击掀开对手丝绒桌垫'"
     :aria-label="ariaSummary"
     @click="emit('inspect', seat)"
   >
@@ -142,7 +144,7 @@ const ariaSummary = computed(() => {
               :key="slot"
               class="dl-mini-back"
               :class="{ 'is-lit': slot < player.reserve.length }"
-              :data-fly-anchor="'seat:' + seat + ':reserve:' + slot"
+              :data-fly-anchor="isSelf ? undefined : 'seat:' + seat + ':reserve:' + slot"
             ></i>
           </span>
           <b>{{ player.reserve.length }}</b>

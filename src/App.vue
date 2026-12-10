@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
 import type { Room, Action, SeatStrategyMessage, TransitionEvent } from "./types";
 import PortraitTable from "./PortraitTable.vue";
+import DaylightTable from "./DaylightTable.vue";
 import GemStone from "./GemStone.vue";
 import HomeLanding from "./HomeLanding.vue";
 import LobbyView from "./LobbyView.vue";
@@ -64,6 +65,18 @@ const entryMode = computed<"create" | "join">(() =>
   joining.value ? "join" : "create",
 );
 const status = ref("");
+type TableLayout = "portrait" | "horizontal";
+const TABLE_LAYOUT_KEY = "atelier-table-layout";
+function readTableLayout(): TableLayout {
+  try {
+    return localStorage.getItem(TABLE_LAYOUT_KEY) === "horizontal"
+      ? "horizontal"
+      : "portrait";
+  } catch {
+    return "portrait";
+  }
+}
+const tableLayout = ref<TableLayout>(readTableLayout());
 const animationStyle = ref<AnimationStyleId>(readAnimationStyle());
 const animationContextLost = ref(false);
 const animationStatus = ref("");
@@ -74,7 +87,7 @@ const tableStage = ref<{
   clear(): void;
   whenIdle(): Promise<void>;
 } | null>(null);
-const portraitTable = ref<{
+const activeTable = ref<{
   captureTransitionSources(events: readonly TransitionEvent[]): {
     events: TransitionEvent[];
     sourceOverrides: Map<string, AnchorBox>;
@@ -201,16 +214,16 @@ function connect(frame: Record<string, unknown>) {
               lastTransitionSeq = nextGame.seq;
             } else {
               const snapshotRects = captureAnchorSnapshot(document);
-          portraitTable.value?.stageTransitions(fresh);
-          const local = portraitTable.value?.captureTransitionSources(fresh);
+              activeTable.value?.stageTransitions(fresh);
+              const local = activeTable.value?.captureTransitionSources(fresh);
               playback = {
                 events: local?.events ?? fresh,
                 options: {
                   snapshotRects,
                   sourceOverrides: local?.sourceOverrides ?? new Map(),
                   onEventStart: (event, ctx) =>
-                    portraitTable.value?.beginTransitionEvent(event, ctx),
-                  onClear: () => portraitTable.value?.clearStagedTransitions(),
+                    activeTable.value?.beginTransitionEvent(event, ctx),
+                  onClear: () => activeTable.value?.clearStagedTransitions(),
                 },
               };
               lastTransitionSeq = Math.max(
@@ -226,7 +239,7 @@ function connect(frame: Record<string, unknown>) {
         clearStages = true;
       }
       if (clearStages) {
-        portraitTable.value?.clearStagedTransitions();
+        activeTable.value?.clearStagedTransitions();
         tableStage.value?.clear();
       }
       room.value = data;
@@ -243,7 +256,7 @@ function connect(frame: Record<string, unknown>) {
         const targetGameId = queued.events[0]?.gameId ?? null;
         void nextTick(() => {
           if (!tableStage.value || (targetGameId && animationGameId !== targetGameId)) {
-            portraitTable.value?.clearStagedTransitions();
+            activeTable.value?.clearStagedTransitions();
             return;
           }
           tableStage.value.play(
@@ -332,7 +345,7 @@ function exitRoom() {
   clearTimeout(toastTimer);
   sessionStorage.removeItem("atelier-room");
   ws?.close();
-  portraitTable.value?.clearStagedTransitions();
+  activeTable.value?.clearStagedTransitions();
   tableStage.value?.clear();
   room.value = null;
   replaceRoomAddress("", true);
@@ -501,6 +514,25 @@ function toggle() {
   muted.value = !muted.value;
   setMuted(muted.value);
   if (!muted.value) playCue("buy-tier1");
+}
+function setTableLayout(next: TableLayout) {
+  if (tableLayout.value === next) return;
+  activeTable.value?.clearStagedTransitions();
+  tableStage.value?.clear();
+  tableLayout.value = next;
+  try {
+    localStorage.setItem(TABLE_LAYOUT_KEY, next);
+  } catch {
+    // ignore storage errors
+  }
+  if (g.value) {
+    void nextTick(() => {
+      if (g.value) tableStage.value?.syncState(g.value.gameId, g.value.seq);
+    });
+  }
+}
+function toggleTableLayout() {
+  setTableLayout(tableLayout.value === "portrait" ? "horizontal" : "portrait");
 }
 function changeAnimationStyle(style: AnimationStyleId | string) {
   animationStyle.value = normalizeAnimationStyle(style);
@@ -748,8 +780,8 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @start="startGame"
     />
     <PortraitTable
-      v-else
-      ref="portraitTable"
+      v-else-if="tableLayout === 'portrait'"
+      ref="activeTable"
       :room="room"
       :online="online"
       :pending="pending"
@@ -774,6 +806,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
       @copy-invite="copy"
+      @toggle-layout="toggleTableLayout"
     >
       <template #bank-stone="{ color, count, disabled }">
         <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />
@@ -782,6 +815,41 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
         <GemStone :color="color" size="dish" :seed="index" />
       </template>
     </PortraitTable>
+    <DaylightTable
+      v-else
+      ref="activeTable"
+      :room="room"
+      :online="online"
+      :pending="pending"
+      :muted="muted"
+      :can-configure="canConfigure"
+      :connection-status="status"
+      :animate-picks="false"
+      :animation-style="animationStyle"
+      :animation-context-lost="animationContextLost"
+      :animation-status="animationStatus"
+      :is-host="isHost"
+      @act="act"
+      @send="msg"
+      @open-config="openConfig()"
+      @toggle-muted="toggle"
+      @restart="restart"
+      @restart-immediate="restartImmediate"
+      @end-game="endGameNow"
+      @exit="exitRoom"
+      @gem-picked="flyPick"
+      @gem-returned="flyReturn"
+      @gems-cleared="flyClear"
+      @set-animation-style="changeAnimationStyle"
+      @toggle-layout="toggleTableLayout"
+    >
+      <template #bank-stone="{ color, count, disabled }">
+        <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />
+      </template>
+      <template #dish-stone="{ color, index }">
+        <GemStone :color="color" size="dish" :seed="index" />
+      </template>
+    </DaylightTable>
     <TableStage
       v-if="g"
       ref="tableStage"

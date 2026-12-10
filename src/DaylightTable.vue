@@ -61,6 +61,7 @@ const emit = defineEmits<{
   "gem-returned": [flight: ReturnFlight];
   "gems-cleared": [flights: ReturnFlight[]];
   "set-animation-style": [style: AnimationStyleId];
+  "toggle-layout": [];
 }>();
 defineSlots<{
   "bank-stone"(props: { color: number; count: number; disabled: boolean }): unknown;
@@ -184,7 +185,6 @@ function actionFor(type: string, target: string) {
 }
 
 function act(action?: Action) {
-  blindArmedTier.value = null;
   if (!actionBlock.value && action && moves.value.some(({ id }) => id === action.id)) {
     revealPendingDishGems();
     emit("act", action);
@@ -251,82 +251,30 @@ function canBlind(tier: number) {
     (game.value?.decks[tier] ?? 0) > 0 && !!blindActionFor(tier);
 }
 
-// 盲留二次确认：无论直接点牌堆还是先点黄金进入预留态，第一次点击只进入
-// 「盲留确认态」（高亮该牌堆并提示确认），第二次点击才真正提交盲留。
-const blindArmedTier = ref<number | null>(null);
-
 function deckTitle(tier: number) {
-  if (blindArmedTier.value === tier) return "再点一次确认盲留此叠顶牌";
-  if (canBlind(tier)) return "点击进入盲留确认，再点一次确认";
+  if (canBlind(tier)) {
+    return (game.value?.bank[GOLD] ?? 0) > 0
+      ? `点击将 ${grades[tier]} 级顶牌移入称量盘确认盲留 · 得 1 枚黄金`
+      : `点击将 ${grades[tier]} 级顶牌移入称量盘确认盲留（牌面不可见）`;
+  }
   if (reserveFull.value) return "预留槽已满 3/3";
   if (!(game.value?.decks[tier] ?? 0)) return `${grades[tier]} 级牌堆已空`;
   return mainActionBlock.value || "当前不能盲留这张牌";
 }
 
-function disarmBlind() {
-  blindArmedTier.value = null;
-}
-
-function blindReserve(tier: number) {
+/** 盲留：点击牌堆将牌背滑飞入称量盘进入二次确认态，确认后再飞入预留区。 */
+function blindReserve(tier: number, event: MouseEvent) {
+  if (returnPhase.value || noblePhase.value) return;
   if (!canBlind(tier)) {
-    disarmBlind();
     hint.value = deckTitle(tier);
     return;
   }
-  // 第二次点击（已处于该牌堆的确认态）才真正提交盲留。
-  if (blindArmedTier.value === tier) {
-    disarmBlind();
-    takeMode(false);
-    hint.value = "";
-    act(blindActionFor(tier));
-    return;
-  }
-  // 第一次点击：先收起任何检视中的牌，让确认面板可见，再进入确认态等待玩家再点一次。
-  if (activeSlot.value) takeMode(true);
-  blindArmedTier.value = tier;
-  hint.value = "";
+  inspect({ kind: "blind", tier }, event);
 }
 
-function confirmBlindReserve() {
-  const tier = blindArmedTier.value;
-  if (tier == null) return;
-  if (!canBlind(tier)) {
-    disarmBlind();
-    hint.value = deckTitle(tier);
-    return;
-  }
-  disarmBlind();
-  takeMode(false);
-  hint.value = "";
-  act(blindActionFor(tier));
-}
-
-function cancelBlindReserve() {
-  disarmBlind();
-  hint.value = "已取消盲留确认。";
-}
-
-const blindConfirmBlock = computed(() => {
-  const tier = blindArmedTier.value;
-  if (tier == null) return "请先点一个牌堆进入盲留确认";
-  return reserveBlock.value ||
-    (!(game.value?.decks[tier] ?? 0) ? "这个牌堆已空" : "") ||
-    (!blindActionFor(tier) ? "这个牌堆暂不可盲留" : "");
-});
-
-const blindConfirmLabel = computed(() => {
-  const tier = blindArmedTier.value;
-  if (tier == null) return "确认盲留";
-  return (game.value?.bank[GOLD] ?? 0) > 0
-    ? `确认盲留 ${grades[tier]} 级顶牌 · 得 1 金`
-    : `确认盲留 ${grades[tier]} 级顶牌 · 仅预留`;
-});
-
-const blindConfirmCaption = computed(() => {
-  const tier = blindArmedTier.value;
-  if (tier == null) return "";
-  return `盲留 ${grades[tier]} 级牌堆顶牌（剩余 ${game.value?.decks[tier] ?? 0} 张）· 牌面不可见 · 确认后从牌堆滑出并旋转 90° 落入预留槽`;
-});
+const blindReserveLabel = computed(() => (game.value?.bank[GOLD] ?? 0) > 0
+  ? "确认盲留 · 得 1 金"
+  : "确认盲留 · 仅预留");
 
 const payment = computed(() => selectedCard.value && player.value ? calculatePayment(selectedCard.value, player.value) : null);
 
@@ -599,7 +547,6 @@ watch(activeSlot, (key, _, onCleanup) => {
 
 function inspect(target: Inspection, event: MouseEvent) {
   if (returnPhase.value || noblePhase.value) return;
-  if (target.kind !== "blind") blindArmedTier.value = null;
   const nextKey = slotKey(target);
   if (activeSlot.value === nextKey) {
     takeMode(true);
@@ -686,7 +633,6 @@ function inspect(target: Inspection, event: MouseEvent) {
 
 function takeMode(animateReturn = true, fadeOut = false) {
   const key = activeSlot.value;
-  blindArmedTier.value = null;
   inspectSeq++;
   if ((animateReturn || fadeOut) && key) {
     const hijacked = hijackFlight(key);
@@ -900,9 +846,8 @@ async function pick(color: number, event: MouseEvent) {
     }
     reserveMode.value = !reserveMode.value;
     hint.value = reserveMode.value
-      ? "预留目标已高亮：点市场明牌一键直接预留；点左侧牌堆进入盲留确认，再点一次确认。"
+      ? "预留目标已高亮：点市场明牌检视并预留；点左侧牌堆移入称量盘确认盲留。"
       : "";
-    if (!reserveMode.value) blindArmedTier.value = null;
     return;
   }
   if (returnPhase.value || noblePhase.value) return;
@@ -1163,12 +1108,6 @@ watch(() => game.value?.done, (done) => {
   else if (sheet.value?.kind === "results") closeSheet();
 }, { immediate: true });
 
-function menuAction(event: "open-config" | "toggle-muted") {
-  if (menu.value) menu.value.open = false;
-  if (event === "open-config") emit("open-config");
-  else emit("toggle-muted");
-}
-
 function changeControl() {
   if (!props.online || props.pending || mySeat.value?.kind !== "human" || game.value?.done) return;
   if (menu.value) menu.value.open = false;
@@ -1256,7 +1195,7 @@ defineExpose({
       <h1>璀璨宝石</h1>
       <span class="dl-collection">日光橱窗</span>
       <span class="dl-round">第 {{ game.round }} 轮</span>
-      <span class="dl-turn" role="status">{{ turnStatus }}</span>
+      <span class="dl-turn" :class="{ 'is-mine': isMyTurn && !game.done && !isAway }" role="status">{{ turnStatus }}</span>
       <div v-if="isHost" class="dl-host-controls" @keydown.esc="hostConfirm = null">
         <button
           type="button"
@@ -1278,6 +1217,24 @@ defineExpose({
           <button type="button" @click="hostConfirm = null">取消</button>
         </div>
       </div>
+      <div class="dl-head-tools">
+        <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">玩法指南</button>
+        <button
+          v-if="mySeat?.kind === 'human' && !game.done"
+          type="button"
+          class="dl-head-btn"
+          :class="{ 'is-on': isAway }"
+          :disabled="!online || pending"
+          @click="changeControl"
+        >{{ isAway ? '收回席位' : '交给 AI 托管' }}</button>
+        <button v-if="game.done" type="button" class="dl-head-btn" @click="openSheet({ kind: 'results' })">对局结算</button>
+        <button
+          type="button"
+          class="dl-head-btn dl-layout-toggle"
+          title="切换到竖卡牌桌"
+          @click="emit('toggle-layout')"
+        >切换竖版</button>
+      </div>
       <button
         type="button"
         class="dl-mute-toggle"
@@ -1289,18 +1246,6 @@ defineExpose({
       <details ref="menu" class="dl-menu">
         <summary aria-label="牌桌菜单">菜单</summary>
         <div class="dl-menu-items">
-          <button type="button" @click="openSheet({ kind: 'rules' })">玩法指南</button>
-          <button type="button" :aria-pressed="muted" @click="menuAction('toggle-muted')">
-            {{ muted ? '开启声音' : '静音' }}
-          </button>
-          <button type="button" @click="menuAction('open-config')">模型配置</button>
-          <button
-            v-if="mySeat?.kind === 'human' && !game.done"
-            type="button"
-            :disabled="!online || pending"
-            @click="changeControl"
-          >{{ isAway ? '收回席位' : '交给 AI 托管' }}</button>
-          <button v-if="game.done" type="button" @click="openSheet({ kind: 'results' })">对局结算</button>
           <div class="dl-anim-picker" role="group" aria-label="动画风格">
             <span class="dl-anim-title">动画风格</span>
             <div class="dl-anim-options">
@@ -1386,7 +1331,7 @@ defineExpose({
               <button
                 type="button"
                 class="dl-deck"
-                :aria-label="grades[tier] + ' 级牌堆，剩余 ' + game.decks[tier] + ' 张' + (canBlind(tier) ? '，点击进入盲留确认，再点一次确认盲留顶牌' : '')"
+                :aria-label="grades[tier] + ' 级牌堆，剩余 ' + game.decks[tier] + ' 张' + (canBlind(tier) ? '，点击移入称量盘确认盲留' : '')"
                 :aria-pressed="blindTier === tier"
                 :data-card-slot="'blind:' + tier"
                 :data-fly-anchor="'deck:' + tier"
@@ -1396,14 +1341,12 @@ defineExpose({
                 :class="{
                   'dl-reserve-ready': canBlind(tier) || (reserveMode && !reserveBlock && game.decks[tier]),
                   'dl-deck-blind-ready': canBlind(tier),
-                  'dl-deck-blind-armed': blindArmedTier === tier,
                   'dl-inspected-slot': isSlotCarved('blind:' + tier),
                 }"
-                @click="blindReserve(tier)"
+                @click="blindReserve(tier, $event)"
               >
                 <span class="dl-deck-face">{{ grades[tier] }}<small>余 {{ game.decks[tier] }}</small></span>
-                <span v-if="blindArmedTier === tier" class="dl-slot-label" aria-hidden="true">再点确认</span>
-                <span v-if="isSlotCarved('blind:' + tier)" class="dl-slot-label" aria-hidden="true">检视中</span>
+                <span v-if="isSlotCarved('blind:' + tier)" class="dl-slot-label" aria-hidden="true">确认中</span>
               </button>
               <template v-for="index in shownSlots" :key="index">
                 <template v-for="card in [displayMarket[tier]?.[index]]" :key="card?.id ?? index">
@@ -1498,7 +1441,11 @@ defineExpose({
         </aside>
       </div>
 
-      <section class="dl-workbench" aria-label="推拉工作台">
+      <section
+        class="dl-workbench"
+        :class="{ 'is-mine': isMyTurn && !game.done && !isAway }"
+        aria-label="推拉工作台"
+      >
         <WorkshopTray
           :seat="room.me"
           :name="seatName(room.me)"
@@ -1538,37 +1485,55 @@ defineExpose({
               </div>
             </div>
             <div class="dl-inspection-actions">
-              <div v-if="payment && !mainActionBlock" class="dl-payment" aria-label="付款折抵">
-                <span v-for="row in [
-                  { label: '永久折扣', counts: payment.discounts },
-                  { label: '彩石实付', counts: payment.stones },
-                  { label: '黄金补差', counts: [0, 0, 0, 0, 0, payment.gold] },
-                ]" :key="row.label" class="dl-payment-group">
-                  <span>{{ row.label }}</span>
-                  <span v-if="!sum(row.counts)">0</span>
-                  <template v-for="(count, color) in row.counts" :key="color">
-                    <span v-if="count" class="dl-payment-gem" :title="colors[color] + ' ' + count">
-                      <img :src="gemImages[color]" :alt="colors[color]" />{{ count }}
-                    </span>
-                  </template>
-                </span>
-              </div>
-              <div v-if="dockNotes || (payment?.missing && !mainActionBlock)" class="dl-dock-note" role="status">
-                <p v-if="payment?.missing && !mainActionBlock" class="dl-shortage">{{ shortage }}</p>
-                <p v-if="dockNotes">{{ dockNotes }}</p>
-              </div>
-              <div class="dl-buttons">
-                <button type="button" class="dl-primary" :disabled="!!buyBlock" @click="act(buyAction)">购买</button>
-                <button
-                  v-if="inspection?.kind === 'market'"
-                  type="button"
-                  class="dl-reserve-submit"
-                  :disabled="!!selectedReserveBlock"
-                  :title="reserveReadyHint"
-                  @click="act(reserveAction)"
-                >{{ reservationLabel }}</button>
-                <button type="button" @click="takeMode(true)">返回取石</button>
-              </div>
+              <template v-if="selectedCard">
+                <div v-if="payment && !mainActionBlock" class="dl-payment" aria-label="付款折抵">
+                  <span v-for="row in [
+                    { label: '永久折扣', counts: payment.discounts },
+                    { label: '彩石实付', counts: payment.stones },
+                    { label: '黄金补差', counts: [0, 0, 0, 0, 0, payment.gold] },
+                  ]" :key="row.label" class="dl-payment-group">
+                    <span>{{ row.label }}</span>
+                    <span v-if="!sum(row.counts)">0</span>
+                    <template v-for="(count, color) in row.counts" :key="color">
+                      <span v-if="count" class="dl-payment-gem" :title="colors[color] + ' ' + count">
+                        <img :src="gemImages[color]" :alt="colors[color]" />{{ count }}
+                      </span>
+                    </template>
+                  </span>
+                </div>
+                <div v-if="dockNotes || (payment?.missing && !mainActionBlock)" class="dl-dock-note" role="status">
+                  <p v-if="payment?.missing && !mainActionBlock" class="dl-shortage">{{ shortage }}</p>
+                  <p v-if="dockNotes">{{ dockNotes }}</p>
+                </div>
+                <div class="dl-buttons">
+                  <button type="button" class="dl-primary" :disabled="!!buyBlock" @click="act(buyAction)">购买</button>
+                  <button
+                    v-if="inspection?.kind === 'market'"
+                    type="button"
+                    class="dl-reserve-submit"
+                    :disabled="!!selectedReserveBlock"
+                    :title="reserveReadyHint"
+                    @click="act(reserveAction)"
+                  >{{ reservationLabel }}</button>
+                  <button type="button" @click="takeMode(true)">返回取石</button>
+                </div>
+              </template>
+              <template v-else-if="blindTier != null">
+                <p class="dl-blind-dock-note">盲留 {{ grades[blindTier] }} 级牌堆顶牌（余 {{ game.decks[blindTier] }} 张）· 牌面不可见</p>
+                <div v-if="dockNotes || reserveReadyHint" class="dl-dock-note" role="status">
+                  <p>{{ dockNotes || reserveReadyHint }}</p>
+                </div>
+                <div class="dl-buttons">
+                  <button
+                    type="button"
+                    class="dl-primary dl-reserve-submit"
+                    :disabled="!!selectedReserveBlock"
+                    :title="reserveReadyHint"
+                    @click="act(reserveAction)"
+                  >{{ blindReserveLabel }}</button>
+                  <button type="button" @click="takeMode(true)">取消盲留</button>
+                </div>
+              </template>
               <p v-if="draft.length" class="dl-draft-badge" role="status">已暂存 {{ draft.length }} 枚宝石</p>
             </div>
           </div>
@@ -1641,31 +1606,13 @@ defineExpose({
               </div>
             </div>
             <div class="dl-controls">
-              <div
-                v-if="blindArmedTier != null"
-                class="dl-blind-confirm"
-                role="group"
-                aria-label="盲留二次确认"
-              >
-                <p class="dl-blind-confirm-caption">{{ blindConfirmCaption }}</p>
-                <div class="dl-buttons">
-                  <button
-                    type="button"
-                    class="dl-primary dl-blind-confirm-submit"
-                    :disabled="!!blindConfirmBlock"
-                    @click="confirmBlindReserve"
-                  >{{ blindConfirmLabel }}</button>
-                  <button type="button" @click="cancelBlindReserve">取消盲留</button>
-                </div>
-                <p v-if="blindConfirmBlock" class="dl-blind-confirm-block" role="status">{{ blindConfirmBlock }}</p>
-              </div>
-              <div v-if="blindArmedTier == null" class="dl-buttons">
+              <div class="dl-buttons">
                 <button type="button" class="dl-primary" :disabled="!!mainActionBlock || !takeChoice" @click="act(takeChoice)">确认拿取</button>
                 <button v-if="draft.length" type="button" :disabled="pending" @click="clearDraft">清空</button>
                 <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">跳过回合</button>
               </div>
-              <div v-if="blindArmedTier == null" class="dl-hint" role="status">
-                <p>{{ hint || (reserveMode ? '点市场明牌一键直接预留；点左侧牌堆进入盲留确认，再点一次确认。' : takeGuide) }}</p>
+              <div class="dl-hint" role="status">
+                <p>{{ hint || (reserveMode ? '点市场明牌检视并预留；点左侧牌堆移入称量盘确认盲留。' : takeGuide) }}</p>
               </div>
             </div>
           </template>
@@ -1725,7 +1672,11 @@ defineExpose({
     <dialog
       ref="dialog"
       class="dl-sheet"
-      :class="{ 'dl-sheet-velvet': sheet?.kind === 'compare', 'dl-sheet-closing': dialogClosing }"
+      :class="{
+        'dl-sheet-velvet': sheet?.kind === 'compare',
+        'dl-sheet-noble': sheet?.kind === 'noble',
+        'dl-sheet-closing': dialogClosing,
+      }"
       :aria-labelledby="sheetTitle"
       @click="onDialogClick"
       @cancel.prevent="closeSheet"
@@ -1751,7 +1702,7 @@ defineExpose({
         <div class="dl-noble-detail">
           <img class="dl-portrait" :src="nobleArt(sheet.goal)" alt="" />
           <div>
-            <p>领取门槛按已购发展牌提供的永久折扣计算。</p>
+            <p>集齐永久折扣后回合结束自动来访 +3 声望，无需宝石购买。</p>
             <ul>
               <template v-for="(count, color) in sheet.goal.cost" :key="color">
                 <li v-if="count">{{ colors[color] }} · 已有 {{ player.bonus[color] || 0 }} / 需要 {{ count }}</li>
@@ -1783,9 +1734,9 @@ defineExpose({
         <h3>拿取宝石</h3>
         <p>取三色各一枚，池中颜色不足三种时取每个可用颜色各一枚。拿取前一色至少有四枚时，也可只拿该色两枚。回合结束最多持有十枚。</p>
         <h3>购买与预留</h3>
-        <p>购买时先扣永久折扣，再付彩石和替补用的黄金。每人最多预留三张，可以预留明牌或从牌堆盲留，金池有余量时另得一枚黄金。</p>
+        <p>购买时先扣永久折扣，再付彩石和替补用黄金。牌面亮起翡翠绿光即表示现在就能买。每人最多预留三张，可预留明牌或点牌堆将顶牌移入称量盘确认盲留，金池有余量时另得一枚黄金。</p>
         <h3>领取贵族</h3>
-        <p>用已购发展牌提供的永久折扣满足门槛。每回合最多领取一位贵族。</p>
+        <p>集齐已购发展牌提供的永久折扣门槛后，回合结束自动来访 +3 声望，无需宝石购买。每回合最多一位。</p>
       </template>
       <template v-else-if="sheet?.kind === 'results'">
         <h2 :id="sheetTitle">对局结算</h2>
