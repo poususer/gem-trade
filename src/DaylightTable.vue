@@ -11,6 +11,42 @@ import { ANIMATION_STYLES, REFILL_ARRIVED_EVENT, type AnimationStyleId } from ".
 import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
 import { StagedMarketTracker } from "./anim/queue";
 import type { AnchorBox, PlaybackContext, TransitionEvent } from "./anim/types";
+import {
+  GRADES,
+  NOBLE_FAME_TEXT,
+  NOBLE_TIP,
+  TABLE_COPY,
+  formatBankStoneAria,
+  formatBankStoneLabel,
+  formatBankStoneTitle,
+  formatBlindDockAriaLabel,
+  formatBlindReserveLabel,
+  formatBuyBlock,
+  formatCardAriaLabel,
+  formatDeckAriaLabel,
+  formatDeckTitle,
+  formatHostTransferNotice,
+  formatMainActionBlock,
+  formatMarketCardTitle,
+  formatNobleAriaLabel,
+  formatNobleRequirement,
+  formatPickBlock,
+  formatRecentAction,
+  formatRecentActionTitle,
+  formatReservationLabel,
+  formatReserveBlock,
+  formatReserveCardTitle,
+  formatReservePillAria,
+  formatReservePillText,
+  formatReservePillTitle,
+  formatReserveReadyHint,
+  formatSeatName,
+  formatSeatStatus,
+  formatSelectedReserveBlock,
+  formatShortage,
+  formatTakeGuide,
+  formatTurnStatus,
+} from "./table-copy";
 import "./daylight-table.css";
 
 type RescueFrame = { type: "rescue"; seat: number; seq: number } & (
@@ -70,15 +106,12 @@ defineSlots<{
 
 const gemImages = ["ruby", "sapphire", "emerald", "moonstone", "amethyst", "gold"]
   .map((name) => `/gems/${name}.png`);
-const grades = ["Ⅰ", "Ⅱ", "Ⅲ"];
 const shownTiers = [2, 1, 0];
 const shownSlots = [0, 1, 2, 3];
 const reserveSlots = [0, 1, 2] as const;
 const dishSlots = [0, 1, 2] as const;
 const GOLD = 5;
 const sum = (counts: readonly number[]) => counts.reduce((total, count) => total + count, 0);
-const costText = (counts: number[]) =>
-  counts.flatMap((count, color) => count ? [`${colors[color]} ${count}`] : []).join("、");
 const game = computed(() => props.room.game);
 const shownCameos = new Map<string, number>();
 watch([() => props.room.code, game], ([code, state], [previousCode]) => {
@@ -141,41 +174,35 @@ function confirmHostAction() {
 }
 
 function seatName(seat: number) {
-  const person = props.room.seats[seat];
-  return person && person.kind !== "empty" ? person.name : "空位";
+  return formatSeatName(props.room.seats[seat]);
 }
 
 function seatStatus(person?: Seat) {
-  if (person?.kind === "ai") return "AI";
-  if (person?.kind === "human") {
-    if (person.away) return "AI 托管";
-    if (!person.online) return "离线";
-  }
-  return "";
+  return formatSeatStatus(person);
 }
 
-const turnStatus = computed(() => {
-  if (!props.online) return props.connectionStatus || "连接中断，正在重连…";
-  if (game.value?.done) return "对局结束";
-  if (fault.value) return fault.value.retrying ? "正在重试 AI 模型…" : "AI 行动暂停";
-  if (props.room.waitingSeat != null) return `等待 ${seatName(props.room.waitingSeat)} 重连`;
-  if (!game.value) return "";
-  if (props.room.busy) return `${seatName(game.value.turn)} 正在思考…`;
-  if (!isMyTurn.value) return `等待 ${seatName(game.value.turn)} 行动`;
-  if (isAway.value) return "当前席位由 AI 托管";
-  if (game.value.phase === "return") return "归还筹码";
-  if (game.value.phase === "goal") return "领取贵族";
-  return "你的回合";
-});
+const turnStatus = computed(() =>
+  formatTurnStatus({
+    online: props.online,
+    connectionStatus: props.connectionStatus,
+    done: game.value?.done,
+    hasFault: !!fault.value,
+    retrying: fault.value?.retrying,
+    waitingSeatName: props.room.waitingSeat != null ? seatName(props.room.waitingSeat) : null,
+    hasGame: !!game.value,
+    busy: props.room.busy,
+    turnSeatName: game.value ? seatName(game.value.turn) : "",
+    isMyTurn: isMyTurn.value,
+    isAway: isAway.value,
+    phase: game.value?.phase,
+  }),
+);
 const actionBlock = computed(() => {
   if (!props.online || game.value?.done || fault.value || props.room.busy ||
       props.room.waitingSeat != null || !isMyTurn.value || isAway.value) return turnStatus.value;
-  return props.pending ? "正在提交行动，请稍候" : "";
+  return props.pending ? TABLE_COPY.actionPending : "";
 });
-const mainActionBlock = computed(() => actionBlock.value || (
-  game.value?.phase === "return" ? "请先归还超出的筹码" :
-  game.value?.phase === "goal" ? "请先选择一位贵族" : ""
-));
+const mainActionBlock = computed(() => formatMainActionBlock(actionBlock.value, game.value?.phase));
 const returnPhase = computed(() => isMyTurn.value && !isAway.value && game.value?.phase === "return");
 const noblePhase = computed(() => isMyTurn.value && !isAway.value && game.value?.phase === "goal");
 const overflow = computed(() => Math.max(0, sum(player.value?.chips ?? []) - 10));
@@ -194,7 +221,7 @@ function act(action?: Action) {
 const now = ref(Date.now());
 const deadline = computed(() => props.room.hostTransfer?.pending ? props.room.hostTransfer.deadlineAt : null);
 const hostStatus = computed(() => deadline.value == null ? props.room.hostNotice :
-  `房主已离线，${Math.max(0, Math.ceil((deadline.value - now.value) / 1000))} 秒后自动移交房主`);
+  formatHostTransferNotice(Math.ceil((deadline.value - now.value) / 1000)));
 watch(deadline, (time, _, onCleanup) => {
   now.value = Date.now();
   if (time == null) return;
@@ -225,9 +252,9 @@ function rescue(mode: "retry" | "switch" | "ruleTurn" | "ruleGame") {
 const inspection = ref<Inspection | null>(null);
 const reserveMode = ref(false);
 const hint = ref("");
-const reservationLabel = computed(() => (game.value?.bank[GOLD] ?? 0) > 0 ? "预留 · 得 1 金" : "仅预留");
+const reservationLabel = computed(() => formatReservationLabel(game.value?.bank[GOLD] ?? 0));
 const reserveFull = computed(() => reserved.value.length >= 3);
-const reserveBlock = computed(() => reserveFull.value ? "预留已满 3/3" : mainActionBlock.value);
+const reserveBlock = computed(() => formatReserveBlock(reserveFull.value, mainActionBlock.value));
 const selectedCard = computed(() => {
   const target = inspection.value;
   if (!target || target.kind === "blind") return null;
@@ -252,14 +279,14 @@ function canBlind(tier: number) {
 }
 
 function deckTitle(tier: number) {
-  if (canBlind(tier)) {
-    return (game.value?.bank[GOLD] ?? 0) > 0
-      ? `点击将 ${grades[tier]} 级顶牌移入称量盘确认盲留 · 得 1 枚黄金`
-      : `点击将 ${grades[tier]} 级顶牌移入称量盘确认盲留（牌面不可见）`;
-  }
-  if (reserveFull.value) return "预留槽已满 3/3";
-  if (!(game.value?.decks[tier] ?? 0)) return `${grades[tier]} 级牌堆已空`;
-  return mainActionBlock.value || "当前不能盲留这张牌";
+  return formatDeckTitle({
+    tier,
+    canBlind: canBlind(tier),
+    goldBankCount: game.value?.bank[GOLD] ?? 0,
+    reserveFull: reserveFull.value,
+    deckCount: game.value?.decks[tier] ?? 0,
+    mainActionBlock: mainActionBlock.value,
+  });
 }
 
 /** 盲留：点击牌堆将牌背滑飞入称量盘进入二次确认态，确认后再飞入预留区。 */
@@ -272,9 +299,7 @@ function blindReserve(tier: number, event: MouseEvent) {
   inspect({ kind: "blind", tier }, event);
 }
 
-const blindReserveLabel = computed(() => (game.value?.bank[GOLD] ?? 0) > 0
-  ? "确认盲留 · 得 1 金"
-  : "确认盲留 · 仅预留");
+const blindReserveLabel = computed(() => formatBlindReserveLabel(game.value?.bank[GOLD] ?? 0));
 
 const payment = computed(() => selectedCard.value && player.value ? calculatePayment(selectedCard.value, player.value) : null);
 
@@ -295,20 +320,17 @@ function canAfford(card: Card) {
 const shortage = computed(() => {
   const bill = payment.value;
   if (!bill?.missing) return "";
-  const gaps = bill.gaps.flatMap((count, color) => count ? [`${colors[color]}×${count}`] : []);
-  if (gaps.length === 1) {
-    return `还差 ${colors[bill.gaps.findIndex((count) => count > 0)]}×${bill.missing}`;
-  }
-  return bill.gold ? `还差 ${bill.missing} 枚（可补 ${gaps.join("、")}）` : `还差 ${gaps.join("、")}`;
+  return formatShortage(bill.gaps, bill.missing, bill.gold);
 });
-const buyBlock = computed(() => mainActionBlock.value || shortage.value ||
-  (!buyAction.value ? "这张牌暂不可购买" : ""));
-const selectedReserveBlock = computed(() => reserveBlock.value ||
-  (blindTier.value != null && !game.value?.decks[blindTier.value] ? "这个牌堆已空" : "") ||
-  (!reserveAction.value ? "这张牌暂不可预留" : ""));
-const reserveReadyHint = computed(() => (game.value?.bank[GOLD] ?? 0) > 0
-  ? "预留无需付款，可得 1 枚黄金。"
-  : "预留无需付款，金池已空。");
+const buyBlock = computed(() => formatBuyBlock(mainActionBlock.value, shortage.value, !!buyAction.value));
+const selectedReserveBlock = computed(() =>
+  formatSelectedReserveBlock({
+    reserveBlock: reserveBlock.value,
+    isBlindDeckEmpty: blindTier.value != null && !game.value?.decks[blindTier.value],
+    hasReserveAction: !!reserveAction.value,
+  }),
+);
+const reserveReadyHint = computed(() => formatReserveReadyHint(game.value?.bank[GOLD] ?? 0));
 const dockNotes = computed(() => {
   const reservation = inspection.value?.kind === "market" ? selectedReserveBlock.value : "";
   const purchase = !mainActionBlock.value && shortage.value === buyBlock.value ? "" : buyBlock.value;
@@ -697,29 +719,28 @@ const takeChoice = computed(() => takeActions.value.find(
   (action) => action.cs?.length === draft.value.length && covers(action, draft.value)));
 const pairPicked = computed(() => draft.value.length === 2 && draft.value[0] === draft.value[1]);
 const takeGuide = computed(() => {
-  if (mainActionBlock.value) return mainActionBlock.value;
-  if (!takeActions.value.length) return "宝石池已没有可取的彩石，请选择其他行动。";
   const distinct = takeActions.value.find(({ cs }) => new Set(cs).size === cs?.length)?.cs?.length ?? 0;
-  if (pairPicked.value) return "同色两枚已选齐，可确认拿取或点盘中宝石撤回。";
-  if (takeChoice.value) return draft.value.length === 1 && canPick(draft.value[0])
-    ? "可确认拿取一枚，或再选一枚同色。" : "可确认拿取。点盘中宝石可撤回。";
-  if (!draft.value.length) return distinct < 3
-    ? `池中只剩 ${distinct} 种颜色，每色可拿一枚。`
-    : "可取三色各一，或在库存至少四枚的一色取两枚。";
-  return draft.value.length === 1 && canPick(draft.value[0])
-    ? "可再取一枚同色，或继续选其他颜色。"
-    : `再选 ${distinct - draft.value.length} 种不同颜色。`;
+  return formatTakeGuide({
+    mainActionBlock: mainActionBlock.value,
+    hasTakeActions: takeActions.value.length > 0,
+    pairPicked: pairPicked.value,
+    hasTakeChoice: !!takeChoice.value,
+    draftLength: draft.value.length,
+    canPickFirstDraft: draft.value.length === 1 && canPick(draft.value[0]),
+    maxDistinct: distinct,
+  });
 });
 
 function pickBlock(color: number) {
-  if (mainActionBlock.value) return mainActionBlock.value;
-  if (pairPicked.value) return "已选两枚同色，本回合不能再拿第三枚。";
-  if (draft.value.length === 3) return "称量盘已选满三枚。点盘中宝石可撤回。";
-  const bank = game.value?.bank[color] ?? 0;
-  if (!bank) return `${colors[color]}已取空。`;
-  if (draftCount(color) && draft.value.length > 1) return "不同颜色各限一枚。点盘中宝石可撤回。";
-  if (draftCount(color) && bank < 4) return `${colors[color]}拿取前只有 ${bank} 枚，至少有 4 枚才能双取。`;
-  return takeGuide.value;
+  return formatPickBlock({
+    color,
+    mainActionBlock: mainActionBlock.value,
+    pairPicked: pairPicked.value,
+    draftLength: draft.value.length,
+    bankCount: game.value?.bank[color] ?? 0,
+    colorDraftCount: draftCount(color),
+    takeGuide: takeGuide.value,
+  });
 }
 
 const GEM_TINTS = ["#e04b63", "#4a88e0", "#3fb98c", "#cfe0f4", "#b07ae0", "#f0c451"] as const;
@@ -845,9 +866,7 @@ async function pick(color: number, event: MouseEvent) {
       return;
     }
     reserveMode.value = !reserveMode.value;
-    hint.value = reserveMode.value
-      ? "预留目标已高亮：点市场明牌检视并预留；点左侧牌堆移入称量盘确认盲留。"
-      : "";
+    hint.value = reserveMode.value ? TABLE_COPY.dock.reserveTargetHighlighted : "";
     return;
   }
   if (returnPhase.value || noblePhase.value) return;
@@ -1192,33 +1211,33 @@ defineExpose({
 <template>
   <div v-if="game && player" ref="tableRoot" class="dl-table" :class="{ 'dl-reduced-motion': isReducedMotion }">
     <header class="dl-head">
-      <h1>璀璨宝石</h1>
-      <span class="dl-collection">日光橱窗</span>
-      <span class="dl-round">第 {{ game.round }} 轮</span>
+      <h1>{{ TABLE_COPY.brand.title }}</h1>
+      <span class="dl-collection">{{ TABLE_COPY.brand.collection }}</span>
+      <span class="dl-round">{{ TABLE_COPY.brand.roundLabel(game.round) }}</span>
       <span class="dl-turn" :class="{ 'is-mine': isMyTurn && !game.done && !isAway }" role="status">{{ turnStatus }}</span>
       <div v-if="isHost" class="dl-host-controls" @keydown.esc="hostConfirm = null">
         <button
           type="button"
           class="dl-host-pill"
           :disabled="!online || pending"
-          title="保留当前四席配置，立刻重开一局"
+          :title="TABLE_COPY.host.restartTitle"
           @click="requestHostAction('restart')"
-        >重开</button>
+        >{{ TABLE_COPY.buttons.restart }}</button>
         <button
           type="button"
           class="dl-host-pill dl-host-pill-end"
           :disabled="!online || pending || game.done"
-          :title="game.done ? '本局已结束' : '按当前声望提前结束并结算'"
+          :title="game.done ? TABLE_COPY.host.doneTitle : TABLE_COPY.host.endTitle"
           @click="requestHostAction('end')"
-        >结束</button>
+        >{{ TABLE_COPY.buttons.end }}</button>
         <div v-if="hostConfirm" class="dl-host-confirm" role="dialog" aria-live="polite">
-          <span>{{ hostConfirm === "restart" ? "确认重开新局？" : "提前结束并结算？" }}</span>
-          <button type="button" @click="confirmHostAction">确定</button>
-          <button type="button" @click="hostConfirm = null">取消</button>
+          <span>{{ hostConfirm === "restart" ? TABLE_COPY.host.confirmRestart : TABLE_COPY.host.confirmEnd }}</span>
+          <button type="button" @click="confirmHostAction">{{ TABLE_COPY.buttons.confirm }}</button>
+          <button type="button" @click="hostConfirm = null">{{ TABLE_COPY.buttons.cancel }}</button>
         </div>
       </div>
       <div class="dl-head-tools">
-        <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">玩法指南</button>
+        <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">{{ TABLE_COPY.buttons.rules }}</button>
         <button
           v-if="mySeat?.kind === 'human' && !game.done"
           type="button"
@@ -1226,28 +1245,28 @@ defineExpose({
           :class="{ 'is-on': isAway }"
           :disabled="!online || pending"
           @click="changeControl"
-        >{{ isAway ? '收回席位' : '交给 AI 托管' }}</button>
-        <button v-if="game.done" type="button" class="dl-head-btn" @click="openSheet({ kind: 'results' })">对局结算</button>
+        >{{ isAway ? TABLE_COPY.buttons.aiBack : TABLE_COPY.buttons.aiAway }}</button>
+        <button v-if="game.done" type="button" class="dl-head-btn" @click="openSheet({ kind: 'results' })">{{ TABLE_COPY.buttons.results }}</button>
         <button
           type="button"
           class="dl-head-btn dl-layout-toggle"
-          title="切换到竖卡牌桌"
+          :title="TABLE_COPY.layout.toPortraitTitle"
           @click="emit('toggle-layout')"
-        >切换竖版</button>
+        >{{ TABLE_COPY.layout.toPortrait }}</button>
       </div>
       <button
         type="button"
         class="dl-mute-toggle"
-        :aria-label="muted ? '开启声音' : '静音'"
+        :aria-label="muted ? TABLE_COPY.buttons.unmute : TABLE_COPY.buttons.mute"
         :aria-pressed="muted"
-        :title="muted ? '开启声音' : '静音'"
+        :title="muted ? TABLE_COPY.buttons.unmute : TABLE_COPY.buttons.mute"
         @click="emit('toggle-muted')"
       >{{ muted ? '🔇' : '🔊' }}</button>
       <details ref="menu" class="dl-menu">
-        <summary aria-label="牌桌菜单">菜单</summary>
+        <summary :aria-label="TABLE_COPY.buttons.menuAria">{{ TABLE_COPY.buttons.menu }}</summary>
         <div class="dl-menu-items">
-          <div class="dl-anim-picker" role="group" aria-label="动画风格">
-            <span class="dl-anim-title">动画风格</span>
+          <div class="dl-anim-picker" role="group" :aria-label="TABLE_COPY.anim.title">
+            <span class="dl-anim-title">{{ TABLE_COPY.anim.title }}</span>
             <div class="dl-anim-options">
               <button
                 v-for="option in ANIMATION_STYLES"
@@ -1262,7 +1281,7 @@ defineExpose({
               v-if="animationStatus || (animationContextLost && animationStyle === 'gpu')"
               class="dl-anim-status"
               role="status"
-            >{{ animationStatus || 'GPU 已降级为 DOM 流光' }}</p>
+            >{{ animationStatus || TABLE_COPY.anim.gpuDegraded }}</p>
           </div>
         </div>
       </details>
@@ -1285,37 +1304,37 @@ defineExpose({
 
       <div v-if="hostStatus || fault || room.waitingSeat != null" class="dl-notices">
         <p v-if="hostStatus" class="dl-host-status" :role="deadline == null ? 'status' : 'timer'">{{ hostStatus }}</p>
-        <section v-if="fault || room.waitingSeat != null" class="dl-rescue" aria-label="牌局救援">
+        <section v-if="fault || room.waitingSeat != null" class="dl-rescue" :aria-label="TABLE_COPY.rescue.ariaLabel">
           <div class="dl-rescue-copy" role="status">
             <template v-if="fault">
-              <strong>{{ seatName(fault.seatIndex) }} 的 AI 行动暂停</strong>
-              <span>{{ labels[fault.provider] || fault.provider }} · {{ fault.model }} · 连续失败 {{ fault.attempts }} 次</span>
+              <strong>{{ TABLE_COPY.rescue.aiPaused(seatName(fault.seatIndex)) }}</strong>
+              <span>{{ TABLE_COPY.rescue.modelMeta(labels[fault.provider] || fault.provider, fault.model, fault.attempts) }}</span>
               <p class="dl-rescue-reason">{{ fault.message }}</p>
-              <span v-if="fault.retrying">正在重试当前模型…</span>
+              <span v-if="fault.retrying">{{ TABLE_COPY.rescue.retrying }}</span>
             </template>
-            <strong v-else-if="room.waitingSeat != null">正在等待 {{ seatName(room.waitingSeat) }} 重连</strong>
-            <span v-if="!isHost">{{ fault ? '等待房主处理' : '房主可请规则 AI 代打本回合' }}</span>
+            <strong v-else-if="room.waitingSeat != null">{{ TABLE_COPY.rescue.waitingReconnect(seatName(room.waitingSeat)) }}</strong>
+            <span v-if="!isHost">{{ fault ? TABLE_COPY.rescue.waitHost : TABLE_COPY.rescue.hostCanRuleAi }}</span>
           </div>
           <div v-if="isHost" class="dl-rescue-actions">
             <template v-if="fault">
-              <button type="button" :disabled="rescueLocked" @click="rescue('retry')">重试当前模型</button>
+              <button type="button" :disabled="rescueLocked" @click="rescue('retry')">{{ TABLE_COPY.rescue.retryModel }}</button>
               <select
                 v-if="rescueOptions.length"
                 v-model="rescueChoice"
-                aria-label="可切换的健康模型"
+                :aria-label="TABLE_COPY.rescue.healthyModelsAria"
                 :disabled="rescueLocked"
               >
-                <option value="" disabled>选择可用模型</option>
+                <option value="" disabled>{{ TABLE_COPY.rescue.selectModel }}</option>
                 <option v-for="choice in rescueOptions" :key="modelKey(choice)" :value="modelKey(choice)">
                   {{ labels[choice.provider] || choice.provider }} · {{ choice.model }}
                 </option>
               </select>
               <button v-if="rescueOptions.length" type="button" :disabled="rescueLocked || !selectedModel" @click="rescue('switch')">
-                切换模型并继续
+                {{ TABLE_COPY.rescue.switchModel }}
               </button>
             </template>
-            <button type="button" :disabled="rescueLocked" @click="rescue('ruleTurn')">规则 AI 代打本回合</button>
-            <button v-if="fault" type="button" :disabled="rescueLocked" @click="rescue('ruleGame')">规则 AI 托管剩余对局</button>
+            <button type="button" :disabled="rescueLocked" @click="rescue('ruleTurn')">{{ TABLE_COPY.rescue.ruleTurn }}</button>
+            <button v-if="fault" type="button" :disabled="rescueLocked" @click="rescue('ruleGame')">{{ TABLE_COPY.rescue.ruleGame }}</button>
           </div>
         </section>
       </div>
@@ -1324,14 +1343,14 @@ defineExpose({
         <section class="dl-display dl-display-case">
           <div class="dl-cap">
             <h2>发展牌</h2>
-            <small title="可用当前永久折扣、彩石和黄金付清"><i></i>青边可购买</small>
+            <small class="dl-affordable-legend" :title="TABLE_COPY.dock.affordableLegendTitle"><i></i>{{ TABLE_COPY.dock.affordableLegend }}</small>
           </div>
           <div class="dl-market">
             <div v-for="tier in shownTiers" :key="tier" class="dl-shelf" :data-tier="tier">
               <button
                 type="button"
                 class="dl-deck"
-                :aria-label="grades[tier] + ' 级牌堆，剩余 ' + game.decks[tier] + ' 张' + (canBlind(tier) ? '，点击移入称量盘确认盲留' : '')"
+                :aria-label="formatDeckAriaLabel(tier, game.decks[tier], canBlind(tier))"
                 :aria-pressed="blindTier === tier"
                 :data-card-slot="'blind:' + tier"
                 :data-fly-anchor="'deck:' + tier"
@@ -1345,8 +1364,8 @@ defineExpose({
                 }"
                 @click="blindReserve(tier, $event)"
               >
-                <span class="dl-deck-face">{{ grades[tier] }}<small>余 {{ game.decks[tier] }}</small></span>
-                <span v-if="isSlotCarved('blind:' + tier)" class="dl-slot-label" aria-hidden="true">确认中</span>
+                <span class="dl-deck-face">{{ GRADES[tier] }}<small>{{ TABLE_COPY.slots.deckRemaining(game.decks[tier]) }}</small></span>
+                <span v-if="isSlotCarved('blind:' + tier)" class="dl-slot-label" aria-hidden="true">{{ TABLE_COPY.slots.confirming }}</span>
               </button>
               <template v-for="index in shownSlots" :key="index">
                 <template v-for="card in [displayMarket[tier]?.[index]]" :key="card?.id ?? index">
@@ -1364,12 +1383,12 @@ defineExpose({
                     }"
                     :tabindex="isPendingRefill(tier, index) ? -1 : undefined"
                     :aria-pressed="selectedCard?.id === card.id"
-                    :aria-label="card.name + '，声望 ' + card.points + '，原价 ' + (costText(card.cost) || '免费') +
-                      (card.bonus >= 0 ? '，永久' + colors[card.bonus] + '折扣' : '')"
+                    :aria-label="formatCardAriaLabel(card, canAfford(card))"
+                    :title="formatMarketCardTitle(card, canAfford(card))"
                     @click="inspect({ kind: 'market', id: card.id }, $event)"
                   >
                     <DaylightCardFace :card="card" :art-url="cardArt(card)" :gem-images="gemImages" />
-                    <span v-if="isSlotCarved('market:' + card.id)" class="dl-slot-label" aria-hidden="true">已取下检视</span>
+                    <span v-if="isSlotCarved('market:' + card.id)" class="dl-slot-label" aria-hidden="true">{{ TABLE_COPY.slots.inspecting }}</span>
                   </button>
                   <span
                     v-else
@@ -1394,19 +1413,19 @@ defineExpose({
                 class="dl-noble"
                 :data-fly-anchor="'noble:' + goal.id"
                 :class="{ 'dl-reserve-ready': noblePhase && actionFor('goal', goal.id) }"
-                :aria-label="goal.name + '，声望 3，查看领取门槛'"
+                :aria-label="formatNobleAriaLabel(goal.name)"
                 @click="openSheet({ kind: 'noble', goal })"
               >
                 <img class="dl-portrait" :src="nobleArt(goal)" alt="" />
                 <span class="dl-noble-name" :title="goal.name">{{ goal.name.replace(/之[印徽]$/, '') }}</span>
-                <span class="dl-fame">声望 3</span>
+                <span class="dl-fame">{{ NOBLE_FAME_TEXT }}</span>
                 <span class="dl-cost">
                   <template v-for="(count, color) in goal.cost" :key="color">
                     <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" />{{ count }}</span>
                   </template>
                 </span>
               </button>
-              <small v-if="!game.goals.length" class="dl-empty">贵族均已到访</small>
+              <small v-if="!game.goals.length" class="dl-empty">{{ TABLE_COPY.empty.noNobles }}</small>
             </div>
           </section>
 
@@ -1418,12 +1437,16 @@ defineExpose({
                 :key="src"
                 type="button"
                 class="dl-stone"
-                :class="{ 'dl-stone-empty': !bankCount(color), 'dl-reserve-ready': color === GOLD && reserveMode }"
+                :class="{
+                  'dl-stone-empty': !bankCount(color),
+                  'is-pickable': color === GOLD ? !reserveBlock : canPick(color),
+                  'dl-reserve-ready': color === GOLD && reserveMode,
+                }"
                 :data-bank-color="color"
                 :data-fly-anchor="'bank:' + color"
-                :aria-label="color === GOLD ? '预留一张牌，' + (bankCount(color) ? '黄金 ' + bankCount(color) : '无黄金') :
-                  colors[color] + '，余 ' + bankCount(color) + ' 枚' + (canPick(color) ? '' : '，查看取石限制')"
+                :aria-label="formatBankStoneAria({ color, isGold: color === GOLD, count: bankCount(color), canPick: canPick(color) })"
                 :aria-pressed="color === GOLD ? reserveMode : undefined"
+                :title="formatBankStoneTitle(color, color === GOLD)"
                 @click="pick(color, $event)"
               >
                 <span class="dl-bank-gem">
@@ -1431,10 +1454,7 @@ defineExpose({
                     <img :src="src" alt="" draggable="false" />
                   </slot>
                 </span>
-                <span v-if="color === GOLD" class="dl-stone-label">
-                  预留一张牌 · {{ bankCount(color) ? '金 ' + bankCount(color) : '无黄金' }}
-                </span>
-                <span v-else class="dl-stone-label">{{ colors[color] }} ×{{ bankCount(color) }}</span>
+                <span class="dl-stone-label">{{ formatBankStoneLabel(color, color === GOLD, bankCount(color)) }}</span>
               </button>
             </div>
           </section>
@@ -1476,21 +1496,21 @@ defineExpose({
                 :style="{ '--dl-card-ratio': dockRatio }"
                 :data-tier="blindTier"
                 :role="blindTier == null ? undefined : 'img'"
-                :aria-label="blindTier == null ? undefined : '盲留 ' + grades[blindTier] + ' 级牌，剩余 ' + game.decks[blindTier] + ' 张'"
+                :aria-label="blindTier == null ? undefined : formatBlindDockAriaLabel(blindTier, game.decks[blindTier])"
               >
                 <DaylightCardFace v-if="selectedCard" :card="selectedCard" :art-url="cardArt(selectedCard)" :gem-images="gemImages" />
                 <span v-else-if="blindTier != null" class="dl-deck-face">
-                  {{ grades[blindTier] }}<small>余 {{ game.decks[blindTier] }}</small>
+                  {{ GRADES[blindTier] }}<small>{{ TABLE_COPY.slots.deckRemaining(game.decks[blindTier]) }}</small>
                 </span>
               </div>
             </div>
             <div class="dl-inspection-actions">
               <template v-if="selectedCard">
-                <div v-if="payment && !mainActionBlock" class="dl-payment" aria-label="付款折抵">
+                <div v-if="payment && !mainActionBlock" class="dl-payment" :aria-label="TABLE_COPY.dock.paymentAria">
                   <span v-for="row in [
-                    { label: '永久折扣', counts: payment.discounts },
-                    { label: '彩石实付', counts: payment.stones },
-                    { label: '黄金补差', counts: [0, 0, 0, 0, 0, payment.gold] },
+                    { label: TABLE_COPY.dock.paymentGroups.discounts, counts: payment.discounts },
+                    { label: TABLE_COPY.dock.paymentGroups.stones, counts: payment.stones },
+                    { label: TABLE_COPY.dock.paymentGroups.gold, counts: [0, 0, 0, 0, 0, payment.gold] },
                   ]" :key="row.label" class="dl-payment-group">
                     <span>{{ row.label }}</span>
                     <span v-if="!sum(row.counts)">0</span>
@@ -1506,7 +1526,7 @@ defineExpose({
                   <p v-if="dockNotes">{{ dockNotes }}</p>
                 </div>
                 <div class="dl-buttons">
-                  <button type="button" class="dl-primary" :disabled="!!buyBlock" @click="act(buyAction)">购买</button>
+                  <button type="button" class="dl-primary" :disabled="!!buyBlock" @click="act(buyAction)">{{ TABLE_COPY.buttons.buy }}</button>
                   <button
                     v-if="inspection?.kind === 'market'"
                     type="button"
@@ -1515,11 +1535,11 @@ defineExpose({
                     :title="reserveReadyHint"
                     @click="act(reserveAction)"
                   >{{ reservationLabel }}</button>
-                  <button type="button" @click="takeMode(true)">返回取石</button>
+                  <button type="button" @click="takeMode(true)">{{ TABLE_COPY.buttons.backToTake }}</button>
                 </div>
               </template>
               <template v-else-if="blindTier != null">
-                <p class="dl-blind-dock-note">盲留 {{ grades[blindTier] }} 级牌堆顶牌（余 {{ game.decks[blindTier] }} 张）· 牌面不可见</p>
+                <p class="dl-blind-dock-note">{{ TABLE_COPY.dock.blindDockNote(blindTier, game.decks[blindTier]) }}</p>
                 <div v-if="dockNotes || reserveReadyHint" class="dl-dock-note" role="status">
                   <p>{{ dockNotes || reserveReadyHint }}</p>
                 </div>
@@ -1531,17 +1551,17 @@ defineExpose({
                     :title="reserveReadyHint"
                     @click="act(reserveAction)"
                   >{{ blindReserveLabel }}</button>
-                  <button type="button" @click="takeMode(true)">取消盲留</button>
+                  <button type="button" @click="takeMode(true)">{{ TABLE_COPY.buttons.cancelBlind }}</button>
                 </div>
               </template>
-              <p v-if="draft.length" class="dl-draft-badge" role="status">已暂存 {{ draft.length }} 枚宝石</p>
+              <p v-if="draft.length" class="dl-draft-badge" role="status">{{ TABLE_COPY.dock.draftBadge(draft.length) }}</p>
             </div>
           </div>
 
           <div v-else-if="returnPhase || noblePhase" class="dl-phase">
             <template v-if="returnPhase">
-              <h2>归还筹码</h2>
-              <p>回合末最多持有 10 枚，还需归还 {{ overflow }} 枚。</p>
+              <h2>{{ TABLE_COPY.phases.returnTitle }}</h2>
+              <p>{{ TABLE_COPY.phases.returnGuide(overflow) }}</p>
               <div class="dl-buttons">
                 <button
                   v-for="action in returnActions"
@@ -1550,13 +1570,13 @@ defineExpose({
                   :disabled="!!actionBlock"
                   @click="act(action)"
                 >
-                  <img :src="gemImages[action.c!]" :alt="colors[action.c!]" />归还 · 持有 {{ player.chips[action.c!] }}
+                  <img :src="gemImages[action.c!]" :alt="colors[action.c!]" />{{ TABLE_COPY.buttons.returnChipPrefix }}{{ player.chips[action.c!] }}
                 </button>
               </div>
             </template>
             <template v-else>
-              <h2>领取贵族</h2>
-              <p>选择一位已达门槛的贵族。</p>
+              <h2>{{ TABLE_COPY.phases.nobleTitle }}</h2>
+              <p>{{ TABLE_COPY.phases.nobleGuide }}</p>
               <div class="dl-buttons">
                 <button
                   v-for="{ goal, action } in nobleChoices"
@@ -1565,7 +1585,7 @@ defineExpose({
                   class="dl-primary"
                   :disabled="!!actionBlock"
                   @click="act(action)"
-                >{{ goal.name }} · 声望 3</button>
+                >{{ goal.name }} · {{ NOBLE_FAME_TEXT }}</button>
               </div>
             </template>
             <p v-if="actionBlock" class="dl-hint" role="status">{{ actionBlock }}</p>
@@ -1574,7 +1594,7 @@ defineExpose({
           <template v-else>
             <div class="dl-pan">
               <div class="dl-pan-title">
-                <h2>称量盘</h2><small aria-live="polite">{{ draft.length ? '已选 ' + draft.length + ' 枚' : '待取石' }}</small>
+                <h2>{{ TABLE_COPY.dock.dishTitle }}</h2><small aria-live="polite">{{ draft.length ? TABLE_COPY.dock.dishSelected(draft.length) : TABLE_COPY.dock.dishEmpty }}</small>
               </div>
               <div ref="pan" class="dl-dish">
                 <button
@@ -1607,12 +1627,12 @@ defineExpose({
             </div>
             <div class="dl-controls">
               <div class="dl-buttons">
-                <button type="button" class="dl-primary" :disabled="!!mainActionBlock || !takeChoice" @click="act(takeChoice)">确认拿取</button>
-                <button v-if="draft.length" type="button" :disabled="pending" @click="clearDraft">清空</button>
-                <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">跳过回合</button>
+                <button type="button" class="dl-primary" :disabled="!!mainActionBlock || !takeChoice" @click="act(takeChoice)">{{ TABLE_COPY.buttons.confirmTake }}</button>
+                <button v-if="draft.length" type="button" :disabled="pending" @click="clearDraft">{{ TABLE_COPY.buttons.clear }}</button>
+                <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">{{ TABLE_COPY.buttons.pass }}</button>
               </div>
               <div class="dl-hint" role="status">
-                <p>{{ hint || (reserveMode ? '点市场明牌检视并预留；点左侧牌堆移入称量盘确认盲留。' : takeGuide) }}</p>
+                <p>{{ hint || (reserveMode ? TABLE_COPY.dock.reserveModePrompt : takeGuide) }}</p>
               </div>
             </div>
           </template>
@@ -1622,9 +1642,9 @@ defineExpose({
           <span
             class="dl-reserve-pill"
             :class="{ 'dl-reserve-pill-full': reserveFull }"
-            :title="reserveFull ? '预留槽已满 3/3' : '预留槽 ' + reserved.length + '/3'"
-            :aria-label="reserveFull ? '预留已满 3 张' : '已预留 ' + reserved.length + ' 张，上限 3 张'"
-          >{{ reserveFull ? '满 3/3' : reserved.length + '/3' }}</span>
+            :title="formatReservePillTitle(reserveFull, reserved.length)"
+            :aria-label="formatReservePillAria(reserveFull, reserved.length)"
+          >{{ formatReservePillText(reserveFull, reserved.length) }}</span>
           <div class="dl-reserve-cards">
             <template v-for="slot in reserveSlots" :key="reserved[slot]?.id ?? 'empty-' + slot">
               <button
@@ -1638,7 +1658,8 @@ defineExpose({
                   'dl-inspected-slot': isSlotCarved('reserve:' + reserved[slot]!.id),
                 }"
                 :aria-pressed="selectedCard?.id === reserved[slot]!.id"
-                :aria-label="reserved[slot]!.name + '，声望 ' + reserved[slot]!.points + '，原价 ' + (costText(reserved[slot]!.cost) || '免费')"
+                :aria-label="formatCardAriaLabel(reserved[slot]!, canAfford(reserved[slot]!))"
+                :title="formatReserveCardTitle(reserved[slot]!, canAfford(reserved[slot]!))"
                 @click="inspect({ kind: 'reserve', id: reserved[slot]!.id }, $event)"
               >
                 <DaylightCardFace
@@ -1647,7 +1668,7 @@ defineExpose({
                   :gem-images="gemImages"
                   rotated-art
                 />
-                <span v-if="isSlotCarved('reserve:' + reserved[slot]!.id)" class="dl-slot-label" aria-hidden="true">已取下检视</span>
+                <span v-if="isSlotCarved('reserve:' + reserved[slot]!.id)" class="dl-slot-label" aria-hidden="true">{{ TABLE_COPY.slots.inspecting }}</span>
               </button>
               <span
                 v-else
@@ -1662,9 +1683,14 @@ defineExpose({
         </section>
       </section>
 
-      <button type="button" class="dl-activity" @click="openSheet({ kind: 'log' })">
-        <span>行动记录</span>
-        <span v-if="lastAction" class="dl-latest">{{ seatName(lastAction.seat) }} · {{ lastAction.label }}</span>
+      <button
+        type="button"
+        class="dl-activity"
+        :title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
+        @click="openSheet({ kind: 'log' })"
+      >
+        <span>{{ TABLE_COPY.buttons.log }}</span>
+        <span v-if="lastAction" class="dl-latest">{{ formatRecentAction(seatName(lastAction.seat), lastAction.label) }}</span>
         <span aria-hidden="true">›</span>
       </button>
     </main>
@@ -1682,7 +1708,7 @@ defineExpose({
       @cancel.prevent="closeSheet"
       @close="onDialogClose"
     >
-      <form v-if="sheet?.kind !== 'compare'" method="dialog" class="dl-sheet-close" @submit.prevent="closeSheet"><button aria-label="关闭">关闭 ×</button></form>
+      <form v-if="sheet?.kind !== 'compare'" method="dialog" class="dl-sheet-close" @submit.prevent="closeSheet"><button :aria-label="TABLE_COPY.buttons.close">{{ TABLE_COPY.buttons.closeWithSymbol }}</button></form>
       <RivalVelvetMat
         v-if="sheet?.kind === 'compare'"
         :rivals="rivals"
@@ -1698,14 +1724,14 @@ defineExpose({
         @close="closeSheet"
       />
       <template v-else-if="sheet?.kind === 'noble'">
-        <h2 :id="sheetTitle">{{ sheet.goal.name }} <span class="dl-fame">声望 3</span></h2>
+        <h2 :id="sheetTitle">{{ sheet.goal.name }} <span class="dl-fame">{{ NOBLE_FAME_TEXT }}</span></h2>
         <div class="dl-noble-detail">
           <img class="dl-portrait" :src="nobleArt(sheet.goal)" alt="" />
           <div>
-            <p>集齐永久折扣后回合结束自动来访 +3 声望，无需宝石购买。</p>
+            <p>{{ NOBLE_TIP }}</p>
             <ul>
               <template v-for="(count, color) in sheet.goal.cost" :key="color">
-                <li v-if="count">{{ colors[color] }} · 已有 {{ player.bonus[color] || 0 }} / 需要 {{ count }}</li>
+                <li v-if="count">{{ formatNobleRequirement(color, player.bonus[color] || 0, count) }}</li>
               </template>
             </ul>
           </div>
@@ -1716,33 +1742,33 @@ defineExpose({
           class="dl-primary"
           :disabled="!!actionBlock"
           @click="act(actionFor('goal', sheet.goal.id)); dialog?.close()"
-        >领取贵族</button>
+        >{{ TABLE_COPY.buttons.claimNoble }}</button>
       </template>
       <template v-else-if="sheet?.kind === 'log'">
-        <h2 :id="sheetTitle">行动记录</h2>
+        <h2 :id="sheetTitle">{{ TABLE_COPY.buttons.log }}</h2>
         <ol v-if="game.log.length" class="dl-log">
           <li v-for="(entry, index) in game.log.slice().reverse()" :key="index">
-            <small>第 {{ entry.round }} 轮</small>
-            <span>{{ seatName(entry.seat) }} · {{ entry.label }}</span>
+            <small>{{ TABLE_COPY.brand.roundLabel(entry.round) }}</small>
+            <span>{{ formatRecentAction(seatName(entry.seat), entry.label) }}</span>
           </li>
         </ol>
-        <p v-else>暂无行动记录。</p>
+        <p v-else>{{ TABLE_COPY.empty.noLog }}</p>
       </template>
       <template v-else-if="sheet?.kind === 'rules'">
-        <h2 :id="sheetTitle">玩法指南</h2>
-        <p>达到 15 声望触发最后一轮。同分时，购牌较少者胜。</p>
-        <h3>拿取宝石</h3>
-        <p>取三色各一枚，池中颜色不足三种时取每个可用颜色各一枚。拿取前一色至少有四枚时，也可只拿该色两枚。回合结束最多持有十枚。</p>
-        <h3>购买与预留</h3>
-        <p>购买时先扣永久折扣，再付彩石和替补用黄金。牌面亮起翡翠绿光即表示现在就能买。每人最多预留三张，可预留明牌或点牌堆将顶牌移入称量盘确认盲留，金池有余量时另得一枚黄金。</p>
-        <h3>领取贵族</h3>
-        <p>集齐已购发展牌提供的永久折扣门槛后，回合结束自动来访 +3 声望，无需宝石购买。每回合最多一位。</p>
+        <h2 :id="sheetTitle">{{ TABLE_COPY.rules.title }}</h2>
+        <p>{{ TABLE_COPY.rules.summary }}</p>
+        <h3>{{ TABLE_COPY.rules.takeTitle }}</h3>
+        <p>{{ TABLE_COPY.rules.takeBody }}</p>
+        <h3>{{ TABLE_COPY.rules.buyTitle }}</h3>
+        <p>{{ TABLE_COPY.rules.buyBody }}</p>
+        <h3>{{ TABLE_COPY.rules.nobleTitle }}</h3>
+        <p>{{ TABLE_COPY.rules.nobleBody }}</p>
       </template>
       <template v-else-if="sheet?.kind === 'results'">
-        <h2 :id="sheetTitle">对局结算</h2>
-        <p>胜者 · <strong>{{ game.winners.map(seatName).join('、') }}</strong></p>
+        <h2 :id="sheetTitle">{{ TABLE_COPY.results.title }}</h2>
+        <p>{{ TABLE_COPY.results.winnerPrefix }}<strong>{{ game.winners.map(seatName).join('、') }}</strong></p>
         <table>
-          <thead><tr><th scope="col">排名</th><th scope="col">工坊</th><th scope="col">声望</th><th scope="col">购牌</th></tr></thead>
+          <thead><tr><th v-for="col in TABLE_COPY.results.columns" :key="col" scope="col">{{ col }}</th></tr></thead>
           <tbody>
             <tr v-for="{ rank, seat, player: result } in rankings" :key="seat" :class="{ 'dl-focus': game.winners.includes(seat) }">
               <td>{{ rank }}</td><th scope="row">{{ seatName(seat) }}</th>
@@ -1751,16 +1777,16 @@ defineExpose({
           </tbody>
         </table>
         <div class="dl-buttons dl-result-actions">
-          <button type="button" @click="emit('exit')">返回大厅</button>
+          <button type="button" @click="emit('exit')">{{ TABLE_COPY.buttons.backToLobby }}</button>
           <button
             type="button"
             class="dl-primary"
             :disabled="!online || pending || !isHost"
-            :title="!isHost ? '等待房主重开' : undefined"
+            :title="!isHost ? TABLE_COPY.host.waitHostRestart : undefined"
             @click="emit('restart')"
-          >再开一局</button>
+          >{{ TABLE_COPY.buttons.playAgain }}</button>
         </div>
-        <p v-if="!isHost" class="dl-result-note" role="status">等待房主重开</p>
+        <p v-if="!isHost" class="dl-result-note" role="status">{{ TABLE_COPY.host.waitHostRestart }}</p>
       </template>
     </dialog>
   </div>

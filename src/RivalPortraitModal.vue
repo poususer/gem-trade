@@ -2,6 +2,15 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { playCue } from "./audio";
 import PortraitCardFace from "./PortraitCardFace.vue";
+import {
+  GRADES,
+  NOBLE_FAME_TEXT,
+  NOBLE_PREFIXES,
+  TABLE_COPY,
+  formatBoughtCardTitle,
+  formatPrestigeGap,
+  formatVisibleReserveTitle,
+} from "./table-copy";
 import { colors, type Card, type Player } from "./types";
 
 type MatPlayer = Player & { boughtCards?: Card[] };
@@ -39,8 +48,6 @@ const emit = defineEmits<{
 const GOLD = 5;
 const COLOR_ORDER = [0, 1, 2, 3, 4] as const;
 const reserveSlots = [0, 1, 2] as const;
-const noblePrefixes = ["雕金师", "琉璃师", "镶嵌师", "星图师", "珠宝师"];
-const tierMarks = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 
 const comparedColor = ref<number | null>(null);
 const slideDirection = ref<"left" | "right">("left");
@@ -92,24 +99,29 @@ const scoreDiff = computed(
   () => (current.value?.player.score ?? 0) - props.mePlayer.score,
 );
 
-const prestigeGapLabel = computed(() => {
-  if (scoreDiff.value > 0) return `落后 ${scoreDiff.value}`;
-  if (scoreDiff.value < 0) return `领先 ${-scoreDiff.value}`;
-  return "持平 0";
-});
+const prestigeGapLabel = computed(() => formatPrestigeGap(scoreDiff.value));
 
 const comparedCaption = computed(() => {
   const c = comparedColor.value;
   const rival = current.value?.player;
-  if (c == null || !rival) {
-    return "点按或悬停任意宝石格，同格即时浮现「你有 K 筹码 · D 折扣」对照";
-  }
+  if (c == null || !rival) return TABLE_COPY.rivalModal.compareIdle;
   const myChips = props.mePlayer.chips[c] || 0;
   if (c === GOLD) {
-    return `黄金与藏品 · 你有 ${myChips} 筹码 · 已购 ${props.mePlayer.bought} 张（TA 有 ${rival.chips[GOLD] || 0} 筹码 · 已购 ${rival.bought} 张）`;
+    return TABLE_COPY.rivalModal.compareGold(
+      myChips,
+      props.mePlayer.bought,
+      rival.chips[GOLD] || 0,
+      rival.bought,
+    );
   }
   const myBonus = props.mePlayer.bonus[c] || 0;
-  return `${colors[c]}对照 · 你有 ${myChips} 筹码 · ${myBonus} 折扣（TA 有 ${rival.chips[c] || 0} 筹码 · ${rival.bonus[c] || 0} 折扣）`;
+  return TABLE_COPY.rivalModal.compareColor(
+    c,
+    myChips,
+    myBonus,
+    rival.chips[c] || 0,
+    rival.bonus[c] || 0,
+  );
 });
 
 function monogram(seat: number) {
@@ -122,7 +134,7 @@ function toggleCompare(color: number) {
 }
 
 function honorCameo(honorName: string, index: number) {
-  const matched = noblePrefixes.findIndex((prefix) => honorName.startsWith(prefix));
+  const matched = NOBLE_PREFIXES.findIndex((prefix) => honorName.startsWith(prefix));
   const slot = matched >= 0 ? matched : index % 5;
   return `/window/cameo-${"abcde"[slot]}.webp`;
 }
@@ -195,22 +207,20 @@ function reserveTier(card: ShownReserve) {
 }
 
 function visibleReserveTitle(card: Card) {
-  return `${card.name} · 明留 · 声望 ${card.points}`;
+  return formatVisibleReserveTitle(card);
 }
 
 function boughtCardTitle(card: Card) {
-  const price = card.cost.reduce((total, count) => total + count, 0);
-  const cost = price ? `需 ${price} 宝石` : "免费";
-  return `${card.name} · 声望 ${card.points} · ${cost}`;
+  return formatBoughtCardTitle(card);
 }
 </script>
 
 <template>
   <div v-if="current" class="pt-rival">
-    <h2 :id="titleId" class="pt-sr-only">{{ rivalName }} 的牌桌席位</h2>
+    <h2 :id="titleId" class="pt-sr-only">{{ TABLE_COPY.rivalModal.title(rivalName) }}</h2>
 
     <header class="pt-rival__head">
-      <div class="pt-rival__tabs" role="tablist" aria-label="切换对手">
+      <div class="pt-rival__tabs" role="tablist" :aria-label="TABLE_COPY.rivalModal.tabsAria">
         <button
           v-for="rival in rivals"
           :key="rival.seat"
@@ -229,19 +239,19 @@ function boughtCardTitle(card: Card) {
       <button
         type="button"
         class="pt-rival__close"
-        aria-label="关闭对手详情"
+        :aria-label="TABLE_COPY.rivalModal.closeAria"
         @click="playMatCue(0.92); emit('close')"
-      >关闭 ×</button>
+      >{{ TABLE_COPY.buttons.closeWithSymbol }}</button>
     </header>
 
     <Transition :name="matTransitionName" mode="out-in">
       <div :key="current.seat" class="pt-rival__body">
         <!-- 顶部紧凑对手声望 + 宝石筹码条 -->
-        <section class="pt-rival__banner" aria-label="声望与筹码态势">
+        <section class="pt-rival__banner" :aria-label="TABLE_COPY.rivalModal.bannerAria">
           <div class="pt-rival__flags">
-            <span class="pt-rival__flag-me">你 <b>{{ mePlayer.score }}</b></span>
+            <span class="pt-rival__flag-me">你 <b>{{ mePlayer.score }}</b> 声望</span>
             <span class="pt-rival__sep" aria-hidden="true">/</span>
-            <span class="pt-rival__flag-rival">TA <b>{{ current.player.score }}</b></span>
+            <span class="pt-rival__flag-rival">TA <b>{{ current.player.score }}</b> 声望</span>
             <span
               class="pt-rival__verdict"
               :class="{ 'is-ahead': scoreDiff < 0, 'is-behind': scoreDiff > 0 }"
@@ -250,12 +260,12 @@ function boughtCardTitle(card: Card) {
           <div class="pt-rival__caps">
             <span v-if="rivalStatus" class="pt-rival__status">{{ rivalStatus }}</span>
             <span class="pt-rival__total" :class="{ 'is-near': rivalTotalChips >= 9 }">
-              筹码 {{ rivalTotalChips }}/10
+              {{ TABLE_COPY.rivalModal.chipsTotal(rivalTotalChips) }}
             </span>
           </div>
         </section>
 
-        <section class="pt-rival__tray" aria-label="对手六色筹码与折扣紧凑条">
+        <section class="pt-rival__tray" :aria-label="TABLE_COPY.rivalModal.trayAria">
           <div class="pt-rival__slots">
             <button
               v-for="(_, color) in gemImages"
@@ -314,10 +324,10 @@ function boughtCardTitle(card: Card) {
         </section>
 
         <!-- 已购发展牌：按 5 色列竖卡叠放，露出每张卡顶的折扣与声望 -->
-        <section class="pt-rival__bought" aria-label="对手已购发展牌公开卡廊">
+        <section class="pt-rival__bought" :aria-label="TABLE_COPY.rivalModal.boughtAria">
           <div class="pt-rival__subhead">
-            <span>已购发展牌 · 按五色竖卡叠放</span>
-            <b>{{ boughtCards.length || current.player.bought }} 张</b>
+            <span>{{ TABLE_COPY.rivalModal.boughtHeading }}</span>
+            <b>{{ TABLE_COPY.rivalModal.boughtCount(boughtCards.length || current.player.bought) }}</b>
           </div>
           <div v-if="boughtCards.length" class="pt-rival__columns">
             <section
@@ -325,7 +335,7 @@ function boughtCardTitle(card: Card) {
               :key="group.color"
               class="pt-rival__column"
               :data-gem="group.color"
-              :aria-label="colors[group.color] + '发展牌 ' + group.cards.length + ' 张'"
+              :aria-label="TABLE_COPY.rivalModal.boughtColorGroupAria(group.color, group.cards.length)"
             >
               <span class="pt-rival__column-head">
                 <i aria-hidden="true"></i>{{ colors[group.color] }}
@@ -355,17 +365,17 @@ function boughtCardTitle(card: Card) {
             </section>
           </div>
           <div v-else class="pt-rival__empty-note">
-            尚未公开购牌{{ current.player.bought ? '，等待状态同步…' : '' }}
+            {{ TABLE_COPY.rivalModal.boughtEmpty(current.player.bought > 0) }}
           </div>
         </section>
 
         <!-- 预留牌：标准竖版比例 5:7 -->
         <section
           class="pt-rival__reserves"
-          :aria-label="'对手预留牌 ' + current.player.reserve.length + ' 张，上限 3 张'"
+          :aria-label="TABLE_COPY.rivalModal.reservesAria(current.player.reserve.length)"
         >
           <div class="pt-rival__subhead">
-            <span>预留牌 · 明留 / 盲留</span>
+            <span>{{ TABLE_COPY.rivalModal.reservesHeading }}</span>
             <b>{{ current.player.reserve.length }}/3</b>
           </div>
           <div class="pt-rival__reserve-list">
@@ -390,15 +400,15 @@ function boughtCardTitle(card: Card) {
                     :gem-images="gemImages"
                   />
                 </div>
-                <span class="pt-rival__reserve-tag">明留</span>
+                <span class="pt-rival__reserve-tag">{{ TABLE_COPY.rivalModal.visibleTag }}</span>
               </template>
               <template v-else-if="slotView.hidden">
                 <span class="pt-rival__blind-card" :data-tier="slotView.tier">
-                  <span class="pt-rival__blind-tier">{{ tierMarks[slotView.tier] }}</span>
+                  <span class="pt-rival__blind-tier">{{ GRADES[slotView.tier] }}</span>
                   <span class="pt-rival__blind-emblem">◇</span>
-                  <span class="pt-rival__blind-label">盲留</span>
+                  <span class="pt-rival__blind-label">{{ TABLE_COPY.rivalModal.blindTag }}</span>
                 </span>
-                <span class="pt-rival__reserve-tag is-blind">盲留</span>
+                <span class="pt-rival__reserve-tag is-blind">{{ TABLE_COPY.rivalModal.blindTag }}</span>
               </template>
               <span v-else class="pt-rival__cardback"></span>
             </div>
@@ -406,25 +416,25 @@ function boughtCardTitle(card: Card) {
         </section>
 
         <!-- 底部紧凑贵族印章 -->
-        <section class="pt-rival__honors" aria-label="对手贵族印章">
+        <section class="pt-rival__honors" :aria-label="TABLE_COPY.rivalModal.honorsAria">
           <div class="pt-rival__subhead">
-            <span>贵族印章</span>
-            <b>已购 {{ current.player.bought }} 张</b>
+            <span>{{ TABLE_COPY.rivalModal.honorsHeading }}</span>
+            <b>{{ TABLE_COPY.rivalModal.honorsBoughtBadge(current.player.bought) }}</b>
           </div>
           <div v-if="current.player.honors.length" class="pt-rival__seals">
             <span
               v-for="(honor, idx) in current.player.honors"
               :key="honor + '-' + idx"
               class="pt-rival__honor-seal"
-              :title="honor + ' · 声望 3'"
+              :title="honor + ' · ' + NOBLE_FAME_TEXT"
             >
               <img :src="honorCameo(honor, idx)" alt="" draggable="false" />
               <span>{{ honor }}</span>
             </span>
           </div>
           <div v-else class="pt-rival__no-honors">
-            <span class="pt-rival__empty-seal" aria-hidden="true">印</span>
-            <span>尚无贵族到访</span>
+            <span class="pt-rival__empty-seal" aria-hidden="true">{{ TABLE_COPY.rivalModal.emptySeal }}</span>
+            <span>{{ TABLE_COPY.rivalModal.noHonors }}</span>
           </div>
         </section>
       </div>

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
 function sampleCubicBezier(progress, x1, y1, x2, y2) {
   if (progress <= 0) return 0;
@@ -67,7 +68,7 @@ test("横竖版统一盲留流转：点牌堆→牌背飞入称量盘→二次�
     assert.match(src, /inspect\(\{\s*kind:\s*"blind",\s*tier\s*\},\s*event\)/, `${name} 点牌堆应先滑飞入称量盘进入二次确认态`);
     assert.match(src, /matchesBlind[\s\S]*?move\.from === `deck:\$\{blindTier\.value\}`/, `${name} 确认盲留后应从 dock:card 飞入预留区`);
     assert.match(src, /blindReserveLabel/, `${name} 称量盘应展示盲留确认按钮`);
-    assert.match(src, /取消盲留/, `${name} 称量盘应提供取消盲留退回按钮`);
+    assert.match(src, /TABLE_COPY\.buttons\.cancelBlind/, `${name} 称量盘应提供取消盲留退回按钮`);
     assert.doesNotMatch(src, /blindArmedTier/, `${name} 不应保留旧牌堆原地闪烁确认态 blindArmedTier`);
     assert.doesNotMatch(src, /confirmBlindReserve/, `${name} 不应保留旧 confirmBlindReserve`);
   }
@@ -82,22 +83,25 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
     new URL("../src/portrait-table.css", import.meta.url),
     "utf8",
   );
+  const sharedCss = await readFile(new URL("../src/daylight-table.css", import.meta.url), "utf8");
 
   // 盲留：保留预留满 3 张的不可点态与提示
   assert.match(tableSrc, /function canBlind/);
-  assert.match(tableSrc, /预留槽已满 3\/3/);
+  assert.match(tableSrc, /:title="deckTitle\(tier\)"/);
+  assert.match(tableSrc, /formatDeckTitle\(\{[\s\S]*?reserveFull: reserveFull\.value/);
 
-  // 12 张发展牌、3 个牌堆与称量盘 1:1 审视卡位共享同一 5:7 尺寸
+  // 发展牌与审视槽共享 5:7 尺寸，牌堆沿用横版窄列与 65% 高度
   assert.match(css, /--pt-card-w:\s*calc\(var\(--pt-card-h\)\s*\*\s*5\s*\/\s*7\)/);
-  assert.match(css, /grid-template-columns:\s*repeat\(3, var\(--pt-card-w\)\)/);
+  assert.match(css, /grid-template-columns:\s*var\(--pt-deck-w\) repeat\(4, var\(--pt-card-w\)\)/);
+  assert.match(sharedCss, /:is\(\.dl-shelf, \.pt-shelf\) > \.dl-deck \{ align-self: center; height: 65%;/);
   assert.match(css, /\.pt-table \.pt-bottom \.dl-docked-card[\s\S]*width:\s*var\(--pt-card-w\);\s*height:\s*var\(--pt-card-h\)/);
 
   // 青翠动态流动光边 + 减弱动效下的静态高对比双光边
-  assert.match(css, /\.pt-card\.is-affordable::after/);
-  assert.match(css, /conic-gradient/);
-  assert.match(css, /pt-flow/);
-  assert.match(css, /pt-reduced-motion \.pt-card\.is-affordable::after/);
-  assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(tableSrc, /'dl-affordable': canAfford\(card\)/);
+  assert.match(sharedCss, /:is\(\.dl-table, \.pt-table\) \.dl-card\.dl-affordable[^\n]*::after/);
+  assert.match(sharedCss, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-card\.dl-affordable[^\n]*::after \{[\s\S]*?border: 2px solid #0d8f6c/);
+  assert.match(sharedCss, /prefers-reduced-motion:\s*reduce/);
+  assert.doesNotMatch(css, /pt-flow|pt-face__band|pt-face__fame|pt-face__bonus/);
 
   // 彻底移除顶栏、独立「我的声望」卡，以及擅自增加的「详情」「已购x张」文案
   assert.doesNotMatch(tableSrc, /class="pt-top"/);
@@ -114,8 +118,8 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(tableSrc, /class="dl-cameos"/);
   assert.match(tableSrc, /class="dl-nobles"/);
   assert.match(tableSrc, /class="dl-reserves"/);
-  assert.match(tableSrc, /☰ 牌桌菜单/);
-  assert.match(tableSrc, /切换横版/);
+  assert.match(tableSrc, /TABLE_COPY\.buttons\.menuWithIcon/);
+  assert.match(tableSrc, /TABLE_COPY\.layout\.toHorizontal/);
   assert.ok(
     tableSrc.indexOf('class="dl-rivals pt-players"') < tableSrc.indexOf('class="dl-cameos"') &&
     tableSrc.indexOf('class="dl-cameos"') < tableSrc.indexOf('class="pt-menu-wrap"') &&
@@ -131,7 +135,11 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   // 贵族弹层紧缩顶部留白 + 简洁说明
   assert.match(tableSrc, /NOBLE_TIP/);
   assert.match(tableSrc, /<p>\{\{ NOBLE_TIP \}\}<\/p>/);
-  assert.match(tableSrc, /'pt-sheet--noble': sheet\?\.kind === 'noble'/);
+  assert.match(tableSrc, /'dl-sheet-noble': sheet\?\.kind === 'noble'/);
+  assert.match(tableSrc, /'dl-sheet-closing': dialogClosing/);
+  assert.match(sharedCss, /\.dl-sheet\.dl-sheet-closing \{[\s\S]*?pointer-events: none/);
+  assert.match(tableSrc, /class="pt-bottom" :class="\{ 'is-mine': isMyTurn && !game\.done && !isAway \}"/);
+  assert.match(sharedCss, /\.pt-bottom\.is-mine > \.dl-sample \{[\s\S]*?animation: dl-bench-breathe/);
 
   // 手机纵向重排并禁止横向溢出
   assert.match(css, /@media \(max-width: 820px\)/);
@@ -156,14 +164,14 @@ test("横版 DaylightTable 补修：暖金回合高亮、dl-flow 流光绿边、
   assert.match(dlCss, /\.dl-card\.dl-affordable:not\(\.dl-inspected-slot\)::after[\s\S]*conic-gradient[\s\S]*dl-flow/);
 
   // 顶栏外露玩法指南、交给 AI 托管、切换竖版与唯一静音图标；菜单内仅保留动画风格
-  assert.match(dlSrc, /dl-head-tools[\s\S]*玩法指南[\s\S]*交给 AI 托管[\s\S]*切换竖版/);
+  assert.match(dlSrc, /dl-head-tools[\s\S]*TABLE_COPY\.buttons\.rules[\s\S]*TABLE_COPY\.buttons\.aiAway[\s\S]*TABLE_COPY\.layout\.toPortrait/);
   const menuBlock = dlSrc.match(/<details ref="menu"[\s\S]*?<\/details>/)?.[0] ?? "";
-  assert.match(menuBlock, /动画风格/);
-  assert.doesNotMatch(menuBlock, /玩法指南|开启声音|静音|模型配置|交给 AI 托管/);
+  assert.match(menuBlock, /TABLE_COPY\.anim\.title/);
+  assert.doesNotMatch(menuBlock, /TABLE_COPY\.buttons\.(rules|unmute|mute|aiAway)|模型配置/);
 
   // 贵族弹层收紧顶部留白并精简为自动来访短句
   assert.match(dlSrc, /'dl-sheet-noble': sheet\?\.kind === 'noble'/);
-  assert.match(dlSrc, /自动来访 \+3 声望，无需宝石购买/);
+  assert.match(dlSrc, /<p>\{\{ NOBLE_TIP \}\}<\/p>/);
   assert.match(dlCss, /\.dl-sheet-noble \.dl-sheet-close/);
 });
 
@@ -196,7 +204,7 @@ test("全仓 src/ 不再出现「60fps」文案", async () => {
       }
     }
   }
-  await walk(new URL(".", root).pathname.replace(/^\//, ""));
+  await walk(fileURLToPath(root));
   assert.deepEqual(offenders, [], `不应残留 60fps 文案：${offenders.join("、")}`);
 });
 

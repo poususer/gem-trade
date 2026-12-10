@@ -1,0 +1,458 @@
+import { colors, type Card, type Seat } from "./types";
+
+/**
+ * 横竖双模牌桌共用的文案表与格式化函数。
+ * 统一「筹码/宝石」「已取下检视」「规则指南」「席位条」「对手详情」等文稿，
+ * 确保横版（DaylightTable）与竖版（PortraitTable）改动一处同步生效。
+ */
+
+export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
+export const NOBLE_PREFIXES = ["雕金师", "琉璃师", "镶嵌师", "星图师", "珠宝师"] as const;
+export const NOBLE_FAME_TEXT = "声望 3";
+export const NOBLE_TIP = "集齐永久折扣后回合结束自动来访 +3 声望，无需宝石购买。";
+
+export const TABLE_COPY = {
+  brand: {
+    title: "璀璨宝石",
+    collection: "日光橱窗",
+    roundLabel: (round: number) => `第 ${round} 轮`,
+  },
+  layout: {
+    toPortrait: "切换竖版",
+    toPortraitTitle: "切换到竖卡牌桌",
+    toHorizontal: "切换横版",
+    toHorizontalTitle: "切换到横版日光橱窗",
+  },
+  buttons: {
+    buy: "购买",
+    backToTake: "返回取石",
+    cancelBlind: "取消盲留",
+    confirmTake: "确认拿取",
+    clear: "清空",
+    pass: "跳过回合",
+    returnChipPrefix: "归还 · 持有 ",
+    claimNoble: "领取贵族",
+    backToLobby: "返回大厅",
+    playAgain: "再开一局",
+    close: "关闭",
+    closeWithSymbol: "关闭 ×",
+    confirm: "确定",
+    cancel: "取消",
+    restart: "重开",
+    restartFull: "重开一局",
+    end: "结束",
+    endFull: "提前结束",
+    rules: "玩法指南",
+    aiAway: "交给 AI 托管",
+    aiBack: "收回席位",
+    results: "对局结算",
+    log: "行动记录",
+    copyInvite: "复制邀请链接",
+    mute: "静音",
+    unmute: "开启声音",
+    menu: "菜单",
+    menuWithIcon: "☰ 牌桌菜单",
+    menuAria: "牌桌菜单",
+  },
+  host: {
+    controlsTitle: "房主控制",
+    restartTitle: "保留当前四席配置，立刻重开一局",
+    endTitle: "按当前声望提前结束并结算",
+    doneTitle: "本局已结束",
+    confirmRestart: "确认重开新局？",
+    confirmEnd: "提前结束并结算？",
+    waitHostRestart: "等待房主重开",
+  },
+  anim: {
+    title: "动画风格",
+    gpuDegraded: "GPU 已降级为 DOM 流光",
+  },
+  slots: {
+    inspecting: "已取下检视",
+    confirming: "确认中",
+    reserveFullPill: "满 3/3",
+    reserveFullTitle: "预留槽已满 3/3",
+    deckRemaining: (count: number) => `余 ${count}`,
+  },
+  actionPending: "正在提交行动，请稍候",
+  dock: {
+    dishTitle: "称量盘",
+    dishEmpty: "待取石",
+    dishSelected: (count: number) => `已选 ${count} 枚`,
+    draftBadge: (count: number) => `已暂存 ${count} 枚宝石`,
+    reserveModePrompt: "点市场明牌检视并预留；点左侧牌堆移入称量盘确认盲留。",
+    reserveTargetHighlighted: "预留目标已高亮：点市场明牌检视并预留；点左侧牌堆移入称量盘确认盲留。",
+    goldReserveButtonTitle: "点击开启预留模式：点明牌预留或点牌堆盲留",
+    paymentAria: "付款折抵",
+    paymentGroups: {
+      discounts: "永久折扣",
+      stones: "彩石实付",
+      gold: "黄金补差",
+    },
+    affordableLegend: "青边可购买",
+    affordableLegendTitle: "可用当前永久折扣、彩石和黄金付清",
+    blindDockNote: (tier: number, remaining: number) =>
+      `盲留 ${GRADES[tier]} 级牌堆顶牌（余 ${remaining} 张）· 牌面不可见`,
+  },
+  phases: {
+    returnTitle: "归还筹码",
+    returnGuide: (overflow: number) => `回合末最多持有 10 枚，还需归还 ${overflow} 枚。`,
+    nobleTitle: "领取贵族",
+    nobleGuide: "选择一位已达门槛的贵族。",
+  },
+  rules: {
+    title: "玩法指南",
+    summary: "达到 15 声望触发最后一轮。同分时，购牌较少者胜。",
+    takeTitle: "拿取宝石",
+    takeBody:
+      "取三色各一枚，池中颜色不足三种时取每个可用颜色各一枚。拿取前一色至少有四枚时，也可只拿该色两枚。回合结束最多持有十枚。",
+    buyTitle: "购买与预留",
+    buyBody:
+      "购买时先扣永久折扣，再付彩石和替补用黄金。牌面亮起翡翠绿光即表示现在就能买。每人最多预留三张，可预留明牌或点牌堆将顶牌移入称量盘确认盲留，金池有余量时另得一枚黄金。",
+    nobleTitle: "领取贵族",
+    nobleBody:
+      "集齐已购发展牌提供的永久折扣门槛后，回合结束自动来访 +3 声望，无需宝石购买。每回合最多一位。",
+  },
+  empty: {
+    noLog: "暂无行动记录。",
+    noNobles: "贵族均已到访",
+    emptySeat: "空位",
+  },
+  rescue: {
+    ariaLabel: "牌局救援",
+    aiPaused: (name: string) => `${name} 的 AI 行动暂停`,
+    modelMeta: (providerLabel: string, model: string, attempts: number) =>
+      `${providerLabel} · ${model} · 连续失败 ${attempts} 次`,
+    retrying: "正在重试当前模型…",
+    waitingReconnect: (name: string) => `正在等待 ${name} 重连`,
+    waitHost: "等待房主处理",
+    hostCanRuleAi: "房主可请规则 AI 代打本回合",
+    retryModel: "重试当前模型",
+    healthyModelsAria: "可切换的健康模型",
+    selectModel: "选择可用模型",
+    switchModel: "切换模型并继续",
+    ruleTurn: "规则 AI 代打本回合",
+    ruleGame: "规则 AI 托管剩余对局",
+  },
+  results: {
+    title: "对局结算",
+    winnerPrefix: "胜者 · ",
+    columns: ["排名", "工坊", "声望", "购牌"] as const,
+  },
+  seatTray: {
+    inspectHint: "点击查看对手详情",
+    fame: (score: number) => `声望 ${score}`,
+    boughtShort: (count: number) => `${count}牌`,
+    boughtTitle: (count: number) => `已购发展牌 ${count} 张`,
+    chipTitle: (color: number, count: number) => `${colors[color]}筹码 ${count}`,
+    bonusTitle: (color: number, count: number) => `${colors[color]}永久折扣 ${count}`,
+    reserveBacksTitle: (count: number) => `预留牌背 ${count}/3 张`,
+    mobileTopChip: (color: number, count: number) => `最多持有：${colors[color]} ${count}`,
+    mobileNoChip: "暂无筹码",
+    mobileTopBonus: (color: number, count: number) => `最强折扣：${colors[color]} ${count}`,
+    mobileNoBonus: "暂无折扣",
+    mobileReserve: (count: number) => `预留 ${count}/3`,
+  },
+  rivalModal: {
+    title: (name: string) => `${name} 的对手席位`,
+    tabsAria: "切换对手",
+    closeAria: "关闭对手详情",
+    bannerAria: "声望与筹码态势",
+    trayAria: "对手六色筹码与折扣紧凑条",
+    boughtAria: "对手已购发展牌公开卡廊",
+    boughtHeading: "已购发展牌 · 公开卡面",
+    boughtCount: (count: number) => `${count} 张`,
+    boughtColorGroupAria: (color: number, count: number) => `${colors[color]}发展牌 ${count} 张`,
+    boughtEmpty: (hasBought: boolean) => `尚未公开购牌${hasBought ? "，等待状态同步…" : ""}`,
+    reservesAria: (count: number) => `对手预留牌 ${count} 张，上限 3 张`,
+    reservesHeading: "预留牌 · 明留 / 盲留",
+    visibleTag: "明留",
+    blindTag: "盲留",
+    honorsAria: "对手贵族印章与购牌收藏",
+    honorsHeading: "贵族印章",
+    honorsBoughtBadge: (count: number) => `已购 ${count} 张`,
+    noHonors: "尚无贵族到访",
+    emptySeal: "印",
+    chipsTotal: (total: number) => `筹码 ${total}/10`,
+    compareIdle: "点按或悬停任意宝石格，同格即时浮现「你有 K 筹码 · D 折扣」对照",
+    compareGold: (myChips: number, myBought: number, rivalChips: number, rivalBought: number) =>
+      `黄金与藏品 · 你有 ${myChips} 筹码 · 已购 ${myBought} 张（TA 有 ${rivalChips} 筹码 · 已购 ${rivalBought} 张）`,
+    compareColor: (
+      color: number,
+      myChips: number,
+      myBonus: number,
+      rivalChips: number,
+      rivalBonus: number,
+    ) =>
+      `${colors[color]}对照 · 你有 ${myChips} 筹码 · ${myBonus} 折扣（TA 有 ${rivalChips} 筹码 · ${rivalBonus} 折扣）`,
+  },
+} as const;
+
+export function formatSeatName(seatData?: Seat): string {
+  return seatData && seatData.kind !== "empty" ? seatData.name : TABLE_COPY.empty.emptySeat;
+}
+
+export function formatSeatStatus(seatData?: Seat): string {
+  if (seatData?.kind === "ai") return "AI";
+  if (seatData?.kind === "human") {
+    if (seatData.away) return "AI 托管";
+    if (!seatData.online) return "离线";
+  }
+  return "";
+}
+
+export function formatTurnStatus(params: {
+  online: boolean;
+  connectionStatus?: string;
+  done?: boolean;
+  hasFault: boolean;
+  retrying?: boolean;
+  waitingSeatName?: string | null;
+  hasGame: boolean;
+  busy?: boolean;
+  turnSeatName?: string;
+  isMyTurn: boolean;
+  isAway: boolean;
+  phase?: string;
+}): string {
+  if (!params.online) return params.connectionStatus || "连接中断，正在重连…";
+  if (params.done) return "对局结束";
+  if (params.hasFault) return params.retrying ? TABLE_COPY.rescue.retrying : "AI 行动暂停";
+  if (params.waitingSeatName) return `等待 ${params.waitingSeatName} 重连`;
+  if (!params.hasGame) return "";
+  if (params.busy) return `${params.turnSeatName ?? ""} 正在思考…`;
+  if (!params.isMyTurn) return `等待 ${params.turnSeatName ?? ""} 行动`;
+  if (params.isAway) return "当前席位由 AI 托管";
+  if (params.phase === "return") return TABLE_COPY.phases.returnTitle;
+  if (params.phase === "goal") return TABLE_COPY.phases.nobleTitle;
+  return "你的回合";
+}
+
+export function formatMainActionBlock(actionBlock: string, phase?: string): string {
+  if (actionBlock) return actionBlock;
+  if (phase === "return") return "请先归还超出的筹码";
+  if (phase === "goal") return "请先选择一位贵族";
+  return "";
+}
+
+export function formatHostTransferNotice(secondsLeft: number): string {
+  return `房主已离线，${Math.max(0, secondsLeft)} 秒后自动移交房主`;
+}
+
+export function formatReservationLabel(goldBankCount: number): string {
+  return goldBankCount > 0 ? "预留 · 得 1 金" : "仅预留";
+}
+
+export function formatBlindReserveLabel(goldBankCount: number): string {
+  return goldBankCount > 0 ? "确认盲留 · 得 1 金" : "确认盲留 · 仅预留";
+}
+
+export function formatReserveReadyHint(goldBankCount: number): string {
+  return goldBankCount > 0 ? "预留无需付款，可得 1 枚黄金。" : "预留无需付款，金池已空。";
+}
+
+export function formatReserveBlock(reserveFull: boolean, mainActionBlock: string): string {
+  return reserveFull ? "预留已满 3/3" : mainActionBlock;
+}
+
+export function formatDeckTitle(params: {
+  tier: number;
+  canBlind: boolean;
+  goldBankCount: number;
+  reserveFull: boolean;
+  deckCount: number;
+  mainActionBlock: string;
+}): string {
+  if (params.canBlind) {
+    return params.goldBankCount > 0
+      ? `点击将 ${GRADES[params.tier]} 级顶牌移入称量盘确认盲留 · 得 1 枚黄金`
+      : `点击将 ${GRADES[params.tier]} 级顶牌移入称量盘确认盲留（牌面不可见）`;
+  }
+  if (params.reserveFull) return TABLE_COPY.slots.reserveFullTitle;
+  if (!params.deckCount) return `${GRADES[params.tier]} 级牌堆已空`;
+  return params.mainActionBlock || "当前不能盲留这张牌";
+}
+
+export function formatDeckAriaLabel(tier: number, deckCount: number, canBlind: boolean): string {
+  return `${GRADES[tier]} 级牌堆，剩余 ${deckCount} 张${canBlind ? "，点击移入称量盘确认盲留" : ""}`;
+}
+
+export function formatBlindDockAriaLabel(tier: number, deckCount: number): string {
+  return `盲留 ${GRADES[tier]} 级牌，剩余 ${deckCount} 张`;
+}
+
+export function formatShortage(gaps: readonly number[], missing: number, goldUsed: number): string {
+  if (!missing) return "";
+  const gapParts = gaps.flatMap((count, color) => (count ? [`${colors[color]}×${count}`] : []));
+  if (gapParts.length === 1) {
+    const colorIndex = gaps.findIndex((count) => count > 0);
+    return `还差 ${colors[colorIndex]}×${missing}`;
+  }
+  return goldUsed ? `还差 ${missing} 枚（可补 ${gapParts.join("、")}）` : `还差 ${gapParts.join("、")}`;
+}
+
+export function formatBuyBlock(mainActionBlock: string, shortage: string, hasBuyAction: boolean): string {
+  return mainActionBlock || shortage || (!hasBuyAction ? "这张牌暂不可购买" : "");
+}
+
+export function formatSelectedReserveBlock(params: {
+  reserveBlock: string;
+  isBlindDeckEmpty: boolean;
+  hasReserveAction: boolean;
+}): string {
+  return (
+    params.reserveBlock ||
+    (params.isBlindDeckEmpty ? "这个牌堆已空" : "") ||
+    (!params.hasReserveAction ? "这张牌暂不可预留" : "")
+  );
+}
+
+export function formatTakeGuide(params: {
+  mainActionBlock: string;
+  hasTakeActions: boolean;
+  pairPicked: boolean;
+  hasTakeChoice: boolean;
+  draftLength: number;
+  canPickFirstDraft: boolean;
+  maxDistinct: number;
+}): string {
+  if (params.mainActionBlock) return params.mainActionBlock;
+  if (!params.hasTakeActions) return "宝石池已没有可取的彩石，请选择其他行动。";
+  if (params.pairPicked) return "同色两枚已选齐，可确认拿取或点盘中宝石撤回。";
+  if (params.hasTakeChoice) {
+    return params.draftLength === 1 && params.canPickFirstDraft
+      ? "可确认拿取一枚，或再选一枚同色。"
+      : "可确认拿取。点盘中宝石可撤回。";
+  }
+  if (!params.draftLength) {
+    return params.maxDistinct < 3
+      ? `池中只剩 ${params.maxDistinct} 种颜色，每色可拿一枚。`
+      : "可取三色各一，或在库存至少四枚的一色取两枚。";
+  }
+  return params.draftLength === 1 && params.canPickFirstDraft
+    ? "可再取一枚同色，或继续选其他颜色。"
+    : `再选 ${params.maxDistinct - params.draftLength} 种不同颜色。`;
+}
+
+export function formatPickBlock(params: {
+  color: number;
+  mainActionBlock: string;
+  pairPicked: boolean;
+  draftLength: number;
+  bankCount: number;
+  colorDraftCount: number;
+  takeGuide: string;
+}): string {
+  if (params.mainActionBlock) return params.mainActionBlock;
+  if (params.pairPicked) return "已选两枚同色，本回合不能再拿第三枚。";
+  if (params.draftLength === 3) return "称量盘已选满三枚。点盘中宝石可撤回。";
+  if (!params.bankCount) return `${colors[params.color]}已取空。`;
+  if (params.colorDraftCount && params.draftLength > 1) return "不同颜色各限一枚。点盘中宝石可撤回。";
+  if (params.colorDraftCount && params.bankCount < 4) {
+    return `${colors[params.color]}拿取前只有 ${params.bankCount} 枚，至少有 4 枚才能双取。`;
+  }
+  return params.takeGuide;
+}
+
+export function formatCostText(counts: readonly number[]): string {
+  return counts.flatMap((count, color) => (count ? [`${colors[color]} ${count}`] : [])).join("、");
+}
+
+export function formatCardAriaLabel(card: Card, affordable?: boolean): string {
+  const cost = formatCostText(card.cost) || "免费";
+  const bonus = card.bonus >= 0 ? `，永久${colors[card.bonus]}折扣` : "";
+  const buyable = affordable ? "，可直接购买" : "";
+  return `${card.name}，声望 ${card.points}，原价 ${cost}${bonus}${buyable}`;
+}
+
+export function formatMarketCardTitle(card: Card, affordable: boolean): string {
+  return affordable ? "绿光牌：现在就能买" : `${card.name} · 点击检视`;
+}
+
+export function formatReserveCardTitle(card: Card, affordable: boolean): string {
+  return affordable ? "绿光预留牌：现在就能买" : card.name;
+}
+
+export function formatReservePillText(reserveFull: boolean, count: number): string {
+  return reserveFull ? TABLE_COPY.slots.reserveFullPill : `${count}/3`;
+}
+
+export function formatReservePillTitle(reserveFull: boolean, count: number): string {
+  return reserveFull ? TABLE_COPY.slots.reserveFullTitle : `预留槽 ${count}/3`;
+}
+
+export function formatReservePillAria(reserveFull: boolean, count: number): string {
+  return reserveFull ? "预留已满 3 张" : `已预留 ${count} 张，上限 3 张`;
+}
+
+export function formatBankStoneAria(params: {
+  color: number;
+  isGold: boolean;
+  count: number;
+  canPick: boolean;
+}): string {
+  if (params.isGold) {
+    return `预留一张牌，${params.count ? `黄金 ${params.count}` : "无黄金"}`;
+  }
+  return `${colors[params.color]}，余 ${params.count} 枚${params.canPick ? "" : "，查看取石限制"}`;
+}
+
+export function formatBankStoneTitle(color: number, isGold: boolean): string {
+  return isGold ? TABLE_COPY.dock.goldReserveButtonTitle : `${colors[color]} · 点击放入称量盘`;
+}
+
+export function formatBankStoneLabel(color: number, isGold: boolean, count: number): string {
+  if (isGold) return `预留一张牌 · ${count ? `金 ${count}` : "无黄金"}`;
+  return `${colors[color]} ×${count}`;
+}
+
+export function formatNobleRequirement(color: number, owned: number, required: number): string {
+  return `${colors[color]} · 已有 ${owned} / 需要 ${required}`;
+}
+
+export function formatNobleAriaLabel(name: string): string {
+  return `${name}，${NOBLE_FAME_TEXT}，查看领取门槛`;
+}
+
+export function formatRecentAction(seatName: string, label: string): string {
+  return `${seatName} · ${label}`;
+}
+
+export function formatRecentActionTitle(seatName?: string, label?: string): string {
+  return seatName && label ? `最近：${seatName} · ${label}` : "展开行动记录";
+}
+
+export function formatPrestigeGap(scoreDiff: number): string {
+  if (scoreDiff > 0) return `落后 ${scoreDiff}`;
+  if (scoreDiff < 0) return `领先 ${-scoreDiff}`;
+  return "持平 0";
+}
+
+export function formatVisibleReserveTitle(card: Card): string {
+  return `${card.name} · ${TABLE_COPY.rivalModal.visibleTag} · 声望 ${card.points}`;
+}
+
+export function formatBoughtCardTitle(card: Card): string {
+  const price = card.cost.reduce((total, count) => total + count, 0);
+  const cost = price ? `需 ${price} 宝石` : "免费";
+  return `${card.name} · 声望 ${card.points} · ${cost}`;
+}
+
+export function formatSeatAriaSummary(params: {
+  name: string;
+  score: number;
+  totalChips: number;
+  bought: number;
+  reserveCount: number;
+  statusText?: string;
+  isSelf?: boolean;
+}): string {
+  const statusPart = params.statusText ? `，${params.statusText}` : "";
+  const actionPart = params.isSelf ? "" : `，${TABLE_COPY.seatTray.inspectHint}`;
+  return `${params.name}，声望 ${params.score}，筹码 ${params.totalChips} 枚，已购 ${params.bought} 张，预留 ${params.reserveCount} 张${statusPart}${actionPart}`;
+}
+
+export function formatSeatTitle(name: string, statusText?: string, isSelf?: boolean): string {
+  if (isSelf) return name + (statusText ? ` · ${statusText}` : "");
+  return `${name} · ${TABLE_COPY.seatTray.inspectHint}`;
+}

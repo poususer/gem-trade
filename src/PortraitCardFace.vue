@@ -24,13 +24,10 @@ const hasCost = computed(() => props.card.cost.some((count) => count > 0));
       :style="{ backgroundImage: 'url(' + artUrl + ')' }"
       aria-hidden="true"
     ></span>
-    <span class="pt-face__band" aria-hidden="true"></span>
-    <span v-if="card.points > 0" class="dl-fame pt-face__fame" :title="'声望 ' + card.points">
-      {{ card.points }}
-    </span>
+    <span class="dl-fame">声望 {{ card.points }}</span>
     <img
       v-if="card.bonus >= 0"
-      class="dl-bonus pt-face__bonus"
+      class="dl-bonus"
       :src="gemImages[card.bonus]"
       :title="'永久' + colors[card.bonus] + '折扣'"
       alt=""

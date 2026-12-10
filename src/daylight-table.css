@@ -306,17 +306,32 @@
   padding: 4px 9px 4px 8px;
   overflow: hidden;
   text-align: left;
+  cursor: pointer;
   background: linear-gradient(118deg, #fffdf4, #f4e8d3 58%, #eadcc0);
   border: 1px solid #bca681;
   box-shadow: inset 0 0 0 2px #fbf3e3, 0 2px 3px #3c2b191c;
   border-radius: 4px 10px;
+  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease, background-image .18s ease;
 }
-:is(.dl-table, .pt-table) .dl-seat.dl-self-seat {
+:is(.dl-table, .pt-table) .dl-seat.dl-self-seat,
+:is(.dl-table, .pt-table) .dl-seat.dl-self-seat:disabled {
+  opacity: 1;
+  color: var(--dl-ink);
   cursor: default;
+}
+:is(.dl-table, .pt-table) .dl-seat:not(.dl-self-seat):hover {
+  border-color: #9e773c;
+  background: linear-gradient(118deg, #fffef8, #f7ecd6 58%, #eedfc1);
+  box-shadow: inset 0 0 0 2px #fff7e6, 0 4px 10px #3c2b192e;
+  transform: translateY(-1.5px);
 }
 :is(.dl-table, .pt-table) .dl-active-seat {
   border-color: #6d9a86;
   box-shadow: inset 0 0 0 2px #d9e7d8, 0 2px 4px #3c2b191c;
+}
+:is(.dl-table, .pt-table) .dl-seat.dl-active-seat:not(.dl-self-seat):hover {
+  border-color: #4f856e;
+  box-shadow: inset 0 0 0 2px #d9e7d8, 0 4px 10px #2a4a3a2e;
 }
 .dl-seat-identity {
   display: grid;
@@ -646,8 +661,8 @@
   border-bottom: 1px solid #af885d;
   background: #faf0dbf0;
 }
-.dl-cap small { display: flex; align-items: center; gap: 6px; color: #33594c; }
-.dl-cap i { width: 13px; height: 8px; border: 2px solid #297366; border-radius: 2px; }
+.dl-affordable-legend { display: flex; align-items: center; gap: 6px; color: #33594c; }
+.dl-affordable-legend i { width: 13px; height: 8px; border: 2px solid #297366; border-radius: 2px; }
 .dl-market { display: grid; grid-template-rows: repeat(3, minmax(0, 1fr)); min-height: 0; background: #e8dac1; }
 .dl-shelf {
   position: relative;
@@ -670,7 +685,7 @@
   background: var(--dl-wood);
   pointer-events: none;
 }
-.dl-table .dl-deck,
+:is(.dl-table, .pt-table) .dl-deck,
 .dl-card-ghost.dl-deck {
   position: relative;
   display: grid;
@@ -685,13 +700,13 @@
   box-shadow: 2px 2px #d4b889, 4px 4px #967e64;
   font: 600 16px Georgia, STSong, serif;
 }
-.dl-shelf > .dl-deck { align-self: center; height: 65%; }
+:is(.dl-table, .pt-table) :is(.dl-shelf, .pt-shelf) > .dl-deck { align-self: center; height: 65%; }
 .dl-deck[data-tier="1"] { --dl-back-color: #825b49; }
 .dl-deck[data-tier="0"] { --dl-back-color: #577077; }
-.dl-table button.dl-deck:hover:enabled:not(.dl-inspected-slot),
-.dl-table .dl-deck,
+:is(.dl-table, .pt-table) button.dl-deck:hover:enabled:not(.dl-inspected-slot),
+:is(.dl-table, .pt-table) .dl-deck,
 .dl-card-ghost.dl-deck { background-color: var(--dl-back-color, #4d6655); }
-.dl-table button.dl-deck.dl-deck-blind-ready {
+:is(.dl-table, .pt-table) button.dl-deck.dl-deck-blind-ready:not(.dl-inspected-slot) {
   cursor: pointer;
   outline: 1px solid #d8bb78;
   outline-offset: -1px;
@@ -701,14 +716,14 @@
     2px 2px #d4b889,
     4px 4px #967e64;
 }
-.dl-table button.dl-deck.dl-deck-blind-ready:hover:enabled {
+:is(.dl-table, .pt-table) button.dl-deck.dl-deck-blind-ready:not(.dl-inspected-slot):hover:enabled {
   transform: translateY(-2px);
   box-shadow:
     0 0 0 1px rgba(255, 247, 213, 0.7),
     0 0 22px rgba(255, 216, 128, 0.62),
     3px 5px 10px rgba(55, 36, 16, 0.34);
 }
-.dl-table .dl-deck small,
+:is(.dl-table, .pt-table) .dl-deck small,
 .dl-card-ghost.dl-deck small { display: block; color: #fff5d7; font: 10px/1.2 "Microsoft YaHei", sans-serif; }
 .dl-deck-face { text-align: center; }
 :is(.dl-table, .pt-table) .dl-reserve-ready { outline: 1px solid #267361; outline-offset: -1px; }
@@ -730,12 +745,12 @@
   box-shadow: 0 2px 5px #3a291757;
   transition: box-shadow .22s ease, transform .18s ease, border-color .18s ease;
 }
-.dl-table button:is(.dl-card, .dl-deck):hover:enabled { transform: none; }
-.dl-table .dl-market button.dl-card:not(.dl-inspected-slot):hover:enabled,
-.dl-table .dl-market button.dl-card:not(.dl-inspected-slot):focus-visible {
+:is(.dl-table, .pt-table) button:is(.dl-card, .dl-deck):hover:enabled { transform: none; }
+:is(.dl-table, .pt-table) :is(.dl-market, .pt-market) button.dl-card:not(.dl-inspected-slot):hover:enabled,
+:is(.dl-table, .pt-table) :is(.dl-market, .pt-market) button.dl-card:not(.dl-inspected-slot):focus-visible {
   transform: translateY(-2px);
 }
-.dl-table button.dl-card:not(.dl-inspected-slot):is(:hover, :focus-visible) {
+:is(.dl-table, .pt-table) button.dl-card:not(.dl-inspected-slot):is(:hover, :focus-visible) {
   box-shadow: 0 4px 12px #3826124d;
 }
 :is(.dl-table, .pt-table) .dl-card.dl-affordable:not(.dl-inspected-slot),
@@ -778,7 +793,7 @@
   0%, 100% { opacity: .55; }
   50% { opacity: 1; }
 }
-.dl-reduced-motion .dl-card.dl-affordable:not(.dl-inspected-slot)::after {
+:is(.dl-reduced-motion, .pt-reduced-motion) .dl-card.dl-affordable:not(.dl-inspected-slot)::after {
   animation: none;
   background: none;
   border: 2px solid #0d8f6c;
@@ -788,7 +803,7 @@
   padding: 0;
   inset: -4px;
 }
-.dl-reduced-motion .dl-card.dl-affordable:not(.dl-inspected-slot)::before {
+:is(.dl-reduced-motion, .pt-reduced-motion) .dl-card.dl-affordable:not(.dl-inspected-slot)::before {
   animation: none;
   opacity: 1;
 }
@@ -801,7 +816,7 @@
   box-shadow: inset 0 3px 8px #4a301638, inset 0 1px 2px #4a301624;
 }
 .dl-inspected-slot > :is(.dl-art, .dl-deck-face) { visibility: hidden; }
-.dl-table .dl-card.dl-refill-pending {
+:is(.dl-table, .pt-table) .dl-card.dl-refill-pending {
   border: 1px dashed #ac9370;
   background:
     radial-gradient(ellipse at 50% 42%, rgba(250, 242, 220, 0.68), rgba(218, 200, 165, 0.4)),
@@ -809,7 +824,7 @@
   box-shadow: inset 0 2px 5px #6a552f26;
   pointer-events: none;
 }
-.dl-table .dl-card.dl-refill-pending > .dl-art {
+:is(.dl-table, .pt-table) .dl-card.dl-refill-pending > .dl-art {
   visibility: hidden;
 }
 .dl-card-ghost {
@@ -1013,16 +1028,21 @@
 .dl-noble .dl-cost img { width: 12px; height: 12px; }
 .dl-nobles > .dl-empty { grid-column: 1/-1; align-self: center; text-align: center; }
 .dl-bank { display: grid; grid-template: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); gap: 2px; min-height: 0; }
-.dl-table .dl-stone {
+:is(.dl-table, .pt-table) .dl-stone {
   display: grid;
   justify-items: center;
   align-content: center;
   min-width: 0;
   min-height: 0;
   padding: 0 1px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 12px;
   background: radial-gradient(ellipse at 50% 59%, #8f9c8270, transparent 62%);
+  transition: border-color .18s ease, background .18s ease;
+}
+:is(.dl-table, .pt-table) .dl-stone.is-pickable:hover:enabled {
+  border-color: #c9b68f;
+  background: radial-gradient(ellipse at 50% 55%, #fff6dca8, transparent 68%);
 }
 .dl-bank-gem {
   display: grid;
@@ -1051,7 +1071,8 @@
   min-height: 0;
   padding: 6px;
 }
-.dl-workbench.is-mine {
+.dl-workbench.is-mine,
+.pt-bottom.is-mine > .dl-sample {
   border-color: #d39b3a;
   box-shadow:
     inset 0 1px 1px #fff4d9,
@@ -1732,11 +1753,11 @@
   from { opacity: 0; transform: translate3d(0, 3px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
-.dl-reduced-motion :is(.dl-inspection-actions, .dl-controls, .dl-phase) {
+:is(.dl-reduced-motion, .pt-reduced-motion) :is(.dl-inspection-actions, .dl-controls, .dl-phase) {
   animation-name: dl-panel-fade-only;
   animation-duration: 140ms;
 }
-.dl-reduced-motion :is(.dl-turn.is-mine, .dl-workbench.is-mine) {
+:is(.dl-reduced-motion, .pt-reduced-motion) :is(.dl-turn.is-mine, .dl-workbench.is-mine, .pt-bottom.is-mine > .dl-sample) {
   animation: none;
 }
 @keyframes dl-panel-fade-only {
@@ -1785,10 +1806,10 @@
 .dl-sheet.dl-sheet-closing::backdrop {
   animation: dl-backdrop-leave 170ms ease-in both;
 }
-.dl-reduced-motion .dl-sheet[open] {
+:is(.dl-reduced-motion, .pt-reduced-motion) .dl-sheet[open] {
   animation: dl-panel-fade-only 150ms ease-out both;
 }
-.dl-reduced-motion .dl-sheet.dl-sheet-closing {
+:is(.dl-reduced-motion, .pt-reduced-motion) .dl-sheet.dl-sheet-closing {
   animation: dl-backdrop-leave 130ms ease-in both;
 }
 @keyframes dl-sheet-enter {
@@ -1809,7 +1830,7 @@
 }
 .dl-sheet::backdrop { background: #29281d66; }
 .dl-sheet-close { float: right; margin: -1px 0 5px 8px; }
-.dl-table .dl-sheet.dl-sheet-noble { padding-top: 14px; }
+:is(.dl-table, .pt-table) .dl-sheet.dl-sheet-noble { padding-top: 14px; }
 .dl-sheet-noble .dl-sheet-close {
   position: absolute;
   top: 8px;
@@ -1818,10 +1839,10 @@
   float: none;
   margin: 0;
 }
-.dl-table .dl-sheet.dl-sheet-noble h2 { margin-right: 66px; }
-.dl-table .dl-sheet h2 { margin-bottom: 10px; }
-.dl-table .dl-sheet h3 { margin-top: 10px; }
-.dl-table .dl-sheet p { margin: 5px 0; line-height: 1.5; }
+:is(.dl-table, .pt-table) .dl-sheet.dl-sheet-noble h2 { margin-right: 66px; }
+:is(.dl-table, .pt-table) .dl-sheet h2 { margin-bottom: 10px; }
+:is(.dl-table, .pt-table) .dl-sheet h3 { margin-top: 10px; }
+:is(.dl-table, .pt-table) .dl-sheet p { margin: 5px 0; line-height: 1.5; }
 .dl-sheet table { width: 100%; margin: 8px 0; table-layout: fixed; border-collapse: collapse; text-align: center; }
 .dl-sheet :is(th, td) { padding: 4px; border-bottom: 1px solid #d3c8b7; overflow-wrap: anywhere; }
 .dl-sheet th[scope="rowgroup"] { color: var(--dl-quiet); text-align: left; }
@@ -2474,7 +2495,12 @@
 .dl-log { margin: 0; padding: 0; list-style: none; }
 .dl-log li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 5px 0; border-bottom: 1px solid #e0d4be; }
 .dl-result-actions { margin-top: 12px; }
-.dl-result-note { margin-top: 6px; text-align: center; font-size: 12px; color: var(--dl-quiet); }
+:is(.dl-table, .pt-table) .dl-sheet .dl-result-note {
+  margin-top: 6px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--dl-quiet);
+}
 
 @media (min-width: 761px) and (max-width: 1050px) {
   .dl-table .dl-seat { grid-template-columns: 76px minmax(0, 1fr); padding: 4px 6px; gap: 4px; }
@@ -2746,11 +2772,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dl-table *, .dl-table *::before, .dl-table *::after {
+  :is(.dl-table, .pt-table) *,
+  :is(.dl-table, .pt-table) *::before,
+  :is(.dl-table, .pt-table) *::after,
+  .dl-sheet::backdrop {
     transition: none !important;
     animation: none !important;
   }
-  .dl-table .dl-card.dl-affordable:not(.dl-inspected-slot)::after {
+  :is(.dl-table, .pt-table) .dl-card.dl-affordable:not(.dl-inspected-slot)::after {
     animation: none;
     background: none;
     border: 2px solid #0d8f6c;

@@ -18,11 +18,12 @@
 
 - `App.vue`：应用壳层。维护 WebSocket、房间状态、模型配置弹层、音效状态，维护持久化牌桌布局模式（`portrait` / `horizontal`，`atelier-table-layout` 记忆，默认 `portrait`）并支持局内一键切换横/竖版不丢状态不断线，把服务端事件交给当前牌桌与 `TableStage` 播放入口。
 - `PortraitTable.vue`：V2 竖卡牌桌。无顶栏；左侧为三层竖版市场牌架、竖列六叠宝石池与同宽拉长称量盘（原样复用 `.dl-sample`，保留 1:1 竖卡审视位）；右侧合并竖栏依次为全员席位（直接复用 `RivalSeatTray.vue`，当前玩家放第 1 位，点击对手打开 `RivalPortraitModal`）、贵族区（直接复用 `.dl-cameos` / `.dl-nobles`）、牌桌菜单与「切换横版」按钮，以及移至最下方的三槽预留区（`.dl-reserves`）；对 `App.vue` 暴露逐事件展示态接口。
-- `DaylightTable.vue`、`daylight-table.css`：横版「日光橱窗」牌桌。支持与竖版互切，顶栏外露「玩法指南」「交给 AI 托管」「切换竖版」与静音图标，折叠菜单仅保留动画风格切换；同步具备我方回合暖金呼吸高亮、`.dl-affordable` 青翠流光绿边与统一称量盘二次确认盲留流程。
-- `PortraitCardFace.vue`：统一竖版卡面，顶部显示声望与永久折扣，底部显示名称与宝石费用。
+- `DaylightTable.vue`、`daylight-table.css`：横版「日光橱窗」牌桌及双版共用样式。顶栏外露玩法指南、AI 托管、布局切换与静音。横竖版共享牌背材质、声望与折扣徽章、可买流光、审视槽与补牌槽、席位悬停、我方回合暖金呼吸及弹层与减弱动效规则。
+- `table-copy.ts`：横竖牌桌及对手详情共用的文案和格式化函数，覆盖回合与行动提示、盲留、贵族、规则、结算以及控件的无障碍文案。
+- `PortraitCardFace.vue`：竖版卡面。顶部插画上直接显示共用声望徽章与圆形永久折扣徽章，底部按竖卡宽度排布名称与宝石费用。
 - `RivalSeatTray.vue`：席位信息条组件，同时服务横版对手栏与竖版右侧全员席位（含当前玩家第 1 位，己方禁用冗余预留锚点与对手弹层文案）。
 - `RivalPortraitModal.vue`：竖版对手详情弹层，按六色对照筹码/折扣，并按五色竖卡叠放展示公开已购牌、明留/盲留与贵族。
-- `portrait-table.css`：竖卡牌桌、卡面、动画状态和响应式布局样式。桌面基线为 `1366×768` 与 `1920×1080` 单屏无溢出、市场/牌堆/审视槽共享 5:7 尺寸；手机基线为 `390×844` 纵向重排且无横向溢出。
+- `portrait-table.css`：竖版牌架、卡面布局、竖栏及响应式样式。桌面基线为 `1366×768` 与 `1920×1080` 单屏无溢出。市场牌与审视槽共享 5:7 尺寸，牌堆位于窄列并以牌架高度的 65% 垂直居中。手机基线为 `390×844` 纵向重排且无横向溢出。
 - `LobbyView.vue`、`HomeLanding.vue`：大厅与落地页；`ModelConfigModal.vue`、`room-code.ts`：本机模型配置和房间邀请辅助。
 
 ### `src/anim/`
@@ -90,9 +91,9 @@ interface TransitionEvent {
 ## 3. 关键设计取舍
 
 - **正版桌面规则**：使用 90 张发展牌（I/II/III 级各 40/30/20）与 10 张贵族候选池；每局按人数取 `玩家数 + 1` 位贵族。2/3/4 人每色普通宝石分别为 4/5/7，黄金固定 5，终局声望目标 15。
-- **固定竖卡比例与双模组件复用**：竖版市场 12 张、3 个牌堆与称量盘 1:1 审视卡位共享同一 `5:7` 宽高；底部称量盘（`.dl-sample`）拉长对齐上方“牌阵 + 宝石池”总宽。右侧竖栏复用横版 `RivalSeatTray`（当前玩家放第 1 位，紧随 3 名对手）、`.dl-cameos` / `.dl-nobles` 贵族区、菜单与「切换横版」按钮，以及移至最下方的三槽 `.dl-reserves` 预留区；桌面端宽度在 `340–380px` 间伸缩，1366×768 / 1920×1080 单屏不溢出。
+- **固定竖卡比例与双模组件复用**。竖版市场 12 张发展牌与称量盘 1:1 审视卡位共用 `5:7` 宽高。3 个牌堆使用横版的窄牌背，底部称量盘（`.dl-sample`）对齐上方牌阵和宝石池的总宽。右侧竖栏依次为玩家席位、贵族、菜单与布局切换按钮、三槽预留区，桌面宽度在 `340–380px` 间伸缩。横竖版共用 `RivalSeatTray`，竖版把本方席位置于首位并禁用点击。
 - **逐事件推进**：动画队列不追赶服务端最终快照，而是消费有序事件； `StagedMarketTracker` 保存事件前市场， `TransitionQueue` 负责排队、压缩、清理与重连游标。游戏状态永远不会被动画异常阻塞。
-- **无教程自然引导与统一盲留流程**：横竖版均不增加强制教学流程；可购买牌统一具备青翠流动光边（`pt-flow` / `dl-flow`），横版我方回合增加暖金呼吸提示，贵族说明弹层收紧顶部留白并以短句说明“靠永久折扣自动来访、无需宝石购买”。点击牌堆统一将牌背滑飞入称量盘进入二次确认态，确认后再飞入预留区（取消则退回牌堆）。
+- **自然引导与统一盲留流程**。横竖版都以 `dl-flow` 青翠流光标记可买牌，以暖金呼吸标记我方回合。贵族说明使用同一短句解释永久折扣门槛。点击牌堆会让牌背滑入称量盘，确认后飞入预留区，取消后退回牌堆。
 - **本地优先的安全边界**：模型密钥管理只在本机 REST 界面完成；联机房间只同步模型可用性与公开配置视图。房间状态保存在内存，不引入账号或数据库。
 
 ## 4. 本地开发、测试与构建
@@ -126,3 +127,4 @@ npm start
 | 2026-12-10 | 竖卡牌桌改为无顶栏“左侧四层牌桌 + 右侧合并竖栏”，市场/牌堆/称量槽/预留槽统一 5:7，并补齐 390×844 手机重排 | `src/PortraitTable.vue`、`src/PortraitTray.vue`、`src/portrait-table.css`、`test/card-glide-polish.test.js` | `vue-tsc --noEmit`、`npm test`、`npm run build`、18094 无头 Edge 三端实拍与几何/console/pageerror 检查 |
 | 2026-12-10 | 右栏改为“我的声望 + 工坊 → 三席对手 → 贵族 → 菜单”，加宽至 340–380px 并放大双方六格宝石信息；称量盘、预留区与右栏统一暖胡桃木纹，贵族区复用联机版双列徽章，说明弹层收紧留白与文案 | `src/PortraitTable.vue`、`src/portrait-table.css`、`test/card-glide-polish.test.js`、`docs/ARCHITECTURE.md` | `vue-tsc --noEmit`、`npm test`、`npm run build`、18094 无头 Edge 实拍与几何/console/pageerror 检查 |
 | 2026-12-10 | 补修横版回合暖金呼吸、`.dl-affordable` 流光绿边、贵族说明与顶栏外露；接入横竖版持久化一键切换；竖版复用 `RivalSeatTray`、`.dl-sample`、`.dl-cameos` 并将预留区移至右栏最下方且拉长称量盘；横竖版统一称量盘二次确认盲留流程 | `src/App.vue`、`src/DaylightTable.vue`、`src/daylight-table.css`、`src/RivalSeatTray.vue`、`src/PortraitTable.vue`、`src/portrait-table.css` | `vue-tsc --noEmit`、`npm test`、`npm run build`、18094 无头 Edge 1366×768 横竖版实拍与一键切换检查 |
+| 2026-12-10 | 横竖版共用牌桌文案、卡面徽章、紧凑牌堆与交互状态，竖版恢复我方回合暖金呼吸与对手席位悬停，自己席位禁点 | `src/table-copy.ts`、双版牌桌与对手组件、`src/daylight-table.css`、`src/portrait-table.css` | `vue-tsc --noEmit`、`npm test`、`npm run build`、18094 无头 Edge 1366×768 双版实拍 |
