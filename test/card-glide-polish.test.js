@@ -65,7 +65,7 @@ test("PortraitTable 支持双向交错切牌、快速打断接管、清空称量
   assert.doesNotMatch(tableSrc, /confirmBlindReserve/);
 });
 
-test("竖卡牌桌：盲留一键直留、青边翡翠光边、轮到你了提示与情境微提示均已落地", async () => {
+test("竖卡牌桌：无顶栏、右侧合并栏、严格四层 5:7 与手机重排均已落地", async () => {
   const tableSrc = await readFile(
     new URL("../src/PortraitTable.vue", import.meta.url),
     "utf8",
@@ -80,8 +80,10 @@ test("竖卡牌桌：盲留一键直留、青边翡翠光边、轮到你了提�
   assert.match(tableSrc, /预留槽已满 3\/3/);
   assert.doesNotMatch(tableSrc, /盲留确认态/);
 
-  // 12 张发展牌为标准桌游竖版比例
+  // 12 张发展牌、3 个牌堆、称量槽与预留槽共享同一 5:7 尺寸。
   assert.match(css, /--pt-card-w:\s*calc\(var\(--pt-card-h\)\s*\*\s*5\s*\/\s*7\)/);
+  assert.match(css, /grid-template-columns:\s*repeat\(3, var\(--pt-card-w\)\)/);
+  assert.match(css, /\.pt-dish-slot\s*\{[\s\S]*width:\s*var\(--pt-card-w\);[\s\S]*height:\s*var\(--pt-card-h\)/);
 
   // 青翠动态流动光边 + 减弱动效下的静态高对比双光边
   assert.match(css, /\.pt-card\.is-affordable::after/);
@@ -90,21 +92,27 @@ test("竖卡牌桌：盲留一键直留、青边翡翠光边、轮到你了提�
   assert.match(css, /pt-reduced-motion \.pt-card\.is-affordable::after/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
 
-  // 回合提示：轮到自己暖金呼吸 + 「轮到你了」浮标；对手席位聚焦边框
-  assert.match(tableSrc, /轮到你了/);
-  assert.match(tableSrc, /pt-turn-flag/);
-  assert.match(css, /pt-bench-breathe/);
-  assert.match(css, /\.pt-seat\.is-active/);
+  // 彻底移除顶栏、中间提示行与「轮到你了」浮标，由右侧当前席位自然高亮。
+  assert.doesNotMatch(tableSrc, /轮到你了吗?/);
+  assert.doesNotMatch(tableSrc, /pt-turn-flag/);
+  assert.doesNotMatch(tableSrc, /class="pt-top"/);
+  assert.match(css, /\.pt-self\.is-active/);
+  assert.match(css, /\.pt-rival-card\.is-active/);
 
-  // 左上角我的声望
+  // 右侧合并竖栏：我的声望、六格工坊、贵族、三席对手与菜单。
   assert.match(tableSrc, /我的声望/);
-  assert.match(tableSrc, /pt-prestige/);
+  assert.match(tableSrc, /class="pt-left"/);
+  assert.match(tableSrc, /class="pt-right-rail"/);
+  assert.match(tableSrc, />贵族 · 凑折扣</);
+  assert.match(tableSrc, />对手席位</);
+  assert.match(tableSrc, /☰ 牌桌菜单/);
+  assert.match(css, /grid-template-rows:\s*auto auto auto minmax\(0, 1fr\) auto/);
 
-  // 情境微提示条
-  assert.match(tableSrc, /microHint/);
-  assert.match(tableSrc, /拿 3 颗不同色 \/ 2 颗同色宝石，或点击绿光牌购买、点击牌堆盲留/);
-  assert.match(tableSrc, /再选 1 颗不同色宝石即可确认拿取/);
-  assert.match(tableSrc, /宝石上限 10 颗，请点击下方筹码归还至 10 颗/);
+  // 左侧上方保持三排牌架 + 竖列 6 叠宝石池，左上方底部与牌阵同宽。
+  assert.match(tableSrc, /class="pt-bank-col"/);
+  assert.match(tableSrc, /:data-bank-color="color"/);
+  assert.match(css, /\.pt-bottom\s*\{[\s\S]*width:\s*var\(--pt-stage-w\)/);
+  assert.match(css, /min-height:\s*calc\(var\(--pt-card-h\) \+ 24px\)/);
 
   // 贵族门槛使用微型竖版宝石卡印章而非圆形筹码，并显示实时进度
   assert.match(tableSrc, /nobleRequirements/);
@@ -120,6 +128,10 @@ test("竖卡牌桌：盲留一键直留、青边翡翠光边、轮到你了提�
   assert.match(tableSrc, /行动记录/);
   assert.match(tableSrc, /pt-menu__options/);
   assert.match(tableSrc, /emit\('copy-invite'\)/);
+
+  // 手机纵向重排并禁止横向溢出。
+  assert.match(css, /@media \(max-width: 820px\)/);
+  assert.match(css, /overflow-x:\s*hidden/);
 });
 
 test("全仓 src/ 不再出现「60fps」文案", async () => {

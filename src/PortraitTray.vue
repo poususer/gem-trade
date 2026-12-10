@@ -110,7 +110,7 @@ onBeforeUnmount(() => {
         }"
         :title="'手中宝石总数 ' + totalChips + ' / 10 枚（回合末上限 10 枚）'"
         :aria-label="'手中宝石总数 ' + totalChips + ' 枚，上限 10 枚'"
-      >{{ totalChips }}/10</span>
+      >持石 {{ totalChips }}/10</span>
     </div>
 
     <div class="pt-tray__grid" role="group" aria-label="六色宝石筹码与永久折扣">
@@ -224,20 +224,21 @@ onBeforeUnmount(() => {
 
 <style>
 .pt-gallery {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  z-index: 40;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 60;
   display: grid;
   gap: 8px;
-  width: min(460px, 92vw);
-  max-height: 70dvh;
+  width: min(460px, calc(100vw - 24px));
+  max-height: 76dvh;
   overflow: auto;
   padding: 10px 12px 12px;
   border: 1px solid #b18a4e;
   border-radius: 10px;
   background: #fffaf0fa;
-  box-shadow: 0 12px 32px #3a261240;
+  box-shadow: 0 16px 44px #3a261252;
   color: #382e25;
   font: 13px/1.25 "Microsoft YaHei", sans-serif;
 }

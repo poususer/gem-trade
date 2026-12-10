@@ -706,33 +706,17 @@ const takeGuide = computed(() => {
     : `再选 ${distinct - draft.value.length} 种不同颜色。`;
 });
 
-/* ───────────── 情境微提示条（Contextual Micro-Hint） ───────────── */
-const microHint = computed(() => {
-  if (!game.value) return "";
-  if (game.value.done) return "对局已结束，可查看结算或再开一局";
-  if (!props.online) return turnStatus.value;
-  if (fault.value) return "AI 行动暂停，房主可在上方横幅选择救援方式";
-  if (!isMyTurn.value) return `轮到 ${seatName(game.value.turn)} 行动，请稍候`;
-  if (isAway.value) return "当前席位由 AI 托管，点击「收回席位」即可自己出手";
-  if (game.value.phase === "return") {
-    return `宝石上限 10 颗，请点击下方筹码归还至 10 颗（还需归还 ${overflow.value} 颗）`;
-  }
-  if (game.value.phase === "goal") return "贵族已达标，请点击下方按钮领取贵族";
-  if (inspecting.value) return "确认无误后点「购买」或「预留」；点「返回取石」可继续拿宝石";
-  if (reserveMode.value) return "预留模式：点市场明牌一键预留，或点左侧牌堆盲留";
-  if (!draft.value.length) {
-    return "拿 3 颗不同色 / 2 颗同色宝石，或点击绿光牌购买、点击牌堆盲留";
-  }
-  if (draft.value.length === 1) {
-    const color = draft.value[0];
-    const canDouble = canPick(color);
-    return canDouble
-      ? `再选 2 颗其他颜色，或再点 1 颗同色（池中需 ≥4 颗）`
-      : `再选 2 颗其他颜色即可确认拿取`;
-  }
-  if (pairPicked.value) return "同色两颗已选齐，点击「确认拿取」即可";
-  if (draft.value.length === 2) return "再选 1 颗不同色宝石即可确认拿取";
-  return "已选满 3 颗，点击「确认拿取」即可";
+const dishPanelTitle = computed(() => {
+  if (returnPhase.value) return "称量盘 · 归还宝石";
+  if (noblePhase.value) return "称量盘 · 领取贵族";
+  if (inspecting.value) return "称量盘 · 1:1 审视";
+  return "称量盘 · 取宝石";
+});
+const dishPanelMeta = computed(() => {
+  if (returnPhase.value) return `需还 ${overflow.value} 枚`;
+  if (noblePhase.value) return "选 1 位";
+  if (inspecting.value) return "5:7 原始比例";
+  return draft.value.length ? `已选 ${draft.value.length} 枚` : "0 已选";
 });
 
 function pickBlock(color: number) {
@@ -1028,9 +1012,17 @@ watch(
   { flush: "pre" },
 );
 watch([() => props.online, () => props.pending, isAway, fault], () => { hint.value = ""; });
+function onGlobalPointerDown(event: PointerEvent) {
+  if (!menuOpen.value) return;
+  if (event.target instanceof Node && menuWrap.value?.contains(event.target)) return;
+  menuOpen.value = false;
+  hostConfirm.value = null;
+}
+
 onMounted(() => {
   window.addEventListener(REFILL_ARRIVED_EVENT, onRefillArrived as EventListener);
   document.addEventListener("visibilitychange", cancelCardGlide);
+  document.addEventListener("pointerdown", onGlobalPointerDown);
   window.addEventListener("resize", cancelCardGlide);
   window.addEventListener("scroll", cancelCardGlide, { passive: true });
   window.addEventListener("keydown", onGlobalKeydown);
@@ -1038,6 +1030,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener(REFILL_ARRIVED_EVENT, onRefillArrived as EventListener);
   document.removeEventListener("visibilitychange", cancelCardGlide);
+  document.removeEventListener("pointerdown", onGlobalPointerDown);
   window.removeEventListener("resize", cancelCardGlide);
   window.removeEventListener("scroll", cancelCardGlide);
   window.removeEventListener("keydown", onGlobalKeydown);
@@ -1048,10 +1041,14 @@ onBeforeUnmount(() => {
 });
 
 function onGlobalKeydown(event: KeyboardEvent) {
-  if (event.key === "Escape") hostConfirm.value = null;
+  if (event.key === "Escape") {
+    hostConfirm.value = null;
+    menuOpen.value = false;
+  }
 }
 
-const menu = ref<HTMLDetailsElement | null>(null);
+const menuOpen = ref(false);
+const menuWrap = ref<HTMLElement | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
 const dialogClosing = ref(false);
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1081,7 +1078,8 @@ function openSheet(content: Sheet) {
   if (document.activeElement instanceof HTMLElement && !dialog.value?.contains(document.activeElement)) {
     lastTrigger.value = document.activeElement;
   }
-  if (menu.value) menu.value.open = false;
+  menuOpen.value = false;
+  hostConfirm.value = null;
   sheet.value = content;
   void nextTick(() => {
     if (dialog.value && !dialog.value.open) dialog.value.showModal();
@@ -1135,7 +1133,7 @@ watch(() => game.value?.done, (done) => {
 
 function changeControl() {
   if (!props.online || props.pending || mySeat.value?.kind !== "human" || game.value?.done) return;
-  if (menu.value) menu.value.open = false;
+  menuOpen.value = false;
   emit("send", { type: isAway.value ? "back" : "away" });
 }
 
@@ -1217,325 +1215,100 @@ defineExpose({
     class="pt-table"
     :class="{ 'pt-reduced-motion': isReducedMotion }"
   >
-    <!-- 单行超薄工具条：左上声望 / 中间对手席位 / 右侧外露按钮 -->
-    <header class="pt-top pt-rail">
-      <div
-        class="pt-prestige"
-        :title="'我的声望 ' + player.score + ' / ' + PRESTIGE_GOAL + '（先达 ' + PRESTIGE_GOAL + ' 分触发最后一轮）'"
-      >
-        <span
-          class="pt-prestige__ring"
-          :style="{ '--pt-progress': prestigeProgress }"
-          role="img"
-          :aria-label="'声望进度 ' + player.score + ' / ' + PRESTIGE_GOAL"
-        ><b class="pt-prestige__score">{{ player.score }}</b></span>
-        <span class="pt-prestige__text">
-          <strong>我的声望 {{ player.score }} / {{ PRESTIGE_GOAL }}</strong>
-          <small>第 {{ game.round }} 轮 · {{ turnStatus }}</small>
-        </span>
-        <span v-if="isFinalRound" class="pt-prestige__final">末轮</span>
-      </div>
+    <div v-if="hostStatus || fault || room.waitingSeat != null" class="pt-notices">
+      <p v-if="hostStatus" class="pt-host-status" :role="deadline == null ? 'status' : 'timer'">{{ hostStatus }}</p>
+      <section v-if="fault || room.waitingSeat != null" class="pt-rescue" aria-label="牌局救援">
+        <div class="pt-rescue__copy" role="status">
+          <template v-if="fault">
+            <strong>{{ seatName(fault.seatIndex) }} 的 AI 行动暂停</strong>
+            <span>{{ labels[fault.provider] || fault.provider }} · {{ fault.model }} · 连续失败 {{ fault.attempts }} 次</span>
+            <p class="pt-rescue__reason">{{ fault.message }}</p>
+            <span v-if="fault.retrying">正在重试当前模型…</span>
+          </template>
+          <strong v-else-if="room.waitingSeat != null">正在等待 {{ seatName(room.waitingSeat) }} 重连</strong>
+          <span v-if="!isHost">{{ fault ? '等待房主处理' : '房主可请规则 AI 代打本回合' }}</span>
+        </div>
+        <div v-if="isHost" class="pt-rescue__actions">
+          <template v-if="fault">
+            <button type="button" :disabled="rescueLocked" @click="rescue('retry')">重试当前模型</button>
+            <select
+              v-if="rescueOptions.length"
+              v-model="rescueChoice"
+              aria-label="可切换的健康模型"
+              :disabled="rescueLocked"
+            >
+              <option value="" disabled>选择可用模型</option>
+              <option v-for="choice in rescueOptions" :key="modelKey(choice)" :value="modelKey(choice)">
+                {{ labels[choice.provider] || choice.provider }} · {{ choice.model }}
+              </option>
+            </select>
+            <button v-if="rescueOptions.length" type="button" :disabled="rescueLocked || !selectedModel" @click="rescue('switch')">
+              切换模型并继续
+            </button>
+          </template>
+          <button type="button" :disabled="rescueLocked" @click="rescue('ruleTurn')">规则 AI 代打本回合</button>
+          <button v-if="fault" type="button" :disabled="rescueLocked" @click="rescue('ruleGame')">规则 AI 托管剩余对局</button>
+        </div>
+      </section>
+    </div>
 
-      <section class="pt-seats" aria-label="对手席位">
-        <button
-          v-for="rival in rivals"
-          :key="rival.seat"
-          type="button"
-          class="pt-seat"
-          :class="{ 'is-active': !game.done && game.turn === rival.seat }"
-          :title="seatName(rival.seat) + ' · 点击查看对手详情'"
-          :aria-label="seatName(rival.seat) + '，声望 ' + rival.player.score + '，已购 ' + rival.player.bought + ' 张，预留 ' + rival.player.reserve.length + ' 张，点击查看详情'"
-          @click="openSheet({ kind: 'compare', seat: rival.seat })"
-        >
-          <span
-            class="pt-seat__avatar"
-            :data-fly-anchor="'seat:' + rival.seat + ':badge'"
-            aria-hidden="true"
-          >{{ seatMonogram(rival.seat) }}</span>
-          <span class="pt-seat__body">
-            <span class="pt-seat__line">
-              <strong class="pt-seat__name" :title="seatName(rival.seat)">{{ seatName(rival.seat) }}</strong>
-              <span
-                class="pt-seat__fame"
-                :data-fly-anchor="'seat:' + rival.seat + ':honors'"
-              >★{{ rival.player.score }}</span>
-              <span v-if="seatStatus(room.seats[rival.seat])" class="pt-seat__tag">
-                {{ seatStatus(room.seats[rival.seat]) }}
-              </span>
-              <span
-                v-if="!game.done && game.turn === rival.seat"
-                class="pt-seat__thinking"
-              >{{ room.busy ? '思考中…' : '行动中' }}</span>
-            </span>
-            <span class="pt-seat__rack" aria-hidden="true">
-              <span
-                v-for="(_, color) in gemImages"
-                :key="color"
-                class="pt-seat__col"
-                :data-gem="color"
-              >
-                <span
-                  class="pt-seat__chip"
-                  :class="{ 'is-empty': !rival.player.chips[color] }"
-                  :data-gem="color"
-                  :data-fly-anchor="'seat:' + rival.seat + ':wallet:' + color"
-                  :title="colors[color] + '宝石 ' + (rival.player.chips[color] || 0)"
-                >{{ rival.player.chips[color] || '' }}</span>
-                <span
-                  v-if="color < GOLD"
-                  class="pt-seat__clasp"
-                  :class="{ 'is-empty': !rival.player.bonus[color] }"
-                  :data-gem="color"
-                  :data-fly-anchor="'seat:' + rival.seat + ':bonus:' + color"
-                  :title="colors[color] + '永久折扣 ' + (rival.player.bonus[color] || 0)"
-                >{{ rival.player.bonus[color] || '' }}</span>
+    <main class="pt-left">
+      <div class="pt-mid">
+        <!-- 3 级 × 4 列标准竖版发展牌阵 + 3 个竖版牌堆 -->
+        <section class="pt-market" aria-label="发展牌">
+          <div v-for="tier in shownTiers" :key="tier" class="pt-shelf" :data-tier="tier">
+            <button
+              type="button"
+              class="pt-deck"
+              :aria-label="grades[tier] + ' 级牌堆，剩余 ' + game.decks[tier] + ' 张' + (canBlind(tier) ? '，点击一键盲留顶牌' : '')"
+              :data-card-slot="'blind:' + tier"
+              :data-fly-anchor="'deck:' + tier"
+              :data-tier="tier"
+              :title="deckTitle(tier)"
+              :aria-disabled="!canBlind(tier)"
+              :class="{ 'is-blind-ready': canBlind(tier) }"
+              @click="blindReserve(tier)"
+            >
+              <span class="pt-deck__face">{{ grades[tier] }}<small>余 {{ game.decks[tier] }}</small></span>
+            </button>
+            <template v-for="index in shownSlots" :key="index">
+              <template v-for="card in [displayMarket[tier]?.[index]]" :key="card?.id ?? index">
+                <button
+                  v-if="card"
+                  type="button"
+                  class="pt-card"
+                  :data-card-slot="'market:' + card.id"
+                  :data-fly-anchor="'market:' + tier + ':' + index"
+                  :class="{
+                    'is-affordable': canAfford(card),
+                    'pt-inspected-slot': isSlotCarved('market:' + card.id),
+                    'pt-refill-pending': isPendingRefill(tier, index),
+                  }"
+                  :tabindex="isPendingRefill(tier, index) ? -1 : undefined"
+                  :aria-pressed="selectedCard?.id === card.id"
+                  :aria-label="card.name + '，声望 ' + card.points + '，原价 ' + (costText(card.cost) || '免费') +
+                    (card.bonus >= 0 ? '，永久' + colors[card.bonus] + '折扣' : '') +
+                    (canAfford(card) ? '，可直接购买' : '')"
+                  :title="canAfford(card) ? '绿光牌：现在就能买' : card.name + ' · 点击 1:1 审视'"
+                  @click="inspect({ kind: 'market', id: card.id }, $event)"
+                >
+                  <PortraitCardFace :card="card" :art-url="cardArt(card)" :gem-images="gemImages" />
+                  <span v-if="isSlotCarved('market:' + card.id)" class="pt-slot-label" aria-hidden="true">审视中</span>
+                </button>
                 <span
                   v-else
-                  class="pt-seat__clasp"
-                  :data-fly-anchor="'seat:' + rival.seat + ':collection'"
-                  :title="'已购发展牌 ' + rival.player.bought + ' 张'"
-                >{{ rival.player.bought }}</span>
-              </span>
-              <span class="pt-seat__backs">
-                <i
-                  v-for="slot in reserveSlots"
-                  :key="slot"
-                  class="pt-seat__back"
-                  :class="{ 'is-lit': slot < rival.player.reserve.length }"
-                  :data-fly-anchor="'seat:' + rival.seat + ':reserve:' + slot"
-                ></i>
-              </span>
-            </span>
-          </span>
-        </button>
-      </section>
-
-      <div class="pt-tools">
-        <button
-          type="button"
-          class="pt-tool"
-          title="查看玩法规则"
-          @click="openSheet({ kind: 'rules' })"
-        >玩法指南</button>
-        <button
-          v-if="mySeat?.kind === 'human' && !game.done"
-          type="button"
-          class="pt-tool"
-          :class="{ 'is-on': isAway }"
-          :disabled="!online || pending"
-          :title="isAway ? '当前由 AI 托管，点击收回自己操作' : '把席位交给 AI 托管，随时可收回'"
-          @click="changeControl"
-        >{{ isAway ? '收回席位' : '交给 AI 托管' }}</button>
-        <button
-          type="button"
-          class="pt-tool pt-tool--icon"
-          :aria-label="muted ? '开启声音' : '静音'"
-          :aria-pressed="muted"
-          :title="muted ? '开启声音' : '静音'"
-          @click="emit('toggle-muted')"
-        >{{ muted ? '🔇' : '🔊' }}</button>
-        <button
-          type="button"
-          class="pt-tool"
-          title="复制邀请链接，发给同一局域网的牌友"
-          @click="emit('copy-invite')"
-        ><span class="pt-tool__long">复制</span>邀请链接</button>
-        <button
-          type="button"
-          class="pt-tool"
-          :title="lastAction ? '最近：' + seatName(lastAction.seat) + ' · ' + lastAction.label : '展开行动记录'"
-          @click="openSheet({ kind: 'log' })"
-        >行动记录</button>
-        <div v-if="isHost" class="pt-host-controls" @keydown.esc="hostConfirm = null">
-          <button
-            type="button"
-            class="pt-tool"
-            :disabled="!online || pending"
-            title="保留当前四席配置，立刻重开一局"
-            @click="requestHostAction('restart')"
-          >重开</button>
-          <button
-            type="button"
-            class="pt-tool pt-tool--warn"
-            :disabled="!online || pending || game.done"
-            :title="game.done ? '本局已结束' : '按当前声望提前结束并结算'"
-            @click="requestHostAction('end')"
-          >结束</button>
-          <div v-if="hostConfirm" class="pt-host-confirm" role="dialog" aria-live="polite">
-            <span>{{ hostConfirm === "restart" ? "确认重开新局？" : "提前结束并结算？" }}</span>
-            <button type="button" @click="confirmHostAction">确定</button>
-            <button type="button" @click="hostConfirm = null">取消</button>
-          </div>
-        </div>
-        <!-- ⚙️ 折叠菜单：仅动画风格切换 -->
-        <details ref="menu" class="pt-menu">
-          <summary aria-label="动画风格设置" title="动画风格">⚙️</summary>
-          <div class="pt-menu__items">
-            <span class="pt-menu__title">动画风格</span>
-            <div class="pt-menu__options" role="group" aria-label="动画风格">
-              <button
-                v-for="option in ANIMATION_STYLES"
-                :key="option.id"
-                type="button"
-                :class="{ 'is-active': (animationStyle || 'gpu') === option.id }"
-                :aria-pressed="(animationStyle || 'gpu') === option.id"
-                @click="chooseAnimationStyle(option.id)"
-              >{{ option.label }}</button>
-            </div>
-            <p
-              v-if="animationStatus || (animationContextLost && animationStyle === 'gpu')"
-              class="pt-menu__status"
-              role="status"
-            >{{ animationStatus || 'GPU 已降级为 DOM 流光' }}</p>
-          </div>
-        </details>
-      </div>
-    </header>
-
-    <main class="pt-main pt-rail">
-      <div v-if="hostStatus || fault || room.waitingSeat != null" class="pt-notices">
-        <p v-if="hostStatus" class="pt-host-status" :role="deadline == null ? 'status' : 'timer'">{{ hostStatus }}</p>
-        <section v-if="fault || room.waitingSeat != null" class="pt-rescue" aria-label="牌局救援">
-          <div class="pt-rescue__copy" role="status">
-            <template v-if="fault">
-              <strong>{{ seatName(fault.seatIndex) }} 的 AI 行动暂停</strong>
-              <span>{{ labels[fault.provider] || fault.provider }} · {{ fault.model }} · 连续失败 {{ fault.attempts }} 次</span>
-              <p class="pt-rescue__reason">{{ fault.message }}</p>
-              <span v-if="fault.retrying">正在重试当前模型…</span>
+                  class="pt-vacancy"
+                  :data-fly-anchor="'market:' + tier + ':' + index"
+                  aria-hidden="true"
+                ></span>
+              </template>
             </template>
-            <strong v-else-if="room.waitingSeat != null">正在等待 {{ seatName(room.waitingSeat) }} 重连</strong>
-            <span v-if="!isHost">{{ fault ? '等待房主处理' : '房主可请规则 AI 代打本回合' }}</span>
-          </div>
-          <div v-if="isHost" class="pt-rescue__actions">
-            <template v-if="fault">
-              <button type="button" :disabled="rescueLocked" @click="rescue('retry')">重试当前模型</button>
-              <select
-                v-if="rescueOptions.length"
-                v-model="rescueChoice"
-                aria-label="可切换的健康模型"
-                :disabled="rescueLocked"
-              >
-                <option value="" disabled>选择可用模型</option>
-                <option v-for="choice in rescueOptions" :key="modelKey(choice)" :value="modelKey(choice)">
-                  {{ labels[choice.provider] || choice.provider }} · {{ choice.model }}
-                </option>
-              </select>
-              <button v-if="rescueOptions.length" type="button" :disabled="rescueLocked || !selectedModel" @click="rescue('switch')">
-                切换模型并继续
-              </button>
-            </template>
-            <button type="button" :disabled="rescueLocked" @click="rescue('ruleTurn')">规则 AI 代打本回合</button>
-            <button v-if="fault" type="button" :disabled="rescueLocked" @click="rescue('ruleGame')">规则 AI 托管剩余对局</button>
-          </div>
-        </section>
-      </div>
-
-      <!-- 3 级 × 4 列标准竖版发展牌阵 + 3 个竖版牌堆 -->
-      <section class="pt-market" aria-label="发展牌">
-        <div v-for="tier in shownTiers" :key="tier" class="pt-shelf" :data-tier="tier">
-          <button
-            type="button"
-            class="pt-deck"
-            :aria-label="grades[tier] + ' 级牌堆，剩余 ' + game.decks[tier] + ' 张' + (canBlind(tier) ? '，点击一键盲留顶牌' : '')"
-            :data-card-slot="'blind:' + tier"
-            :data-fly-anchor="'deck:' + tier"
-            :data-tier="tier"
-            :title="deckTitle(tier)"
-            :aria-disabled="!canBlind(tier)"
-            :class="{ 'is-blind-ready': canBlind(tier) }"
-            @click="blindReserve(tier)"
-          >
-            <span class="pt-deck__face">{{ grades[tier] }}<small>余 {{ game.decks[tier] }}</small></span>
-          </button>
-          <template v-for="index in shownSlots" :key="index">
-            <template v-for="card in [displayMarket[tier]?.[index]]" :key="card?.id ?? index">
-              <button
-                v-if="card"
-                type="button"
-                class="pt-card"
-                :data-card-slot="'market:' + card.id"
-                :data-fly-anchor="'market:' + tier + ':' + index"
-                :class="{
-                  'is-affordable': canAfford(card),
-                  'pt-inspected-slot': isSlotCarved('market:' + card.id),
-                  'pt-refill-pending': isPendingRefill(tier, index),
-                }"
-                :tabindex="isPendingRefill(tier, index) ? -1 : undefined"
-                :aria-pressed="selectedCard?.id === card.id"
-                :aria-label="card.name + '，声望 ' + card.points + '，原价 ' + (costText(card.cost) || '免费') +
-                  (card.bonus >= 0 ? '，永久' + colors[card.bonus] + '折扣' : '') +
-                  (canAfford(card) ? '，可直接购买' : '')"
-                :title="canAfford(card) ? '绿光牌：现在就能买' : card.name + ' · 还差一点'"
-                @click="inspect({ kind: 'market', id: card.id }, $event)"
-              >
-                <PortraitCardFace :card="card" :art-url="cardArt(card)" :gem-images="gemImages" />
-                <span v-if="isSlotCarved('market:' + card.id)" class="pt-slot-label" aria-hidden="true">审视中</span>
-              </button>
-              <span
-                v-else
-                class="pt-vacancy"
-                :data-fly-anchor="'market:' + tier + ':' + index"
-                aria-hidden="true"
-              ></span>
-            </template>
-          </template>
-        </div>
-      </section>
-
-      <aside class="pt-cabinet">
-        <section class="pt-cameos">
-          <div class="pt-cap">
-            <h2>贵族造访</h2>
-            <small>凑齐折扣自动 +3 · 无需购买</small>
-          </div>
-          <div class="pt-nobles" data-fly-anchor="noble:cabinet">
-            <button
-              v-for="goal in game.goals"
-              :key="goal.id"
-              type="button"
-              class="pt-noble"
-              :data-fly-anchor="'noble:' + goal.id"
-              :class="{ 'is-claimable': noblePhase && actionFor('goal', goal.id) }"
-              :aria-label="goal.name + '，声望 3，' +
-                nobleRequirements(goal).map((r) => colors[r.color] + ' ' + r.have + '/' + r.need).join('，')"
-              @click="openSheet({ kind: 'noble', goal })"
-              @mouseenter="nobleTip = goal.id"
-              @mouseleave="nobleTip = null"
-              @focus="nobleTip = goal.id"
-              @blur="nobleTip = null"
-            >
-              <span class="pt-noble__head">
-                <img class="dl-portrait pt-portrait" :src="nobleArt(goal)" alt="" />
-                <span class="pt-noble__name" :title="goal.name">{{ goal.name.replace(/之[印徽]$/, '') }}</span>
-                <span class="pt-noble__fame">+3</span>
-              </span>
-              <span class="pt-noble__reqs">
-                <span
-                  v-for="req in nobleRequirements(goal)"
-                  :key="req.color"
-                  class="pt-seal"
-                  :class="{ 'is-met': req.have >= req.need }"
-                  :data-gem="req.color"
-                  :title="colors[req.color] + '永久折扣 ' + req.have + ' / ' + req.need"
-                >
-                  <span class="pt-seal__card" :data-gem="req.color">
-                    <img :src="gemImages[req.color]" alt="" draggable="false" />
-                  </span>
-                  <span class="pt-seal__num">{{ req.have }}/{{ req.need }}</span>
-                  <i v-if="req.have >= req.need" class="pt-seal__check" aria-hidden="true">✓</i>
-                </span>
-              </span>
-              <span v-if="nobleTip === goal.id" class="pt-noble__tip" role="tooltip">{{ NOBLE_TIP }}</span>
-            </button>
-            <small v-if="!game.goals.length" class="pt-nobles__empty">贵族均已到访</small>
           </div>
         </section>
 
-        <section class="pt-jewels">
-          <div class="pt-cap">
-            <h2>宝石池</h2>
-            <small>点击宝石放入称量盘</small>
-          </div>
+        <!-- 竖列 6 叠宝石池（保留 Three.js 3D 宝石锚点 data-bank-color） -->
+        <section class="pt-bank-col" aria-label="宝石池">
+          <div class="pt-bank-col__head">宝石池</div>
           <div class="pt-bank">
             <button
               v-for="(src, color) in gemImages"
@@ -1560,35 +1333,239 @@ defineExpose({
                   <img :src="src" alt="" draggable="false" />
                 </slot>
               </span>
+              <span class="pt-bank-badge" aria-hidden="true">{{ bankCount(color) }}</span>
               <span
                 class="pt-stone__label"
                 :class="{ 'pt-stone__label--gold': color === GOLD }"
-              >{{ color === GOLD ? '预留 · ' + (bankCount(color) || '无') : colors[color] + ' ×' + bankCount(color) }}</span>
+              >{{ color === GOLD ? '预留' : colors[color] }}</span>
             </button>
           </div>
         </section>
+      </div>
 
-        <!-- 情境微提示条 -->
-        <p
-          class="pt-microhint"
-          :class="{ 'is-mine': isMyTurn && !game.done && !isAway }"
-          role="status"
-          aria-live="polite"
-        >{{ microHint }}</p>
-      </aside>
+      <!-- 底部：称量盘（含 1:1 审视槽） + 3 卡槽预留区，总宽与上方「牌阵+宝石池」严格对齐 -->
+      <section class="pt-bottom" aria-label="称量盘与预留区">
+        <section class="pt-panel pt-sample" aria-label="称量盘">
+          <div class="pt-panel-head">
+            <span>{{ dishPanelTitle }}</span>
+            <span>{{ dishPanelMeta }}</span>
+          </div>
+
+          <span
+            v-if="(inspecting && !returnPhase && !noblePhase) || returnPhase || noblePhase"
+            class="pt-sample__fallback"
+            aria-hidden="true"
+          >
+            <span v-for="slot in dishSlots" :key="slot" :data-fly-anchor="'dish:' + slot"></span>
+          </span>
+
+          <div class="pt-dish-body">
+            <!-- 严格 1:1 竖卡审视 / 称量盘槽位 -->
+            <div class="pt-dish-slot" :class="{ 'is-inspecting': inspecting && !returnPhase && !noblePhase }">
+              <div
+                v-if="inspecting && !returnPhase && !noblePhase"
+                :key="activeSlot!"
+                ref="dockCard"
+                class="pt-docked-card pt-card"
+                :class="{ 'is-affordable': selectedCard ? canAfford(selectedCard) : false }"
+                data-fly-anchor="dock:card"
+              >
+                <PortraitCardFace
+                  v-if="selectedCard"
+                  :card="selectedCard"
+                  :art-url="cardArt(selectedCard)"
+                  :gem-images="gemImages"
+                />
+              </div>
+
+              <div v-else class="pt-dish-standby">
+                <div ref="pan" class="pt-dish">
+                  <button
+                    v-for="(entry, index) in draftItems"
+                    :key="entry.id"
+                    type="button"
+                    :data-dish-id="entry.id"
+                    :data-dish-index="index"
+                    :data-fly-anchor="'dish:' + index"
+                    :disabled="pending"
+                    :aria-label="'撤回' + colors[entry.color]"
+                    :title="'点击撤回这颗' + colors[entry.color]"
+                    @click="undo(index)"
+                  >
+                    <span class="pt-dish-gem">
+                      <slot name="dish-stone" :color="entry.color" :index="index">
+                        <img :src="gemImages[entry.color]" alt="" draggable="false" />
+                      </slot>
+                    </span>
+                  </button>
+                  <template v-for="slot in dishSlots" :key="'anchor-' + slot">
+                    <span
+                      v-if="slot >= draft.length"
+                      class="pt-dish-anchor"
+                      :data-slot="slot"
+                      :data-fly-anchor="'dish:' + slot"
+                      aria-hidden="true"
+                    ></span>
+                  </template>
+                </div>
+                <span class="pt-dish-caption">{{ draft.length ? '点宝石撤回' : '点牌 · 1:1 审视' }}</span>
+              </div>
+            </div>
+
+            <!-- 右侧操作信息区 -->
+            <div v-if="inspecting && !returnPhase && !noblePhase" class="pt-dish-copy pt-inspection__actions">
+              <strong v-if="selectedCard" class="pt-dish-title">{{ selectedCard.name }} · {{ selectedCard.points }} 声望</strong>
+              <div v-if="payment && !mainActionBlock" class="pt-payment" aria-label="付款折抵">
+                <span v-for="row in [
+                  { label: '永久折扣', counts: payment.discounts },
+                  { label: '宝石实付', counts: payment.stones },
+                  { label: '黄金补差', counts: [0, 0, 0, 0, 0, payment.gold] },
+                ]" :key="row.label" class="pt-payment__group">
+                  <span>{{ row.label }}</span>
+                  <span v-if="!sum(row.counts)">0</span>
+                  <template v-for="(count, color) in row.counts" :key="color">
+                    <span v-if="count" class="pt-payment__gem" :title="colors[color] + ' ' + count">
+                      <img :src="gemImages[color]" :alt="colors[color]" />{{ count }}
+                    </span>
+                  </template>
+                </span>
+              </div>
+              <div v-if="dockNotes || (payment?.missing && !mainActionBlock)" class="pt-dock-note" role="status">
+                <p v-if="payment?.missing && !mainActionBlock" class="pt-shortage">{{ shortage }}</p>
+                <p v-if="dockNotes">{{ dockNotes }}</p>
+              </div>
+              <div class="pt-buttons">
+                <button type="button" class="pt-primary" :disabled="!!buyBlock" @click="act(buyAction)">购买</button>
+                <button
+                  v-if="inspection?.kind === 'market'"
+                  type="button"
+                  class="pt-reserve-submit"
+                  :disabled="!!selectedReserveBlock"
+                  :title="reserveReadyHint"
+                  @click="act(reserveAction)"
+                >{{ reservationLabel }}</button>
+                <button type="button" @click="takeMode(true)">返回取石</button>
+              </div>
+              <p v-if="draft.length" class="pt-draft-badge" role="status">已暂存 {{ draft.length }} 枚宝石</p>
+            </div>
+
+            <div v-else-if="returnPhase || noblePhase" class="pt-dish-copy pt-phase">
+              <template v-if="returnPhase">
+                <strong class="pt-dish-title">归还超限宝石</strong>
+                <p class="pt-dish-desc">回合末最多持有 10 枚，还需归还 {{ overflow }} 枚。</p>
+                <div class="pt-buttons">
+                  <button
+                    v-for="action in returnActions"
+                    :key="action.id"
+                    type="button"
+                    :disabled="!!actionBlock"
+                    @click="act(action)"
+                  >
+                    <img :src="gemImages[action.c!]" :alt="colors[action.c!]" />归还 · {{ player.chips[action.c!] }}
+                  </button>
+                </div>
+              </template>
+              <template v-else>
+                <strong class="pt-dish-title">选择造访贵族</strong>
+                <p class="pt-dish-desc">选择一位已达折扣门槛的贵族（+3 声望）。</p>
+                <div class="pt-buttons">
+                  <button
+                    v-for="{ goal, action } in nobleChoices"
+                    :key="goal.id"
+                    type="button"
+                    class="pt-primary"
+                    :disabled="!!actionBlock"
+                    @click="act(action)"
+                  >{{ goal.name }} · +3</button>
+                </div>
+              </template>
+              <p v-if="actionBlock" class="pt-hint" role="status">{{ actionBlock }}</p>
+            </div>
+
+            <div v-else class="pt-dish-copy pt-controls">
+              <strong class="pt-dish-title">{{ draft.length ? '取宝石 · 待确认' : '取宝石' }}</strong>
+              <p class="pt-dish-desc" role="status">{{ hint || takeGuide }}</p>
+              <div class="pt-buttons">
+                <button type="button" class="pt-primary" :disabled="!!mainActionBlock || !takeChoice" @click="act(takeChoice)">确认拿取</button>
+                <button v-if="draft.length" type="button" :disabled="pending" @click="clearDraft">清空</button>
+                <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">跳过回合</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section
+          class="pt-panel pt-reserves"
+          aria-label="预留区"
+          :title="reserveFull ? '预留槽已满 3/3' : '我预留的牌：点击可审视或购买，上限 3 张'"
+        >
+          <div class="pt-panel-head">
+            <span>预留区</span>
+            <span
+              class="pt-reserves__pill"
+              :class="{ 'is-full': reserveFull }"
+              :aria-label="reserveFull ? '预留已满 3 张' : '已预留 ' + reserved.length + ' 张，上限 3 张'"
+            >{{ reserveFull ? '满 3/3' : reserved.length + ' / 3' }}</span>
+          </div>
+          <div class="pt-reserves__cards">
+            <template v-for="slot in reserveSlots" :key="reserved[slot]?.id ?? 'empty-' + slot">
+              <button
+                v-if="reserved[slot]"
+                type="button"
+                class="pt-card pt-stub"
+                :data-card-slot="'reserve:' + reserved[slot]!.id"
+                :data-fly-anchor="'seat:' + room.me + ':reserve:' + slot"
+                :class="{
+                  'is-affordable': canAfford(reserved[slot]!),
+                  'pt-inspected-slot': isSlotCarved('reserve:' + reserved[slot]!.id),
+                }"
+                :aria-pressed="selectedCard?.id === reserved[slot]!.id"
+                :aria-label="reserved[slot]!.name + '，声望 ' + reserved[slot]!.points + '，原价 ' + (costText(reserved[slot]!.cost) || '免费')"
+                :title="canAfford(reserved[slot]!) ? '绿光预留牌：现在就能买' : reserved[slot]!.name"
+                @click="inspect({ kind: 'reserve', id: reserved[slot]!.id }, $event)"
+              >
+                <PortraitCardFace
+                  :card="reserved[slot]!"
+                  :art-url="cardArt(reserved[slot]!)"
+                  :gem-images="gemImages"
+                />
+                <span v-if="isSlotCarved('reserve:' + reserved[slot]!.id)" class="pt-slot-label" aria-hidden="true">审视中</span>
+              </button>
+              <span
+                v-else
+                class="pt-reserves__empty"
+                :data-fly-anchor="'seat:' + room.me + ':reserve:' + slot"
+                aria-hidden="true"
+              >
+                <i class="pt-reserves__emblem">◇</i>
+                <span class="pt-reserve-num">{{ slot + 1 }}</span>
+              </span>
+            </template>
+          </div>
+        </section>
+      </section>
     </main>
 
-    <!-- 底部：我的托盘 / 称量盘 / 预留盘 -->
-    <section
-      class="pt-bench pt-rail"
-      :class="{ 'is-mine': isMyTurn && !game.done && !isAway }"
-      aria-label="我的行动区"
-    >
-      <span
-        v-if="isMyTurn && !game.done && !isAway"
-        class="pt-turn-flag"
-        role="status"
-      >轮到你了</span>
+    <!-- 右侧合并竖栏：我的声望 / 房主宝石区 / 贵族·凑折扣 / 3 个对手席位 / 底部 ☰ 牌桌菜单 -->
+    <aside class="pt-right-rail" aria-label="玩家与对手信息">
+      <div
+        class="pt-self"
+        :class="{ 'is-active': isMyTurn && !game.done && !isAway }"
+        :title="'我的声望 ' + player.score + ' / ' + PRESTIGE_GOAL + '（先达 ' + PRESTIGE_GOAL + ' 分触发最后一轮）'"
+      >
+        <span
+          class="pt-prestige__ring"
+          :style="{ '--pt-progress': prestigeProgress }"
+          role="img"
+          :aria-label="'声望进度 ' + player.score + ' / ' + PRESTIGE_GOAL"
+        ><b class="pt-prestige__score">{{ player.score }}</b></span>
+        <span class="pt-self__copy">
+          <strong>我的声望 {{ player.score }}/{{ PRESTIGE_GOAL }}</strong>
+          <small>第 {{ game.round }} 轮 · {{ turnStatus }}</small>
+        </span>
+        <span v-if="isFinalRound" class="pt-self__final">末轮</span>
+        <span v-if="isHost" class="pt-self__badge">房主</span>
+      </div>
 
       <PortraitTray
         :seat="room.me"
@@ -1600,197 +1577,251 @@ defineExpose({
         :card-art="cardArt"
       />
 
-      <section class="pt-sample" aria-label="称量盘">
-        <span
-          v-if="(inspecting && !returnPhase && !noblePhase) || returnPhase || noblePhase"
-          class="pt-sample__fallback"
-          aria-hidden="true"
-        >
-          <span v-for="slot in dishSlots" :key="slot" :data-fly-anchor="'dish:' + slot"></span>
-        </span>
-
-        <div v-if="inspecting && !returnPhase && !noblePhase" class="pt-inspection">
-          <div class="pt-dock">
-            <div
-              :key="activeSlot!"
-              ref="dockCard"
-              class="pt-docked-card pt-card"
-              :class="{ 'is-affordable': selectedCard ? canAfford(selectedCard) : false }"
-              data-fly-anchor="dock:card"
-            >
-              <PortraitCardFace
-                v-if="selectedCard"
-                :card="selectedCard"
-                :art-url="cardArt(selectedCard)"
-                :gem-images="gemImages"
-              />
-            </div>
-          </div>
-          <div class="pt-inspection__actions">
-            <div v-if="payment && !mainActionBlock" class="pt-payment" aria-label="付款折抵">
-              <span v-for="row in [
-                { label: '永久折扣', counts: payment.discounts },
-                { label: '宝石实付', counts: payment.stones },
-                { label: '黄金补差', counts: [0, 0, 0, 0, 0, payment.gold] },
-              ]" :key="row.label" class="pt-payment__group">
-                <span>{{ row.label }}</span>
-                <span v-if="!sum(row.counts)">0</span>
-                <template v-for="(count, color) in row.counts" :key="color">
-                  <span v-if="count" class="pt-payment__gem" :title="colors[color] + ' ' + count">
-                    <img :src="gemImages[color]" :alt="colors[color]" />{{ count }}
-                  </span>
-                </template>
+      <section class="pt-nobles-panel" aria-label="贵族 · 凑折扣">
+        <div class="pt-right-head">
+          <span>贵族 · 凑折扣</span>
+          <span>{{ player.honors.length }}/{{ game.goals.length + player.honors.length }}</span>
+        </div>
+        <div class="pt-nobles" data-fly-anchor="noble:cabinet">
+          <button
+            v-for="goal in game.goals"
+            :key="goal.id"
+            type="button"
+            class="pt-noble"
+            :data-fly-anchor="'noble:' + goal.id"
+            :class="{ 'is-claimable': noblePhase && actionFor('goal', goal.id) }"
+            :aria-label="goal.name + '，声望 3，' +
+              nobleRequirements(goal).map((r) => colors[r.color] + ' ' + r.have + '/' + r.need).join('，')"
+            @click="openSheet({ kind: 'noble', goal })"
+            @mouseenter="nobleTip = goal.id"
+            @mouseleave="nobleTip = null"
+            @focus="nobleTip = goal.id"
+            @blur="nobleTip = null"
+          >
+            <span class="pt-noble__head">
+              <img class="dl-portrait pt-portrait" :src="nobleArt(goal)" alt="" />
+              <span class="pt-noble__info">
+                <span class="pt-noble__name" :title="goal.name">{{ goal.name.replace(/之[印徽]$/, '') }}</span>
+                <span class="pt-noble__fame">+3</span>
               </span>
-            </div>
-            <div v-if="dockNotes || (payment?.missing && !mainActionBlock)" class="pt-dock-note" role="status">
-              <p v-if="payment?.missing && !mainActionBlock" class="pt-shortage">{{ shortage }}</p>
-              <p v-if="dockNotes">{{ dockNotes }}</p>
-            </div>
-            <div class="pt-buttons">
-              <button type="button" class="pt-primary" :disabled="!!buyBlock" @click="act(buyAction)">购买</button>
-              <button
-                v-if="inspection?.kind === 'market'"
-                type="button"
-                class="pt-reserve-submit"
-                :disabled="!!selectedReserveBlock"
-                :title="reserveReadyHint"
-                @click="act(reserveAction)"
-              >{{ reservationLabel }}</button>
-              <button type="button" @click="takeMode(true)">返回取石</button>
-            </div>
-            <p v-if="draft.length" class="pt-draft-badge" role="status">已暂存 {{ draft.length }} 枚宝石</p>
-          </div>
-        </div>
-
-        <div v-else-if="returnPhase || noblePhase" class="pt-phase">
-          <template v-if="returnPhase">
-            <h2>归还宝石</h2>
-            <p>回合末最多持有 10 枚，还需归还 {{ overflow }} 枚。</p>
-            <div class="pt-buttons">
-              <button
-                v-for="action in returnActions"
-                :key="action.id"
-                type="button"
-                :disabled="!!actionBlock"
-                @click="act(action)"
-              >
-                <img :src="gemImages[action.c!]" :alt="colors[action.c!]" />归还 · 持有 {{ player.chips[action.c!] }}
-              </button>
-            </div>
-          </template>
-          <template v-else>
-            <h2>领取贵族</h2>
-            <p>选择一位已达门槛的贵族。</p>
-            <div class="pt-buttons">
-              <button
-                v-for="{ goal, action } in nobleChoices"
-                :key="goal.id"
-                type="button"
-                class="pt-primary"
-                :disabled="!!actionBlock"
-                @click="act(action)"
-              >{{ goal.name }} · 声望 3</button>
-            </div>
-          </template>
-          <p v-if="actionBlock" class="pt-hint" role="status">{{ actionBlock }}</p>
-        </div>
-
-        <template v-else>
-          <div class="pt-pan">
-            <div>
-              <div class="pt-pan__title">
-                <h2>称量盘</h2><small aria-live="polite">{{ draft.length ? '已选 ' + draft.length + ' 枚' : '待取石' }}</small>
-              </div>
-              <div ref="pan" class="pt-dish">
-                <button
-                  v-for="(entry, index) in draftItems"
-                  :key="entry.id"
-                  type="button"
-                  :data-dish-id="entry.id"
-                  :data-dish-index="index"
-                  :data-fly-anchor="'dish:' + index"
-                  :disabled="pending"
-                  :aria-label="'撤回' + colors[entry.color]"
-                  :title="'点击撤回这颗' + colors[entry.color]"
-                  @click="undo(index)"
-                >
-                  <span class="pt-dish-gem">
-                    <slot name="dish-stone" :color="entry.color" :index="index">
-                      <img :src="gemImages[entry.color]" alt="" draggable="false" />
-                    </slot>
-                  </span>
-                </button>
-                <template v-for="slot in dishSlots" :key="'anchor-' + slot">
-                  <span
-                    v-if="slot >= draft.length"
-                    class="pt-dish-anchor"
-                    :data-slot="slot"
-                    :data-fly-anchor="'dish:' + slot"
-                    aria-hidden="true"
-                  ></span>
-                </template>
-              </div>
-            </div>
-            <div class="pt-controls">
-              <div class="pt-buttons">
-                <button type="button" class="pt-primary" :disabled="!!mainActionBlock || !takeChoice" @click="act(takeChoice)">确认拿取</button>
-                <button v-if="draft.length" type="button" :disabled="pending" @click="clearDraft">清空</button>
-                <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">跳过回合</button>
-              </div>
-              <div class="pt-hint" role="status">
-                <p>{{ hint || takeGuide }}</p>
-              </div>
-            </div>
-          </div>
-        </template>
-      </section>
-
-      <section
-        class="pt-reserves"
-        aria-label="我的预留"
-        :title="reserveFull ? '预留槽已满 3/3' : '我预留的牌：点击可审视或购买，上限 3 张'"
-      >
-        <span
-          class="pt-reserves__pill"
-          :class="{ 'is-full': reserveFull }"
-          :aria-label="reserveFull ? '预留已满 3 张' : '已预留 ' + reserved.length + ' 张，上限 3 张'"
-        >{{ reserveFull ? '满 3/3' : reserved.length + '/3' }}</span>
-        <div class="pt-reserves__cards">
-          <template v-for="slot in reserveSlots" :key="reserved[slot]?.id ?? 'empty-' + slot">
-            <button
-              v-if="reserved[slot]"
-              type="button"
-              class="pt-card pt-stub"
-              :data-card-slot="'reserve:' + reserved[slot]!.id"
-              :data-fly-anchor="'seat:' + room.me + ':reserve:' + slot"
-              :class="{
-                'is-affordable': canAfford(reserved[slot]!),
-                'pt-inspected-slot': isSlotCarved('reserve:' + reserved[slot]!.id),
-              }"
-              :aria-pressed="selectedCard?.id === reserved[slot]!.id"
-              :aria-label="reserved[slot]!.name + '，声望 ' + reserved[slot]!.points + '，原价 ' + (costText(reserved[slot]!.cost) || '免费')"
-              :title="canAfford(reserved[slot]!) ? '绿光预留牌：现在就能买' : reserved[slot]!.name"
-              @click="inspect({ kind: 'reserve', id: reserved[slot]!.id }, $event)"
-            >
-              <PortraitCardFace
-                :card="reserved[slot]!"
-                :art-url="cardArt(reserved[slot]!)"
-                :gem-images="gemImages"
-              />
-              <span v-if="isSlotCarved('reserve:' + reserved[slot]!.id)" class="pt-slot-label" aria-hidden="true">审视中</span>
-            </button>
-            <span
-              v-else
-              class="pt-reserves__empty"
-              :data-fly-anchor="'seat:' + room.me + ':reserve:' + slot"
-              aria-hidden="true"
-            >
-              <i class="pt-reserves__emblem">◇</i>
             </span>
-          </template>
+            <span class="pt-noble__reqs">
+              <span
+                v-for="req in nobleRequirements(goal)"
+                :key="req.color"
+                class="pt-seal"
+                :class="{ 'is-met': req.have >= req.need }"
+                :data-gem="req.color"
+                :title="colors[req.color] + '永久折扣 ' + req.have + ' / ' + req.need"
+              >
+                <span class="pt-seal__card" :data-gem="req.color">
+                  <img :src="gemImages[req.color]" alt="" draggable="false" />
+                </span>
+                <span class="pt-seal__num">{{ req.have }}/{{ req.need }}</span>
+                <i v-if="req.have >= req.need" class="pt-seal__check" aria-hidden="true">✓</i>
+              </span>
+            </span>
+            <span v-if="nobleTip === goal.id" class="pt-noble__tip" role="tooltip">{{ NOBLE_TIP }}</span>
+          </button>
+          <small v-if="!game.goals.length" class="pt-nobles__empty">贵族均已到访</small>
         </div>
       </section>
-    </section>
+
+      <section class="pt-rivals-panel" aria-label="对手席位">
+        <div class="pt-right-head">
+          <span>对手席位</span>
+          <span>点击看竖卡</span>
+        </div>
+        <div class="pt-rivals-col">
+          <button
+            v-for="rival in rivals"
+            :key="rival.seat"
+            type="button"
+            class="pt-rival-card"
+            :class="{ 'is-active': !game.done && game.turn === rival.seat }"
+            :title="seatName(rival.seat) + ' · 点击查看竖卡详情'"
+            :aria-label="seatName(rival.seat) + '，声望 ' + rival.player.score + '，已购 ' + rival.player.bought + ' 张，预留 ' + rival.player.reserve.length + ' 张，点击查看详情'"
+            @click="openSheet({ kind: 'compare', seat: rival.seat })"
+          >
+            <span class="pt-rival-card__head">
+              <span class="pt-rival-card__who">
+                <span
+                  class="pt-rival-card__avatar"
+                  :data-fly-anchor="'seat:' + rival.seat + ':badge'"
+                  aria-hidden="true"
+                >{{ seatMonogram(rival.seat) }}</span>
+                <strong class="pt-rival-card__name" :title="seatName(rival.seat)">{{ seatName(rival.seat) }}</strong>
+                <span v-if="seatStatus(room.seats[rival.seat])" class="pt-rival-card__tag">
+                  {{ seatStatus(room.seats[rival.seat]) }}
+                </span>
+                <span
+                  v-if="!game.done && game.turn === rival.seat"
+                  class="pt-rival-card__thinking"
+                >{{ room.busy ? '思考中…' : '行动中' }}</span>
+              </span>
+              <span
+                class="pt-rival-card__fame"
+                :data-fly-anchor="'seat:' + rival.seat + ':honors'"
+              >★ {{ rival.player.score }}</span>
+            </span>
+
+            <span class="pt-rival-card__grid" aria-hidden="true">
+              <span
+                v-for="(_, color) in gemImages"
+                :key="color"
+                class="pt-rival-card__col"
+                :data-gem="color"
+              >
+                <span
+                  v-if="color < GOLD"
+                  class="pt-clasp pt-rival-card__clasp"
+                  :class="{ 'is-empty': !rival.player.bonus[color] }"
+                  :data-gem="color"
+                  :data-fly-anchor="'seat:' + rival.seat + ':bonus:' + color"
+                  :title="colors[color] + '永久折扣 ' + (rival.player.bonus[color] || 0)"
+                >
+                  <img :src="gemImages[color]" alt="" draggable="false" />
+                  <b v-if="rival.player.bonus[color]">{{ rival.player.bonus[color] }}</b>
+                  <i v-else class="pt-deboss-dot"></i>
+                </span>
+                <span
+                  v-else
+                  class="pt-clasp pt-collection pt-rival-card__clasp"
+                  :class="{ 'is-empty': !rival.player.bought }"
+                  :data-fly-anchor="'seat:' + rival.seat + ':collection'"
+                  :title="'已购发展牌 ' + rival.player.bought + ' 张'"
+                >
+                  <b>{{ rival.player.bought }}<small>张</small></b>
+                </span>
+
+                <span
+                  class="pt-chip-well pt-rival-card__well"
+                  :class="{ 'is-empty': !rival.player.chips[color] }"
+                  :data-gem="color"
+                  :data-fly-anchor="'seat:' + rival.seat + ':wallet:' + color"
+                  :title="colors[color] + '宝石 ' + (rival.player.chips[color] || 0) + ' 枚'"
+                >
+                  <span class="pt-chip-token">
+                    <img :src="gemImages[color]" alt="" draggable="false" />
+                  </span>
+                  <b v-if="rival.player.chips[color]" class="pt-chip-num">{{ rival.player.chips[color] }}</b>
+                  <i v-else class="pt-deboss-dot"></i>
+                </span>
+              </span>
+            </span>
+
+            <span class="pt-rival-card__foot">
+              <span class="pt-rival-card__reserves">
+                <span>留 {{ rival.player.reserve.length }}/3</span>
+                <span class="pt-seat__backs" aria-hidden="true">
+                  <i
+                    v-for="slot in reserveSlots"
+                    :key="slot"
+                    class="pt-seat__back"
+                    :class="{ 'is-lit': slot < rival.player.reserve.length }"
+                    :data-fly-anchor="'seat:' + rival.seat + ':reserve:' + slot"
+                  ></i>
+                </span>
+              </span>
+              <span>已购 {{ rival.player.bought }} 张</span>
+              <span class="pt-rival-card__detail">详情 ›</span>
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <div ref="menuWrap" class="pt-menu-wrap">
+        <div v-if="menuOpen" class="pt-menu-drawer" role="dialog" aria-label="牌桌菜单">
+          <div class="pt-menu-drawer__grid">
+            <button
+              type="button"
+              class="pt-tool"
+              :aria-pressed="muted"
+              @click="emit('toggle-muted')"
+            >{{ muted ? '🔇 开启声音' : '🔊 静音' }}</button>
+            <button
+              type="button"
+              class="pt-tool"
+              @click="openSheet({ kind: 'rules' })"
+            >📖 玩法指南</button>
+            <button
+              v-if="mySeat?.kind === 'human' && !game.done"
+              type="button"
+              class="pt-tool"
+              :class="{ 'is-on': isAway }"
+              :disabled="!online || pending"
+              @click="changeControl"
+            >{{ isAway ? '↩ 收回席位' : '🤖 交给 AI 托管' }}</button>
+            <button
+              type="button"
+              class="pt-tool"
+              @click="emit('copy-invite'); menuOpen = false"
+            >🔗 复制邀请链接</button>
+            <button
+              type="button"
+              class="pt-tool"
+              :title="lastAction ? '最近：' + seatName(lastAction.seat) + ' · ' + lastAction.label : '展开行动记录'"
+              @click="openSheet({ kind: 'log' })"
+            >📜 行动记录</button>
+          </div>
+
+          <div class="pt-menu-drawer__section">
+            <span class="pt-menu__title">动画风格</span>
+            <div class="pt-menu__options" role="group" aria-label="动画风格">
+              <button
+                v-for="option in ANIMATION_STYLES"
+                :key="option.id"
+                type="button"
+                :class="{ 'is-active': (animationStyle || 'gpu') === option.id }"
+                :aria-pressed="(animationStyle || 'gpu') === option.id"
+                @click="chooseAnimationStyle(option.id)"
+              >{{ option.label }}</button>
+            </div>
+            <p
+              v-if="animationStatus || (animationContextLost && animationStyle === 'gpu')"
+              class="pt-menu__status"
+              role="status"
+            >{{ animationStatus || 'GPU 已降级为 DOM 流光' }}</p>
+          </div>
+
+          <div v-if="isHost" class="pt-menu-drawer__section pt-host-controls" @keydown.esc="hostConfirm = null">
+            <span class="pt-menu__title">房主控制</span>
+            <div class="pt-menu-drawer__host-btns">
+              <button
+                type="button"
+                class="pt-tool"
+                :disabled="!online || pending"
+                title="保留当前四席配置，立刻重开一局"
+                @click="requestHostAction('restart')"
+              >重开一局</button>
+              <button
+                type="button"
+                class="pt-tool pt-tool--warn"
+                :disabled="!online || pending || game.done"
+                title="按当前声望提前结束并结算"
+                @click="requestHostAction('end')"
+              >提前结束</button>
+            </div>
+            <div v-if="hostConfirm" class="pt-host-confirm" role="dialog" aria-live="polite">
+              <span>{{ hostConfirm === "restart" ? "确认重开新局？" : "提前结束并结算？" }}</span>
+              <button type="button" @click="confirmHostAction">确定</button>
+              <button type="button" @click="hostConfirm = null">取消</button>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="pt-menu-trigger"
+          :aria-expanded="menuOpen"
+          aria-haspopup="dialog"
+          @click="menuOpen = !menuOpen"
+        >
+          <span>☰ 牌桌菜单</span>
+          <span aria-hidden="true">{{ menuOpen ? '▴' : '▾' }}</span>
+        </button>
+      </div>
+    </aside>
 
     <dialog
       ref="dialog"
