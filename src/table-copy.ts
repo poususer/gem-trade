@@ -173,6 +173,28 @@ export const TABLE_COPY = {
     devCards: (count: number) => `发展牌 ${count}`,
     nobleCount: (count: number) => `贵族 ${count}`,
     logCount: (count: number) => `共 ${count} 条`,
+    guideGoal: "谁先攒够 15 点声望就赢——买高分牌、吸引贵族 +3 声望，买下的牌会永久打折，越买越便宜",
+    guideTurnTitle: "轮到你了，每回合只做 1 件事",
+    guideTurnActions: [
+      {
+        number: "壹",
+        title: "拿宝石",
+        body: "拿 3 颗不同色，或某色余量 ≥4 时连拿 2 颗同色；最多留 10 颗。",
+        gems: ["ruby", "sapphire", "emerald"],
+      },
+      {
+        number: "贰",
+        title: "买牌变强",
+        body: "发绿光的就是现在买得起的；买下永久减 1 颗对应颜色费用。",
+        gems: ["moonstone", "ruby"],
+      },
+      {
+        number: "叁",
+        title: "预留 + 拿万能金",
+        body: "预留 1 张牌，最多 3 张，同时白拿 1 颗可顶任意颜色的万能黄金。",
+        gems: ["gold"],
+      },
+    ],
     guideActions: [
       { number: "壹", title: "取三色各一", body: "从宝石池取三色各一枚。若不足三色，取所有可用颜色各一枚。", gems: ["ruby", "sapphire", "emerald"] },
       { number: "贰", title: "同色取两枚", body: "某色库存至少 4 枚时，可一次取走 2 枚同色宝石。", gems: ["amethyst", "amethyst"] },

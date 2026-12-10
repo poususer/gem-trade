@@ -13,15 +13,15 @@ test("贵族肖像外框、阴影与高亮环贴合头像宽高比", async () =>
 
   assert.match(
     drawerCss,
-    /\.brass-cameo \{[^}]*width:\s*64px;[^}]*height:\s*82px;[^}]*border-radius:\s*50%/s,
+    /\.brass-cameo \{[^}]*width:\s*auto;[^}]*height:\s*82px;[^}]*object-position:\s*center;[^}]*border:\s*0;[^}]*border-radius:\s*50%/s,
   );
   assert.match(
     rivalSrc,
-    /\.pt-rival__honor-seal img \{[^}]*width:\s*42px;[^}]*height:\s*54px;[^}]*border-radius:\s*50%/s,
+    /\.pt-rival__honor-seal img \{[^}]*height:\s*54px;[^}]*width:\s*auto;[^}]*object-position:\s*center;[^}]*border:\s*0;[^}]*border-radius:\s*50%/s,
   );
   assert.match(
     sharedCss,
-    /\.dl-portrait \{[^}]*width:\s*clamp\([^)]*\);[^}]*height:\s*clamp\([^)]*\);[^}]*border-radius:\s*50%/s,
+    /\.dl-portrait \{[^}]*height:\s*clamp\([^)]*\);[^}]*width:\s*auto;[^}]*object-position:\s*center;[^}]*border-radius:\s*50%;[^}]*justify-self:\s*center;[^}]*align-self:\s*center;/s,
   );
 });
 

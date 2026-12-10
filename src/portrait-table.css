@@ -197,8 +197,8 @@
 .pt-table .pt-face .dl-cost-num { font-size: 13px; }
 .pt-face .dl-cost-free { font-size: 10px; }
 .pt-right-rail .dl-noble .dl-portrait {
-  width: 22px;
   height: 28px;
+  width: auto;
 }
 
 .pt-bank-col {
@@ -317,14 +317,16 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
+  gap: 8px;
   width: var(--pt-rail-w);
   min-width: 0;
   min-height: 0;
-  height: 100%;
-  padding: 6px 6px 0;
+  height: calc(100% - 8px);
+  margin-top: 8px;
+  padding: 0 6px 0;
   overflow: hidden;
   border: 1px solid #96643a;
+  border-top-width: 0;
   border-radius: 8px;
   background:
     linear-gradient(140deg, #f8e8cecf, #c68a4e55 36%, #92552f49 70%, #f4d9b8b8),
@@ -432,7 +434,7 @@
 }
 
 @media (max-height: 800px) and (min-width: 821px) {
-  .pt-right-rail { gap: 4px; }
+  .pt-right-rail { gap: 6px; }
   .pt-right-rail .pt-players { gap: 3px; }
   .pt-right-rail .dl-seat {
     height: clamp(52px, 7.4dvh, 58px);
@@ -519,6 +521,7 @@
     height: auto;
     margin-top: 8px;
     padding: 6px;
+    border-top-width: 1px;
     overflow: visible;
   }
   .dl-card-footer.pt-face__footer {

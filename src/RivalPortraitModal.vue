@@ -527,12 +527,14 @@ function boughtCardTitle(card: Card) {
   font: 700 13px var(--brass-ui);
 }
 .pt-rival__honor-seal img {
-  width: 42px;
   height: 54px;
+  width: auto;
   object-fit: cover;
-  border: 3px solid #d8b868;
+  object-position: center;
+  border: 0;
   border-radius: 50%;
-  box-shadow: 0 0 0 2px #4a320e, 0 4px 6px #000a;
+  display: block;
+  box-shadow: 0 0 0 3px #d8b868, 0 0 0 5px #4a320e, 0 4px 6px #000a;
 }
 .pt-rival__no-honors { display: flex; align-items: center; gap: 10px; min-height: 80px; }
 .pt-rival__empty-seal {

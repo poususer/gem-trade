@@ -539,6 +539,7 @@ function launchCardFlight(
     delay?: number;
     zIndex?: number;
     hideTarget?: HTMLElement | null;
+    endRotation?: number;
     onArrive?: () => void;
   },
 ) {
@@ -576,12 +577,29 @@ function findCardSlot(key: string) {
 watch(activeSlot, (key, _, onCleanup) => {
   const slot = key && findCardSlot(key);
   if (!slot) return;
+  if (key?.startsWith("blind:")) {
+    dockRatio.value = marketDockRatio();
+    return;
+  }
   const observer = new ResizeObserver(() => {
     const { width, height } = slot.getBoundingClientRect();
     if (width > 0 && height > 0) dockRatio.value = width / height;
   });
   observer.observe(slot);
   onCleanup(() => observer.disconnect());
+});
+
+function marketDockRatio() {
+  const width = Number.parseFloat(marketCardSize.value["--dl-market-card-w"] ?? "");
+  const height = Number.parseFloat(marketCardSize.value["--dl-market-card-h"] ?? "");
+  if (width > 0 && height > 0) return width / height;
+  const card = tableRoot.value?.querySelector<HTMLElement>(".dl-shelf button.dl-card");
+  const rect = card?.getBoundingClientRect();
+  return rect && rect.width > 0 && rect.height > 0 ? rect.width / rect.height : 1;
+}
+
+watch(marketCardSize, () => {
+  if (activeSlot.value?.startsWith("blind:")) dockRatio.value = marketDockRatio();
 });
 
 function inspect(target: Inspection, event: MouseEvent) {
@@ -595,7 +613,9 @@ function inspect(target: Inspection, event: MouseEvent) {
   const prevKey = activeSlot.value;
   const sourceEl = event.currentTarget as HTMLElement;
   const naturalRect = sourceEl.getBoundingClientRect();
-  dockRatio.value = naturalRect.width > 0 && naturalRect.height > 0 ? naturalRect.width / naturalRect.height : 1;
+  dockRatio.value = target.kind === "blind"
+    ? marketDockRatio()
+    : naturalRect.width > 0 && naturalRect.height > 0 ? naturalRect.width / naturalRect.height : 1;
 
   // Single DOM read pass before mutating Vue state.
   const hijackedNext = hijackFlight(nextKey);
@@ -660,12 +680,14 @@ function inspect(target: Inspection, event: MouseEvent) {
       nextClone.remove();
       return;
     }
+    if (target.kind === "blind") nextClone.classList.add("dl-rotating-blind");
     launchCardFlight(nextKey, fromNextRect, toRect, nextClone, {
       direction: "down",
       duration: isReducedMotion.value ? 300 : 390,
       delay: prevKey ? 35 : 0,
       zIndex: 22,
       hideTarget: targetEl,
+      endRotation: target.kind === "blind" ? 90 : 0,
     });
   });
 }
@@ -1168,6 +1190,12 @@ defineExpose({
       <div class="dl-head-tools">
         <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">{{ TABLE_COPY.buttons.rules }}</button>
         <button v-if="game.done" type="button" class="dl-head-btn" @click="openSheet({ kind: 'results' })">{{ TABLE_COPY.buttons.results }}</button>
+        <button
+          type="button"
+          class="dl-head-btn dl-layout-toggle"
+          :title="TABLE_COPY.layout.toPortraitTitle"
+          @click="emit('toggle-layout')"
+        >{{ TABLE_COPY.layout.toPortrait }}</button>
         <TableMenu
           ref="menu"
           :seat="mySeat"
@@ -1187,12 +1215,6 @@ defineExpose({
           @restart="emit('restartImmediate')"
           @end="emit('endGame')"
         />
-        <button
-          type="button"
-          class="dl-head-btn dl-layout-toggle"
-          :title="TABLE_COPY.layout.toPortraitTitle"
-          @click="emit('toggle-layout')"
-        >{{ TABLE_COPY.layout.toPortrait }}</button>
       </div>
     </header>
 
@@ -1268,12 +1290,11 @@ defineExpose({
                 :class="{
                   'dl-reserve-ready': canBlind(tier) || (reserveMode && !reserveBlock && game.decks[tier]),
                   'dl-deck-blind-ready': canBlind(tier),
-                  'dl-inspected-slot': isSlotCarved('blind:' + tier),
+                  'dl-deck-active': blindTier === tier,
                 }"
                 @click="blindReserve(tier, $event)"
               >
                 <span class="dl-deck-face">{{ GRADES[tier] }}<small>{{ TABLE_COPY.slots.deckRemaining(game.decks[tier]) }}</small></span>
-                <span v-if="isSlotCarved('blind:' + tier)" class="dl-slot-label" aria-hidden="true">{{ TABLE_COPY.slots.confirming }}</span>
               </button>
               <template v-for="index in shownSlots" :key="index">
                 <template v-for="card in [displayMarket[tier]?.[index]]" :key="card?.id ?? index">

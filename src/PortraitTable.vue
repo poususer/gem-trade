@@ -1187,12 +1187,11 @@ defineExpose({
               :class="{
                 'dl-reserve-ready': canBlind(tier) || (reserveMode && !reserveBlock && game.decks[tier]),
                 'dl-deck-blind-ready': canBlind(tier),
-                'dl-inspected-slot': isSlotCarved('blind:' + tier),
+                'dl-deck-active': blindTier === tier,
               }"
               @click="blindReserve(tier, $event)"
             >
               <span class="dl-deck-face">{{ GRADES[tier] }}<small>{{ TABLE_COPY.slots.deckRemaining(game.decks[tier]) }}</small></span>
-              <span v-if="isSlotCarved('blind:' + tier)" class="dl-slot-label" aria-hidden="true">{{ TABLE_COPY.slots.confirming }}</span>
             </button>
             <template v-for="index in shownSlots" :key="index">
               <template v-for="card in [displayMarket[tier]?.[index]]" :key="card?.id ?? index">
