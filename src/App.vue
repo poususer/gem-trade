@@ -1,12 +1,23 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
 import type { Room, Action, SeatStrategyMessage, TransitionEvent } from "./types";
+import PortraitTable from "./PortraitTable.vue";
 import DaylightTable from "./DaylightTable.vue";
 import GemStone from "./GemStone.vue";
 import HomeLanding from "./HomeLanding.vue";
 import LobbyView from "./LobbyView.vue";
 import ModelConfigModal from "./ModelConfigModal.vue";
 import TableStage from "./TableStage.vue";
+import BrassDialog from "./BrassDialog.vue";
+import TableRulebook from "./TableRulebook.vue";
+import DaylightNotice from "./DaylightNotice.vue";
+import { createNoticeQueue, noticesForRoom, type ActiveNotice } from "./table-notices";
+import { TABLE_COPY } from "./table-copy";
+import {
+  normalizeRoomCode,
+  planRoomEntry,
+  roomCodeFromLocation,
+} from "./room-code";
 import {
   unlock,
   playCue,
@@ -16,6 +27,7 @@ import {
   setMuted,
 } from "./audio";
 import {
+  ANIMATION_STYLES,
   normalizeAnimationStyle,
   readAnimationStyle,
   type AnimationStatus,
@@ -24,7 +36,7 @@ import {
   type PlayLocalOptions,
 } from "./anim";
 import { captureAnchorSnapshot, rectToAnchorBox } from "./anim/anchors";
-import type { AnchorBox } from "./anim/types";
+import type { AnchorBox, PlaybackContext } from "./anim/types";
 const room = ref<Room | null>(null),
   g = computed(() => room.value?.game),
   me = computed(() => room.value?.me ?? -1);
@@ -35,7 +47,9 @@ const isHost = computed(() => room.value?.host === me.value),
     ),
   );
 const name = ref(localStorage.getItem("atelier-name") || ""),
-  invite = ref(location.hash.slice(1)),
+  invite = ref(
+    roomCodeFromLocation({ hash: location.hash, search: location.search }),
+  ),
   joining = ref(!!invite.value);
 const error = ref(""),
   hint = ref(""),
@@ -44,8 +58,15 @@ const error = ref(""),
   pending = ref(false),
   starting = ref(false),
   online = ref(false);
+const activeNotice = ref<ActiveNotice | null>(null);
+const notices = createNoticeQueue((notice) => { activeNotice.value = notice; });
+const { notices: noticeCopy } = TABLE_COPY;
+
 const configOpen = ref(false),
-  configDenied = ref(false);
+  configDenied = ref(false),
+  configGuide = ref(""),
+  manualCopyUrl = ref(""),
+  manualCopyInput = ref<HTMLInputElement | null>(null);
 const canConfigure = computed(
   () => isLocalClient.value && !configDenied.value,
 );
@@ -53,6 +74,18 @@ const entryMode = computed<"create" | "join">(() =>
   joining.value ? "join" : "create",
 );
 const status = ref("");
+type TableLayout = "portrait" | "horizontal";
+const TABLE_LAYOUT_KEY = "atelier-table-layout";
+function readTableLayout(): TableLayout {
+  try {
+    return localStorage.getItem(TABLE_LAYOUT_KEY) === "horizontal"
+      ? "horizontal"
+      : "portrait";
+  } catch {
+    return "portrait";
+  }
+}
+const tableLayout = ref<TableLayout>(readTableLayout());
 const animationStyle = ref<AnimationStyleId>(readAnimationStyle());
 const animationContextLost = ref(false);
 const animationStatus = ref("");
@@ -63,16 +96,22 @@ const tableStage = ref<{
   clear(): void;
   whenIdle(): Promise<void>;
 } | null>(null);
-const daylightTable = ref<{
+const activeTable = ref<{
   captureTransitionSources(events: readonly TransitionEvent[]): {
     events: TransitionEvent[];
     sourceOverrides: Map<string, AnchorBox>;
   };
+  stageTransitions(events: readonly TransitionEvent[]): void;
+  beginTransitionEvent(event: TransitionEvent, ctx: PlaybackContext): void;
+  clearStagedTransitions(): void;
 } | null>(null);
 let animationGameId: string | null = null;
 let lastTransitionSeq = -1;
 onUnmounted(() => {
   clearTimeout(copyTimer);
+  notices.clear();
+  window.removeEventListener("hashchange", handleAddressChange);
+  window.removeEventListener("popstate", handleAddressChange);
 });
 
 let ws: WebSocket | null = null,
@@ -85,6 +124,17 @@ const session = () => {
     return null;
   }
 };
+function replaceRoomAddress(code: string, clear = false) {
+  const url = new URL(location.href);
+  if (clear) {
+    url.search = "";
+    url.hash = "";
+  } else {
+    url.searchParams.delete("room");
+    url.hash = code;
+  }
+  history.replaceState(null, "", url.href);
+}
 function msg(frame: unknown) {
   if (ws?.readyState === 1) ws.send(JSON.stringify(frame));
 }
@@ -99,19 +149,24 @@ function connect(frame: Record<string, unknown>) {
       "/room",
   );
   ws = sock;
+  let firstState = true;
   sock.onopen = () => {
+    if (sock !== ws) return;
     online.value = true;
     status.value = "";
     msg(frame);
   };
   sock.onmessage = (event) => {
+    if (sock !== ws) return;
     const data = JSON.parse(event.data);
     if (data.event === "replaced") {
       manual = true;
       sessionStorage.removeItem("atelier-room");
       room.value = null;
       starting.value = false;
-      error.value = "该席位已在其他页面连接";
+      notices.clear();
+      notices.push(noticeCopy.replaced);
+      error.value = noticeCopy.replaced.detail ?? noticeCopy.replaced.title;
       return;
     }
     if (data.event === "joined") {
@@ -119,13 +174,14 @@ function connect(frame: Record<string, unknown>) {
         "atelier-room",
         JSON.stringify({ code: data.code, token: data.token }),
       );
-      location.hash = data.code;
+      replaceRoomAddress(data.code);
       return;
     }
     if (data.event === "error") {
       pending.value = false;
       starting.value = false;
       error.value = data.message;
+      if (room.value) notices.push(noticeCopy.rejected(data.message));
       if (
         !room.value ||
         data.message === "房间不存在或已关闭" ||
@@ -145,6 +201,7 @@ function connect(frame: Record<string, unknown>) {
         options: PlayAnimationOptions;
       } | null = null;
       let syncGame: { gameId: string; seq: number } | null = null;
+      let clearStages = false;
       const nextGame = data.game as Room["game"];
       if (nextGame) {
         const sameGame = animationGameId === nextGame.gameId;
@@ -153,6 +210,10 @@ function connect(frame: Record<string, unknown>) {
           animationGameId = nextGame.gameId;
           lastTransitionSeq = nextGame.seq;
           syncGame = { gameId: nextGame.gameId, seq: nextGame.seq };
+          clearStages = true;
+        } else if (nextGame.endedEarly) {
+          lastTransitionSeq = Math.max(lastTransitionSeq, nextGame.seq);
+          clearStages = true;
         } else {
           const fresh = (nextGame.transitions ?? [])
             .filter((event) =>
@@ -162,25 +223,45 @@ function connect(frame: Record<string, unknown>) {
             )
             .sort((a, b) => a.seq - b.seq);
           if (fresh.length) {
-            const snapshotRects = captureAnchorSnapshot(document);
-            const local = daylightTable.value?.captureTransitionSources(fresh);
-            playback = {
-              events: local?.events ?? fresh,
-              options: {
-                snapshotRects,
-                sourceOverrides: local?.sourceOverrides ?? new Map(),
-              },
-            };
-            lastTransitionSeq = Math.max(
-              lastTransitionSeq,
-              ...fresh.map((event) => event.seq),
-            );
+            if (fresh[0].seq - lastTransitionSeq > 16) {
+              clearStages = true;
+              syncGame = { gameId: nextGame.gameId, seq: nextGame.seq };
+              lastTransitionSeq = nextGame.seq;
+            } else {
+              const snapshotRects = captureAnchorSnapshot(document);
+              activeTable.value?.stageTransitions(fresh);
+              const local = activeTable.value?.captureTransitionSources(fresh);
+              playback = {
+                events: local?.events ?? fresh,
+                options: {
+                  snapshotRects,
+                  sourceOverrides: local?.sourceOverrides ?? new Map(),
+                  onEventStart: (event, ctx) =>
+                    activeTable.value?.beginTransitionEvent(event, ctx),
+                  onClear: () => activeTable.value?.clearStagedTransitions(),
+                },
+              };
+              lastTransitionSeq = Math.max(
+                lastTransitionSeq,
+                ...fresh.map((event) => event.seq),
+              );
+            }
           }
         }
       } else {
         animationGameId = null;
         lastTransitionSeq = -1;
+        clearStages = true;
       }
+      if (clearStages) {
+        activeTable.value?.clearStagedTransitions();
+        tableStage.value?.clear();
+      }
+      if (g.value && g.value.gameId !== nextGame?.gameId) notices.clear();
+      for (const notice of noticesForRoom(room.value, data, firstState && frame.type === "resume")) {
+        notices.push(notice);
+      }
+      firstState = false;
       room.value = data;
       pending.value = false;
       if (data.game) starting.value = false;
@@ -192,10 +273,17 @@ function connect(frame: Record<string, unknown>) {
       }
       if (playback) {
         const queued = playback;
-        void nextTick(() => tableStage.value?.play(
-          queued.events,
-          queued.options,
-        ));
+        const targetGameId = queued.events[0]?.gameId ?? null;
+        void nextTick(() => {
+          if (!tableStage.value || (targetGameId && animationGameId !== targetGameId)) {
+            activeTable.value?.clearStagedTransitions();
+            return;
+          }
+          tableStage.value.play(
+            queued.events,
+            queued.options,
+          );
+        });
       }
     }
   };
@@ -212,18 +300,61 @@ function connect(frame: Record<string, unknown>) {
     } else error.value = "连接失败，请重试";
   };
 }
+function syncInviteFromLocation() {
+  const code = roomCodeFromLocation({
+    hash: location.hash,
+    search: location.search,
+  });
+  invite.value = code;
+  joining.value = !!code;
+  return code;
+}
+function autoJoin(code: string) {
+  if (!code || room.value || pending.value) return;
+  invite.value = code;
+  joining.value = true;
+  enter("join");
+}
+function handleAddressChange() {
+  const code = syncInviteFromLocation();
+  if (!code || room.value || pending.value) return;
+  const plan = planRoomEntry(code, session());
+  if (plan.kind === "resume") {
+    const saved = session();
+    if (saved) {
+      connect({ type: "resume", ...saved });
+      return;
+    }
+  }
+  if (plan.kind !== "home") autoJoin(plan.code);
+}
 onMounted(() => {
-  const s = session();
-  if (s && (!invite.value || s.code === invite.value))
-    connect({ type: "resume", ...s });
+  syncInviteFromLocation();
+  const plan = planRoomEntry(invite.value, session());
+  if (plan.kind === "resume") {
+    const saved = session();
+    if (saved) connect({ type: "resume", ...saved });
+  } else if (plan.kind === "join") {
+    autoJoin(plan.code);
+  }
+  window.addEventListener("hashchange", handleAddressChange);
+  window.addEventListener("popstate", handleAddressChange);
 });
 function enter(type: string) {
+  const code = normalizeRoomCode(invite.value);
+  invite.value = code;
+  if (type === "join" && code) {
+    const saved = session();
+    if (saved && normalizeRoomCode(saved.code) !== code)
+      sessionStorage.removeItem("atelier-room");
+  }
+  joining.value = type === "join";
   unlock();
   localStorage.setItem("atelier-name", name.value);
   connect({
     type,
     name: name.value.trim() || "访客",
-    code: invite.value.trim().toUpperCase(),
+    code,
   });
 }
 function exitRoom() {
@@ -231,21 +362,25 @@ function exitRoom() {
   manual = true;
   clearTimeout(reconnect);
   clearTimeout(copyTimer);
+  notices.clear();
   sessionStorage.removeItem("atelier-room");
   ws?.close();
+  activeTable.value?.clearStagedTransitions();
+  tableStage.value?.clear();
   room.value = null;
-  location.hash = "";
+  replaceRoomAddress("", true);
   invite.value = "";
   joining.value = false;
   starting.value = false;
   hint.value = "";
   error.value = "";
+  manualCopyUrl.value = "";
 }
 // A finished game returns the room to the lobby; only the host may reset it.
 function restart() {
   if (!online.value || pending.value) return;
   if (!isHost.value) {
-    error.value = "等待房主再开一局";
+    notices.push(noticeCopy.rejected(TABLE_COPY.host.waitHostRestart));
     return;
   }
   pending.value = true;
@@ -270,36 +405,95 @@ function endGameNow() {
   msg({ type: "end_game" });
 }
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
-async function copy() {
-  clearTimeout(copyTimer);
-  const origin = room.value?.inviteOrigin || location.origin;
-  const url = new URL("/#" + room.value!.code, origin).href;
-  if (
-    !room.value?.inviteOrigin &&
-    ["localhost", "127.0.0.1"].includes(location.hostname)
-  ) {
-    hint.value =
-      "请用局域网 IP 打开大厅，或在 .env 设置 INVITE_ORIGIN 后分享链接";
-    return;
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Older browsers and plain-HTTP LAN origins may reject the async clipboard.
   }
   try {
-    await navigator.clipboard.writeText(url);
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "0";
+    textarea.style.left = "0";
+    textarea.style.width = "2em";
+    textarea.style.height = "2em";
+    textarea.style.padding = "0";
+    textarea.style.border = "none";
+    textarea.style.outline = "none";
+    textarea.style.boxShadow = "none";
+    textarea.style.background = "transparent";
+    textarea.style.opacity = "0.01";
+    textarea.style.fontSize = "16px";
+    document.body.appendChild(textarea);
+    const activeElement = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    try {
+      textarea.focus({ preventScroll: true });
+      textarea.select();
+      textarea.setSelectionRange(0, 99999);
+      return document.execCommand("copy");
+    } finally {
+      textarea.remove();
+      activeElement?.focus?.({ preventScroll: true });
+    }
+  } catch {
+    return false;
+  }
+}
+function selectManualCopy() {
+  const input = manualCopyInput.value;
+  if (!input) return;
+  input.focus();
+  input.select();
+  input.setSelectionRange(0, input.value.length);
+}
+async function copy() {
+  clearTimeout(copyTimer);
+  const currentRoom = room.value;
+  if (!currentRoom) return;
+  const origin = currentRoom.inviteOrigin || location.origin;
+  const url = new URL("/#" + currentRoom.code, origin).href;
+  const ok = await copyText(url);
+  if (room.value?.code !== currentRoom.code) return;
+  if (ok) {
+    manualCopyUrl.value = "";
     hint.value = "已复制邀请链接";
     copyTimer = setTimeout(() => {
       if (hint.value === "已复制邀请链接") hint.value = "";
     }, 3500);
-  } catch {
-    hint.value = `复制失败，请手动复制 ${url}`;
+    return;
   }
+  hint.value = "";
+  manualCopyUrl.value = url;
+  await nextTick();
+  selectManualCopy();
 }
-function openConfig() {
-  if (!canConfigure.value) return;
+function openConfig(reason?: string) {
+  if (!isLocalClient.value) {
+    configGuide.value = "";
+    notices.push(noticeCopy.configDenied(
+      reason === "need-model" ? noticeCopy.configNeedModel : noticeCopy.configRemote,
+    ));
+    return;
+  }
+  configDenied.value = false;
+  configGuide.value =
+    reason === "need-model"
+      ? "外部大模型尚未就绪：请配置阿里云百炼 API Key 或启动本机 Ollama 服务；内置规则 AI 随时可用。"
+      : "";
   configOpen.value = true;
 }
 function handleConfigDenied(message: string) {
   configDenied.value = true;
   configOpen.value = false;
-  error.value = message;
+  notices.push(noticeCopy.configDenied(message));
 }
 function sendLobby(frame: Record<string, unknown>) {
   if (!isHost.value || !online.value || pending.value || starting.value) return;
@@ -329,10 +523,36 @@ function toggle() {
   unlock();
   muted.value = !muted.value;
   setMuted(muted.value);
+  notices.push(noticeCopy.mute(muted.value));
   if (!muted.value) playCue("buy-tier1");
 }
+function setTableLayout(next: TableLayout) {
+  if (tableLayout.value === next) return;
+  activeTable.value?.clearStagedTransitions();
+  tableStage.value?.clear();
+  tableLayout.value = next;
+  notices.push(noticeCopy.layout(next));
+  try {
+    localStorage.setItem(TABLE_LAYOUT_KEY, next);
+  } catch {
+    // ignore storage errors
+  }
+  if (g.value) {
+    void nextTick(() => {
+      if (g.value) tableStage.value?.syncState(g.value.gameId, g.value.seq);
+    });
+  }
+}
+function toggleTableLayout() {
+  setTableLayout(tableLayout.value === "portrait" ? "horizontal" : "portrait");
+}
 function changeAnimationStyle(style: AnimationStyleId | string) {
-  animationStyle.value = normalizeAnimationStyle(style);
+  const next = normalizeAnimationStyle(style);
+  if (animationStyle.value !== next) {
+    const label = ANIMATION_STYLES.find(({ id }) => id === next)?.label ?? next;
+    notices.push(noticeCopy.animation(label));
+  }
+  animationStyle.value = next;
   if (animationStyle.value !== "gpu") {
     animationStatus.value = "";
     animationContextLost.value = false;
@@ -542,7 +762,6 @@ function flyClear(flights: {
     durationOverrideMs: animationStyle.value === "reduced" ? 270 : animationStyle.value === "gala" ? 350 : 330,
   });
 }
-watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement>(".guide-modal .close")?.focus()));
 </script>
 <template>
   <div class="shell">
@@ -559,7 +778,7 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @create="enter('create')"
       @join="enter('join')"
       @open-guide="guide = true"
-      @open-model-config="openConfig"
+      @open-model-config="openConfig()"
     />
     <LobbyView
       v-else-if="!g"
@@ -571,14 +790,14 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :copy-hint="hint"
       @copy="copy"
       @exit="exitRoom"
-      @open-config="openConfig"
+      @open-config="openConfig($event)"
       @send="sendLobby"
       @set-seat-blocking="setSeatBlocking"
       @start="startGame"
     />
-    <DaylightTable
-      v-else
-      ref="daylightTable"
+    <PortraitTable
+      v-else-if="tableLayout === 'portrait'"
+      ref="activeTable"
       :room="room"
       :online="online"
       :pending="pending"
@@ -591,8 +810,9 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       :animation-status="animationStatus"
       :is-host="isHost"
       @act="act"
+      @notice="notices.push"
       @send="msg"
-      @open-config="openConfig"
+      @open-config="openConfig()"
       @toggle-muted="toggle"
       @restart="restart"
       @restart-immediate="restartImmediate"
@@ -602,6 +822,43 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @gem-returned="flyReturn"
       @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
+      @toggle-layout="toggleTableLayout"
+    >
+      <template #bank-stone="{ color, count, disabled }">
+        <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />
+      </template>
+      <template #dish-stone="{ color, index }">
+        <GemStone :color="color" size="dish" :seed="index" />
+      </template>
+    </PortraitTable>
+    <DaylightTable
+      v-else
+      ref="activeTable"
+      :room="room"
+      :online="online"
+      :pending="pending"
+      :muted="muted"
+      :can-configure="canConfigure"
+      :connection-status="status"
+      :animate-picks="false"
+      :animation-style="animationStyle"
+      :animation-context-lost="animationContextLost"
+      :animation-status="animationStatus"
+      :is-host="isHost"
+      @act="act"
+      @notice="notices.push"
+      @send="msg"
+      @open-config="openConfig()"
+      @toggle-muted="toggle"
+      @restart="restart"
+      @restart-immediate="restartImmediate"
+      @end-game="endGameNow"
+      @exit="exitRoom"
+      @gem-picked="flyPick"
+      @gem-returned="flyReturn"
+      @gems-cleared="flyClear"
+      @set-animation-style="changeAnimationStyle"
+      @toggle-layout="toggleTableLayout"
     >
       <template #bank-stone="{ color, count, disabled }">
         <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />
@@ -620,40 +877,32 @@ watch(guide, (open) => open && nextTick(() => document.querySelector<HTMLElement
       @status="handleAnimationStatus"
       @event="playTransitionSound"
     />
-    <div
-      v-if="guide"
-      class="shade"
-      @click.self="guide = false"
-      @keydown.esc="guide = false"
-    >
-      <section class="modal guide-modal" role="dialog" aria-modal="true" aria-labelledby="guide-title">
-        <button class="close" @click="guide = false">关闭</button>
-        <span class="overline">RULEBOOK</span>
-        <h2 id="guide-title">玩法指南</h2>
-        <p>
-          每回合执行一次行动。先达 15 分触发最后一轮，同分时购牌较少者胜。
-        </p>
-        <h3>拿取</h3>
-        <p>
-          选三种不同宝石各一枚，颜色不足时取所有可用颜色。库存至少四枚时，也可取两枚同色。回合末最多留十枚。
-        </p>
-        <h3>购买与预留</h3>
-        <p>
-          购买时先扣永久折扣，再用宝石和万能黄金付差额。预留一张明牌或盲抽，并在库存允许时获得一枚黄金。最多预留三张。
-        </p>
-        <h3>声望</h3>
-        <p>
-          卡面分值计入声望。达到贵族门槛的永久折扣组合可领取三分，每回合最多一个。
-        </p>
-      </section>
-    </div>
+    <BrassDialog :open="guide" :title="TABLE_COPY.rules.title" @close="guide = false">
+      <TableRulebook />
+    </BrassDialog>
     <ModelConfigModal
       :open="configOpen"
+      :notice="configGuide"
       @close="configOpen = false"
       @denied="handleConfigDenied"
     />
-    <div class="toast" v-if="error && room" role="alert">
-      {{ error }} <button @click="error = ''">关闭</button>
-    </div>
+    <BrassDialog :open="!!manualCopyUrl" :title="TABLE_COPY.overlays.copyTitle" @close="manualCopyUrl = ''">
+      <p>{{ TABLE_COPY.overlays.copyHelp }}</p>
+      <input
+        v-if="manualCopyUrl"
+        ref="manualCopyInput"
+        class="copy-fallback-input"
+        type="text"
+        readonly
+        :value="manualCopyUrl"
+        :aria-label="TABLE_COPY.overlays.inviteLink"
+        @focus="selectManualCopy"
+        @click="selectManualCopy"
+      />
+      <div class="brass-actions">
+        <button type="button" class="brass-primary" @click="selectManualCopy">{{ TABLE_COPY.overlays.selectLink }}</button>
+      </div>
+    </BrassDialog>
+    <DaylightNotice :notice="activeNotice" />
   </div>
 </template>

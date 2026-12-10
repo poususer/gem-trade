@@ -236,11 +236,17 @@ function shortLabelOf(piece: TransitionPiece): string {
   if (piece.kind === "gem") {
     return `${GEM_NAMES[gemColorOf(piece)]} ×${Math.max(1, Math.trunc(piece.count))}`;
   }
-  if (piece.kind === "card") return piece.card.name;
+  if (piece.kind === "card") return cardShortName(piece.card);
   if (piece.kind === "cardBack") {
     return `${TIER_MARKS[clamp(Math.trunc(piece.tier) || 0, 0, 2)]}级牌背`;
   }
   return piece.goal.name;
+}
+
+function cardShortName(card: Card): string {
+  const tier = TIER_MARKS[clamp(Math.trunc(card.tier) || 0, 0, 2)];
+  const color = card.bonus >= 0 ? GEM_NAMES[clamp(Math.trunc(card.bonus), 0, 4)] : "发展";
+  return `${tier}级 ${card.points}分 ${color}牌`;
 }
 
 function tierMark(tier: number): string {
@@ -529,14 +535,14 @@ class DomTransitionEngine implements DomTransitionEngineController {
     if (event.kind === "buy") {
       const cardMove = event.moves.find((m) => m.piece.kind === "card");
       if (cardMove && cardMove.piece.kind === "card") {
-        return `购买 ${cardMove.piece.card.name}`;
+        return `购买 ${cardShortName(cardMove.piece.card)}`;
       }
       return "购买发展牌";
     }
     if (event.kind === "reserve") {
       const cardMove = event.moves.find((m) => m.piece.kind === "card");
       if (cardMove && cardMove.piece.kind === "card") {
-        return `预留 ${cardMove.piece.card.name}`;
+        return `预留 ${cardShortName(cardMove.piece.card)}`;
       }
       return "盲留发展牌";
     }
@@ -650,7 +656,10 @@ class DomTransitionEngine implements DomTransitionEngineController {
     if (session.cancelled) return;
     const source = this.resolveSource(move, ctx);
     const target = this.resolveTarget(move, ctx);
-    if (!target) return;
+    if (!target) {
+      announceRefillArrival(move);
+      return;
+    }
     const start = source ?? target;
 
     if (ctx.reducedMotion) {
@@ -1722,10 +1731,6 @@ class DomTransitionEngine implements DomTransitionEngineController {
       face.append(bonus);
     }
     const footer = makeSpan("dl-card-footer");
-    const name = makeElement("strong");
-    name.textContent = card.name;
-    name.title = card.name;
-    footer.append(name);
     const cost = makeSpan("dl-cost dl-cost-medallions");
     let hasCost = false;
     card.cost.forEach((count, color) => {
@@ -1785,7 +1790,6 @@ class DomTransitionEngine implements DomTransitionEngineController {
     clone.removeAttribute("data-fly-anchor");
     clone.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
     clone.querySelectorAll(".dl-slot-label").forEach((node) => node.remove());
-    clone.classList.remove("dl-art--reserve");
     clone.classList.add("a3-cloned-face");
     return clone;
   }

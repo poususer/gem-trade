@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { TABLE_COPY, formatSeatAriaSummary, formatSeatTitle } from "./table-copy";
 import { colors, type Player } from "./types";
 
 const props = defineProps<{
@@ -9,6 +10,7 @@ const props = defineProps<{
   active: boolean;
   player: Player;
   gemImages: readonly string[];
+  isSelf?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -53,18 +55,25 @@ const topBonus = computed(() => {
   return bestCount > 0 ? { color: bestColor, count: bestCount } : null;
 });
 
-const ariaSummary = computed(() => {
-  const statusPart = props.statusText ? `，${props.statusText}` : "";
-  return `${props.name}，声望 ${props.player.score}，筹码 ${totalChips.value} 枚，已购 ${props.player.bought} 张，预留 ${props.player.reserve.length} 张${statusPart}，点击掀开对手丝绒桌垫`;
-});
+const ariaSummary = computed(() =>
+  formatSeatAriaSummary({
+    name: props.name,
+    score: props.player.score,
+    totalChips: totalChips.value,
+    bought: props.player.bought,
+    reserveCount: props.player.reserve.length,
+    statusText: props.statusText,
+    isSelf: props.isSelf,
+  }),
+);
 </script>
 
 <template>
   <button
     type="button"
     class="dl-seat"
-    :class="{ 'dl-active-seat': active }"
-    :title="name + ' · 点击掀开对手丝绒桌垫'"
+    :class="{ 'dl-active-seat': active, 'dl-self-seat': isSelf }"
+    :title="formatSeatTitle(name, statusText, isSelf)"
     :aria-label="ariaSummary"
     @click="emit('inspect', seat)"
   >
@@ -83,12 +92,12 @@ const ariaSummary = computed(() => {
           <span
             class="dl-fame dl-seat-fame"
             :data-fly-anchor="'seat:' + seat + ':honors'"
-          >声望 {{ player.score }}</span>
+          >{{ TABLE_COPY.seatTray.fame(player.score) }}</span>
           <span
             class="dl-seat-bought"
             :data-fly-anchor="'seat:' + seat + ':collection'"
-            :title="'已购发展牌 ' + player.bought + ' 张'"
-          >{{ player.bought }}牌</span>
+            :title="TABLE_COPY.seatTray.boughtTitle(player.bought)"
+          >{{ TABLE_COPY.seatTray.boughtShort(player.bought) }}</span>
           <span v-if="statusText" class="dl-seat-tag">{{ statusText }}</span>
         </span>
       </span>
@@ -109,7 +118,7 @@ const ariaSummary = computed(() => {
           }"
           :data-gem="color"
           :data-fly-anchor="'seat:' + seat + ':wallet:' + color"
-          :title="colors[color] + '筹码 ' + (player.chips[color] || 0)"
+          :title="TABLE_COPY.seatTray.chipTitle(color, player.chips[color] || 0)"
         >
           <span class="dl-rival-coin">
             <img :src="gemImages[color]" alt="" draggable="false" />
@@ -124,7 +133,7 @@ const ariaSummary = computed(() => {
           :class="{ 'dl-rival-clasp-empty': !player.bonus[color] }"
           :data-gem="color"
           :data-fly-anchor="'seat:' + seat + ':bonus:' + color"
-          :title="colors[color] + '永久折扣 ' + (player.bonus[color] || 0)"
+          :title="TABLE_COPY.seatTray.bonusTitle(color, player.bonus[color] || 0)"
         >
           <b v-if="player.bonus[color]">{{ player.bonus[color] }}</b>
           <i v-else class="dl-deboss-dot"></i>
@@ -134,7 +143,7 @@ const ariaSummary = computed(() => {
           v-else
           class="dl-rival-reserve"
           :class="{ 'dl-rival-reserve-has': player.reserve.length > 0 }"
-          :title="'预留牌背 ' + player.reserve.length + '/3 张'"
+          :title="TABLE_COPY.seatTray.reserveBacksTitle(player.reserve.length)"
         >
           <span class="dl-mini-backs">
             <i
@@ -142,7 +151,7 @@ const ariaSummary = computed(() => {
               :key="slot"
               class="dl-mini-back"
               :class="{ 'is-lit': slot < player.reserve.length }"
-              :data-fly-anchor="'seat:' + seat + ':reserve:' + slot"
+              :data-fly-anchor="isSelf ? undefined : 'seat:' + seat + ':reserve:' + slot"
             ></i>
           </span>
           <b>{{ player.reserve.length }}</b>
@@ -155,7 +164,7 @@ const ariaSummary = computed(() => {
         class="dl-mob-chip"
         :class="{ 'is-empty': !topChip }"
         :data-gem="topChip?.color ?? 0"
-        :title="topChip ? '最多持有：' + colors[topChip.color] + ' ' + topChip.count : '暂无筹码'"
+        :title="topChip ? TABLE_COPY.seatTray.mobileTopChip(topChip.color, topChip.count) : TABLE_COPY.seatTray.mobileNoChip"
       >
         <img v-if="topChip" :src="gemImages[topChip.color]" alt="" draggable="false" />
         <i v-else class="dl-mob-shape-dot"></i>
@@ -166,7 +175,7 @@ const ariaSummary = computed(() => {
         class="dl-mob-clasp"
         :class="{ 'is-empty': !topBonus }"
         :data-gem="topBonus?.color ?? 0"
-        :title="topBonus ? '最强折扣：' + colors[topBonus.color] + ' ' + topBonus.count : '暂无折扣'"
+        :title="topBonus ? TABLE_COPY.seatTray.mobileTopBonus(topBonus.color, topBonus.count) : TABLE_COPY.seatTray.mobileNoBonus"
       >
         <img v-if="topBonus" :src="gemImages[topBonus.color]" alt="" draggable="false" />
         <i v-else class="dl-mob-shape-sq"></i>
@@ -176,7 +185,7 @@ const ariaSummary = computed(() => {
       <span
         class="dl-mob-reserve"
         :class="{ 'is-has': player.reserve.length > 0 }"
-        :title="'预留 ' + player.reserve.length + '/3'"
+        :title="TABLE_COPY.seatTray.mobileReserve(player.reserve.length)"
       >
         <i class="dl-mob-back"></i>
         <b>{{ player.reserve.length }}</b>

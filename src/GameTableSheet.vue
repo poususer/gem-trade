@@ -1,0 +1,147 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import BrassDialog from "./BrassDialog.vue";
+import RivalPortraitModal from "./RivalPortraitModal.vue";
+import TableRulebook from "./TableRulebook.vue";
+import { NOBLE_FAME_TEXT, NOBLE_TIP, TABLE_COPY, formatNobleRequirement } from "./table-copy";
+import type { Card, Game, Goal, Player } from "./types";
+
+export type TableSheet = { kind: "compare"; seat: number } | { kind: "noble"; goal: Goal } |
+  { kind: "log" | "rules" | "results" };
+
+const props = defineProps<{
+  sheet: TableSheet | null;
+  seats: readonly { seat: number; player: Player }[];
+  me: number;
+  player: Player;
+  game: Game;
+  seatName: (seat: number) => string;
+  seatStatus: (seat: number) => string;
+  gemImages: readonly string[];
+  cardArt: (card: Card) => string;
+  nobleArt: (goal: Goal) => string;
+  canClaim: boolean;
+  canRestart: boolean;
+  isHost: boolean;
+  reducedMotion: boolean;
+}>();
+const emit = defineEmits<{ close: []; selectSeat: [seat: number]; claim: [goal: Goal]; exit: []; restart: [] }>();
+const { overlays, buttons, results, rules } = TABLE_COPY;
+const title = computed(() => {
+  switch (props.sheet?.kind) {
+    case "compare": return overlays.seatTitle;
+    case "noble": return overlays.nobleTitle;
+    case "log": return buttons.log;
+    case "rules": return rules.title;
+    case "results": return results.title;
+    default: return "";
+  }
+});
+const subtitle = computed(() => props.sheet?.kind === "log" ? overlays.logCount(props.game.log.length) : undefined);
+const rankings = computed(() => {
+  const sorted = props.game.players.map((player, seat) => ({ player, seat }))
+    .sort((a, b) => b.player.score - a.player.score || a.player.bought - b.player.bought);
+  let rank = 1;
+  return sorted.map((entry, index) => {
+    const previous = sorted[index - 1]?.player;
+    if (previous && (previous.score !== entry.player.score || previous.bought !== entry.player.bought)) rank = index + 1;
+    return { ...entry, rank };
+  });
+});
+const winner = computed(() => rankings.value[0]?.player);
+function monogram(seat: number) {
+  return Array.from(props.seatName(seat).trim())[0]?.toUpperCase() || String(seat + 1);
+}
+</script>
+
+<template>
+  <BrassDialog :open="!!sheet" :title="title" :subtitle="subtitle" :reduced-motion="reducedMotion" @close="emit('close')">
+    <template #tabs>
+      <div v-if="sheet?.kind === 'compare'" class="brass-index" role="group" :aria-label="TABLE_COPY.rivalModal.tabsAria">
+        <button
+          v-for="entry in seats" :key="entry.seat" type="button"
+          :aria-pressed="entry.seat === sheet.seat"
+          :aria-label="TABLE_COPY.overlays.seatTab(seatName(entry.seat), entry.player.score, entry.seat === me)"
+          @click="emit('selectSeat', entry.seat)"
+        >
+          <i aria-hidden="true">{{ monogram(entry.seat) }}</i>
+          <b>{{ seatName(entry.seat) }}</b>
+          <small>★{{ entry.player.score }}</small>
+          <span v-if="entry.seat === me" class="brass-you">{{ overlays.you }}</span>
+        </button>
+      </div>
+    </template>
+    <template #default="{ close }">
+      <RivalPortraitModal
+        v-if="sheet?.kind === 'compare'"
+        :rivals="seats"
+        :active-seat="sheet.seat"
+        :me-seat="me"
+        :me-score="player.score"
+        :seat-name="seatName"
+        :seat-status="seatStatus"
+        :gem-images="gemImages"
+        :reduced-motion="reducedMotion"
+        :card-art="cardArt"
+      />
+      <template v-else-if="sheet?.kind === 'noble'">
+        <section class="brass-noble">
+          <img class="brass-cameo" :src="nobleArt(sheet.goal)" alt="" />
+          <h3>{{ sheet.goal.name }}</h3>
+          <b>{{ NOBLE_FAME_TEXT }}</b>
+          <ul>
+            <template v-for="(count, color) in sheet.goal.cost" :key="color">
+              <li v-if="count">
+                <img :src="gemImages[color]" alt="" />
+                {{ formatNobleRequirement(color, player.bonus[color] || 0, count) }}
+              </li>
+            </template>
+          </ul>
+          <button v-if="canClaim" type="button" class="brass-primary" @click="emit('claim', sheet.goal); close()">
+            {{ buttons.claimNoble }}
+          </button>
+        </section>
+        <p class="brass-noble-note">{{ NOBLE_TIP }}</p>
+      </template>
+      <template v-else-if="sheet?.kind === 'log'">
+        <ol v-if="game.log.length" class="brass-log">
+          <li
+            v-for="(entry, index) in game.log.slice().reverse()" :key="index"
+            :class="{ 'is-latest': index === 0, 'is-mine': entry.seat === me }"
+          >
+            <small>{{ TABLE_COPY.brand.roundLabel(entry.round) }}</small>
+            <b>{{ seatName(entry.seat) }}</b>
+            <span>{{ entry.label }}</span>
+          </li>
+        </ol>
+        <p v-else>{{ TABLE_COPY.empty.noLog }}</p>
+      </template>
+      <TableRulebook v-else-if="sheet?.kind === 'rules'" />
+      <template v-else-if="sheet?.kind === 'results'">
+        <div class="brass-results">
+          <div v-if="winner" class="brass-winner">
+            <small>{{ overlays.winner }}</small>
+            <b>{{ game.winners.map(seatName).join('、') }}</b>
+            <strong>{{ winner.score }}<small>{{ overlays.prestige }}</small></strong>
+          </div>
+          <ol class="brass-rankings" :aria-label="overlays.rankings">
+            <li v-for="{ rank, seat, player: result } in rankings" :key="seat" :class="{ 'is-mine': seat === me }">
+              <span class="brass-rank">{{ rank }}</span>
+              <i aria-hidden="true">{{ monogram(seat) }}</i>
+              <b>{{ seatName(seat) }}</b>
+              <span>{{ overlays.devCards(result.bought) }}</span>
+              <span>{{ overlays.nobleCount(result.honors.length) }}</span>
+              <strong :aria-label="TABLE_COPY.cards.fame(result.score)">{{ result.score }}</strong>
+            </li>
+          </ol>
+        </div>
+        <div class="brass-actions">
+          <button type="button" class="brass-primary" :disabled="!canRestart" @click="emit('restart')">{{ buttons.playAgain }}</button>
+          <button type="button" @click="close">{{ overlays.viewTable }}</button>
+          <button type="button" @click="emit('exit')">{{ buttons.backToLobby }}</button>
+        </div>
+        <p v-if="!isHost" role="status">{{ TABLE_COPY.host.waitHostRestart }}</p>
+      </template>
+    </template>
+  </BrassDialog>
+</template>

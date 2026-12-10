@@ -15,7 +15,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   copy: [];
   exit: [];
-  "open-config": [];
+  "open-config": [reason?: string];
   send: [frame: Record<string, unknown>];
   "set-seat-blocking": [seatIndex: number, blockOpponents: boolean];
   start: [expectedEmptySeats: number[]];
@@ -58,15 +58,14 @@ const readyCount = computed(() =>
 const copyLabel = computed(() =>
   props.copyHint.includes("已复制") ? "已复制" : "复制邀请链接",
 );
-const canAddModel = computed(
-  () => defaultModelChoice() != null || props.canConfigure,
-);
 const emptyModelHint = computed(() => {
   const choice = defaultModelChoice();
   if (choice) {
     return `默认 ${providerLabels[choice.provider]} · ${choice.model}`;
   }
-  return props.canConfigure ? "先配置可用模型" : "暂无可用模型";
+  return props.canConfigure
+    ? "点击配置百炼 / Ollama（规则 AI 随时可用）"
+    : "需宿主机配置 · 规则 AI 随时可用";
 });
 
 watch(
@@ -196,7 +195,7 @@ function addModelAi(seatIndex: number) {
     emit("send", { type: "add_model_ai", seatIndex, ...choice });
     return;
   }
-  if (props.canConfigure) emit("open-config");
+  emit("open-config", "need-model");
 }
 
 function changeSeatModel(seat: Seat, event: Event) {
@@ -366,7 +365,7 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
               <button
                 type="button"
                 class="splendor-seat-ai-button is-model"
-                :disabled="!canEdit || !canAddModel"
+                :disabled="!canEdit"
                 :title="emptyModelHint"
                 @click="addModelAi(seat.seatIndex)"
               >

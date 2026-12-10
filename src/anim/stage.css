@@ -487,13 +487,11 @@
   z-index: 1;
   width: 4.2em;
   height: 4.2em;
-  object-fit: cover;
-  border: 2px solid #f2d78f;
-  border-radius: 48% 48% 42% 42% / 40% 40% 55% 55%;
-  box-shadow:
-    0 0 16px rgba(157, 77, 255, 0.66),
-    0 0 5px #fadc8a,
-    inset 0 0 6px rgba(255, 246, 216, 0.85);
+  object-fit: contain;
+  filter:
+    var(--cameo-ring)
+    drop-shadow(0 0 16px rgba(157, 77, 255, 0.66))
+    drop-shadow(0 0 5px #fadc8a);
 }
 
 .a3-noble__name {

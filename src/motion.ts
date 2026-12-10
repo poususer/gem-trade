@@ -288,6 +288,8 @@ export interface GlideCardOptions {
   duration?: number;
   delay?: number;
   direction?: "down" | "up" | "fade-out";
+  /** End rotation in degrees. A 90° turn swaps the clone's base width/height at rest. */
+  endRotation?: number;
   reducedMotion?: boolean;
   zIndex?: number;
   slotKey?: string;
@@ -403,6 +405,8 @@ export function glideCardBetween(
   }
 
   const reduced = options.reducedMotion === true || media?.matches === true;
+  const endRotation = Number.isFinite(options.endRotation) ? Number(options.endRotation) : 0;
+  const rotatedQuarterTurn = Math.abs(((endRotation % 180) + 180) % 180 - 90) < 0.01;
 
   try {
     if (options.hideTarget instanceof HTMLElement) {
@@ -415,8 +419,8 @@ export function glideCardBetween(
     cloneEl.setAttribute("aria-hidden", "true");
     cloneEl.inert = true;
 
-    const baseWidth = direction === "fade-out" ? from.width : to.width;
-    const baseHeight = direction === "fade-out" ? from.height : to.height;
+    const baseWidth = direction === "fade-out" ? from.width : rotatedQuarterTurn ? to.height : to.width;
+    const baseHeight = direction === "fade-out" ? from.height : rotatedQuarterTurn ? to.width : to.height;
     const baseZIndex = String(options.zIndex ?? (direction === "down" ? 22 : 18));
 
     Object.assign(cloneEl.style, {
@@ -490,7 +494,7 @@ export function glideCardBetween(
       const ratio = dist > maxGlide ? maxGlide / dist : 1;
       const startX = to.cx - dx * ratio;
       const startY = to.cy - dy * ratio;
-      const startTransform = `translate3d(${(startX - baseWidth / 2).toFixed(2)}px, ${(startY - baseHeight / 2).toFixed(2)}px, 0) scale(${scaleX0.toFixed(4)}, ${scaleY0.toFixed(4)})`;
+      const startTransform = `translate3d(${(startX - baseWidth / 2).toFixed(2)}px, ${(startY - baseHeight / 2).toFixed(2)}px, 0) scale(${scaleX0.toFixed(4)}, ${scaleY0.toFixed(4)}) rotate(0deg)`;
       cloneEl.style.transform = startTransform;
       cloneEl.style.opacity = "0.22";
       document.body.append(cloneEl);
@@ -505,12 +509,12 @@ export function glideCardBetween(
             {
               offset: 0.28,
               opacity: 0.94,
-              transform: `translate3d(${(startX + (to.cx - startX) * 0.26 - baseWidth / 2).toFixed(2)}px, ${(startY + (to.cy - startY) * 0.26 - baseHeight / 2).toFixed(2)}px, 0) scale(${(scaleX0 + (1 - scaleX0) * 0.28).toFixed(4)}, ${(scaleY0 + (1 - scaleY0) * 0.28).toFixed(4)})`,
+              transform: `translate3d(${(startX + (to.cx - startX) * 0.26 - baseWidth / 2).toFixed(2)}px, ${(startY + (to.cy - startY) * 0.26 - baseHeight / 2).toFixed(2)}px, 0) scale(${(scaleX0 + (1 - scaleX0) * 0.28).toFixed(4)}, ${(scaleY0 + (1 - scaleY0) * 0.28).toFixed(4)}) rotate(${(endRotation * 0.16).toFixed(2)}deg)`,
             },
             {
               offset: 1,
               opacity: 1,
-              transform: `translate3d(${(to.cx - baseWidth / 2).toFixed(2)}px, ${(to.cy - baseHeight / 2).toFixed(2)}px, 0) scale(1, 1)`,
+              transform: `translate3d(${(to.cx - baseWidth / 2).toFixed(2)}px, ${(to.cy - baseHeight / 2).toFixed(2)}px, 0) scale(1, 1) rotate(${endRotation.toFixed(2)}deg)`,
             },
           ],
           {
@@ -543,7 +547,7 @@ export function glideCardBetween(
       const boost = 1 + 0.036 * lift;
       const sx = (scaleX0 + (1 - scaleX0) * t) * boost;
       const sy = (scaleY0 + (1 - scaleY0) * t) * boost;
-      const tilt = peakTilt * Math.sin(raw * Math.PI);
+      const tilt = peakTilt * Math.sin(raw * Math.PI) + endRotation * t;
       frames.push({
         offset: raw,
         opacity: 1,

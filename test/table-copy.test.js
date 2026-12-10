@@ -1,0 +1,276 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { compileScript, parse } from "vue/compiler-sfc";
+import { createSSRApp } from "vue";
+import { renderToString } from "vue/server-renderer";
+import ts from "typescript";
+
+const fromSource = (name) => readFile(new URL("../src/" + name, import.meta.url), "utf8");
+const require = createRequire(import.meta.url);
+
+function evaluateTypeScript(source, imports = {}) {
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const exports = {};
+  new Function("require", "exports", outputText)((name) => imports[name] ?? require(name), exports);
+  return exports;
+}
+
+const types = evaluateTypeScript(await fromSource("types.ts"));
+const copy = evaluateTypeScript(await fromSource("table-copy.ts"), { "./types": types });
+
+test("牌桌文案区分有金、无金、预留满、空牌堆和阶段限制", () => {
+  const deck = { tier: 0, canBlind: true, goldBankCount: 5, reserveFull: false, deckCount: 6, mainActionBlock: "" };
+  assert.equal(copy.formatDeckTitle(deck), "点击将 Ⅰ 级顶牌移入称量盘确认盲留 · 得 1 枚黄金");
+  assert.equal(copy.formatDeckTitle({ ...deck, goldBankCount: 0 }), "点击将 Ⅰ 级顶牌移入称量盘确认盲留（牌面不可见）");
+  assert.equal(copy.formatDeckTitle({ ...deck, canBlind: false, reserveFull: true }), "预留槽已满 3/3");
+  assert.equal(copy.formatDeckTitle({ ...deck, canBlind: false, deckCount: 0 }), "Ⅰ 级牌堆已空");
+  assert.equal(copy.formatDeckTitle({ ...deck, canBlind: false, mainActionBlock: "请先归还超出的筹码" }), "请先归还超出的筹码");
+  assert.equal(copy.formatBlindReserveLabel(1), "确认盲留 · 得 1 金");
+  assert.equal(copy.formatBlindReserveLabel(0), "确认盲留 · 仅预留");
+  assert.equal(copy.formatMainActionBlock("", "return"), "请先归还超出的筹码");
+  assert.equal(copy.formatShortage([2, 1, 0, 0, 0], 2, 1), "还差 2 枚（可补 红晶×2、蓝晶×1）");
+  assert.equal(copy.formatCardAriaLabel({ tier: 0, name: "刻印", points: 0, cost: [0, 0, 0, 0, 0], bonus: 0 }, true),
+    "Ⅰ级 0分 红晶牌，声望 0，原价 免费，永久红晶折扣，可直接购买");
+  assert.equal(copy.formatCardShortName({ tier: 2, name: "刻印", points: 4, cost: [0, 0, 0, 0, 0], bonus: 1 }), "Ⅲ级 4分 蓝晶牌");
+  assert.equal(copy.formatSeatStatus({ kind: "ai", name: "规则AI" }), "");
+  assert.equal(copy.formatSeatStatus({ kind: "human", name: "玩家", online: true, away: true }), "AI 托管");
+  assert.equal(copy.formatSeatStatus({ kind: "human", name: "玩家", online: false, away: false }), "离线");
+});
+
+test("横竖版对牌堆、称量盘、规则、贵族和结算使用同一套文案绑定", async () => {
+  const tables = await Promise.all(["DaylightTable.vue", "PortraitTable.vue"].map(fromSource));
+  for (const source of tables) {
+    assert.match(source, /from "\.\/table-copy"/);
+    assert.match(source, /:aria-label="formatDeckAriaLabel\(tier, game\.decks\[tier\], canBlind\(tier\)\)"/);
+    assert.match(source, /:aria-label="formatCardAriaLabel\(card, canAfford\(card\)\)"/);
+    assert.match(source, /:title="formatMarketCardTitle\(card, canAfford\(card\)\)"/);
+    assert.match(source, /\{\{ TABLE_COPY\.dock\.blindDockNote\(blindTier, game\.decks\[blindTier\]\) \}\}/);
+    assert.match(source, /<GameTableSheet\s/);
+  }
+  const sheet = await fromSource("GameTableSheet.vue");
+  assert.match(sheet, /<TableRulebook/);
+  assert.match(sheet, /\{\{ NOBLE_TIP \}\}/);
+  assert.match(sheet, /buttons\.playAgain/);
+});
+
+test("自己与对手席位都可点开详情，自己的席位使用己方语气", async () => {
+  const source = await fromSource("RivalSeatTray.vue");
+  const { descriptor, errors } = parse(source, { filename: "RivalSeatTray.vue" });
+  assert.deepEqual(errors, []);
+  const { content } = compileScript(descriptor, { id: "seat-tray", inlineTemplate: true });
+  const { default: SeatTray } = evaluateTypeScript(content, { "./types": types, "./table-copy": copy });
+  const props = {
+    seat: 0, name: "工坊", statusText: "AI 托管", active: true,
+    player: { chips: [2, 0, 0, 0, 0, 1], bonus: [0, 0, 0, 0, 0], bought: 0, score: 0, reserve: [] },
+    gemImages: types.colors.map(() => "/gem.png"),
+  };
+  const buttonTag = async (isSelf) => {
+    const html = await renderToString(createSSRApp(SeatTray, { ...props, isSelf }));
+    return html.match(/^<button\b[^>]*>/)[0];
+  };
+  const self = await buttonTag(true);
+  assert.match(self, /dl-self-seat/);
+  assert.doesNotMatch(self, /(?:^|\s)disabled(?:\s|>)/);
+  assert.match(self, /title="工坊 · AI 托管 · 点击查看我的发展牌与预留"/);
+  assert.match(self, /aria-label="工坊，声望 0，筹码 3 枚，已购 0 张，预留 0 张，AI 托管，点击查看我的发展牌与预留"/);
+  assert.doesNotMatch(self, /点击查看对手详情/);
+
+  const rival = await buttonTag(false);
+  assert.doesNotMatch(rival, /dl-self-seat|(?:^|\s)disabled(?:\s|>)/);
+  assert.match(rival, /title="工坊 · 点击查看对手详情"/);
+  assert.match(rival, /aria-label="工坊，声望 0，筹码 3 枚，已购 0 张，预留 0 张，AI 托管，点击查看对手详情"/);
+});
+
+test("称量盘白话提示直接说明连拿条件", () => {
+  assert.equal(copy.formatTakeGuide({
+    mainActionBlock: "",
+    hasTakeActions: true,
+    pairPicked: false,
+    hasTakeChoice: false,
+    draftLength: 0,
+    canPickFirstDraft: false,
+    maxDistinct: 3,
+  }), "任拿 3 颗不同色宝石，或同色余量 ≥4 时连拿 2 颗。");
+});
+
+test("横竖版共用菜单、房主二次确认及对手详情，并移除可购图例", async () => {
+  const [horizontal, portrait, menu, css, sheet] = await Promise.all(
+    ["DaylightTable.vue", "PortraitTable.vue", "TableMenu.vue", "style.css", "GameTableSheet.vue"].map(fromSource),
+  );
+  const menuBinding = (source) => source.match(/<TableMenu[\s\S]*?\/>/)?.[0].replace(/\r?\n\s+/g, "\n");
+  assert.ok(menuBinding(horizontal));
+  assert.equal(menuBinding(horizontal), menuBinding(portrait));
+  for (const table of [horizontal, portrait]) {
+    assert.match(table, /<GameTableSheet\s/);
+    assert.doesNotMatch(table, /青边可购买|affordableLegend|dl-affordable-legend/);
+  }
+  assert.match(sheet, /<RivalPortraitModal\s/);
+  assert.match(sheet, /class="brass-index"[\s\S]*?:aria-pressed="entry.seat === sheet.seat"/);
+  const header = horizontal.match(/<header class="dl-head">[\s\S]*?<\/header>/)[0];
+  assert.doesNotMatch(header, /TABLE_COPY\.(?:host|buttons\.(?:restart|end|aiAway|aiBack))/);
+  assert.doesNotMatch(menu, /buttons\.rules|copyInvite|emit\('rules'\)|copy-invite/);
+  assert.match(menu, /v-if="isHost"[\s\S]*?requestHostAction\('restart'\)[\s\S]*?requestHostAction\('end'\)[\s\S]*?v-if="hostConfirm"[\s\S]*?confirmHostAction/);
+  assert.match(menu, /TABLE_COPY\.host\.confirmRestart : TABLE_COPY\.host\.confirmEnd/);
+  assert.match(css, /\*\s*\{[^}]*scrollbar-width: thin;[^}]*scrollbar-color:/);
+  assert.match(css, /::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px/);
+});
+
+test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省去筹码比较", async () => {
+  const source = await fromSource("RivalPortraitModal.vue");
+  const { descriptor, errors } = parse(source, { filename: "RivalPortraitModal.vue" });
+  assert.deepEqual(errors, []);
+  const { content } = compileScript(descriptor, { id: "rival-detail", inlineTemplate: true });
+  const { default: RivalDetail } = evaluateTypeScript(content, {
+    "./types": types,
+    "./table-copy": copy,
+    "./audio": { playCue() {} },
+    "./PortraitCardFace.vue": { __esModule: true, default: { props: ["card"], template: "<span>{{ card.name }}</span>" } },
+  });
+  const card = { id: "public-card", name: "公开蓝宝石牌", bonus: 1, cost: [1], points: 1, tier: 0 };
+  const player = {
+    score: 3, bought: 1, boughtCards: [card], chips: [3, 0, 2, 0, 0, 1], bonus: [0, 1, 0, 0, 0],
+    reserve: [{ ...card, id: "open", name: "明留宝石牌" }, { ...card, id: "hidden", name: "保密宝石牌", hidden: true }],
+    honors: ["琉璃师之印"],
+  };
+  const html = await renderToString(createSSRApp(RivalDetail, {
+    rivals: [{ seat: 1, player }, { seat: 2, player }],
+    activeSeat: 1, meScore: 2, seatName: (seat) => "对手" + seat,
+    seatStatus: () => "AI", gemImages: ["/gem.png"],
+  }));
+  assert.match(html, /pt-rival__identity[^>]*><strong>对手1<\/strong>/);
+  for (const text of ["公开蓝宝石牌", "明留宝石牌", "盲留", "琉璃师之印"]) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.doesNotMatch(html, /保密宝石牌|筹码|pt-rival__compare/);
+});
+
+const { createNoticeQueue, noticesForRoom } = evaluateTypeScript(await fromSource("table-notices.ts"), {
+  "./table-copy": copy,
+});
+const notices = copy.TABLE_COPY.notices;
+
+test("棱镜提示只显示一条，合并重复项并优先显示警示", () => {
+  const published = [];
+  const timers = new Map();
+  let lastId = 0;
+  const queue = createNoticeQueue(
+    (notice) => published.push(notice),
+    (callback, ms) => { timers.set(++lastId, { callback, ms }); return lastId; },
+    (id) => timers.delete(id),
+  );
+  function tick(expectedMs) {
+    assert.equal(timers.size, 1);
+    const [id, { callback, ms }] = timers.entries().next().value;
+    assert.equal(ms, expectedMs);
+    timers.delete(id);
+    callback();
+  }
+
+  queue.push(notices.blindReserve);
+  queue.push(notices.blindReserve);
+  queue.push(notices.turn(2));
+  queue.push(notices.reserveFull);
+  queue.push(notices.copied);
+  tick(3400);
+  assert.equal(published.at(-1).leaving, true);
+  tick(420);
+  tick(2900);
+  tick(520);
+  tick(3800);
+  tick(420);
+  assert.deepEqual(published.filter((notice) => notice && !notice.leaving).map(({ kind, title }) => [kind, title]), [
+    ["hint", notices.blindReserve.title],
+    ["warn", notices.reserveFull.title],
+    ["turn", notices.turn(2).title],
+    ["hint", notices.copied.title],
+  ]);
+  assert.equal(published.at(-1), null);
+  queue.push(notices.away);
+  queue.clear();
+  assert.equal(timers.size, 0);
+  assert.equal(published.at(-1), null);
+});
+
+test("真实房态变化只触发一次轮次、贵族、终局、还石与席位提示", () => {
+  const players = [{ score: 0 }, { score: 12 }];
+  const seats = [{ kind: "human", name: "工坊" }, { kind: "ai", name: "对手" }];
+  const previous = {
+    me: 0, seats, game: { gameId: "game", round: 4, turn: 1, seq: 5, phase: "act", players },
+  };
+  const event = {
+    gameId: "game", seq: 6, seat: 1, kind: "goal",
+    moves: [{ piece: { kind: "noble", goal: { name: "琉璃师" } } }],
+  };
+  const next = {
+    ...previous, game: {
+      ...previous.game, turn: 0, seq: 6, phase: "return", players: [players[0], { score: 15 }],
+      transitions: [{ ...event, seq: 5 }, event],
+    },
+  };
+  assert.deepEqual(noticesForRoom(previous, next, false), [
+    notices.noble("对手", "琉璃师"), notices.finalRound, notices.turn(4), notices.overflow,
+  ]);
+  assert.deepEqual(noticesForRoom(next, next, false), []);
+  assert.deepEqual(noticesForRoom(previous, next, true), []);
+
+  const away = { ...previous, seats: [{ ...seats[0], away: true }, seats[1]] };
+  assert.deepEqual(noticesForRoom(previous, away, false), [notices.away]);
+  assert.deepEqual(noticesForRoom(away, previous, false), [notices.back]);
+  const reset = { ...previous, game: { ...previous.game, gameId: "new", turn: 0, seq: 0, round: 1 } };
+  assert.deepEqual(noticesForRoom(previous, reset, false), [notices.restarted, notices.turn(1)]);
+  assert.deepEqual(noticesForRoom(previous, { ...previous, game: null }, false), []);
+  const fault = { ...previous, aiFault: { failedAt: 10, seatIndex: 1 } };
+  assert.deepEqual(noticesForRoom(previous, fault, false), [notices.aiFault("对手")]);
+  assert.deepEqual(noticesForRoom(fault, fault, false), []);
+});
+
+test("房主交接与离线倒计时只在新房态时各触发一次棱镜提示", () => {
+  const seats = [{ kind: "human", name: "工坊" }, { kind: "human", name: "对手" }];
+  const game = {
+    gameId: "game", round: 2, turn: 0, seq: 4, phase: "act",
+    players: [{ score: 3 }, { score: 5 }], transitions: [],
+  };
+  const previous = { me: 0, seats, game, hostNotice: "", hostTransfer: null };
+  const handoff = { ...previous, hostNotice: "对手 已接任房主" };
+
+  assert.deepEqual(noticesForRoom(previous, handoff, false), [
+    notices.hostHandoff("对手 已接任房主"),
+  ]);
+  assert.deepEqual(noticesForRoom(handoff, handoff, false), []);
+  assert.deepEqual(noticesForRoom(previous, handoff, true), []);
+
+  const transfer = {
+    ...handoff,
+    hostTransfer: { pending: true, deadlineAt: Date.now() + 2500, fromSeat: 0 },
+  };
+  const messages = noticesForRoom(handoff, transfer, false);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].kind, "warn");
+  assert.equal(messages[0].title, "房主暂时离线");
+  assert.match(messages[0].detail, /^\d+ 秒后自动移交房主$/);
+  assert.deepEqual(noticesForRoom(transfer, transfer, false), []);
+  assert.deepEqual(noticesForRoom(transfer, { ...transfer, hostTransfer: null }, false), []);
+});
+
+test("牌桌事件和 App 统一使用蓝晶、红晶与翡翠三种模板", async () => {
+  const [portrait, horizontal, app, component, css] = await Promise.all(
+    ["PortraitTable.vue", "DaylightTable.vue", "App.vue", "DaylightNotice.vue", "daylight-notice.css"].map(fromSource),
+  );
+  for (const table of [portrait, horizontal]) {
+    for (const trigger of ["reserveFull", "emptyDeck", "pairShort", "cannotBuy", "notYourTurn", "lowStock", "blindReserve"]) {
+      assert.ok(table.includes(`TABLE_COPY.notices.${trigger}`), trigger);
+    }
+  }
+  assert.equal(Array.from(app.matchAll(/@notice="notices.push"/g)).length, 2);
+  assert.match(app, /<DaylightNotice :notice="activeNotice"/);
+  for (const [kind, selector, animation] of [["turn", "tc-prism", "cSpin"], ["warn", "tc-glass", "cSlam"], ["hint", "tc-iris", "cIris"]]) {
+    assert.ok(component.includes(`class="${selector}"`));
+    assert.ok(css.includes(`@keyframes ${animation}`));
+    assert.ok(css.includes(`.tw-${kind}`));
+  }
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+});

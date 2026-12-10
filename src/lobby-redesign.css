@@ -496,6 +496,14 @@ body:has(.splendor-lobby) {
     0 0 0 3px #c49d5d1c;
 }
 
+.splendor-name-control input:focus,
+.splendor-name-control input:focus-visible,
+.splendor-code-control input:focus,
+.splendor-code-control input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 .splendor-field-icon {
   flex: none;
   width: 24px;
@@ -970,8 +978,7 @@ body:has(.splendor-lobby) {
 
 .splendor-lobby button:focus-visible,
 .splendor-lobby select:focus-visible,
-.splendor-home button:focus-visible,
-.splendor-home input:focus-visible {
+.splendor-home button:focus-visible {
   outline: 2px solid #c4944e;
   outline-offset: 2px;
 }
@@ -1022,7 +1029,7 @@ body:has(.splendor-lobby) {
 
 .splendor-copy-feedback {
   flex: 1 0 100%;
-  margin: -3px 0 0;
+  margin: 2px 0 0;
   overflow-wrap: anywhere;
   color: #3e6d58;
   font-size: 0.72rem;

@@ -2,7 +2,7 @@ import type { MotionPreset } from "../types";
 
 /**
  * 日光清雅工坊：短弧、柔和暖金拖尾、克制的 3D 翻面。
- * 所有运动只使用 transform / opacity，适合 60 FPS 合成长帧。
+ * 所有运动只使用 transform / opacity，适合高刷新率合成长帧。
  */
 export const daylightPreset: MotionPreset = {
   id: "daylight",

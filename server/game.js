@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 export const colors = ["红", "蓝", "绿", "白", "紫", "金"];
+const cardColors = ["红晶", "蓝晶", "翡翠", "月白", "紫晶", "黄金"];
+const grades = ["Ⅰ", "Ⅱ", "Ⅲ"];
 const zero = () => Array(6).fill(0);
 const total = (a) => a.reduce((x, y) => x + y, 0);
 const transitionLimit = 32;
@@ -13,28 +15,34 @@ const choose = (items, n) =>
 const rotate = (v, n) =>
   Array.from({ length: 5 }, (_, i) => v[(i + 5 - n) % 5]);
 const titles = ["露台工坊", "潮汐工坊", "玻璃花房", "晨星工坊", "暮光工坊"];
-const works = ["切面镜", "刻花杯", "星盘", "棱镜灯", "珐琅匣", "镶嵌环"];
+const works = ["切面镜", "刻花杯", "星盘", "棱镜灯", "珐琅匣", "镶嵌环", "日晷仪", "万花筒"];
+const cardLabel = (card) =>
+  `${grades[card.tier] ?? grades[0]}级 ${card.points}分 ${cardColors[card.bonus] ?? "发展"}牌`;
+const bankGemsByPlayers = { 2: 4, 3: 5, 4: 7 };
 const patterns = [
   [
-    [[0, 1, 1, 1, 0], 0],
-    [[1, 2, 0, 0, 1], 0],
-    [[0, 0, 3, 0, 1], 0],
-    [[0, 1, 0, 2, 1], 0],
-    [[0, 0, 1, 0, 4], 1],
-    [[2, 0, 1, 1, 1], 1],
+    [[0, 3, 0, 0, 0], 0],
+    [[0, 0, 0, 2, 1], 0],
+    [[0, 2, 0, 0, 2], 0],
+    [[0, 2, 1, 1, 0], 0],
+    [[1, 3, 0, 0, 1], 0],
+    [[0, 1, 1, 1, 1], 0],
+    [[0, 1, 2, 1, 1], 0],
+    [[0, 0, 4, 0, 0], 1],
   ],
   [
-    [[0, 2, 1, 2, 1], 1],
-    [[1, 0, 3, 2, 1], 2],
-    [[0, 4, 0, 1, 2], 2],
-    [[2, 2, 0, 1, 3], 3],
-    [[0, 1, 5, 1, 1], 3],
+    [[0, 0, 3, 2, 2], 1],
+    [[2, 3, 0, 3, 0], 1],
+    [[0, 0, 0, 5, 0], 2],
+    [[0, 0, 0, 5, 3], 2],
+    [[0, 0, 1, 4, 2], 2],
+    [[6, 0, 0, 0, 0], 3],
   ],
   [
-    [[0, 3, 2, 3, 1], 3],
-    [[2, 0, 4, 1, 3], 4],
-    [[1, 4, 0, 4, 2], 4],
-    [[0, 3, 5, 2, 2], 5],
+    [[0, 3, 3, 5, 3], 3],
+    [[0, 0, 0, 0, 7], 4],
+    [[3, 0, 0, 3, 6], 4],
+    [[3, 0, 0, 0, 7], 5],
   ],
 ];
 function shuffle(items, rng) {
@@ -44,30 +52,61 @@ function shuffle(items, rng) {
   }
   return items;
 }
-function deck(tier, rng) {
-  const cards = patterns[tier].flatMap(([cost, points], k) =>
-    colors.slice(0, 5).map((_, c) => ({
-      id: "c" + tier + k + c,
-      tier,
-      cost: rotate(cost, c),
-      points,
-      bonus: tier === 2 && k % 2 === 1 ? -1 : c,
-      name: titles[c].slice(0, 2) + " · " + works[k],
-      art: 0,
-    })),
+function buildDecks(rng) {
+  const rawDecks = [0, 1, 2].map((tier) =>
+    shuffle(
+      patterns[tier].flatMap(([cost, points], k) =>
+        colors.slice(0, 5).map((_, c) => ({
+          id: "c" + tier + k + c,
+          tier,
+          cost: rotate(cost, c),
+          points,
+          bonus: c,
+          name: titles[c].slice(0, 2) + " · " + works[k],
+          art: 0,
+        })),
+      ),
+      rng,
+    ),
   );
-  shuffle(cards, rng);
-  cards.forEach((card, index) => {
-    card.art = index % 4;
+  const allCards = rawDecks.flat();
+  const arts = shuffle(
+    Array.from({ length: allCards.length }, (_, i) => i % 12),
+    rng,
+  );
+  allCards.forEach((card, index) => {
+    card.art = arts[index];
   });
-  const opening = [];
-  for (let art = 0; art < 4; art++) {
-    const index = cards.findIndex((card) => card.art === art);
-    opening.push(cards.splice(index, 1)[0]);
+  for (const cards of rawDecks) {
+    for (let edition = 0; edition < 4; edition++) {
+      if (cards.some((card) => card.art % 4 === edition)) continue;
+      const counts = [0, 0, 0, 0];
+      cards.forEach((card) => {
+        counts[card.art % 4]++;
+      });
+      const surplusCard = cards.find((card) => counts[card.art % 4] > 1);
+      const donorTier = rawDecks.find((other) => {
+        if (other === cards) return false;
+        let matches = 0;
+        for (const card of other) if (card.art % 4 === edition) matches++;
+        return matches > 1;
+      });
+      const donorCard = donorTier?.find((card) => card.art % 4 === edition);
+      if (surplusCard && donorCard) {
+        [surplusCard.art, donorCard.art] = [donorCard.art, surplusCard.art];
+      }
+    }
   }
-  shuffle(opening, rng);
-  cards.unshift(...opening);
-  return cards;
+  return rawDecks.map((cards) => {
+    const opening = [];
+    for (let edition = 0; edition < 4; edition++) {
+      const index = cards.findIndex((card) => card.art % 4 === edition);
+      opening.push(cards.splice(index, 1)[0]);
+    }
+    shuffle(opening, rng);
+    cards.unshift(...opening);
+    return cards;
+  });
 }
 function recordTransition(g, seat, kind, moves) {
   const seq = g.seq;
@@ -95,21 +134,43 @@ function projectMove(move, viewerSeat, eventSeat) {
     ...(move.phase === undefined ? {} : { phase: move.phase }),
   };
 }
-export function createGame(rng = Math.random) {
-  const decks = [0, 1, 2].map((t) => deck(t, rng));
+function parseCreateGameArgs(rngOrOptions, maybeOptions) {
+  let rng = Math.random;
+  let rawPlayerCount = 4;
+  if (typeof rngOrOptions === "function") {
+    rng = rngOrOptions;
+    if (typeof maybeOptions === "number") rawPlayerCount = maybeOptions;
+    else if (maybeOptions && typeof maybeOptions === "object") {
+      if (maybeOptions.playerCount !== undefined) rawPlayerCount = maybeOptions.playerCount;
+      if (typeof maybeOptions.rng === "function") rng = maybeOptions.rng;
+    }
+  } else if (typeof rngOrOptions === "number") {
+    rawPlayerCount = rngOrOptions;
+    if (typeof maybeOptions === "function") rng = maybeOptions;
+  } else if (rngOrOptions && typeof rngOrOptions === "object") {
+    if (rngOrOptions.playerCount !== undefined) rawPlayerCount = rngOrOptions.playerCount;
+    if (typeof rngOrOptions.rng === "function") rng = rngOrOptions.rng;
+  }
+  const playerCount = Math.max(2, Math.min(4, Math.trunc(Number(rawPlayerCount) || 4)));
+  return { rng, playerCount };
+}
+export function createGame(rngOrOptions = Math.random, maybeOptions) {
+  const { rng, playerCount } = parseCreateGameArgs(rngOrOptions, maybeOptions);
+  const decks = buildDecks(rng);
+  const gemCount = bankGemsByPlayers[playerCount];
   const goals = shuffle(
     Array.from({ length: 10 }, (_, i) => ({
       id: "g" + i,
       name:
         ["雕金师", "琉璃师", "镶嵌师", "星图师", "珠宝师"][i % 5] +
         (i < 5 ? "之印" : "之徽"),
-      cost: rotate(i < 5 ? [3, 0, 2, 0, 2] : [4, 0, 0, 3, 0], i % 5),
+      cost: rotate(i < 5 ? [4, 4, 0, 0, 0] : [3, 3, 3, 0, 0], i % 5),
     })),
     rng,
-  ).slice(0, 5);
+  ).slice(0, Math.min(10, playerCount + 1));
   return {
     gameId: randomUUID(),
-    players: Array.from({ length: 4 }, () => ({
+    players: Array.from({ length: playerCount }, () => ({
       chips: zero(),
       bonus: zero(),
       score: 0,
@@ -118,7 +179,7 @@ export function createGame(rng = Math.random) {
       reserve: [],
       honors: [],
     })),
-    bank: [7, 7, 7, 7, 7, 5],
+    bank: [gemCount, gemCount, gemCount, gemCount, gemCount, 5],
     market: decks.map((d) => d.splice(0, 4)),
     decks,
     goals,
@@ -165,12 +226,12 @@ export function actions(g) {
     const pay = cost.map((n, i) => Math.min(n, p.chips[i]));
     const gold = total(cost) - total(pay);
     if (gold <= p.chips[5])
-      add("buy", card.id, "购买 " + card.name, {
+      add("buy", card.id, "购买 " + cardLabel(card), {
         target: card.id,
         pay: [...pay, gold],
       });
     if (p.reserve.length < 3 && !p.reserve.includes(card))
-      add("reserve", card.id, "预留 " + card.name, { target: card.id });
+      add("reserve", card.id, "预留 " + cardLabel(card), { target: card.id });
   }
   if (p.reserve.length < 3)
     g.decks.forEach((d, t) => {
@@ -180,12 +241,16 @@ export function actions(g) {
   return options;
 }
 function advance(g) {
-  if (g.turn === 3 && (g.players.some((p) => p.score >= 15) || g.passes >= 4)) {
+  const playerCount = g.players.length;
+  if (
+    g.turn === playerCount - 1 &&
+    (g.players.some((p) => p.score >= 15) || g.passes >= playerCount)
+  ) {
     g.winners = settleWinners(g);
     g.done = true;
   }
   if (!g.done) {
-    g.turn = (g.turn + 1) % 4;
+    g.turn = (g.turn + 1) % playerCount;
     if (g.turn === 0) g.round++;
   }
   g.phase = "act";

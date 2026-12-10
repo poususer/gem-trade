@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import BrassDialog from "./BrassDialog.vue";
+import { TABLE_COPY } from "./table-copy";
 import { ref, watch } from "vue";
 import type { ExternalProvider, ModelConfig, ProviderInfo } from "./types";
 import "./daylight-lobby.css";
 
 const props = defineProps<{
   open: boolean;
+  notice?: string;
 }>();
 
 const emit = defineEmits<{
@@ -158,6 +161,11 @@ async function saveAndRefresh() {
       body: "{}",
     });
     data = await response.json().catch(() => ({}));
+    if (response.status === 403) {
+      emit("denied", data.error || "仅本机可刷新模型配置");
+      emit("close");
+      return;
+    }
     if (!response.ok) throw Error(data.error || "连接检测失败");
 
     applyConfig(data);
@@ -186,20 +194,19 @@ watch(
 </script>
 
 <template>
-  <div v-if="open" class="shade daylight-config" @click.self="emit('close')">
-    <section
-      class="modal configModal"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="model-config-title"
-    >
-      <div class="configTitlebar">
-        <h2 id="model-config-title">模型 API 配置</h2>
-        <button type="button" class="close" @click="emit('close')">关闭</button>
-      </div>
+  <BrassDialog :open="open" :title="TABLE_COPY.overlays.modelTitle" @close="emit('close')">
+    <div class="brass-config">
       <p class="configHint">
         仅本机回环访问可修改。API Key 仅保存在本机服务端，界面只显示脱敏标识；保存后候场席位模型列表立即生效。
       </p>
+
+      <div
+        v-if="notice || (config && !config.providers.bailian?.available && !config.providers.ollama?.available)"
+        class="configMsg"
+        role="status"
+      >
+        {{ notice || "外部大模型暂未就绪：请配置阿里云百炼 API Key 或启动本机 Ollama 服务；内置规则 AI 随时可用。" }}
+      </div>
 
       <div v-if="error" class="configError" role="alert">{{ error }}</div>
       <div v-if="msg" class="configMsg" role="status">{{ msg }}</div>
@@ -317,7 +324,7 @@ watch(
                     v-if="!config.providers[id].models.length"
                     class="empty"
                   >
-                    暂无可用模型
+                    {{ id === "ollama" ? "未检测到 Ollama 对话模型，请确认服务已启动" : "尚未配置可用模型清单" }}
                   </span>
                 </div>
               </div>
@@ -340,7 +347,7 @@ watch(
             </button>
             <button
               type="button"
-              class="saveConfigBtn"
+              class="brass-primary"
               :disabled="busy || refreshing"
               @click="saveAndRefresh"
             >
@@ -349,6 +356,6 @@ watch(
           </div>
         </div>
       </template>
-    </section>
-  </div>
+    </div>
+  </BrassDialog>
 </template>
