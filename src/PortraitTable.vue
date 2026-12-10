@@ -322,8 +322,7 @@ const nobleRequirements = (goal: Goal) =>
     ? [{ color, need, have: Math.min(need, player.value?.bonus[color] ?? 0) }]
     : []);
 
-const nobleTip = ref<string | null>(null);
-const NOBLE_TIP = "集齐对应颜色的已购发展牌折扣，回合结束自动造访 +3 声望（无需花费宝石购买）";
+const NOBLE_TIP = "集齐对应颜色发展牌的永久折扣后，回合结束自动来访 +3 声望，无需消耗宝石筹码。";
 
 const tableRoot = ref<HTMLElement | null>(null);
 const dockCard = ref<HTMLElement | null>(null);
@@ -1546,7 +1545,7 @@ defineExpose({
       </section>
     </main>
 
-    <!-- 右侧合并竖栏：我的声望 / 房主宝石区 / 贵族·凑折扣 / 3 个对手席位 / 底部 ☰ 牌桌菜单 -->
+    <!-- 右侧合并竖栏：我的声望 / 房主宝石区 / 3 个对手席位 / 贵族区 / 底部 ☰ 牌桌菜单 -->
     <aside class="pt-right-rail" aria-label="玩家与对手信息">
       <div
         class="pt-self"
@@ -1576,56 +1575,6 @@ defineExpose({
         :bought-cards="myBoughtCards"
         :card-art="cardArt"
       />
-
-      <section class="pt-nobles-panel" aria-label="贵族 · 凑折扣">
-        <div class="pt-right-head">
-          <span>贵族 · 凑折扣</span>
-          <span>{{ player.honors.length }}/{{ game.goals.length + player.honors.length }}</span>
-        </div>
-        <div class="pt-nobles" data-fly-anchor="noble:cabinet">
-          <button
-            v-for="goal in game.goals"
-            :key="goal.id"
-            type="button"
-            class="pt-noble"
-            :data-fly-anchor="'noble:' + goal.id"
-            :class="{ 'is-claimable': noblePhase && actionFor('goal', goal.id) }"
-            :aria-label="goal.name + '，声望 3，' +
-              nobleRequirements(goal).map((r) => colors[r.color] + ' ' + r.have + '/' + r.need).join('，')"
-            @click="openSheet({ kind: 'noble', goal })"
-            @mouseenter="nobleTip = goal.id"
-            @mouseleave="nobleTip = null"
-            @focus="nobleTip = goal.id"
-            @blur="nobleTip = null"
-          >
-            <span class="pt-noble__head">
-              <img class="dl-portrait pt-portrait" :src="nobleArt(goal)" alt="" />
-              <span class="pt-noble__info">
-                <span class="pt-noble__name" :title="goal.name">{{ goal.name.replace(/之[印徽]$/, '') }}</span>
-                <span class="pt-noble__fame">+3</span>
-              </span>
-            </span>
-            <span class="pt-noble__reqs">
-              <span
-                v-for="req in nobleRequirements(goal)"
-                :key="req.color"
-                class="pt-seal"
-                :class="{ 'is-met': req.have >= req.need }"
-                :data-gem="req.color"
-                :title="colors[req.color] + '永久折扣 ' + req.have + ' / ' + req.need"
-              >
-                <span class="pt-seal__card" :data-gem="req.color">
-                  <img :src="gemImages[req.color]" alt="" draggable="false" />
-                </span>
-                <span class="pt-seal__num">{{ req.have }}/{{ req.need }}</span>
-                <i v-if="req.have >= req.need" class="pt-seal__check" aria-hidden="true">✓</i>
-              </span>
-            </span>
-            <span v-if="nobleTip === goal.id" class="pt-noble__tip" role="tooltip">{{ NOBLE_TIP }}</span>
-          </button>
-          <small v-if="!game.goals.length" class="pt-nobles__empty">贵族均已到访</small>
-        </div>
-      </section>
 
       <section class="pt-rivals-panel" aria-label="对手席位">
         <div class="pt-right-head">
@@ -1730,6 +1679,45 @@ defineExpose({
         </div>
       </section>
 
+      <section class="pt-nobles-panel" aria-label="贵族 · 凑折扣">
+        <div class="pt-right-head">
+          <span>贵族 · 凑折扣</span>
+          <span>{{ player.honors.length }}/{{ game.goals.length + player.honors.length }}</span>
+        </div>
+        <div class="pt-nobles" data-fly-anchor="noble:cabinet">
+          <button
+            v-for="goal in game.goals"
+            :key="goal.id"
+            type="button"
+            class="pt-noble"
+            :data-fly-anchor="'noble:' + goal.id"
+            :class="{ 'is-claimable': noblePhase && actionFor('goal', goal.id) }"
+            :aria-label="goal.name + '，声望 3，' +
+              nobleRequirements(goal).map((r) => colors[r.color] + ' ' + r.have + '/' + r.need).join('，')"
+            @click="openSheet({ kind: 'noble', goal })"
+          >
+            <img class="pt-noble__portrait" :src="nobleArt(goal)" alt="" />
+            <span class="pt-noble__name" :title="goal.name">{{ goal.name.replace(/之[印徽]$/, '') }}</span>
+            <span class="pt-noble__honor">声望 +3</span>
+            <span class="pt-noble__cost">
+              <span
+                v-for="req in nobleRequirements(goal)"
+                :key="req.color"
+                class="pt-noble__requirement"
+                :class="{ 'is-met': req.have >= req.need }"
+                :data-gem="req.color"
+                :title="colors[req.color] + '永久折扣 ' + req.have + ' / ' + req.need"
+              >
+                <img :src="gemImages[req.color]" alt="" draggable="false" />
+                <b>{{ req.have }}/{{ req.need }}</b>
+                <i v-if="req.have >= req.need" aria-hidden="true">✓</i>
+              </span>
+            </span>
+          </button>
+          <small v-if="!game.goals.length" class="pt-nobles__empty">贵族均已到访</small>
+        </div>
+      </section>
+
       <div ref="menuWrap" class="pt-menu-wrap">
         <div v-if="menuOpen" class="pt-menu-drawer" role="dialog" aria-label="牌桌菜单">
           <div class="pt-menu-drawer__grid">
@@ -1828,6 +1816,7 @@ defineExpose({
       class="pt-sheet"
       :class="{
         'pt-sheet--rival': sheet?.kind === 'compare',
+        'pt-sheet--noble': sheet?.kind === 'noble',
         'pt-sheet--closing': dialogClosing,
       }"
       :aria-labelledby="sheetTitle"
@@ -1857,7 +1846,7 @@ defineExpose({
         <div class="pt-noble-detail">
           <img class="dl-portrait pt-portrait" :src="nobleArt(sheet.goal)" alt="" />
           <div>
-            <p>领取门槛按已购发展牌提供的永久折扣计算。{{ NOBLE_TIP }}。</p>
+            <p>{{ NOBLE_TIP }}</p>
             <ul>
               <template v-for="(count, color) in sheet.goal.cost" :key="color">
                 <li v-if="count">{{ colors[color] }} · 已有 {{ player.bonus[color] || 0 }} / 需要 {{ count }}</li>

@@ -99,14 +99,21 @@ test("竖卡牌桌：无顶栏、右侧合并栏、严格四层 5:7 与手机重
   assert.match(css, /\.pt-self\.is-active/);
   assert.match(css, /\.pt-rival-card\.is-active/);
 
-  // 右侧合并竖栏：我的声望、六格工坊、贵族、三席对手与菜单。
+  // 右侧合并竖栏：我的声望、六格工坊、三席对手、贵族与菜单。
   assert.match(tableSrc, /我的声望/);
   assert.match(tableSrc, /class="pt-left"/);
   assert.match(tableSrc, /class="pt-right-rail"/);
   assert.match(tableSrc, />贵族 · 凑折扣</);
   assert.match(tableSrc, />对手席位</);
   assert.match(tableSrc, /☰ 牌桌菜单/);
-  assert.match(css, /grid-template-rows:\s*auto auto auto minmax\(0, 1fr\) auto/);
+  assert.ok(
+    tableSrc.indexOf('class="pt-rivals-panel"') < tableSrc.indexOf('class="pt-nobles-panel"'),
+    "三席对手应紧挨当前玩家，位于贵族区之前",
+  );
+  assert.match(css, /grid-template-rows:\s*auto auto minmax\(0, 1fr\) auto auto/);
+  assert.match(css, /--pt-rail-w:\s*clamp\(340px,\s*27vw,\s*380px\)/);
+  assert.match(css, /\.pt-right-rail \.pt-clasp\s*\{[\s\S]*?height:\s*24px/);
+  assert.match(css, /\.pt-rival-card \.pt-rival-card__well\s*\{[\s\S]*?width:\s*min\(100%,\s*42px\)/);
 
   // 左侧上方保持三排牌架 + 竖列 6 叠宝石池，左上方底部与牌阵同宽。
   assert.match(tableSrc, /class="pt-bank-col"/);
@@ -116,9 +123,15 @@ test("竖卡牌桌：无顶栏、右侧合并栏、严格四层 5:7 与手机重
 
   // 贵族门槛使用微型竖版宝石卡印章而非圆形筹码，并显示实时进度
   assert.match(tableSrc, /nobleRequirements/);
-  assert.match(tableSrc, /pt-seal__card/);
+  assert.match(tableSrc, /pt-noble__portrait/);
+  assert.match(tableSrc, /pt-noble__honor/);
+  assert.match(tableSrc, /pt-noble__requirement/);
   assert.match(tableSrc, /\{\{ req\.have \}\}\/\{\{ req\.need \}\}/);
   assert.match(tableSrc, /NOBLE_TIP/);
+  assert.match(tableSrc, /<p>\{\{ NOBLE_TIP \}\}<\/p>/);
+  assert.match(tableSrc, /'pt-sheet--noble': sheet\?\.kind === 'noble'/);
+  assert.match(css, /\.pt-nobles\s*\{[\s\S]*?grid-template-columns:\s*repeat\(2,/);
+  assert.match(css, /\.pt-noble:last-child:nth-child\(odd\)/);
 
   // 顶栏外露按钮 + 折叠菜单仅保留动画风格
   assert.match(tableSrc, /玩法指南/);
