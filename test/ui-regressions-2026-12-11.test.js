@@ -16,7 +16,7 @@ test("竖版席位在低高度视口收紧宝石行高，底部留白不再贴�
   assert.match(css, /\.pt-table \.pt-right-rail \.dl-rival-slot \{\s*grid-template-rows:\s*30px\s+16px;/);
 });
 
-test("seat ribbon zero-shift regression: 深度思考提示为席位右上骑缝绝对浮签", async () => {
+test("seat ribbon zero-shift regression: 深度思考提示为席位左侧头像上方骑缝绝对浮签", async () => {
   const [seat, css, portraitCss] = await Promise.all([
     read("RivalSeatTray.vue"),
     read("daylight-table.css"),
@@ -24,12 +24,18 @@ test("seat ribbon zero-shift regression: 深度思考提示为席位右上骑缝
   ]);
   assert.match(seat, /<\/span>\s*<\/span>\s*<span v-if="thinking" class="dl-seat-thinking" aria-hidden="true"><span class="dl-seat-thinking-spark">✦<\/span>深度思考中…<\/span>\s*<span class="dl-rival-rack"/s);
   assert.doesNotMatch(seat, /dl-seat-info[\s\S]*dl-seat-thinking[\s\S]*dl-seat-badges/);
-  assert.match(css, /\.dl-seat-thinking \{[^}]*position:\s*absolute;[^}]*top:\s*-1px;[^}]*right:\s*10px;[^}]*z-index:\s*6;[^}]*transform:\s*translateY\(-28%\);/s);
+  assert.match(css, /\.dl-seat-thinking \{[^}]*position:\s*absolute;[^}]*top:\s*0;[^}]*left:\s*8px;[^}]*z-index:\s*6;[^}]*transform:\s*translateY\(-30%\);/s);
   assert.match(css, /\.dl-seat-thinking-spark \{[^}]*animation:\s*dl-think-glow/s);
   assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-seat \{[^}]*overflow:\s*visible;/s);
   assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-seat:has\(\.dl-seat-thinking\) \{\s*z-index:\s*4;/);
   assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-seat:has\(\.dl-seat-thinking\):hover \{\s*transform:\s*none;/);
   assert.match(css, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-seat-thinking-spark \{[^}]*animation:\s*none;[^}]*opacity:\s*1;/s);
   assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble \{[^}]*grid-template-columns:\s*auto auto;[^}]*align-content:\s*center;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/s);
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-seat-thinking \{\s*left:\s*7px;/);
   assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble-side \{[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/s);
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-cameos \{\s*flex:\s*1 1 auto;/);
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-nobles \{\s*grid-template-rows:\s*none;\s*grid-auto-rows:\s*minmax\(0,\s*1fr\);/s);
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble \{[^}]*container-type:\s*inline-size;[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\);/s);
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble-cameo \{[^}]*max-height:\s*calc\(\(100cqw - 26px\) \* 4 \/ 3\);/s);
+  assert.match(portraitCss, /\.pt-right-rail \.dl-noble \.dl-cost > span \{\s*width:\s*18px;\s*height:\s*14px;/);
 });

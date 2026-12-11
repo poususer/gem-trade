@@ -338,7 +338,7 @@ test("seat tray shows deep-thinking badge and turn halo", async () => {
   assert.match(css, /\.dl-avatar-turn::after \{[^}]*box-shadow:[^}]*#1fc79a99[^}]*dl-glow 2\.6s ease-in-out infinite/);
   assert.match(css, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-avatar-turn::before \{[\s\S]*animation: none;[\s\S]*border: 2px solid #0d8f6c;[\s\S]*-webkit-mask: none;/s);
   assert.match(css, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-seat-thinking-spark \{[\s\S]*animation: none;[\s\S]*opacity: 1;/s);
-  assert.match(css, /\.dl-seat-thinking \{[^}]*position:\s*absolute;[^}]*transform:\s*translateY\(-28%\);/s);
+  assert.match(css, /\.dl-seat-thinking \{[^}]*position:\s*absolute;[^}]*transform:\s*translateY\(-30%\);/s);
   assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-seat \{[^}]*overflow:\s*visible;/s);
   assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-seat:has\(\.dl-seat-thinking\) \{\s*z-index:\s*4;/);
   assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[^}]*grid-template-columns:\s*auto\s*minmax\(0,\s*1fr\);/s);
