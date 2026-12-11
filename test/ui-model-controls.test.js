@@ -173,9 +173,9 @@ test("横竖贵族徽章共用左肖像右窄列布局，声望与竖排迷你�
   ]);
   assert.match(
     css,
-    /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[^}]*grid-template-columns:\s*minmax\(0,\s*3fr\)\s*minmax\(0,\s*2fr\);/s,
+    /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[^}]*grid-template-columns:\s*auto\s*minmax\(0,\s*1fr\);/s,
   );
-  assert.match(css, /\.dl-noble-cameo \{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;[^}]*border-radius:\s*50%;/s);
+  assert.match(css, /\.dl-noble-cameo \{[^}]*height:\s*100%;[^}]*aspect-ratio:\s*3 \/ 4;[^}]*overflow:\s*hidden;[^}]*border-radius:\s*50%;/s);
   assert.match(css, /\.dl-portrait \{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*object-fit:\s*cover;/s);
   assert.match(css, /\.dl-noble-side \{[^}]*flex-direction:\s*column;/s);
   assert.match(css, /\.dl-noble \.dl-fame \{[^}]*border-radius:\s*999px;/s);

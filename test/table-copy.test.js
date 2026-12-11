@@ -306,3 +306,39 @@ test("牌桌事件和 App 统一使用蓝晶、红晶与翡翠三种模板", asy
   }
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 });
+
+test("seat tray shows deep-thinking badge and turn halo", async () => {
+  const source = await fromSource("RivalSeatTray.vue");
+  const { descriptor, errors } = parse(source, { filename: "RivalSeatTray.vue" });
+  assert.deepEqual(errors, []);
+  const { content } = compileScript(descriptor, { id: "seat-tray-thinking", inlineTemplate: true });
+  const { default: SeatTray } = evaluateTypeScript(content, { "./types": types, "./table-copy": copy });
+  const props = {
+    seat: 1, name: "瀵规墜", statusText: "AI 鎵樼", active: true, thinking: true,
+    player: { chips: [2, 0, 0, 0, 0, 1], bonus: [0, 0, 0, 0, 0], bought: 0, score: 0, reserve: [] },
+    gemImages: types.colors.map(() => "/gem.png"),
+  };
+  const html = await renderToString(createSSRApp(SeatTray, props));
+  assert.match(html, /dl-seat-avatar[^"]*dl-avatar-turn/);
+  assert.match(html, /class="dl-seat-thinking"[^>]*><i aria-hidden="true"><\/i>\u6df1\u5ea6\u601d\u8003\u4e2d\u2026/);
+
+  const idle = await renderToString(createSSRApp(SeatTray, { ...props, active: false, thinking: false }));
+  assert.doesNotMatch(idle, /dl-seat-thinking|dl-avatar-turn/);
+
+  const [horizontal, portrait, css] = await Promise.all([
+    fromSource("DaylightTable.vue"),
+    fromSource("PortraitTable.vue"),
+    fromSource("daylight-table.css"),
+  ]);
+  for (const table of [horizontal, portrait]) {
+    assert.match(table, /function seatThinking\(seat: number\) \{\s*return props\.room\.aiThoughts\?\.\[seat\]\?\.some\(\(\{ status \}\) => status === "streaming"\) \?\? false;/s);
+    assert.match(table, /:active="!game\.done && game\.turn === entry\.seat"[\s\S]*?:thinking="seatThinking\(entry\.seat\)"/);
+  }
+  assert.match(css, /\.dl-avatar-turn::before \{[\s\S]*conic-gradient\([\s\S]*dl-flow 2\.6s linear infinite/);
+  assert.match(css, /\.dl-avatar-turn::after \{[^}]*box-shadow:[^}]*#1fc79a99[^}]*dl-glow 2\.6s ease-in-out infinite/);
+  assert.match(css, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-avatar-turn::before \{[\s\S]*animation: none;[\s\S]*border: 2px solid #0d8f6c;[\s\S]*-webkit-mask: none;/s);
+  assert.match(css, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-seat-thinking i \{[\s\S]*animation: none;[\s\S]*opacity: 1;/s);
+  assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[^}]*grid-template-columns:\s*auto\s*minmax\(0,\s*1fr\);/s);
+  assert.match(css, /\.dl-noble-cameo \{[^}]*height:\s*100%;[^}]*aspect-ratio:\s*3 \/ 4;/s);
+  assert.match(css, /\.dl-noble-side \{[^}]*align-items:\s*flex-start;[^}]*justify-content:\s*flex-start;/s);
+});

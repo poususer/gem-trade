@@ -138,6 +138,10 @@ function seatStatus(person?: Seat) {
   return formatSeatStatus(person);
 }
 
+function seatThinking(seat: number) {
+  return props.room.aiThoughts?.[seat]?.some(({ status }) => status === "streaming") ?? false;
+}
+
 const turnStatus = computed(() =>
   formatTurnStatus({
     online: props.online,
@@ -1447,6 +1451,7 @@ defineExpose({
           :name="seatName(entry.seat)"
           :status-text="seatStatus(room.seats[entry.seat])"
           :active="!game.done && game.turn === entry.seat"
+          :thinking="seatThinking(entry.seat)"
           :player="entry.player"
           :gem-images="gemImages"
           :is-self="entry.seat === room.me"

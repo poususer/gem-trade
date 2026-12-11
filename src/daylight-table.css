@@ -334,6 +334,7 @@
   min-width: 0;
 }
 .dl-seat-avatar {
+  position: relative;
   display: grid;
   place-items: center;
   width: 30px;
@@ -344,6 +345,36 @@
   color: #fff7e3;
   font: 700 14px/1 Georgia, var(--dl-serif);
   box-shadow: inset 0 1px 0 #ffffff3d, 0 1px 3px #2a1c0f3d;
+}
+.dl-avatar-turn::before,
+.dl-avatar-turn::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.dl-avatar-turn::before {
+  inset: -4px;
+  z-index: 2;
+  padding: 3px;
+  background: conic-gradient(
+    from var(--dl-angle),
+    #0d8f6c,
+    #8ff7cf,
+    #12b085,
+    #c9ffe9,
+    #0d8f6c
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: dl-flow 2.6s linear infinite;
+}
+.dl-avatar-turn::after {
+  inset: -5px;
+  z-index: 1;
+  box-shadow: 0 0 12px 3px #1fc79a99;
+  animation: dl-glow 2.6s ease-in-out infinite;
 }
 .dl-avatar-breathing { animation: dl-breathe 2.6s ease-in-out infinite; }
 @keyframes dl-breathe {
@@ -393,6 +424,33 @@
   text-overflow: ellipsis;
   color: #7b5c3c;
   font-size: 9px;
+}
+.dl-seat-thinking {
+  display: inline-flex;
+  flex: none;
+  align-self: flex-start;
+  align-items: center;
+  gap: 3px;
+  margin-top: -1px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #1d4d3d, #2f7a5b);
+  color: #dcffef;
+  box-shadow: inset 0 0 0 1px #8fe0c0, 0 0 6px #2fae7d66;
+  font: 600 8px/1.15 var(--dl-serif);
+  white-space: nowrap;
+}
+.dl-seat-thinking i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #7dffd0;
+  box-shadow: 0 0 5px #70ffcf;
+  animation: dl-think-pulse 1.6s ease-in-out infinite;
+}
+@keyframes dl-think-pulse {
+  0%, 100% { opacity: .35; transform: scale(.75); }
+  50% { opacity: 1; transform: scale(1); }
 }
 .dl-fame {
   flex: none;
@@ -793,6 +851,28 @@
   animation: none;
   opacity: 1;
 }
+:is(.dl-reduced-motion, .pt-reduced-motion) :is(.dl-avatar-turn, .dl-avatar-breathing) {
+  animation: none;
+}
+:is(.dl-reduced-motion, .pt-reduced-motion) .dl-avatar-turn::before {
+  animation: none;
+  background: none;
+  border: 2px solid #0d8f6c;
+  box-shadow: 0 0 0 2px #b9ffe4;
+  -webkit-mask: none;
+  mask: none;
+  padding: 0;
+  inset: -3px;
+}
+:is(.dl-reduced-motion, .pt-reduced-motion) .dl-avatar-turn::after {
+  animation: none;
+  opacity: 1;
+}
+:is(.dl-reduced-motion, .pt-reduced-motion) .dl-seat-thinking i {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
 :is(.dl-table, .pt-table) :is(.dl-deck, .dl-card).dl-inspected-slot {
   background: radial-gradient(ellipse at 50% 45%, #f8ebcf, #d9bf96);
   border-color: #b48f5a;
@@ -956,7 +1036,7 @@
 :is(.dl-table, .pt-table) .dl-noble {
   grid-column: span 2;
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: stretch;
   min-width: 0;
   min-height: 0;
@@ -969,9 +1049,11 @@
 .dl-noble-cameo {
   position: relative;
   display: block;
+  width: auto;
   min-width: 0;
   min-height: 0;
   height: 100%;
+  aspect-ratio: 3 / 4;
   overflow: hidden;
   border-radius: 50%;
   background: radial-gradient(ellipse at 50% 35%, #fdf1d9, #d9bc8e);
@@ -992,12 +1074,12 @@
 .dl-noble-side {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
+  justify-content: flex-start;
   gap: 3px;
   min-width: 0;
   min-height: 0;
-  padding: 1px;
+  padding: 0 0 1px;
 }
 .dl-noble .dl-fame {
   padding: 1px 3px;
