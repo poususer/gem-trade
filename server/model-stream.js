@@ -49,7 +49,7 @@ async function* responseLines(body, { idleMs, firstByteMs = idleMs }) {
     if (pending) yield pending.replace(/\r$/, "");
   } finally {
     clearTimeout(timer);
-    // Breaking out early (legal action already parsed) closes the socket now.
+    // Release the socket once the natural end marker ([DONE] / done:true) or EOF is read.
     try {
       await reader.cancel();
     } catch {}
@@ -130,9 +130,10 @@ function splitThinkTags(emit) {
 }
 
 export async function readModelOutput(response, {
-  local, onDelta, redact, key, idleMs = 15000, firstByteMs = 45000, stopWhen,
+  local, onDelta, redact, key, idleMs = 15000, firstByteMs = 45000,
 }) {
   let thinking = "", content = "";
+  let finishReason = "";
   const pending = { thinking: "", content: "" };
   // Retain partial key prefixes until the next fragment so a split key never reaches the client.
   const forward = (field, text, final = false) => {
@@ -154,18 +155,19 @@ export async function readModelOutput(response, {
   for await (const frame of responseFrames(response, { idleMs, firstByteMs })) {
     if (frame?.error) throw Error(redact(frame.error.message ?? frame.error));
     const choice = frame?.choices?.[0];
+    if (typeof choice?.finish_reason === "string" && choice.finish_reason)
+      finishReason = choice.finish_reason;
+    if (local && typeof frame?.done_reason === "string" && frame.done_reason)
+      finishReason = frame.done_reason;
     const message = local ? frame?.message : choice?.delta ?? choice?.message;
     const reasoning = local ? message?.thinking : message?.reasoning_content;
     if (typeof reasoning === "string") emit(true, reasoning);
     if (typeof message?.content === "string") consumeContent(message.content);
+    // Ollama's done:true is the natural end of an NDJSON stream.
     if (local && frame?.done === true) break;
-    // The finish marker is the last content-bearing frame: settle without
-    // waiting for [DONE] or a keep-alive connection to close.
-    if (!local && choice?.finish_reason) break;
-    if (stopWhen?.(content, thinking)) break;
   }
   consumeContent("", true);
   forward("thinking", "", true);
   forward("content", "", true);
-  return { thinking, content };
+  return { thinking, content, finishReason };
 }

@@ -123,12 +123,13 @@ test("大厅决策引擎按当前模式只渲染规则芯片或模型下拉", as
 });
 
 test("下拉外层不再套第二层边框，hover 只保留自身一层描边", async () => {
-  const [lobbyCss, dropdownCss, dayCss, portraitCss, brassCss] = await Promise.all([
+  const [lobbyCss, dropdownCss, dayCss, portraitCss, brassCss, aiControls] = await Promise.all([
     source("lobby-redesign.css"),
     source("theme-dropdown.css"),
     source("daylight-table.css"),
     source("portrait-table.css"),
     source("brass-dialog.css"),
+    source("AiTableControls.vue"),
   ]);
   assert.match(
     rule(lobbyCss, ".splendor-engine-switch.is-model"),
@@ -146,6 +147,12 @@ test("下拉外层不再套第二层边框，hover 只保留自身一层描边",
     dropdownCss,
     /\.theme-dropdown \.theme-dropdown-trigger:hover:enabled,[\s\S]*?transform:\s*none;/s,
   );
+  // 全站统一回到大厅大模型下拉的羊皮纸外观，保留滚动条占位与顶层浮层。
+  assert.match(dropdownCss, /--dropdown-bg:\s*#fffaee;/);
+  assert.match(dropdownCss, /scrollbar-gutter:\s*stable;/);
+  assert.match(dropdownCss, /z-index:\s*2147483000;/);
+  assert.doesNotMatch(dropdownCss, /data-tone|walnut|thinking_budget/);
+  assert.doesNotMatch(aiControls, /tone="walnut"/);
   for (const [css, selector] of [
     [dayCss, ".dl-rescue-actions"],
     [portraitCss, ".pt-rescue__actions"],
@@ -155,7 +162,7 @@ test("下拉外层不再套第二层边框，hover 只保留自身一层描边",
   }
 });
 
-test("横竖贵族徽章共用肖像、声望和门槛布局，姓名保留在详情与悬停", async () => {
+test("横竖贵族徽章共用左肖像右窄列布局，声望与竖排迷你宝石不压肖像", async () => {
   const [css, portraitCss, brassCss, rival, daySrc, portraitSrc] = await Promise.all([
     source("daylight-table.css"),
     source("portrait-table.css"),
@@ -166,15 +173,23 @@ test("横竖贵族徽章共用肖像、声望和门槛布局，姓名保留在�
   ]);
   assert.match(
     css,
-    /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[^}]*grid-template-areas:\s*"portrait"\s*"cost";/s,
+    /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[^}]*grid-template-columns:\s*minmax\(0,\s*3fr\)\s*minmax\(0,\s*2fr\);/s,
   );
-  assert.match(css, /\.dl-noble \.dl-fame \{[^}]*position:\s*absolute;[^}]*top:\s*-3px;/s);
-  assert.match(portraitCss, /\.pt-right-rail \.dl-noble \.dl-portrait \{[^}]*height:\s*clamp\(/s);
+  assert.match(css, /\.dl-noble-cameo \{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;[^}]*border-radius:\s*50%;/s);
+  assert.match(css, /\.dl-portrait \{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*object-fit:\s*cover;/s);
+  assert.match(css, /\.dl-noble-side \{[^}]*flex-direction:\s*column;/s);
+  assert.match(css, /\.dl-noble \.dl-fame \{[^}]*border-radius:\s*999px;/s);
+  assert.match(css, /\.dl-noble \.dl-cost \{[^}]*flex-direction:\s*column;/s);
+  assert.match(css, /\.dl-noble \.dl-cost > span \{[^}]*width:\s*18px;[^}]*height:\s*14px;/s);
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-nobles \{[^}]*grid-auto-rows:/s);
   assert.match(brassCss, /\.brass-cameo \{[^}]*height:\s*clamp\(128px, 20dvh, 168px\);[^}]*aspect-ratio:\s*3 \/ 4;/s);
   assert.match(brassCss, /\.brass-noble h3 \{[^}]*overflow-wrap:\s*anywhere;[^}]*white-space:\s*normal;/s);
   for (const view of [daySrc, portraitSrc]) {
     assert.match(view, /:title="goal\.name"/);
-    assert.match(view, /<span class="dl-noble-cameo">[\s\S]*?<span class="dl-fame"[^>]*>\{\{ NOBLE_FAME_TEXT \}\}[\s\S]*?<span class="dl-cost">/);
+    assert.match(
+      view,
+      /<span class="dl-noble-cameo">\s*<img class="dl-portrait"[^>]*\/>\s*<\/span>\s*<span class="dl-noble-side">[\s\S]*?<span class="dl-fame"[^>]*>\{\{ NOBLE_FAME_TEXT \}\}[\s\S]*?<span class="dl-cost">/,
+    );
     assert.doesNotMatch(view, /class="dl-noble-name"/);
     assert.doesNotMatch(view, /goal\.name\.replace/);
   }

@@ -40,6 +40,12 @@ test("牌桌文案区分有金、无金、预留满、空牌堆和阶段限制",
   assert.equal(copy.formatSeatStatus({ kind: "ai", name: "规则AI" }), "");
   assert.equal(copy.formatSeatStatus({ kind: "human", name: "玩家", online: true, away: true }), "AI 托管");
   assert.equal(copy.formatSeatStatus({ kind: "human", name: "玩家", online: false, away: false }), "离线");
+  assert.equal(copy.formatNobleRequirement(0, 0, 3), "红晶发展牌 · 已购 0 / 需 3 张");
+  assert.equal(copy.formatNobleRequirement(1, 2, 3), "蓝晶发展牌 · 已购 2 / 需 3 张");
+  assert.equal(
+    copy.NOBLE_TIP,
+    "集齐以下已购发展牌提供的永久折扣（不消耗宝石筹码），回合结束时该贵族自动来访并赠予 3 点声望。",
+  );
 });
 
 test("横竖版对牌堆、称量盘、规则、贵族和结算使用同一套文案绑定", async () => {

@@ -209,11 +209,6 @@
 .pt-table .pt-face .dl-cost-chip img { width: 15px; height: 15px; }
 .pt-table .pt-face .dl-cost-num { font-size: 13px; }
 .pt-face .dl-cost-free { font-size: 10px; }
-.pt-right-rail .dl-noble .dl-portrait {
-  height: clamp(26px, 4dvh, 40px);
-  width: auto;
-}
-
 .pt-bank-col {
   display: grid;
   grid-template-rows: 16px minmax(0, 1fr);
@@ -388,7 +383,7 @@
 }
 .pt-table .pt-right-rail .dl-nobles {
   grid-template-rows: none;
-  grid-auto-rows: minmax(51px, auto);
+  grid-auto-rows: minmax(64px, auto);
 }
 .pt-table .pt-right-rail .dl-reserves {
   flex: none;
@@ -433,7 +428,7 @@
   .pt-table .pt-right-rail .dl-rival-slot { grid-template-rows: 35px 18px; }
   .pt-table .pt-right-rail .dl-rival-chip { width: 32px; height: 32px; }
   .pt-table .pt-right-rail .dl-rival-coin img { width: 24px; height: 24px; }
-  .pt-right-rail .dl-noble .dl-portrait { height: clamp(40px, 4.5dvh, 48px); }
+  .pt-table .pt-right-rail .dl-nobles { grid-auto-rows: minmax(72px, auto); }
   .pt-table .pt-right-rail .dl-reserves { margin-top: 0; }
 }
 
@@ -449,20 +444,19 @@
   .pt-right-rail .dl-rival-coin img { width: 18px; height: 18px; }
   .pt-right-rail .dl-cameos { padding: 4px 7px; }
   .pt-table .pt-right-rail .dl-nobles {
-    grid-auto-rows: minmax(45px, auto);
+    grid-auto-rows: minmax(58px, auto);
   }
-  .pt-right-rail .dl-noble .dl-portrait { height: 30px; }
   .pt-right-rail .dl-noble .dl-cost {
-    min-height: 16px;
+    min-height: 0;
     gap: 2px;
   }
   .pt-right-rail .dl-noble .dl-cost > span {
-    width: 15px;
-    height: 15px;
+    width: 16px;
+    height: 13px;
   }
   .pt-right-rail .dl-noble .dl-cost img {
-    width: 11px;
-    height: 11px;
+    width: 10px;
+    height: 10px;
   }
   .pt-right-rail .dl-reserves { padding: 5px; }
 }

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const read = (path) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
 
-test("贵族肖像裁为满幅后共用同一圈金环", async () => {
+test("贵族大肖像使用椭圆金环，弹层与对手印章仍共用金环滤镜", async () => {
   const [drawerCss, rivalSrc, sharedCss, styleCss, stageCss] = await Promise.all([
     read("brass-dialog.css"),
     read("RivalPortraitModal.vue"),
@@ -24,7 +24,11 @@ test("贵族肖像裁为满幅后共用同一圈金环", async () => {
   );
   assert.match(
     sharedCss,
-    /\.dl-portrait \{[^}]*height:\s*clamp\([^)]*\);[^}]*width:\s*auto;[^}]*object-position:\s*center;[^}]*justify-self:\s*center;[^}]*align-self:\s*center;[^}]*filter:\s*var\(--cameo-ring\);/s,
+    /\.dl-noble-cameo \{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;[^}]*border-radius:\s*50%;[^}]*box-shadow:[^}]*#c69a52/s,
+  );
+  assert.match(
+    sharedCss,
+    /\.dl-portrait \{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*object-fit:\s*cover;[^}]*object-position:\s*center 28%;/s,
   );
   assert.match(
     stageCss,

@@ -8,7 +8,7 @@ import { colors, type Card, type Seat } from "./types";
 
 export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 export const NOBLE_FAME_TEXT = "声望 3";
-export const NOBLE_TIP = "集齐永久折扣后回合结束自动来访 +3 声望，无需宝石购买。";
+export const NOBLE_TIP = "集齐以下已购发展牌提供的永久折扣（不消耗宝石筹码），回合结束时该贵族自动来访并赠予 3 点声望。";
 
 export type TableNotice = {
   kind: "turn" | "warn" | "hint";
@@ -482,7 +482,7 @@ export function formatBankStoneLabel(color: number, isGold: boolean, count: numb
 }
 
 export function formatNobleRequirement(color: number, owned: number, required: number): string {
-  return `${colors[color]} · 已有 ${owned} / 需要 ${required}`;
+  return `${colors[color]}发展牌 · 已购 ${owned} / 需 ${required} 张`;
 }
 
 export function formatNobleAriaLabel(name: string): string {

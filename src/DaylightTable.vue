@@ -1329,12 +1329,14 @@ defineExpose({
               >
                 <span class="dl-noble-cameo">
                   <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
-                  <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
                 </span>
-                <span class="dl-cost">
-                  <template v-for="(count, color) in goal.cost" :key="color">
-                    <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
-                  </template>
+                <span class="dl-noble-side">
+                  <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
+                  <span class="dl-cost">
+                    <template v-for="(count, color) in goal.cost" :key="color">
+                      <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
+                    </template>
+                  </span>
                 </span>
               </button>
               <small v-if="!game.goals.length" class="dl-empty">{{ TABLE_COPY.empty.noNobles }}</small>

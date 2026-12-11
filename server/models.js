@@ -13,9 +13,10 @@ import {
 loadEnv();
 const env = process.env;
 
-const modelTimeoutMs = Math.max(2000, Number(env.MODEL_TIMEOUT_MS) || 90000);
-const modelStreamIdleMs = Math.max(200, Number(env.MODEL_STREAM_IDLE_MS) || 15000);
-const modelStreamFirstByteMs = Math.max(200, Number(env.MODEL_STREAM_FIRST_BYTE_MS) || 45000);
+// Only guard against real network stalls; a healthy stream may take minutes.
+const modelTimeoutMs = Math.max(2000, Number(env.MODEL_TIMEOUT_MS) || 180000);
+const modelStreamIdleMs = Math.max(200, Number(env.MODEL_STREAM_IDLE_MS) || 60000);
+const modelStreamFirstByteMs = Math.max(200, Number(env.MODEL_STREAM_FIRST_BYTE_MS) || 60000);
 
 const strategyDirectives = {
   均衡自适应: "全场最高分低于6且自己的折扣少于5时，优先买低价折扣牌并铺垫最近的贵族。中期兼顾声望、折扣与贵族进度，取石服务最快可买的目标。全场最高分达到10或自己达到11时，集中筹码买高分牌或拿贵族，尽快冲到15声望。",
@@ -439,16 +440,12 @@ export async function decide(game, seat, profile, signal, onDelta) {
         `本局有 ${players.length} 人，有玩家达到 15 声望后打完当前轮，players[turn] 是你的席位。` +
         "cost、玩家的 bonus、chips、bank、goals.cost 都是六元数组 [红,蓝,绿,白,紫,金]，bonus 是永久折扣，逐色实付为 max(0,cost-bonus)，第 6 位的黄金可补任意颜色的筹码缺口。" +
         '贵族按永久折扣达标自动触发领取（有领取动作时从 actions 选择），必须原样照抄 actions 中的动作 id，只返回 {"action":"动作id"}。' +
+        '请全程使用简体中文进行思考分析，最后只输出合法动作 JSON 对象 {"action":"动作id"}。' +
         buildStrategyDirective(profile.strategy, profile.blockOpponents),
     },
-    { role: "user", content: JSON.stringify(state) },
+    { role: "user", content: "当前局面如下，请用简体中文分析后选择最佳合法动作：" + JSON.stringify(state) },
   ];
   const local = config.kind === "ollama";
-  const actionIds = new Set(options.map((action) => action.id));
-  const hasAction = (text) => {
-    if (typeof text !== "string" || !text.includes("}")) return false;
-    return actionIds.has(extractAction(text));
-  };
   const request = (state) => {
     const timeout = AbortSignal.timeout(modelTimeoutMs);
     return fetch(
@@ -469,28 +466,24 @@ export async function decide(game, seat, profile, signal, onDelta) {
                   // Ollama constrains structured output from the first token,
                   // which fights the thinking pass; parse and validate instead.
                   ...(state.thinking ? {} : { format: schema }),
-                  options: { num_predict: state.thinking ? 1536 : 128 },
+                  ...(state.thinking ? {} : { options: { num_predict: 128 } }),
                 }
               : {
                   ...(state.thinking ? { enable_thinking: true } : {}),
-                  // Bound the reasoning pass so a chatty model cannot hold the
-                  // seat open until the whole-request timeout.
-                  max_tokens: state.thinking ? 2048 : 256,
-                  ...(state.thinking && state.budgeted ? { thinking_budget: 1024 } : {}),
+                  // Keep the action-only pass short; thinking passes get no cap.
+                  ...(state.thinking ? {} : { max_tokens: 256 }),
                 }),
           },
         ),
       },
     );
   };
-  const mode = { stream: true, thinking: true, budgeted: !local };
+  const mode = { stream: true, thinking: true };
   let response = await request(mode);
   for (let fallback = 0; !response.ok; fallback++) {
     const error = await httpError(response);
     if (![400, 422, 501].includes(response.status) || fallback >= 3) throw error;
-    if (!local && mode.thinking && mode.budgeted && /thinking_budget|budget/i.test(error.message))
-      mode.budgeted = false;
-    else if (mode.thinking && /think|reasoning|思考/i.test(error.message))
+    if (mode.thinking && /think|reasoning|思考/i.test(error.message))
       mode.thinking = false;
     else if (mode.stream && /stream|流式/i.test(error.message)) {
       mode.stream = false;
@@ -498,13 +491,16 @@ export async function decide(game, seat, profile, signal, onDelta) {
     } else throw error;
     response = await request(mode);
   }
-  const { content, thinking } = await readModelOutput(response, {
+  const { content, thinking, finishReason } = await readModelOutput(response, {
     local, onDelta, redact: redactModelError, key: config.key,
     idleMs: modelStreamIdleMs, firstByteMs: modelStreamFirstByteMs,
-    stopWhen: (text, reasoning) => hasAction(text) || hasAction(reasoning),
   });
   const choice = extractAction(content) || extractAction(thinking);
-  if (!options.some((action) => action.id === choice))
-    throw Error("模型未返回合法动作");
+  if (!options.some((action) => action.id === choice)) {
+    const tail = redactModelError(content || thinking).replace(/\s+/g, " ").trim().slice(-160);
+    throw Error(
+      `模型未返回合法动作（finish_reason=${finishReason || "未提供"}；末段内容：${tail || "（空）"}）`,
+    );
+  }
   return choice;
 }

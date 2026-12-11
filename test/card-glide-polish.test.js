@@ -115,7 +115,7 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   // 顶部控制行 → 以己方为首的席位 → 贵族 → AI 参谋与托管 → 三格预留
   assert.match(tableSrc, /:is-self="entry\.seat === room\.me"/);
   assert.match(tableSrc, /class="pt-menu-bar">\s*<TableMenu[\s\S]*?TABLE_COPY\.brand\.roundLabel[\s\S]*?TABLE_COPY\.buttons\.rules[\s\S]*?TABLE_COPY\.layout\.toHorizontal/);
-  assert.match(tableSrc, /class="pt-right-rail"[^>]+>\s*<div class="pt-menu-bar">[\s\S]*?<section class="dl-rivals pt-players"[\s\S]*?<section class="dl-cameos"[\s\S]*?class="dl-nobles"[\s\S]*?<slot name="ai-controls"[\s\S]*?<section class="dl-reserves"/);
+  assert.match(tableSrc, /class="pt-right-rail"[^>]+>\s*<div class="pt-menu-bar">[\s\S]*?<slot name="ai-controls"[\s\S]*?<section class="dl-rivals pt-players"[\s\S]*?<section class="dl-cameos"[\s\S]*?class="dl-nobles"[\s\S]*?<section class="dl-reserves"/);
   assert.match(tableSrc, /class="pt-left">\s*<div class="dl-brand">\s*<h1>\{\{ TABLE_COPY\.brand\.title \}\}<\/h1>\s*<\/div>/);
   assert.doesNotMatch(tableSrc, /brand\.collection|dl-collection|日光橱窗/);
   assert.match(css, /\.pt-left > \.dl-brand \{[^}]*position: fixed;[^}]*inset-block-start: 8px;[^}]*inset-inline-start: calc\(\(100vw - min\(96vw, 1520px\)\) \/ 2 \+ 14px\);/);

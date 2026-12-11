@@ -17,15 +17,15 @@ test("百炼请求流式思考并兼容非流式 JSON 回包", async (t) => {
   const api = t.mock.method(globalThis, "fetch", async (url, params) => {
     const request = JSON.parse(params.body);
     assert.equal(url, base + "/chat/completions");
-    const board = JSON.parse(request.messages[1].content);
+    const board = JSON.parse(request.messages[1].content.slice(request.messages[1].content.indexOf("{")));
     assert.ok(board.actions.some((a) => a[0] === id));
     assert.equal(board.goals.length, 5);
     assert.ok(!Object.hasOwn(board, "orders"));
     assert.ok(!Object.hasOwn(board, "transitions"));
     assert.equal(request.stream, true);
     assert.equal(request.enable_thinking, true);
-    assert.equal(request.max_tokens, 2048);
-    assert.equal(request.thinking_budget, 1024);
+    assert.ok(!Object.hasOwn(request, "max_tokens"));
+    assert.ok(!Object.hasOwn(request, "thinking_budget"));
     assert.equal(params.headers.Authorization, "Bearer " + fixtureKey);
     if (request.model === "glm-5.4") {
       return Response.json({
@@ -95,7 +95,7 @@ test("Ollama 从 NDJSON 接收 thinking、跨帧 think 标签和最终动作", a
     assert.equal(request.think, true);
     // Ollama 的 format 从首 token 起约束输出，会与思考过程冲突；思考轮只靠提示词与动作白名单收口。
     assert.ok(!Object.hasOwn(request, "format"));
-    assert.equal(request.options.num_predict, 1536);
+    assert.ok(!Object.hasOwn(request, "options"));
     const line = (message) => JSON.stringify({ message });
     return streamResponse("application/x-ndjson", [
       line({ thinking: "准备" }), line({ content: "<th" }),
@@ -132,7 +132,7 @@ test("模型提示词使用 2–4 人局和最近六条日志，统一六色费�
   const prompts = [];
   t.mock.method(globalThis, "fetch", async (_, { body }) => {
     const { messages } = JSON.parse(body);
-    const board = JSON.parse(messages[1].content);
+    const board = JSON.parse(messages[1].content.slice(messages[1].content.indexOf("{")));
     prompts.push({ prompt: messages[0].content, board });
     return Response.json({ choices: [{ message: { content: JSON.stringify({ action: board.actions[0][0] }) } }] });
   });

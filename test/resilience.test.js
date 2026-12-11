@@ -27,7 +27,7 @@ before(async () => {
       return;
     }
     const payload = JSON.parse(await Array.fromAsync(req).then((chunks) => Buffer.concat(chunks)));
-    const board = JSON.parse(payload.messages[1].content);
+    const board = JSON.parse(payload.messages[1].content.slice(payload.messages[1].content.indexOf("{")));
     calls.push({ model: payload.model, logLength: board.log.length });
     if (payload.model === "failing") {
       res.statusCode = 503;

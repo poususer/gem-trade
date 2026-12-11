@@ -1410,7 +1410,7 @@ defineExpose({
       </section>
     </main>
 
-    <!-- 右侧合并竖栏：菜单与切换横版 / 全员席位（我在第 1 位）/ 贵族区 / 底部预留区 -->
+    <!-- 右侧合并竖栏：菜单与切换横版 / AI 参谋与托管 / 全员席位（我在第 1 位）/ 贵族区 / 底部预留区 -->
     <aside class="pt-right-rail" :aria-label="TABLE_COPY.sections.rail">
       <div class="pt-menu-bar">
         <TableMenu
@@ -1438,6 +1438,7 @@ defineExpose({
           @click="emit('toggle-layout')"
         >{{ TABLE_COPY.layout.toHorizontal }}</button>
       </div>
+      <slot name="ai-controls" :inspect="() => openSheet({ kind: 'compare', seat: room.me })" />
       <section class="dl-rivals pt-players" :aria-label="TABLE_COPY.sections.seats">
         <RivalSeatTray
           v-for="entry in tableSeats"
@@ -1469,19 +1470,19 @@ defineExpose({
           >
             <span class="dl-noble-cameo">
               <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
-              <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
             </span>
-            <span class="dl-cost">
-              <template v-for="(count, color) in goal.cost" :key="color">
-                <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
-              </template>
+            <span class="dl-noble-side">
+              <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
+              <span class="dl-cost">
+                <template v-for="(count, color) in goal.cost" :key="color">
+                  <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
+                </template>
+              </span>
             </span>
           </button>
           <small v-if="!game.goals.length" class="dl-empty">{{ TABLE_COPY.empty.noNobles }}</small>
         </div>
       </section>
-
-      <slot name="ai-controls" :inspect="() => openSheet({ kind: 'compare', seat: room.me })" />
 
       <section class="dl-reserves" :aria-label="TABLE_COPY.sections.reserves">
         <span
