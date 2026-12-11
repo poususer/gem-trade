@@ -141,7 +141,7 @@ test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省�
   const player = {
     score: 3, bought: 1, boughtCards: [card], chips: [3, 0, 2, 0, 0, 1], bonus: [0, 1, 0, 0, 0],
     reserve: [{ ...card, id: "open", name: "明留宝石牌" }, { id: "hidden", tier: 2, blind: true, hidden: true }],
-    honors: ["琉璃师之印", "琉璃师之徽"],
+    honors: ["琉璃大公夫人", "雕金大师"],
   };
   const html = await renderToString(createSSRApp(RivalDetail, {
     rivals: [{ seat: 1, player }, { seat: 2, player }],
@@ -149,12 +149,12 @@ test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省�
     seatStatus: () => "AI", gemImages: ["/gem.png"],
   }));
   assert.match(html, /pt-rival__identity[^>]*><strong>对手1<\/strong>/);
-  for (const text of ["公开蓝宝石牌", "明留宝石牌", "盲留", "琉璃师之印"]) {
+  for (const text of ["公开蓝宝石牌", "明留宝石牌", "盲留", "琉璃大公夫人"]) {
     assert.ok(html.includes(text), text);
   }
   assert.match(html, /class="pt-rival__blind-card"><span[^>]+><img src="\/window\/back-t3.webp"/);
-  assert.match(html, /src="\/window\/noble-g1.webp"/);
-  assert.match(html, /src="\/window\/noble-g6.webp"/);
+  assert.match(html, /src="\/window\/noble-g0.webp"/);
+  assert.match(html, /src="\/window\/noble-g5.webp"/);
   assert.doesNotMatch(html, /筹码|pt-rival__compare/);
 });
 
@@ -213,7 +213,7 @@ test("真实房态变化只触发一次轮次、贵族、终局、还石与席�
   };
   const event = {
     gameId: "game", seq: 6, seat: 1, kind: "goal",
-    moves: [{ piece: { kind: "noble", goal: { name: "琉璃师" } } }],
+    moves: [{ piece: { kind: "noble", goal: { name: "琉璃大公夫人" } } }],
   };
   const next = {
     ...previous, game: {
@@ -222,7 +222,7 @@ test("真实房态变化只触发一次轮次、贵族、终局、还石与席�
     },
   };
   assert.deepEqual(noticesForRoom(previous, next, false), [
-    notices.noble("对手", "琉璃师"), notices.finalRound, notices.turn(4), notices.overflow,
+    notices.noble("对手", "琉璃大公夫人"), notices.finalRound, notices.turn(4), notices.overflow,
   ]);
   assert.deepEqual(noticesForRoom(next, next, false), []);
   assert.deepEqual(noticesForRoom(previous, next, true), []);

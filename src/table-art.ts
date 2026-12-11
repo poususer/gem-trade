@@ -2,7 +2,18 @@ import type { Card } from "./types";
 
 // Same ordering as Card.bonus on the server.
 const CARD_COLORS = ["red", "blue", "green", "white", "purple"] as const;
-const NOBLE_PREFIXES = ["雕金师", "琉璃师", "镶嵌师", "星图师", "珠宝师"] as const;
+const NOBLE_NAMES = [
+  "琉璃大公夫人",
+  "红晶公爵",
+  "翡翠女伯爵",
+  "月白总督",
+  "紫晶主教夫人",
+  "雕金大师",
+  "星图女爵",
+  "海运大商",
+  "珠宝鉴赏家",
+  "金库执政官",
+] as const;
 
 export function cardArtUrl(card: Pick<Card, "tier" | "bonus">, horizontal = false): string {
   return `/window/card-t${card.tier + 1}-${CARD_COLORS[card.bonus]}${horizontal ? "-h" : ""}.webp`;
@@ -18,9 +29,6 @@ export function nobleArtUrl(id: string): string {
 
 // Claimed nobles are sent as names in Player.honors.
 export function honorArtUrl(name: string): string | undefined {
-  const prefix = name.slice(0, -2);
-  const index = NOBLE_PREFIXES.findIndex((candidate) => candidate === prefix);
-  const suffix = name.slice(-2);
-  if (index < 0 || (suffix !== "之印" && suffix !== "之徽")) return undefined;
-  return nobleArtUrl(`g${index + (suffix === "之徽" ? 5 : 0)}`);
+  const index = NOBLE_NAMES.findIndex((candidate) => candidate === name);
+  return index < 0 ? undefined : nobleArtUrl(`g${index}`);
 }
