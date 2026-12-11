@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import BrassDialog from "./BrassDialog.vue";
 import RivalPortraitModal from "./RivalPortraitModal.vue";
 import TableRulebook from "./TableRulebook.vue";
-import { NOBLE_FAME_TEXT, NOBLE_TIP, TABLE_COPY, formatNobleRequirement } from "./table-copy";
+import { NOBLE_FAME_TEXT, NOBLE_TIP, TABLE_COPY, formatNobleRequirement, type TableNotice } from "./table-copy";
 import { nobleArtUrl } from "./table-art";
 import type { Game, Goal, Player } from "./types";
 
@@ -24,8 +24,11 @@ const props = defineProps<{
   isHost: boolean;
   reducedMotion: boolean;
 }>();
-const emit = defineEmits<{ close: []; selectSeat: [seat: number]; claim: [goal: Goal]; exit: []; restart: [] }>();
+const emit = defineEmits<{ close: []; selectSeat: [seat: number]; claim: [goal: Goal]; exit: []; restart: []; notice: [notice: TableNotice] }>();
 const { overlays, buttons, results, rules } = TABLE_COPY;
+watch(() => props.sheet?.kind, (kind) => {
+  if (kind === "results" && !props.isHost) emit("notice", TABLE_COPY.notices.waitHostRestart);
+});
 const title = computed(() => {
   switch (props.sheet?.kind) {
     case "compare": return overlays.seatTitle;
@@ -138,7 +141,6 @@ function monogram(seat: number) {
           <button type="button" @click="close">{{ overlays.viewTable }}</button>
           <button type="button" @click="emit('exit')">{{ buttons.backToLobby }}</button>
         </div>
-        <p v-if="!isHost" role="status">{{ TABLE_COPY.host.waitHostRestart }}</p>
       </template>
     </template>
   </BrassDialog>

@@ -296,16 +296,57 @@
 .brass-rankings :is(.brass-rank, strong) { font: 700 18px var(--brass-num); color: var(--brass-gold); }
 .brass-rankings strong { font-size: 22px; color: #ffd36a; text-align: right; }
 
-.brass-config .configgrid { margin-top: 14px; }
-.brass-config :is(.providerCard, .configbar) { min-width: 0; border-color: var(--brass-line); border-radius: 7px; background: var(--brass-panel); }
-.brass-config label { color: var(--brass-soft); }
-.brass-config :is(.configMsg, .configError, .badge) { border-color: var(--brass-line); color: #f1dfa0; background: #0000002e; }
-.brass-config :is(.configError, .badge.error) { color: #ffe4dc; background: #652e2c; }
-.brass-config .badge.ok { color: #d2f0c6; }
-.brass-config .chipBtn { min-height: 30px; max-width: 100%; overflow-wrap: anywhere; }
-.brass-config .chipBtn.active { background: var(--brass-gold); }
-.brass-config :is(.providerHint, .modelchips .empty) { color: var(--brass-soft); }
-.brass-config .providerHint code { color: var(--brass-gold); }
+.brass-config .configgrid { margin-top: 14px; align-items: start; }
+.brass-config :is(.providerCard, .configbar) {
+  min-width: 0;
+  border-color: var(--brass-line);
+  border-radius: 5px;
+  background: var(--brass-panel);
+}
+.brass-config .providerCard {
+  padding: 14px;
+  border-top-color: #d7ac68;
+  background: linear-gradient(150deg, #4d3922, #2d2117 46%, #352719);
+  box-shadow: inset 0 0 0 2px #1a120a8f, inset 0 3px #ffe6aa1a, 0 5px 10px #140d0860;
+}
+.brass-config .providerHead h3 { color: var(--brass-gold); }
+.brass-config .providerMeta { margin-block: 4px 12px; color: var(--brass-soft); }
+.brass-config .providerStatus {
+  --seal: #ebcb87;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--seal) 46%, transparent);
+  border-radius: 3px;
+  background: linear-gradient(180deg, #ffffff0b, #0003), #281f15;
+  box-shadow: inset 0 1px #fff2;
+  color: var(--seal);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.brass-config .providerStatus::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  rotate: 45deg;
+  background: currentColor;
+}
+.brass-config .providerStatus.ok { --seal: #aee0bc; }
+.brass-config .providerStatus.error { --seal: #ffc2af; }
+.brass-config :is(.providerField, label, .configLoading) { color: var(--brass-soft); }
+.brass-config .providerField { display: grid; gap: 4px; margin-bottom: 10px; font-size: 13px; }
+.brass-config .providerField:last-child { margin-bottom: 0; }
+.brass-config .providerEmpty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px;
+  font-size: 12px;
+}
+.brass-config .providerEmpty button { min-height: 28px; padding: 3px 8px; font-size: inherit; }
 .brass-config .clearKeyCheck { color: #ffd0c1; }
 .brass-config input[type="checkbox"] { accent-color: #c9a24e; }
 .brass-config :is(input:not([type="checkbox"]), textarea),

@@ -61,16 +61,9 @@ export function createNoticeQueue(
 
 export function noticesForRoom(previous: Room | null, next: Room, resumed: boolean): TableNotice[] {
   const game = next.game;
-  if (!game) return previous?.game?.done && !resumed ? [notices.reopenedLobby] : [];
-  if (resumed) return [];
-  const before = previous?.game;
-  const sameGame = before?.gameId === game.gameId;
-  const currentSeat = next.seats[next.me];
-  const previousSeat = previous?.seats[next.me];
-  const away = currentSeat?.kind === "human" && !!currentSeat.away;
-  const wasAway = previousSeat?.kind === "human" && !!previousSeat.away;
   const messages: TableNotice[] = [];
 
+  if (resumed) return messages;
   if (next.hostNotice && next.hostNotice !== previous?.hostNotice) {
     messages.push(notices.hostHandoff(next.hostNotice));
   }
@@ -78,6 +71,20 @@ export function noticesForRoom(previous: Room | null, next: Room, resumed: boole
       next.hostTransfer.deadlineAt !== previous?.hostTransfer?.deadlineAt) {
     messages.push(notices.hostTransfer(Math.ceil((next.hostTransfer.deadlineAt - Date.now()) / 1000)));
   }
+  const before = previous?.game;
+  if (!game) {
+    if (before?.done) messages.push(notices.reopenedLobby);
+    if (next.host != null && next.me !== next.host &&
+        (!previous || previous.code !== next.code || before || previous.host === next.me)) {
+      messages.push(notices.waitHostStart);
+    }
+    return messages;
+  }
+  const sameGame = before?.gameId === game.gameId;
+  const currentSeat = next.seats[next.me];
+  const previousSeat = previous?.seats[next.me];
+  const away = currentSeat?.kind === "human" && !!currentSeat.away;
+  const wasAway = previousSeat?.kind === "human" && !!previousSeat.away;
   if (!sameGame && before) messages.push(notices.restarted);
   if (sameGame && away !== wasAway && previousSeat?.kind === "human" && currentSeat?.kind === "human") {
     messages.push(away ? notices.away : notices.back);
@@ -101,7 +108,12 @@ export function noticesForRoom(previous: Room | null, next: Room, resumed: boole
     messages.push(notices.overflow);
   }
   if (next.aiFault && next.aiFault.failedAt !== previous?.aiFault?.failedAt) {
-    messages.push(notices.aiFault(formatSeatName(next.seats[next.aiFault.seatIndex])));
+    const { seatIndex, model, message } = next.aiFault;
+    messages.push(notices.aiFault(formatSeatName(next.seats[seatIndex]),
+      message ? `${model} · ${message}` : undefined));
+  }
+  if (next.waitingSeat != null && next.waitingSeat !== previous?.waitingSeat) {
+    messages.push(notices.waitingReconnect(formatSeatName(next.seats[next.waitingSeat])));
   }
   return messages;
 }

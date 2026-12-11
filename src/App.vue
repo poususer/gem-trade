@@ -51,8 +51,7 @@ const name = ref(localStorage.getItem("atelier-name") || ""),
     roomCodeFromLocation({ hash: location.hash, search: location.search }),
   ),
   joining = ref(!!invite.value);
-const error = ref(""),
-  hint = ref(""),
+const hint = ref(""),
   guide = ref(false),
   muted = ref(localStorage.getItem("atelier-muted") === "1"),
   pending = ref(false),
@@ -87,7 +86,6 @@ function readTableLayout(): TableLayout {
 }
 const tableLayout = ref<TableLayout>(readTableLayout());
 const animationStyle = ref<AnimationStyleId>(readAnimationStyle());
-const animationContextLost = ref(false);
 const animationStatus = ref("");
 const tableStage = ref<{
   play(events: TransitionEvent | readonly TransitionEvent[], options?: PlayAnimationOptions): void;
@@ -142,7 +140,6 @@ function connect(frame: Record<string, unknown>) {
   clearTimeout(reconnect);
   manual = false;
   pending.value = true;
-  error.value = "";
   const sock = new WebSocket(
     (location.protocol === "https:" ? "wss://" : "ws://") +
       location.host +
@@ -166,7 +163,6 @@ function connect(frame: Record<string, unknown>) {
       starting.value = false;
       notices.clear();
       notices.push(noticeCopy.replaced);
-      error.value = noticeCopy.replaced.detail ?? noticeCopy.replaced.title;
       return;
     }
     if (data.event === "joined") {
@@ -180,8 +176,7 @@ function connect(frame: Record<string, unknown>) {
     if (data.event === "error") {
       pending.value = false;
       starting.value = false;
-      error.value = data.message;
-      if (room.value) notices.push(noticeCopy.rejected(data.message));
+      notices.push(noticeCopy.rejected(data.message));
       if (
         !room.value ||
         data.message === "房间不存在或已关闭" ||
@@ -195,7 +190,6 @@ function connect(frame: Record<string, unknown>) {
       return;
     }
     if (data.event === "state") {
-      if (!room.value || g.value || data.game || pending.value) error.value = "";
       let playback: {
         events: TransitionEvent[];
         options: PlayAnimationOptions;
@@ -296,8 +290,9 @@ function connect(frame: Record<string, unknown>) {
     const saved = session();
     if (saved) {
       status.value = "连接中断，正在重连…";
+      notices.push(noticeCopy.disconnected);
       reconnect = setTimeout(() => connect({ type: "resume", ...saved }), 1500);
-    } else error.value = "连接失败，请重试";
+    } else notices.push(noticeCopy.connectionFailed);
   };
 }
 function syncInviteFromLocation() {
@@ -373,7 +368,6 @@ function exitRoom() {
   joining.value = false;
   starting.value = false;
   hint.value = "";
-  error.value = "";
   manualCopyUrl.value = "";
 }
 // A finished game returns the room to the lobby; only the host may reset it.
@@ -389,7 +383,6 @@ function restart() {
 function restartImmediate() {
   if (!isHost.value || !online.value || pending.value) return;
   pending.value = true;
-  error.value = "";
   msg({ type: "restart_game", immediate: true });
 }
 function endGameNow() {
@@ -401,7 +394,6 @@ function endGameNow() {
     g.value.done
   ) return;
   pending.value = true;
-  error.value = "";
   msg({ type: "end_game" });
 }
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -465,6 +457,7 @@ async function copy() {
   if (ok) {
     manualCopyUrl.value = "";
     hint.value = "已复制邀请链接";
+    notices.push(noticeCopy.copied);
     copyTimer = setTimeout(() => {
       if (hint.value === "已复制邀请链接") hint.value = "";
     }, 3500);
@@ -497,7 +490,6 @@ function handleConfigDenied(message: string) {
 }
 function sendLobby(frame: Record<string, unknown>) {
   if (!isHost.value || !online.value || pending.value || starting.value) return;
-  error.value = "";
   msg(frame);
 }
 function setSeatBlocking(seatIndex: number, blockOpponents: boolean) {
@@ -508,7 +500,6 @@ function startGame(expectedEmptySeats: number[]) {
   if (!room.value || g.value || !isHost.value || !online.value || pending.value || starting.value) return;
   unlock();
   starting.value = true;
-  error.value = "";
   msg(expectedEmptySeats.length
     ? { type: "quick_start_rule_ai", expectedEmptySeats }
     : { type: "start_game" });
@@ -555,12 +546,13 @@ function changeAnimationStyle(style: AnimationStyleId | string) {
   animationStyle.value = next;
   if (animationStyle.value !== "gpu") {
     animationStatus.value = "";
-    animationContextLost.value = false;
   }
 }
 function handleAnimationStatus(next: AnimationStatus) {
   animationStyle.value = next.style;
-  animationContextLost.value = next.contextLost;
+  if (next.message && next.message !== animationStatus.value) {
+    notices.push(next.contextLost ? noticeCopy.rejected(next.message) : { kind: "hint", title: next.message });
+  }
   animationStatus.value = next.message;
 }
 function playTransitionSound(event: TransitionEvent) {
@@ -771,7 +763,6 @@ function flyClear(flights: {
       :code="invite"
       :busy="pending"
       :mode="entryMode"
-      :error-text="error"
       @update:name="name = $event"
       @update:code="invite = $event"
       @update:mode="joining = $event === 'join'"
@@ -806,8 +797,6 @@ function flyClear(flights: {
       :connection-status="status"
       :animate-picks="false"
       :animation-style="animationStyle"
-      :animation-context-lost="animationContextLost"
-      :animation-status="animationStatus"
       :is-host="isHost"
       @act="act"
       @notice="notices.push"
@@ -842,8 +831,6 @@ function flyClear(flights: {
       :connection-status="status"
       :animate-picks="false"
       :animation-style="animationStyle"
-      :animation-context-lost="animationContextLost"
-      :animation-status="animationStatus"
       :is-host="isHost"
       @act="act"
       @notice="notices.push"
@@ -885,6 +872,7 @@ function flyClear(flights: {
       :notice="configGuide"
       @close="configOpen = false"
       @denied="handleConfigDenied"
+      @notice="notices.push"
     />
     <BrassDialog :open="!!manualCopyUrl" :title="TABLE_COPY.overlays.copyTitle" @close="manualCopyUrl = ''">
       <p>{{ TABLE_COPY.overlays.copyHelp }}</p>

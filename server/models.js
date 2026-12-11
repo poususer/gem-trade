@@ -40,10 +40,9 @@ const bailianDefaults = [
 const labels = {
   ollama: "Docker Ollama",
   bailian: "百炼 API",
-  builtin: "内置规则 AI",
 };
 
-function splitModels(value, fallback = []) {
+function splitModels(value) {
   const source = Array.isArray(value)
     ? value
     : String(value || "").split(/[,\n]/);
@@ -53,8 +52,8 @@ function splitModels(value, fallback = []) {
         .map((item) => String(item).trim())
         .filter(Boolean),
     ),
-  ].slice(0, 100);
-  return models.length ? models : [...fallback];
+  ];
+  return models;
 }
 
 function normalizeUrl(value, kind) {
@@ -70,11 +69,10 @@ function normalizeUrl(value, kind) {
 
 function createConfigs() {
   const bailianModels = splitModels(
-    env.BAILIAN_MODELS || env.DASHSCOPE_MODELS,
-    bailianDefaults,
+    env.BAILIAN_MODELS ?? env.DASHSCOPE_MODELS ?? bailianDefaults,
   );
-  const bailianModel = env.BAILIAN_MODEL || env.DASHSCOPE_MODEL || bailianModels[0];
-  if (!bailianModels.includes(bailianModel)) bailianModels.unshift(bailianModel);
+  const bailianModel = env.BAILIAN_MODEL ?? env.DASHSCOPE_MODEL ?? bailianModels[0] ?? "";
+  if (bailianModel && !bailianModels.includes(bailianModel)) bailianModels.unshift(bailianModel);
   return {
     ollama: {
       kind: "ollama",
@@ -83,7 +81,8 @@ function createConfigs() {
         "ollama",
       ),
       model: env.OLLAMA_MODEL || "qwen3.5:4b",
-      models: [],
+      models: splitModels(env.OLLAMA_MODELS),
+      autoModels: env.OLLAMA_MODELS === undefined,
     },
     bailian: {
       kind: "openai",
@@ -132,9 +131,15 @@ function setStatus(id, state, message, started = 0) {
 function isAvailable(id) {
   const config = configs[id];
   if (config.kind === "ollama")
-    return status[id].state === "ok" && config.models.length > 0;
+    return status[id].state === "ok" && seatModels(config).length > 0;
   // 百炼的 /models 与推理接口独立，保留已配置的模型候选。
   return Boolean(config.key) && config.models.length > 0;
+}
+
+function seatModels(config) {
+  if (config.kind !== "ollama") return config.models;
+  const chatModels = new Set(config.chatModels);
+  return config.models.filter((model) => chatModels.has(model));
 }
 
 function providerView(id) {
@@ -147,6 +152,7 @@ function providerView(id) {
     url: config.url,
     model: config.model,
     models: [...config.models],
+    catalog: [...(config.catalog ?? [])],
     available: isAvailable(id),
     configured: config.kind === "ollama" || Boolean(config.key),
     hasKey: Boolean(config.key),
@@ -166,22 +172,20 @@ function externalProvidersView() {
 
 export function getProvidersView() {
   return {
-    ...externalProvidersView(),
+    ...Object.fromEntries(Object.entries(configs).map(([id, config]) => {
+      const models = seatModels(config);
+      return [id, {
+        model: models.includes(config.model) ? config.model : models[0] ?? "",
+        models: [...models],
+        available: isAvailable(id),
+        status: status[id].state,
+      }];
+    })),
     builtin: {
-      id: "builtin",
-      label: labels.builtin,
-      kind: "builtin",
-      url: "",
       model: ruleBot.model,
       models: [ruleBot.model],
       available: true,
-      configured: true,
-      hasKey: false,
-      keyHint: "",
       status: "ok",
-      message: "可用",
-      latencyMs: null,
-      checkedAt: null,
     },
   };
 }
@@ -194,10 +198,6 @@ export function getModelConfigView() {
   };
 }
 
-function normalizeModels(value) {
-  return splitModels(value);
-}
-
 export function updateModelConfig(patch = {}) {
   const source = patch?.providers ?? patch;
   if (!source || typeof source !== "object" || Array.isArray(source))
@@ -208,22 +208,32 @@ export function updateModelConfig(patch = {}) {
       throw Error("模型配置格式无效");
   }
   for (const [id, next] of Object.entries(source)) {
-    const config = configs[id];
+    const previous = configs[id];
+    const config = { ...previous };
     if ("url" in next) config.url = normalizeUrl(next.url, config.kind);
     if ("model" in next)
       config.model = String(next.model || "").trim().slice(0, 120);
-    if ("models" in next) config.models = normalizeModels(next.models);
+    if ("models" in next) {
+      config.models = splitModels(next.models);
+      config.autoModels = false;
+    }
     if ("apiKey" in next) {
       const key = String(next.apiKey || "").trim();
       if (key) config.key = key;
     }
     if (next.clearKey === true) config.key = "";
-    if (config.kind !== "ollama") {
-      if (!config.model && config.models.length) config.model = config.models[0];
-      if (config.model && !config.models.includes(config.model))
+    if (!config.models.includes(config.model)) {
+      if ("models" in next) config.model = config.models[0] ?? "";
+      else if (config.kind !== "ollama" && config.model)
         config.models = [config.model, ...config.models];
+      else if (config.kind !== "ollama") config.model = config.models[0] ?? "";
     }
-    setStatus(id, "unknown", "配置已更新，待检测");
+    configs[id] = config;
+    if (config.url !== previous.url || config.key !== previous.key) {
+      config.catalog = [];
+      config.chatModels = [];
+      setStatus(id, "unknown", "配置已更新，待检测");
+    }
   }
   return getModelConfigView();
 }
@@ -234,6 +244,7 @@ export function persistModelConfig() {
   upsertEnv(envFile, {
     OLLAMA_URL: configs.ollama.url,
     OLLAMA_MODEL: configs.ollama.model,
+    OLLAMA_MODELS: configs.ollama.autoModels ? undefined : configs.ollama.models.join(","),
     BAILIAN_BASE_URL: configs.bailian.url,
     BAILIAN_API_KEY: configs.bailian.key,
     BAILIAN_MODEL: configs.bailian.model,
@@ -244,8 +255,8 @@ export function persistModelConfig() {
 
 function snapshotConfigState() {
   return {
-    configs: structuredClone(configs),
-    status: structuredClone(status),
+    configs: { ...configs },
+    status: { ...status },
   };
 }
 
@@ -284,9 +295,14 @@ async function httpError(response) {
   return Error(`HTTP ${response.status}${detail ? "：" + redactModelError(detail) : ""}`);
 }
 
+const latestProbe = new Map();
+
 async function refreshProvider(id) {
   const config = configs[id],
     started = Date.now();
+  const probe = Symbol(id);
+  latestProbe.set(id, probe);
+  const current = () => configs[id] === config && latestProbe.get(id) === probe;
   if (config.kind === "ollama") {
     try {
       const response = await fetch(config.url + "/api/tags", {
@@ -294,32 +310,27 @@ async function refreshProvider(id) {
       });
       if (!response.ok) throw await httpError(response);
       const data = await response.json();
-      const models = [
-        ...new Set(
-          (data.models || [])
-            .filter(
-              (item) =>
-                !Array.isArray(item.capabilities) ||
-                item.capabilities.includes("completion"),
-            )
-            .map((item) => item.name)
-            .filter(Boolean),
-        ),
-      ];
-      config.models = models;
-      if (!config.models.includes(config.model))
-        config.model = config.models[0] || config.model;
+      if (!current()) return;
+      const entries = data.models ?? [];
+      config.catalog = splitModels(entries.map((item) => item.name ?? item.model ?? ""));
+      const models = splitModels(entries
+        .filter((item) => !Array.isArray(item.capabilities) || item.capabilities.includes("completion"))
+        .map((item) => item.name ?? item.model ?? ""));
+      config.chatModels = models;
+      if (config.autoModels) {
+        config.models = models;
+        if (!models.includes(config.model)) config.model = models[0] ?? config.model;
+      }
       setStatus(
         id,
-        config.models.length ? "ok" : "error",
-        config.models.length
-          ? `已连接，发现 ${config.models.length} 个对话模型`
+        models.length ? "ok" : "error",
+        models.length
+          ? `已连接，发现 ${models.length} 个对话模型`
           : "已连接，但没有可用的对话模型",
         started,
       );
     } catch (error) {
-      config.models = [];
-      setStatus(id, "error", error.message || "Ollama 连接失败", started);
+      if (current()) setStatus(id, "error", error.message || "Ollama 连接失败", started);
     }
     return;
   }
@@ -334,14 +345,11 @@ async function refreshProvider(id) {
     });
     if (!response.ok) throw await httpError(response);
     const data = await response.json();
-    const catalog = [
-      ...new Set((data.data || []).map((item) => item.id).filter(Boolean)),
-    ];
+    if (!current()) return;
+    const catalog = splitModels((data.data ?? []).map((item) => item.id ?? ""));
     config.catalog = catalog;
-    if (!config.models.length && catalog.length) config.models = catalog;
-    if (config.model && !config.models.includes(config.model))
-      config.models = [config.model, ...config.models];
     const found =
+      !config.model ||
       !catalog.length ||
       catalog.includes(config.model) ||
       catalog.includes(config.model + ":latest");
@@ -354,7 +362,7 @@ async function refreshProvider(id) {
       started,
     );
   } catch (error) {
-    setStatus(id, "error", error.message || "模型接口连接失败", started);
+    if (current()) setStatus(id, "error", error.message || "模型接口连接失败", started);
   }
 }
 
@@ -371,9 +379,10 @@ export const refreshLocalModel = () => refreshModels("ollama");
 export function defaultModel() {
   for (const [provider, config] of Object.entries(configs)) {
     if (status[provider].state !== "ok" || !isAvailable(provider)) continue;
-    const model = [config.model, ...config.models].find((id) =>
-      config.models.includes(id) &&
-      (config.kind === "ollama" || config.catalog.includes(id) || config.catalog.includes(id + ":latest")),
+    const models = seatModels(config);
+    const model = [config.model, ...models].find((id) =>
+      models.includes(id) &&
+      (config.kind === "ollama" || config.catalog?.includes(id) || config.catalog?.includes(id + ":latest")),
     );
     if (model) return { provider, model };
   }
@@ -384,7 +393,7 @@ export function getRescueModels() {
   return [
     ...Object.entries(configs).flatMap(([provider, config]) => {
       if (!isAvailable(provider)) return [];
-      return config.models.map((model) => ({ provider, model }));
+      return seatModels(config).map((model) => ({ provider, model }));
     }),
     ruleBot,
   ];
@@ -410,13 +419,12 @@ export async function decide(game, seat, profile, signal) {
   if (profile.provider === ruleBot.provider) return decideByRules(game, profile);
   if (!Object.hasOwn(configs, profile.provider)) throw Error("未知模型供应商");
   const config = configs[profile.provider];
-  const board = view(game, seat),
-    options = board.actions,
-    model = profile.model || config.model;
+  const { transitions, actions: options, log, ...board } = view(game, seat);
+  const model = profile.model || config.model;
   const state = {
     ...board,
     actions: options.map((action) => [action.id, action.label]),
-    log: board.log.slice(-4),
+    log: log.slice(-4),
   };
   const schema = {
     type: "object",

@@ -275,7 +275,7 @@ test("牌桌事件和 App 统一使用蓝晶、红晶与翡翠三种模板", asy
       assert.ok(table.includes(`TABLE_COPY.notices.${trigger}`), trigger);
     }
   }
-  assert.equal(Array.from(app.matchAll(/@notice="notices.push"/g)).length, 2);
+  assert.equal(Array.from(app.matchAll(/@notice="notices.push"/g)).length, 3);
   assert.match(app, /<DaylightNotice :notice="activeNotice"/);
   for (const [kind, selector, animation] of [["turn", "tc-prism", "cSpin"], ["warn", "tc-glass", "cSlam"], ["hint", "tc-iris", "cIris"]]) {
     assert.ok(component.includes(`class="${selector}"`));

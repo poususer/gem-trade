@@ -13,8 +13,6 @@ const props = defineProps<{
   isHost: boolean;
   lastActionTitle: string;
   animationStyle?: AnimationStyleId;
-  animationContextLost?: boolean;
-  animationStatus?: string;
 }>();
 
 const emit = defineEmits<{
@@ -119,9 +117,6 @@ defineExpose({ close });
             @click="emit('set-animation-style', option.id)"
           >{{ option.label }}</button>
         </div>
-        <p v-if="animationStatus || (animationContextLost && animationStyle === 'gpu')" class="dl-anim-status" role="status">
-          {{ animationStatus || TABLE_COPY.anim.gpuDegraded }}
-        </p>
       </div>
 
       <div v-if="isHost" class="dl-menu-section" role="group" :aria-label="TABLE_COPY.host.controlsTitle">

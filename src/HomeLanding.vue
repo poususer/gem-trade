@@ -8,7 +8,6 @@ const props = defineProps<{
   code: string;
   busy: boolean;
   mode: "create" | "join";
-  errorText?: string;
 }>();
 
 const emit = defineEmits<{
@@ -183,11 +182,6 @@ function submit() {
             </div>
           </div>
         </Transition>
-
-        <p v-if="errorText" class="splendor-entry-error" role="alert">
-          <span aria-hidden="true">!</span>
-          {{ errorText }}
-        </p>
 
         <button
           class="splendor-primary-action"

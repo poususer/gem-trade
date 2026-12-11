@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createGame, actions } from "../server/game.js";
+import { createGame, actions, play } from "../server/game.js";
 import { decide, updateModelConfig } from "../server/models.js";
 
 const fixtureKey = "fixture-bailian-key";
@@ -10,8 +10,10 @@ updateModelConfig({
 });
 
 test("百炼发送合法动作，按模型能力设置思考参数，并解析兼容回包", async (t) => {
-  const g = createGame(),
-    id = actions(g)[0].id;
+  const g = createGame();
+  play(g, actions(g)[0].id);
+  assert.ok(g.transitions.length);
+  const id = actions(g)[0].id;
   const api = t.mock.method(globalThis, "fetch", async (url, params) => {
     const request = JSON.parse(params.body);
     assert.equal(url, base + "/chat/completions");
@@ -19,6 +21,7 @@ test("百炼发送合法动作，按模型能力设置思考参数，并解析�
     assert.ok(board.actions.some((a) => a[0] === id));
     assert.equal(board.goals.length, 5);
     assert.ok(!Object.hasOwn(board, "orders"));
+    assert.ok(!Object.hasOwn(board, "transitions"));
     assert.equal(request.stream, false);
     assert.equal(params.headers.Authorization, "Bearer " + fixtureKey);
     if (request.model === "glm-5.4") {
@@ -34,7 +37,7 @@ test("百炼发送合法动作，按模型能力设置思考参数，并解析�
     });
   });
   for (const model of ["qwen4-max", "glm-5.4"])
-    assert.equal(await decide(g, 0, { provider: "bailian", strategy: "自主判断", model }), id);
+    assert.equal(await decide(g, g.turn, { provider: "bailian", strategy: "自主判断", model }), id);
   assert.equal(api.mock.callCount(), 2);
 });
 test("百炼错误响应携带状态码且不回显 API Key", async (t) => {

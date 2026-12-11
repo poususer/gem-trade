@@ -58,6 +58,24 @@ test("detectLanIpv4 忽略回环与 APIPA，优先返回局域网 IPv4 地址", 
   );
 });
 
+test("虚拟网卡与常见专用段不会被选为邀请地址", () => {
+  const ipv4 = (address) => [{ address, family: 4, internal: false }];
+  const virtual = {
+    "VMware Network Adapter VMnet8": ipv4("192.168.222.1"),
+    "VirtualBox Host-Only Ethernet Adapter": ipv4("192.168.57.1"),
+    "vEthernet (Default Switch)": ipv4("172.30.12.1"),
+    "WSL network": ipv4("172.24.0.1"),
+    "Hyper-V Virtual Ethernet Adapter": ipv4("192.168.17.1"),
+    docker0: ipv4("172.19.0.1"),
+    "Loopback Pseudo-Interface 1": ipv4("192.168.233.1"),
+    "Ethernet 5": ipv4("192.168.56.1"),
+    "Ethernet 6": ipv4("172.17.5.1"),
+  };
+  assert.equal(detectLanIpv4(virtual), "");
+  assert.equal(detectLanIpv4({ ...virtual, "Wi-Fi": ipv4("10.0.0.42") }), "10.0.0.42");
+  assert.equal(detectLanIpv4({ ...virtual, Ethernet: ipv4("172.22.4.44") }), "172.22.4.44");
+});
+
 test("resolveInviteOrigin 未设置 INVITE_ORIGIN 时自动拼装局域网地址，已设置时优先使用配置值", () => {
   const interfaces = {
     wlan: [{ address: "192.168.1.223", family: "IPv4", internal: false }],
@@ -299,7 +317,7 @@ async function runAppSetup({
     `
     ${js}
     return {
-      room, error, activeNotice, hint, configOpen, configDenied, configGuide, canConfigure,
+      room, activeNotice, hint, configOpen, configDenied, configGuide, canConfigure,
       manualCopyUrl, manualCopyInput,
       openConfig, handleConfigDenied, copyText, copy,
     };
@@ -398,6 +416,7 @@ test("copyText 与 copy 移除 localhost 拦截，支持可见区域 execCommand
   await localOk.ctx.copy();
   assert.equal(copiedValue, "http://localhost:18080/#ABCD1234EF");
   assert.equal(localOk.ctx.hint.value, "已复制邀请链接");
+  assert.equal(localOk.ctx.activeNotice.value.title, "已复制邀请链接");
   assert.equal(localOk.ctx.manualCopyUrl.value, "");
 
   // 2. clipboard.writeText 拒绝时，textarea 位于视口可见区微透明并调用 select + setSelectionRange + execCommand

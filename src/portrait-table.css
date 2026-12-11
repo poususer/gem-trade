@@ -310,22 +310,8 @@
   justify-content: space-between;
   gap: 6px 12px;
 }
-.pt-rescue__copy { min-width: 0; overflow-wrap: anywhere; }
-.pt-rescue__copy > * { margin-right: 8px; }
-.pt-rescue__reason { max-height: 3em; margin-top: 2px; overflow: auto; }
 .pt-rescue__actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 4px; }
 .pt-rescue__actions button { white-space: nowrap; }
-.pt-rescue__actions select {
-  width: auto;
-  min-width: 0;
-  max-width: min(24vw, 260px);
-  padding: 3px;
-  border: 1px solid var(--pt-rule);
-  border-radius: 4px;
-  background: #fff9eb;
-  color: var(--pt-ink);
-  font: inherit;
-}
 .pt-right-rail {
   display: flex;
   flex-direction: column;

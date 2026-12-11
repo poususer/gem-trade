@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import type { ModelProvider, ProviderInfo, Room, Seat, SeatStrategyMessage } from "./types";
+import ThemeDropdown from "./ThemeDropdown.vue";
+import type { ExternalProvider, ModelProvider, Room, Seat, SeatStrategyMessage } from "./types";
 import "./lobby-redesign.css";
 
 const props = defineProps<{
@@ -26,20 +27,9 @@ const providerLabels: Record<ModelProvider, string> = {
   ollama: "Ollama",
   builtin: "规则 AI",
 };
-const externalProviders: ModelProvider[] = ["bailian", "ollama"];
-const now = ref(Date.now());
+const externalProviders: ExternalProvider[] = ["bailian", "ollama"];
 const seatMenu = ref<number | null>(null);
 
-const deadline = computed(() =>
-  props.room.hostTransfer?.pending
-    ? props.room.hostTransfer.deadlineAt
-    : null,
-);
-const hostStatus = computed(() =>
-  deadline.value == null
-    ? props.room.hostNotice
-    : `房主暂时离线，${Math.max(0, Math.ceil((deadline.value - now.value) / 1000))} 秒后自动移交房主`,
-);
 const canEdit = computed(
   () => props.isHost && props.online && !props.starting,
 );
@@ -67,19 +57,6 @@ const emptyModelHint = computed(() => {
     ? "点击配置百炼 / Ollama（规则 AI 随时可用）"
     : "需宿主机配置 · 规则 AI 随时可用";
 });
-
-watch(
-  deadline,
-  (time, _, onCleanup) => {
-    now.value = Date.now();
-    if (time == null) return;
-    const timer = setInterval(() => {
-      now.value = Date.now();
-    }, 250);
-    onCleanup(() => clearInterval(timer));
-  },
-  { immediate: true },
-);
 
 watch(
   () => [props.isHost, props.starting] as const,
@@ -110,71 +87,25 @@ function defaultModelChoice() {
   return null;
 }
 
-function defaultProvider(): ModelProvider {
-  return defaultModelChoice()?.provider ?? "builtin";
-}
-
-function defaultModel(provider: ModelProvider): string {
+const modelGroups = computed(() => externalProviders.map((provider) => {
   const info = props.room.providers[provider];
-  return info?.model || info?.models.find(Boolean) || "rule-bot";
-}
-
-function providerStatus(provider?: ProviderInfo): string {
-  if (!provider) return "供应商暂不可用";
-  if (provider.available) {
-    return `${provider.models.length} 个可选模型`;
-  }
-  if (provider.id === "bailian" && !provider.hasKey) return "尚未配置 API Key";
-  if (provider.status === "error") return "连接检测失败";
-  return "暂未检测到可用模型";
-}
-
-function providerModels(provider: ModelProvider): string[] {
-  const info = props.room.providers[provider];
-  const models = new Set<string>(info?.models ?? []);
-  if (info?.model) models.add(info.model);
+  const models = new Set(info?.models ?? []);
   for (const seat of props.room.seats) {
-    if (seat.kind === "ai" && seat.provider === provider) {
-      models.add(seat.model);
-    }
-    if (
-      seat.kind === "human" &&
-      seat.offlinePolicy.mode === "ai" &&
-      seat.offlinePolicy.provider === provider
-    ) {
-      models.add(seat.offlinePolicy.model);
-    }
+    if (seat.kind === "ai" && seat.provider === provider) models.add(seat.model);
   }
-  return [...models];
-}
-
-function parseModelChoice(value: string, includeBuiltin = false) {
-  const separator = value.indexOf("::");
-  if (separator < 0) return null;
-  const provider = value.slice(0, separator);
-  const model = value.slice(separator + 2);
-  const validProvider =
-    provider === "bailian" ||
-    provider === "ollama" ||
-    (includeBuiltin && provider === "builtin");
-  if (!validProvider || !model) return null;
   return {
-    provider: provider as ModelProvider,
-    model,
+    label: `${providerLabels[provider]}${info?.available ? "" : " · 未连接"}`,
+    options: [...models].map((model) => ({
+      value: `${provider}::${model}`,
+      label: model,
+      disabled: !info?.available || !info.models.includes(model),
+    })),
   };
-}
+}));
 
 function modelValue(seat: Seat): string {
   if (seat.kind !== "ai" || seat.provider === "builtin") return "";
   return `${seat.provider}::${seat.model}`;
-}
-
-function offlineModelValue(
-  seat: Extract<Seat, { kind: "human" }>,
-): string {
-  return seat.offlinePolicy.mode === "ai"
-    ? `${seat.offlinePolicy.provider}::${seat.offlinePolicy.model}`
-    : "";
 }
 
 function firstCharacter(name: string): string {
@@ -198,10 +129,16 @@ function addModelAi(seatIndex: number) {
   emit("open-config", "need-model");
 }
 
-function changeSeatModel(seat: Seat, event: Event) {
-  if (seat.kind !== "ai") return;
-  const choice = parseModelChoice((event.target as HTMLSelectElement).value);
-  if (choice) assignAi(seat.seatIndex, choice.provider, choice.model);
+function changeSeatModel(seat: Seat, value: string) {
+  if (!canEdit.value || seat.kind !== "ai" || modelValue(seat) === value) return;
+  for (const provider of externalProviders) {
+    const prefix = `${provider}::`;
+    if (!value.startsWith(prefix)) continue;
+    const model = value.slice(prefix.length);
+    const info = props.room.providers[provider];
+    if (info?.available && info.models.includes(model)) assignAi(seat.seatIndex, provider, model);
+    return;
+  }
 }
 
 function setStrategy(seat: Seat, strategy: string) {
@@ -218,52 +155,11 @@ function toggleSeatMenu(seatIndex: number) {
   seatMenu.value = seatMenu.value === seatIndex ? null : seatIndex;
 }
 
-function setOfflineMode(
-  seat: Extract<Seat, { kind: "human" }>,
-  mode: "wait" | "ai",
-) {
-  if (seat.offlinePolicy.mode === mode) return;
-  if (mode === "wait") {
-    emit("send", {
-      type: "set_human_offline_policy",
-      seatIndex: seat.seatIndex,
-      mode,
-    });
-    return;
-  }
-  const provider = defaultProvider();
-  emit("send", {
-    type: "set_human_offline_policy",
-    seatIndex: seat.seatIndex,
-    mode,
-    provider,
-    model: defaultModel(provider),
-  });
-}
-
-function setOfflineModel(
-  seat: Extract<Seat, { kind: "human" }>,
-  event: Event,
-) {
-  const choice = parseModelChoice(
-    (event.target as HTMLSelectElement).value,
-    true,
-  );
-  if (!choice) return;
-  emit("send", {
-    type: "set_human_offline_policy",
-    seatIndex: seat.seatIndex,
-    mode: "ai",
-    provider: choice.provider,
-    model: choice.model,
-  });
-}
-
 function offlineSummary(seat: Extract<Seat, { kind: "human" }>): string {
   if (seat.offlinePolicy.mode === "wait") {
     return seat.online ? "断线后保留席位，等待重连" : "等待玩家重新连接";
   }
-  return `掉线托管 · ${providerLabels[seat.offlinePolicy.provider]} / ${seat.offlinePolicy.model}`;
+  return "掉线后由规则 AI 托管";
 }
 
 function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
@@ -274,16 +170,6 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
 
 <template>
   <main class="lobbyStage splendor-lobby">
-    <section
-      v-if="hostStatus"
-      class="splendor-host-notice"
-      :class="{ urgent: room.hostTransfer?.pending }"
-      role="status"
-    >
-      <span aria-hidden="true"></span>
-      <p>{{ hostStatus }}</p>
-    </section>
-
     <section class="splendor-room-bar" aria-label="候场厅房间信息">
       <div class="splendor-room-heading">
         <span class="splendor-room-kicker">
@@ -318,9 +204,6 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
         </button>
       </div>
 
-      <p v-if="copyHint" class="splendor-copy-feedback" aria-live="polite">
-        {{ copyHint }}
-      </p>
     </section>
 
     <section class="splendor-seats" aria-label="四席实景牌桌">
@@ -434,34 +317,16 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
                 >
                   规则 AI
                 </button>
-                <label
+                <ThemeDropdown
                   class="splendor-model-select"
                   :class="{ active: seat.provider !== 'builtin' }"
-                >
-                  <span class="splendor-sr-only">选择大模型</span>
-                  <select
-                    :value="modelValue(seat)"
-                    :disabled="!canEdit"
-                    @change="changeSeatModel(seat, $event)"
-                  >
-                    <option value="" disabled>选择大模型</option>
-                    <optgroup
-                      v-for="provider in externalProviders"
-                      :key="provider"
-                      :label="`${providerLabels[provider]}${room.providers[provider]?.available ? '' : ' · 未连接'}`"
-                      :disabled="providerModels(provider).length === 0"
-                      :title="providerStatus(room.providers[provider])"
-                    >
-                      <option
-                        v-for="model in providerModels(provider)"
-                        :key="`${provider}-${model}`"
-                        :value="`${provider}::${model}`"
-                      >
-                        {{ model }}
-                      </option>
-                    </optgroup>
-                  </select>
-                </label>
+                  label="选择大模型"
+                  placeholder="选择大模型"
+                  :value="modelValue(seat)"
+                  :groups="modelGroups"
+                  :disabled="!canEdit"
+                  @choose="changeSeatModel(seat, $event)"
+                />
               </div>
             </div>
 
@@ -565,62 +430,7 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
                     </button>
                   </div>
 
-                  <div class="splendor-menu-section">
-                    <span class="splendor-control-label">掉线托管</span>
-                    <div class="splendor-offline-switch">
-                      <button
-                        type="button"
-                        :class="{ active: seat.offlinePolicy.mode === 'wait' }"
-                        :aria-pressed="seat.offlinePolicy.mode === 'wait'"
-                        :disabled="!canEdit"
-                        @click="setOfflineMode(seat, 'wait')"
-                      >
-                        等待重连
-                      </button>
-                      <button
-                        type="button"
-                        :class="{ active: seat.offlinePolicy.mode === 'ai' }"
-                        :aria-pressed="seat.offlinePolicy.mode === 'ai'"
-                        :disabled="!canEdit"
-                        @click="setOfflineMode(seat, 'ai')"
-                      >
-                        AI 接管
-                      </button>
-                    </div>
-                  </div>
-
-                  <div
-                    v-if="seat.offlinePolicy.mode === 'ai'"
-                    class="splendor-menu-section"
-                  >
-                    <label class="splendor-control-label" :for="`splendor-offline-model-${seat.seatIndex}`">
-                      托管模型
-                    </label>
-                    <div class="splendor-offline-model">
-                      <select
-                        :id="`splendor-offline-model-${seat.seatIndex}`"
-                        :value="offlineModelValue(seat)"
-                        :disabled="!canEdit"
-                        @change="setOfflineModel(seat, $event)"
-                      >
-                        <option value="builtin::rule-bot">规则 AI · rule-bot</option>
-                        <optgroup
-                          v-for="provider in externalProviders"
-                          :key="provider"
-                          :label="providerLabels[provider]"
-                          :disabled="providerModels(provider).length === 0"
-                        >
-                          <option
-                            v-for="model in providerModels(provider)"
-                            :key="`offline-${provider}-${model}`"
-                            :value="`${provider}::${model}`"
-                          >
-                            {{ model }}
-                          </option>
-                        </optgroup>
-                      </select>
-                    </div>
-                  </div>
+                  <p class="splendor-menu-empty">暂无高级设置</p>
                 </div>
               </Transition>
             </div>
@@ -677,13 +487,7 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
           </span>
           <span v-else>✨ 开始璀璨对局</span>
         </button>
-        <p v-else-if="!online" class="splendor-launch-wait" role="status">
-          <span aria-hidden="true"></span>
-          正在重新连接牌桌…
-        </p>
-        <p v-else class="splendor-launch-wait" role="status">
-          等待房主开启对局…
-        </p>
+
       </div>
     </section>
   </main>

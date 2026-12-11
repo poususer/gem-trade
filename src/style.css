@@ -1042,43 +1042,6 @@ textarea {
   font: 17px var(--serif);
 }
 
-.providerIdTag {
-  margin-left: 8px;
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--cream);
-  color: var(--muted);
-  font: 11px Consolas, monospace;
-}
-
-.badge {
-  padding: 3px 9px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--cream);
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.badge.ok {
-  border-color: #90a999;
-  background: var(--jade-paper);
-  color: var(--jade);
-}
-
-.badge.error {
-  border-color: #c4907c;
-  background: var(--clay-paper);
-  color: var(--clay);
-}
-
-.badge.unconfigured {
-  border-color: #c7a6c4;
-  background: var(--plum-paper);
-  color: var(--plum);
-}
-
 .providerMeta {
   min-height: 20px;
   margin: 0 0 12px;
@@ -1086,28 +1049,17 @@ textarea {
   font-size: 12px;
 }
 
-.providerHint {
-  margin: 0 0 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.providerHint code {
-  color: var(--plum);
-}
-
-.providerCard label {
+.providerCard > label {
   margin-bottom: 10px;
   font-size: 13px;
 }
 
-.providerCard input,
-.providerCard textarea {
+.providerCard input:not([type="checkbox"]) {
   padding: 7px 9px;
   font-size: 13px;
 }
 
-.providerCard input:disabled {
+.providerCard input:not([type="checkbox"]):disabled {
   background: #eee4d1;
 }
 
@@ -1126,77 +1078,10 @@ textarea {
   margin: 0;
 }
 
-.modelchipsWrap {
-  margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px solid #d7c7ac;
-}
-
-.chipsLabel {
-  display: block;
-  margin-bottom: 6px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.modelchips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.chipBtn {
-  max-width: 100%;
-  padding: 3px 8px;
-  overflow-wrap: anywhere;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--panel);
-  color: var(--ink);
-  font: 11px Consolas, monospace;
-}
-
-.chipBtn:hover:enabled {
-  transform: none;
-  border-color: var(--jade);
-  background: var(--jade-paper);
-}
-
-.chipBtn.active {
-  border-color: #829f8b;
-  background: var(--jade-paper);
-  color: var(--jade);
-}
-
-.modelchips span.empty {
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .configLoading {
   padding: 24px;
   color: var(--muted);
   text-align: center;
-}
-
-.configError,
-.configMsg {
-  margin: 8px 0;
-  padding: 8px 12px;
-  border-radius: 7px;
-  font-size: 13px;
-}
-
-.configError {
-  border: 1px solid #c4907c;
-  background: var(--clay-paper);
-  color: var(--clay);
-}
-
-.configMsg {
-  border: 1px solid #829f8b;
-  background: var(--jade-paper);
-  color: var(--jade);
 }
 
 @media (max-width: 900px) {

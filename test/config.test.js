@@ -116,3 +116,34 @@ test("百炼目录失败时仍保留已保存模型，默认补席可使用内�
     { provider: "builtin", model: "rule-bot" },
   ]);
 });
+
+test("百炼和 Ollama 刷新完整目录，保留已选模型并允许清空", async (t) => {
+  const cloud = Array.from({ length: 115 }, (_, index) => "catalog-" + index);
+  applyModelConfig({
+    bailian: { model: cloud[0], models: [cloud[0]], apiKey: "fixture-catalog" },
+    ollama: { model: "chat-b", models: ["chat-b"] },
+  });
+  const mock = t.mock.method(globalThis, "fetch", async (url) => url.endsWith("/models")
+    ? Response.json({ data: cloud.map((id) => ({ id })) })
+    : Response.json({ models: [
+      { name: "chat-a", capabilities: ["completion"] },
+      { model: "chat-b" },
+      { name: "embedding-a", capabilities: ["embedding"] },
+    ] }));
+
+  const { providers } = await refreshModels();
+  assert.equal(mock.mock.callCount(), 2);
+  assert.deepEqual(providers.bailian.catalog, cloud);
+  assert.deepEqual(providers.bailian.models, [cloud[0]]);
+  assert.deepEqual(providers.ollama.catalog, ["chat-a", "chat-b", "embedding-a"]);
+  assert.deepEqual(providers.ollama.models, ["chat-b"]);
+  assert.deepEqual(getProvidersView().ollama.models, ["chat-b"]);
+
+  applyModelConfig({ bailian: { models: [cloud.at(-1)] }, ollama: { models: [] } });
+  const refreshed = await refreshModels();
+  assert.deepEqual(refreshed.providers.bailian.models, [cloud.at(-1)]);
+  assert.equal(refreshed.providers.bailian.model, cloud.at(-1));
+  assert.deepEqual(refreshed.providers.ollama.models, []);
+  assert.equal(getProvidersView().ollama.available, false);
+  assert.deepEqual(getModelConfigView().providers.bailian.catalog, cloud);
+});

@@ -47,7 +47,7 @@ test("牌桌间距、竖卡铺图与候场厅提示保持本轮自查规格", as
   assert.doesNotMatch(portraitCss, /\.pt-menu-bar \.dl-round \{[^}]*margin-inline:/s);
   assert.match(portraitCss, /\.pt-right-rail \{[^}]*padding:\s*8px 6px;/s);
   assert.match(brassCss, /\.brass-actions \+ p \{ margin-top: 8px; \}/);
-  assert.match(lobbyCss, /\.splendor-copy-feedback \{[^}]*margin:\s*2px 0 0;/s);
+  assert.doesNotMatch(lobbyCss, /\.splendor-copy-feedback/);
 });
 
 test("弹框仅对纯键盘开闭保留焦点，鼠标操作关闭后清理残留焦点环", async () => {

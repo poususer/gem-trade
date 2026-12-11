@@ -98,18 +98,22 @@ export type GameView = Omit<Game, "players"> & { players: PlayerView[] };
 export type ExternalProvider = "bailian" | "ollama";
 export type ModelProvider = ExternalProvider | "builtin";
 
-export interface ProviderInfo {
+export interface SeatProviderInfo {
+  model: string;
+  models: string[];
+  available: boolean;
+  status: "ok" | "error" | "unknown" | "unconfigured";
+}
+
+export interface ProviderInfo extends SeatProviderInfo {
   id: ModelProvider;
   label: string;
   kind: "ollama" | "openai" | "builtin";
   url: string;
-  model: string;
-  models: string[];
-  available: boolean;
+  catalog: string[];
   configured: boolean;
   hasKey: boolean;
   keyHint: string;
-  status: "ok" | "error" | "unknown" | "unconfigured";
   message: string;
   latencyMs: number | null;
   checkedAt: string | null;
@@ -170,7 +174,7 @@ export interface Room {
   aiFault: AiFault | null;
   waitingSeat: number | null;
   rescueModels: ModelChoice[];
-  providers: Record<ModelProvider, ProviderInfo>;
+  providers: Record<ModelProvider, SeatProviderInfo>;
   strategies: string[];
   seats: Seat[];
   game: Game | null;

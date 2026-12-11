@@ -25,11 +25,13 @@ const root = resolve("dist"),
 
 export function detectLanIpv4(interfaces = networkInterfaces()) {
   const candidates = [];
-  for (const entries of Object.values(interfaces || {})) {
+  for (const [name, entries] of Object.entries(interfaces || {})) {
+    if (/vmware|virtualbox|vbox|vmnet|wsl|vethernet|hyper[- ]?v|docker|loopback|^lo\d*$|^veth|^virbr|^br-[a-f0-9]+$|^cni\d|^flannel|^podman/i.test(name)) continue;
     for (const entry of entries || []) {
       const isIpv4 = entry?.family === "IPv4" || entry?.family === 4;
       if (!isIpv4 || entry.internal || !entry.address) continue;
-      if (entry.address.startsWith("169.254.")) continue;
+      // Exclude loopback, link-local and the defaults for VirtualBox host-only and Docker bridges.
+      if (/^(127\.|169\.254\.|192\.168\.56\.|172\.17\.)/.test(entry.address)) continue;
       candidates.push(entry.address);
     }
   }
@@ -156,7 +158,7 @@ function seatView(r, seat, seatIndex) {
   if (kind === "human")
     return {
       seatIndex, kind, name: seat.name, online: Boolean(seat.ws), isHost: r.host === seatIndex,
-      offlinePolicy: profile ? { mode: "ai", ...profile } : { mode: "wait" },
+      offlinePolicy: profile ? { mode: "ai", ...ruleBot } : { mode: "wait" },
       ...seatStrategy(seat),
       ...(r.game ? { away: seat.away } : {}),
     };
@@ -199,7 +201,8 @@ function waitingSeat(r) {
 
 function playRuleTurn(r) {
   const seat = r.game.turn;
-  const options = seatStrategy(r.seats[seat]);
+  const player = r.seats[seat];
+  const options = seatStrategy(player.kind === "human" ? {} : player);
   do {
     play(r.game, decideByRules(r.game, options));
   } while (!r.game.done && r.game.turn === seat);
@@ -249,14 +252,18 @@ function tick(r) {
   if (!r.game || r.game.done || r.inference || r.aiFault || !r.seats.some((s) => s.ws))
     return;
   const s = r.seats[r.game.turn];
-  if (s.kind === "human" && !s.away) {
-    if (s.ws || !s.profile) return;
-    const wait = s.deadline - Date.now();
-    if (wait > 0) {
-      r.timer = setTimeout(() => tick(r), wait);
-      return;
+  if (s.kind === "human") {
+    if (!s.away) {
+      if (s.ws || !s.profile) return;
+      const wait = s.deadline - Date.now();
+      if (wait > 0) {
+        r.timer = setTimeout(() => tick(r), wait);
+        return;
+      }
+      s.away = true;
     }
-    s.away = true;
+    playRuleTurn(r);
+    return;
   }
   if (!s.profile || s.profile.provider === ruleBot.provider) playRuleTurn(r);
   else runInference(r);
@@ -456,7 +463,7 @@ function lobbyCommand(r, i, m) {
       const seat = lobbySeat(r, m.seatIndex);
       if (seat.kind !== "human") throw Error("只有真人席位可以设置掉线策略");
       if (m.mode !== "wait" && m.mode !== "ai") throw Error("无效掉线策略");
-      seat.profile = m.mode === "ai" ? lobbyModel(m.provider, m.model, true) : null;
+      seat.profile = m.mode === "ai" ? ruleBot : null;
       break;
     }
     case "set_seat_strategy":
@@ -553,7 +560,7 @@ sockets.on("connection", (ws, req) => {
           name: String(m.name || "玩家").slice(0, 16),
           token: randomBytes(24).toString("hex"),
           ...seatStrategy(room.seats[i]),
-          profile: null,
+          profile: ruleBot,
         };
         refreshRuleBotNames(room.seats);
         bind(ws, room, i);

@@ -6,6 +6,7 @@ import CardBackArt from "./CardBackArt.vue";
 import { nobleArtUrl } from "./table-art";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import TableMenu from "./TableMenu.vue";
+import ThemeDropdown from "./ThemeDropdown.vue";
 import GameTableSheet, { type TableSheet } from "./GameTableSheet.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import { colors, labels, type Action, type Card, type ModelChoice, type Player, type Room, type Seat } from "./types";
@@ -78,8 +79,6 @@ const props = withDefaults(defineProps<{
   connectionStatus?: string;
   animatePicks?: boolean;
   animationStyle?: AnimationStyleId;
-  animationContextLost?: boolean;
-  animationStatus?: string;
   isHost?: boolean;
 }>(), { animatePicks: true });
 const emit = defineEmits<{
@@ -155,6 +154,11 @@ const turnStatus = computed(() =>
     phase: game.value?.phase,
   }),
 );
+const actionBusy = ref(false);
+watch([() => game.value?.gameId, () => game.value?.seq], () => { actionBusy.value = false; });
+watch([() => props.pending, () => props.online], ([pending, online]) => {
+  if (!pending || !online) actionBusy.value = false;
+});
 const actionBlock = computed(() => {
   if (!props.online || game.value?.done || fault.value || props.room.busy ||
       props.room.waitingSeat != null || !isMyTurn.value || isAway.value) return turnStatus.value;
@@ -170,7 +174,8 @@ function actionFor(type: string, target: string) {
 }
 
 function act(action?: Action) {
-  if (!actionBlock.value && action && moves.value.some(({ id }) => id === action.id)) {
+  if (!actionBusy.value && !actionBlock.value && action && moves.value.some(({ id }) => id === action.id)) {
+    actionBusy.value = true;
     revealPendingDishGems();
     emit("act", action);
   }
@@ -180,6 +185,10 @@ const rescueChoice = ref("");
 const modelKey = ({ provider, model }: ModelChoice) => JSON.stringify([provider, model]);
 const rescueOptions = computed(() => props.room.rescueModels.filter(({ provider, model }) =>
   provider !== "builtin" && (provider !== fault.value?.provider || model !== fault.value.model)));
+const rescueGroups = computed(() => [{ options: rescueOptions.value.map((choice) => ({
+  value: modelKey(choice),
+  label: labels[choice.provider] + " · " + choice.model,
+})) }]);
 const selectedModel = computed(() => rescueOptions.value.find((model) => modelKey(model) === rescueChoice.value));
 const rescueLocked = computed(() => !props.online || props.pending || props.room.busy || fault.value?.retrying);
 watch(() => [fault.value?.seq, fault.value?.provider, fault.value?.model].join("|"),
@@ -1184,8 +1193,6 @@ defineExpose({
           :is-host="isHost"
           :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
           :animation-style="animationStyle"
-          :animation-context-lost="animationContextLost"
-          :animation-status="animationStatus"
           @log="openSheet({ kind: 'log' })"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
@@ -1212,32 +1219,20 @@ defineExpose({
         />
       </section>
 
-      <div v-if="fault || room.waitingSeat != null" class="dl-notices">
-        <section v-if="fault || room.waitingSeat != null" class="dl-rescue" :aria-label="TABLE_COPY.rescue.ariaLabel">
-          <div class="dl-rescue-copy" role="status">
-            <template v-if="fault">
-              <strong>{{ TABLE_COPY.rescue.aiPaused(seatName(fault.seatIndex)) }}</strong>
-              <span>{{ TABLE_COPY.rescue.modelMeta(labels[fault.provider] || fault.provider, fault.model, fault.attempts) }}</span>
-              <p class="dl-rescue-reason">{{ fault.message }}</p>
-              <span v-if="fault.retrying">{{ TABLE_COPY.rescue.retrying }}</span>
-            </template>
-            <strong v-else-if="room.waitingSeat != null">{{ TABLE_COPY.rescue.waitingReconnect(seatName(room.waitingSeat)) }}</strong>
-            <span v-if="!isHost">{{ fault ? TABLE_COPY.rescue.waitHost : TABLE_COPY.rescue.hostCanRuleAi }}</span>
-          </div>
-          <div v-if="isHost" class="dl-rescue-actions">
+      <div v-if="isHost && (fault || room.waitingSeat != null)" class="dl-notices">
+        <section class="dl-rescue" :aria-label="TABLE_COPY.rescue.ariaLabel">
+          <div class="dl-rescue-actions">
             <template v-if="fault">
               <button type="button" :disabled="rescueLocked" @click="rescue('retry')">{{ TABLE_COPY.rescue.retryModel }}</button>
-              <select
+              <ThemeDropdown
                 v-if="rescueOptions.length"
-                v-model="rescueChoice"
-                :aria-label="TABLE_COPY.rescue.healthyModelsAria"
+                :value="rescueChoice"
+                :label="TABLE_COPY.rescue.healthyModelsAria"
+                :placeholder="TABLE_COPY.rescue.selectModel"
                 :disabled="rescueLocked"
-              >
-                <option value="" disabled>{{ TABLE_COPY.rescue.selectModel }}</option>
-                <option v-for="choice in rescueOptions" :key="modelKey(choice)" :value="modelKey(choice)">
-                  {{ labels[choice.provider] || choice.provider }} · {{ choice.model }}
-                </option>
-              </select>
+                :groups="rescueGroups"
+                @choose="rescueChoice = $event"
+              />
               <button v-if="rescueOptions.length" type="button" :disabled="rescueLocked || !selectedModel" @click="rescue('switch')">
                 {{ TABLE_COPY.rescue.switchModel }}
               </button>
@@ -1454,7 +1449,7 @@ defineExpose({
                   <button type="button" @click="takeMode(true)">{{ TABLE_COPY.buttons.cancelBlind }}</button>
                 </div>
               </template>
-              <p v-if="draft.length" class="dl-draft-badge" role="status">{{ TABLE_COPY.dock.draftBadge(draft.length) }}</p>
+
             </div>
           </div>
 
@@ -1488,7 +1483,7 @@ defineExpose({
                 >{{ goal.name }} · {{ NOBLE_FAME_TEXT }}</button>
               </div>
             </template>
-            <p v-if="actionBlock" class="dl-hint" role="status">{{ actionBlock }}</p>
+
           </div>
 
           <template v-else>
@@ -1532,7 +1527,7 @@ defineExpose({
                 <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">{{ TABLE_COPY.buttons.pass }}</button>
               </div>
               <div class="dl-hint" role="status">
-                <p>{{ hint || (reserveMode ? TABLE_COPY.dock.reserveModePrompt : takeGuide) }}</p>
+                <p>{{ reserveMode ? TABLE_COPY.dock.reserveModePrompt : takeGuide }}</p>
               </div>
             </div>
           </template>
@@ -1608,6 +1603,7 @@ defineExpose({
       :can-restart="online && !pending && isHost"
       :is-host="isHost"
       :reduced-motion="isReducedMotion"
+      @notice="emit('notice', $event)"
       @close="sheet = null"
       @select-seat="(seat) => (sheet = { kind: 'compare', seat })"
       @claim="(goal) => act(actionFor('goal', goal.id))"
