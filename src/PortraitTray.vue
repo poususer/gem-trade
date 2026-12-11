@@ -11,7 +11,6 @@ const props = defineProps<{
   player: Player;
   gemImages: readonly string[];
   boughtCards?: readonly Card[];
-  cardArt?: (card: Card) => string;
 }>();
 
 const GOLD = 5;
@@ -34,22 +33,6 @@ const collectionTitle = computed(() =>
     ? `已购发展牌 ${props.player.bought} 张 · 点击展开我的已购卡廊`
     : "尚未购入发展牌 · 点击展开我的已购卡廊",
 );
-
-function hashString(value: string) {
-  let hash = 0;
-  for (let index = 0; index < value.length; index++) {
-    hash = (hash * 31 + value.charCodeAt(index)) | 0;
-  }
-  return Math.abs(hash);
-}
-
-function cardArtFor(card: Card) {
-  if (props.cardArt) return props.cardArt(card);
-  const art = Number(card.art);
-  const edition = Number.isFinite(art) ? Math.abs(Math.trunc(art)) % 4 : hashString(card.id) % 4;
-  const tier = Math.max(0, Math.min(2, Math.trunc(card.tier)));
-  return `/window/painting-${"abcdefghijkl"[(2 - tier) * 4 + edition]}.webp`;
-}
 
 function cardColor(card: Card) {
   const color = Number((card as Card & { color?: number }).color);
@@ -206,7 +189,6 @@ onBeforeUnmount(() => {
               >
                 <PortraitCardFace
                   :card="card"
-                  :art-url="cardArtFor(card)"
                   :gem-images="gemImages"
                   compact
                 />

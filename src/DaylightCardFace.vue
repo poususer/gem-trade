@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { cardArtUrl } from "./table-art";
 import { TABLE_COPY } from "./table-copy";
 import { colors, type Card } from "./types";
 
 const props = defineProps<{
   card: Card;
-  artUrl: string;
   gemImages: readonly string[];
 }>();
 
@@ -16,7 +16,7 @@ const hasCost = computed(() => props.card.cost.some((count) => count > 0));
   <span class="dl-art">
     <span
       class="dl-art-canvas"
-      :style="{ backgroundImage: 'url(' + artUrl + ')' }"
+      :style="{ backgroundImage: 'url(' + cardArtUrl(card, true) + ')' }"
       aria-hidden="true"
     ></span>
     <span class="dl-fame">{{ TABLE_COPY.cards.fame(card.points) }}</span>

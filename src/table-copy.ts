@@ -7,7 +7,6 @@ import { colors, type Card, type Seat } from "./types";
  */
 
 export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
-export const NOBLE_PREFIXES = ["雕金师", "琉璃师", "镶嵌师", "星图师", "珠宝师"] as const;
 export const NOBLE_FAME_TEXT = "声望 3";
 export const NOBLE_TIP = "集齐永久折扣后回合结束自动来访 +3 声望，无需宝石购买。";
 

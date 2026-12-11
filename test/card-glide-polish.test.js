@@ -93,7 +93,7 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   // 发展牌与审视槽共享 5:7 尺寸，牌堆改为 5:7 缩微牌背，横版保留 65% 高度
   assert.match(css, /--pt-card-w:\s*calc\(var\(--pt-card-h\)\s*\*\s*5\s*\/\s*7\)/);
   assert.match(css, /grid-template-columns:\s*var\(--pt-deck-w\) repeat\(4, var\(--pt-card-w\)\)/);
-  assert.match(sharedCss, /\.dl-table \.dl-shelf > \.dl-deck \{ align-self: center; height: 65%;/);
+  assert.match(sharedCss, /\.dl-table \.dl-shelf > \.dl-deck \{ align-self: center; aspect-ratio: 5 \/ 7;/);
   assert.match(css, /\.pt-table \.pt-shelf > \.dl-deck \{[^}]*aspect-ratio: 5 \/ 7;/);
   assert.match(css, /\.pt-table \.pt-bottom \.dl-docked-card[\s\S]*width:\s*var\(--pt-card-w\);\s*height:\s*var\(--pt-card-h\)/);
 
@@ -196,7 +196,9 @@ test("横版工作台同排四席、右侧横版留牌复用市场卡面与尺�
 
   // 贵族弹层收紧顶部留白并精简为自动来访短句
   assert.match(dlSrc, /@claim="\(goal\) => act\(actionFor\('goal', goal.id\)\)"/);
-  assert.match(dlSrc, /:noble-art="nobleArt"/);
+  assert.match(dlSrc, /<img class="dl-portrait" :src="nobleArtUrl\(goal.id\)"/);
+  assert.match(await readFile(new URL("../src/GameTableSheet.vue", import.meta.url), "utf8"),
+    /<img class="brass-cameo" :src="nobleArtUrl\(sheet.goal.id\)"/);
 });
 
 test("App.vue 支持横竖版持久化记忆与局内无缝一键切换（不丢队列/Three.js 锚点同步）", async () => {
