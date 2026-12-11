@@ -1,21 +1,4 @@
-import {
-  AdditiveBlending,
-  BufferAttribute,
-  BufferGeometry,
-  Color,
-  DoubleSide,
-  DynamicDrawUsage,
-  Mesh,
-  OrthographicCamera,
-  PlaneGeometry,
-  Points,
-  Scene,
-  ShaderMaterial,
-  WebGLRenderer,
-} from "three";
-import { GEM_PALETTE, mesh as createGemMesh } from "../gems/gem-model.js";
-import { gemWebglContextCount } from "../gems/webgl-state.js";
-import { defaultGemPose, normalizeGemColor } from "../gems/visuals";
+import { GEM_PALETTE, gemImagePath, normalizeGemColor } from "../gems/visuals";
 import type {
   AnchorBox,
   MotionPreset,
@@ -26,24 +9,9 @@ import type {
 } from "./types";
 
 export type GpuPresetId = "daylight" | "gala";
-
 export type GpuTransitionPreset = MotionPreset;
 export type GpuTransitionMove = TransitionMove;
 export type GpuTransitionEvent = TransitionEvent;
-
-export interface GpuAnchorRect {
-  x: number;
-  y: number;
-  w?: number;
-  h?: number;
-  width?: number;
-  height?: number;
-  left?: number;
-  top?: number;
-  fallback?: boolean;
-  el?: Element | null;
-}
-
 export type GpuTransitionContext = PlaybackContext;
 export type TransitionEngine = SharedTransitionEngine;
 
@@ -78,8 +46,6 @@ interface NormalizedRect {
   fallback: boolean;
   el: Element | null;
 }
-
-type GemMesh = any;
 
 interface PlayBatch {
   remaining: number;
@@ -117,37 +83,21 @@ interface ActiveFlight {
   currentY: number;
   currentSize: number;
   compressed: boolean;
-  a: { x: number; y: number };
-  b: { x: number; y: number };
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
   cx1: number;
   cy1: number;
   cx2: number;
   cy2: number;
-  lift: number;
-  model: GemMesh | null;
   trailEmit: number;
-  seed: number;
-}
-
-interface Particle {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  age: number;
-  life: number;
-  size: number;
-  color: [number, number, number];
-  star: number;
-  gravity: number;
-  drag: number;
 }
 
 interface Ripple {
-  mesh: any;
   active: boolean;
+  x: number;
+  y: number;
   age: number;
   life: number;
 }
@@ -168,213 +118,112 @@ const DEFAULT_PRESET: GpuTransitionPreset = {
   cardTiltDeg: 9,
 };
 
-const PARTICLE_CAPACITY = 1280;
-const RIPPLE_COUNT = 10;
-const TRAIL_MAX_FLIGHTS = 48;
-const TRAIL_SAMPLES = 16;
-const TRAIL_MAX_VERTICES = TRAIL_MAX_FLIGHTS * TRAIL_SAMPLES * 6;
+const MAX_PARTICLES = 256;
+const RIPPLE_COUNT = 8;
+const TRAIL_SAMPLES = 10;
 const TAU = Math.PI * 2;
-const PRISMATIC: Array<[number, number, number]> = [
-  [0.96, 0.46, 0.73],
-  [0.7, 0.5, 0.98],
-  [0.42, 0.72, 0.98],
-  [0.48, 0.91, 0.82],
-  [1, 0.86, 0.54],
-];
+const GEM_HEX = ["#eb425f", "#3f82f4", "#28c27d", "#d4e4f7", "#a55ae0", "#f5be49"] as const;
+const GEM_RGB: readonly [number, number, number][] = GEM_PALETTE.map(([r, g, b]) => [
+  Math.round(r * 255),
+  Math.round(g * 255),
+  Math.round(b * 255),
+]);
 
-const clamp = (value: number, min: number, max: number) =>
-  Math.max(min, Math.min(max, value));
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-const finite = (value: number, fallback: number) =>
-  Number.isFinite(value) ? value : fallback;
-
-const particleVertex = `
-  attribute vec3 hue;
-  attribute float opacity, radius, spark;
-  uniform float dpr;
-  varying vec3 vHue;
-  varying float vOpacity, vSpark;
-  void main() {
-    vHue = hue;
-    vOpacity = opacity;
-    vSpark = spark;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = radius * dpr;
-  }
-`;
-
-const particleFragment = `
-  varying vec3 vHue;
-  varying float vOpacity, vSpark;
-  void main() {
-    vec2 p = gl_PointCoord * 2.0 - 1.0;
-    float r = length(p);
-    if (r > 1.0) discard;
-    float core = exp(-r * r * 9.0);
-    float halo = (1.0 - smoothstep(0.0, 1.0, r)) * 0.42;
-    float crossShape = pow(max(0.0, 1.0 - abs(p.x) * 5.0), 3.0) * pow(max(0.0, 1.0 - abs(p.y)), 2.0);
-    crossShape += pow(max(0.0, 1.0 - abs(p.y) * 5.0), 3.0) * pow(max(0.0, 1.0 - abs(p.x)), 2.0);
-    float a = max(core + halo, crossShape * vSpark) * vOpacity;
-    vec3 c = mix(vHue, vec3(1.0, 0.97, 0.85), clamp(core * core * 0.55 + vSpark * 0.12, 0.0, 1.0));
-    gl_FragColor = vec4(c, a);
-  }
-`;
-
-const trailVertex = `
-  attribute vec3 aColor;
-  attribute float aAlpha;
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vColor = aColor;
-    vAlpha = aAlpha;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const trailFragment = `
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    gl_FragColor = vec4(vColor, vAlpha);
-  }
-`;
-
-const rippleVertex = `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const rippleFragment = `
-  varying vec2 vUv;
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float r = length(p);
-    float ring = exp(-pow((r - 0.74) / 0.12, 2.0));
-    float bloom = exp(-pow((r - 0.52) / 0.24, 2.0)) * 0.22;
-    float a = (ring + bloom) * uOpacity;
-    gl_FragColor = vec4(uColor, a);
-  }
-`;
+const finite = (v: number, fallback: number) => (Number.isFinite(v) ? v : fallback);
 
 const easingCache = new Map<string, (t: number) => number>();
-
-function cubicBezierEasing(x1: number, y1: number, x2: number, y2: number) {
-  if (x1 === y1 && x2 === y2) return (t: number) => t;
-  const sampleX = (t: number) =>
-    3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t;
-  const sampleY = (t: number) =>
-    3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t;
-  return (x: number) => {
-    if (x <= 0) return 0;
-    if (x >= 1) return 1;
-    let low = 0;
-    let high = 1;
-    for (let i = 0; i < 18; i += 1) {
-      const mid = (low + high) / 2;
-      if (sampleX(mid) < x) low = mid;
-      else high = mid;
-    }
-    return sampleY((low + high) / 2);
-  };
-}
-
-function easingFor(value: string | undefined) {
+function easingFor(value: string | undefined): (t: number) => number {
   const key = (value || "").trim().toLowerCase();
   const cached = easingCache.get(key);
   if (cached) return cached;
-  let easing: (t: number) => number = (t) => t;
-  const bezier = key.match(
-    /cubic-bezier\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)/,
-  );
-  if (bezier) {
-    easing = cubicBezierEasing(
-      Number(bezier[1]),
-      Number(bezier[2]),
-      Number(bezier[3]),
-      Number(bezier[4]),
-    );
-  } else if (key === "ease") {
-    easing = cubicBezierEasing(0.25, 0.1, 0.25, 1);
-  } else if (key === "ease-in") {
-    easing = cubicBezierEasing(0.42, 0, 1, 1);
-  } else if (key === "ease-out") {
-    easing = cubicBezierEasing(0, 0, 0.58, 1);
-  } else if (key === "ease-in-out") {
-    easing = cubicBezierEasing(0.42, 0, 0.58, 1);
+  const match = /cubic-bezier\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)/.exec(key);
+  let fn: (t: number) => number = (t) => t;
+  if (match) {
+    const [, sx1, sy1, sx2, sy2] = match;
+    const x1 = Number(sx1), y1 = Number(sy1), x2 = Number(sx2), y2 = Number(sy2);
+    fn = (x: number) => {
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 16; i++) {
+        const m = (lo + hi) * 0.5;
+        const inv = 1 - m;
+        const px = 3 * inv * inv * m * x1 + 3 * inv * m * m * x2 + m * m * m;
+        if (px < x) lo = m;
+        else hi = m;
+      }
+      const m = (lo + hi) * 0.5;
+      const inv = 1 - m;
+      return 3 * inv * inv * m * y1 + 3 * inv * m * m * y2 + m * m * m;
+    };
   }
-  easingCache.set(key, easing);
-  return easing;
+  easingCache.set(key, fn);
+  return fn;
+}
+
+// Shared decoded gem sprite cache (zero WebGL contexts, zero duplicate decodes).
+const gemSprites: (HTMLImageElement | null)[] = Array(6).fill(null);
+function getGemSprite(color: number): HTMLImageElement | null {
+  if (typeof Image === "undefined") return null;
+  const idx = clamp(color, 0, 5);
+  let img = gemSprites[idx];
+  if (!img) {
+    img = new Image();
+    img.decoding = "async";
+    img.src = gemImagePath(idx);
+    gemSprites[idx] = img;
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
 function asRect(value: unknown): NormalizedRect | null {
   if (!value || typeof value !== "object") return null;
-  const source = value as Record<string, unknown>;
-  const number = (input: unknown) =>
-    typeof input === "number" && Number.isFinite(input) ? input : undefined;
-  let width = number(source.w) ?? number(source.width) ?? 0;
-  let height = number(source.h) ?? number(source.height) ?? 0;
-  let x = number(source.x);
-  let y = number(source.y);
-  const left = number(source.left);
-  const top = number(source.top);
-  if (left !== undefined) x = left + width / 2;
-  if (top !== undefined) y = top + height / 2;
-  const centerX = number(source.centerX);
-  const centerY = number(source.centerY);
-  if (centerX !== undefined) x = centerX;
-  if (centerY !== undefined) y = centerY;
+  const s = value as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  let w = num(s.w) ?? num(s.width) ?? 0;
+  let h = num(s.h) ?? num(s.height) ?? 0;
+  let x = num(s.x);
+  let y = num(s.y);
+  const left = num(s.left);
+  const top = num(s.top);
+  if (left !== undefined) x = left + w / 2;
+  if (top !== undefined) y = top + h / 2;
+  const cx = num(s.cx) ?? num(s.centerX);
+  const cy = num(s.cy) ?? num(s.centerY);
+  if (cx !== undefined) x = cx;
+  if (cy !== undefined) y = cy;
   if (x === undefined || y === undefined) return null;
-  if (width <= 0) width = 32;
-  if (height <= 0) height = 32;
-  const element =
-    typeof Element !== "undefined" && source.el instanceof Element
-      ? source.el
-      : null;
-  return {
-    x,
-    y,
-    w: width,
-    h: height,
-    fallback: source.fallback === true || source.isFallback === true,
-    el: element,
-  };
+  if (w <= 0) w = 32;
+  if (h <= 0) h = 32;
+  const el = typeof Element !== "undefined" && (s.el instanceof Element ? s.el : s.element instanceof Element ? s.element : null);
+  return { x, y, w, h, fallback: s.fallback === true || s.isFallback === true, el: el || null };
 }
 
 function toAnchorBox(rect: NormalizedRect): AnchorBox {
   return {
-    left: rect.x,
-    top: rect.y,
+    left: rect.x - rect.w / 2,
+    top: rect.y - rect.h / 2,
     width: rect.w,
     height: rect.h,
-    cx: rect.x + rect.w / 2,
-    cy: rect.y + rect.h / 2,
+    cx: rect.x,
+    cy: rect.y,
     fallback: rect.fallback,
     element: rect.el instanceof HTMLElement ? rect.el : null,
   };
 }
 
-function lookupRect(source: unknown, key: string, index: number) {
+function lookupRect(source: unknown, key: string, index: number): NormalizedRect | null {
   if (!source) return null;
-  if (source instanceof Map) {
-    return asRect(source.get(key) ?? source.get(index));
-  }
+  if (source instanceof Map) return asRect(source.get(key) ?? source.get(index));
   if (Array.isArray(source)) return asRect(source[index]);
   if (typeof source === "function") {
-    try {
-      return asRect(source(key, index));
-    } catch {
-      return null;
-    }
+    try { return asRect(source(key, index)); } catch { return null; }
   }
   if (typeof source === "object") {
-    const record = source as Record<string, unknown>;
-    return asRect(record[key] ?? record[String(index)] ?? record["*"]);
+    const rec = source as Record<string, unknown>;
+    return asRect(rec[key] ?? rec[String(index)] ?? rec["*"]);
   }
   return null;
 }
@@ -385,117 +234,74 @@ function withRect(
   rect: NormalizedRect,
 ): Map<string, AnchorBox> {
   const next = new Map(source ?? []);
-  next.set(key, {
-    left: rect.x,
-    top: rect.y,
-    width: rect.w,
-    height: rect.h,
-    cx: rect.x + rect.w / 2,
-    cy: rect.y + rect.h / 2,
-    fallback: rect.fallback,
-    element: rect.el instanceof HTMLElement ? rect.el : null,
-  });
+  next.set(key, toAnchorBox(rect));
   return next;
 }
 
-function pieceOf(move: GpuTransitionMove) {
-  return move?.piece?.kind ?? "";
-}
-
-function isGemMove(move: GpuTransitionMove) {
-  return pieceOf(move) === "gem";
-}
-
-function gemColor(move: GpuTransitionMove) {
-  const raw = move?.piece?.kind === "gem" ? move.piece.color : 0;
-  return normalizeGemColor(raw as any);
-}
-
-function moveCount(move: GpuTransitionMove) {
-  const count =
-    move?.piece?.kind === "gem" ? Number(move.piece.count ?? 1) : 1;
+const isGemMove = (move: GpuTransitionMove) => move?.piece?.kind === "gem";
+const gemColor = (move: GpuTransitionMove) =>
+  normalizeGemColor(move?.piece?.kind === "gem" ? move.piece.color : 0);
+const moveCount = (move: GpuTransitionMove) => {
+  const count = move?.piece?.kind === "gem" ? Number(move.piece.count ?? 1) : 1;
   return Number.isFinite(count) ? Math.max(1, Math.trunc(count)) : 1;
-}
+};
 
-function shouldFallbackMove(move: GpuTransitionMove) {
-  return move?.piece?.kind !== "gem";
-}
-
-function disposeMesh(mesh: any) {
-  mesh.geometry?.dispose();
-  const materials = Array.isArray(mesh.material)
-    ? mesh.material
-    : [mesh.material];
-  for (const material of materials) {
-    const uniforms = material?.uniforms as
-      | Record<string, { value?: unknown }>
-      | undefined;
-    if (uniforms) {
-      for (const uniform of Object.values(uniforms)) {
-        const value = uniform?.value as {
-          isTexture?: boolean;
-          dispose?: () => void;
-        } | null;
-        if (value?.isTexture && value.dispose) value.dispose();
-      }
-    }
-    material?.dispose();
-  }
-}
-
+/**
+ * Hardware-accelerated 2D Canvas Gem Flight Engine.
+ * - Zero Three.js / Zero WebGL contexts / Zero shader compilation stalls.
+ * - Zero idle cost: canvas stays hidden (1x1, display: none) and rAF stopped when idle.
+ * - Zero GC during flight: pre-allocated Struct-of-Arrays TypedArray particle pool.
+ */
 class GpuTransitionEngineImpl implements GpuTransitionEngine {
   readonly id = "gpu" as const;
 
   private options: GpuEngineOptions;
   private preset: GpuTransitionPreset = { ...DEFAULT_PRESET };
   private gemEase: (t: number) => number = easingFor(DEFAULT_PRESET.gemEasing);
-  private rippleColor = new Color(DEFAULT_PRESET.rippleColor);
-  private host: HTMLElement | null = null;
   private canvas: HTMLCanvasElement | null = null;
-  private renderer: any = null;
-  private gl: any = null;
-  private loseContextExtension: any = null;
-  private scene: any = null;
-  private camera: any = null;
-  private models: any[] = [];
-  private pools: any[][] = Array.from({ length: 6 }, () => []);
-  private points: any = null;
-  private particleGeometry: any = null;
-  private trail: any = null;
-  private trailGeometry: any = null;
-  private trailPositions: Float32Array | null = null;
-  private trailColors: Float32Array | null = null;
-  private trailAlphas: Float32Array | null = null;
-  private ripples: Ripple[] = [];
-  private flights: ActiveFlight[] = [];
-  private particles: Particle[] = [];
-  private trackers = new Set<MoveTracker>();
-  private timeouts = new Set<number>();
-  private restoreTimer = 0;
-  private restoreAttempts = 0;
+  private ctx2d: CanvasRenderingContext2D | null = null;
+  private canvasActive = false;
   private width = 1;
   private height = 1;
   private dpr = 1;
   private contextLost = false;
   private disposed = false;
   private mounted = false;
-  private initFailed = false;
   private rafId = 0;
   private lastFrame = 0;
   private lastDelta = 0;
   private flightSeq = 0;
-  private lastNotified: boolean | null = null;
+  private lastNotified = false;
   private listenersAttached = false;
+  private restoreTimer = 0;
 
-  private handleResize = () => this.resize();
+  private flights: ActiveFlight[] = [];
+  private trackers = new Set<MoveTracker>();
+  private timeouts = new Set<number>();
+  private ripples: Ripple[] = Array.from({ length: RIPPLE_COUNT }, () => ({
+    active: false, x: 0, y: 0, age: 0, life: 0.45,
+  }));
+
+  // Fixed Struct-of-Arrays particle pool (zero per-particle heap allocation).
+  private pCount = 0;
+  private readonly px = new Float32Array(MAX_PARTICLES);
+  private readonly py = new Float32Array(MAX_PARTICLES);
+  private readonly pvx = new Float32Array(MAX_PARTICLES);
+  private readonly pvy = new Float32Array(MAX_PARTICLES);
+  private readonly pAge = new Float32Array(MAX_PARTICLES);
+  private readonly pLife = new Float32Array(MAX_PARTICLES);
+  private readonly pSize = new Float32Array(MAX_PARTICLES);
+  private readonly pColor = new Uint8Array(MAX_PARTICLES);
+  private readonly pStar = new Uint8Array(MAX_PARTICLES);
+  private readonly pGrav = new Float32Array(MAX_PARTICLES);
+  private readonly pDrag = new Float32Array(MAX_PARTICLES);
+
+  private handleResize = () => {
+    if (this.canvasActive) this.syncCanvasSize();
+  };
   private handleVisibility = () => {
-    if (!document.hidden) this.wake();
+    if (!document.hidden && this.hasActiveWork()) this.wake();
   };
-  private handleContextLost = (event: Event) => {
-    event.preventDefault();
-    this.enterContextLost();
-  };
-  private handleContextRestored = () => this.restoreContext();
   private frameCallback = (now: number) => this.frame(now);
 
   constructor(options: GpuEngineOptions) {
@@ -504,19 +310,35 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
 
   mount(hostEl: HTMLElement) {
     if (!hostEl || typeof document === "undefined") return;
-    this.host = hostEl;
-    if (!this.canvas) this.createCanvas();
-    if (this.canvas && this.canvas.parentElement !== hostEl) {
-      hostEl.appendChild(this.canvas);
+    if (!this.canvas) {
+      const canvas = document.createElement("canvas");
+      canvas.className = "gpu-transition-stage";
+      canvas.dataset.gpuStage = "true";
+      canvas.setAttribute("aria-hidden", "true");
+      canvas.width = 1;
+      canvas.height = 1;
+      Object.assign(canvas.style, {
+        position: "fixed",
+        inset: "0",
+        width: "100vw",
+        height: "100vh",
+        display: "none",
+        pointerEvents: "none",
+        background: "transparent",
+        zIndex: String(this.options.zIndex ?? 60),
+      });
+      this.canvas = canvas;
+      this.ctx2d = canvas.getContext("2d", { alpha: true });
     }
+    if (this.canvas.parentElement !== hostEl) hostEl.appendChild(this.canvas);
     this.mounted = true;
+    this.contextLost = !this.ctx2d;
     if (!this.listenersAttached && typeof window !== "undefined") {
       window.addEventListener("resize", this.handleResize, { passive: true });
       document.addEventListener("visibilitychange", this.handleVisibility);
       this.listenersAttached = true;
     }
-    this.resize();
-    this.initGpu();
+    this.notifyStatus();
   }
 
   setPreset(preset: GpuTransitionPreset) {
@@ -525,79 +347,32 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     this.preset = {
       ...merged,
       id: preset.id === "gala" ? "gala" : "daylight",
-      gemDurationMs: Math.max(
-        60,
-        finite(merged.gemDurationMs, DEFAULT_PRESET.gemDurationMs),
-      ),
-      cardDurationMs: Math.max(
-        60,
-        finite(merged.cardDurationMs, DEFAULT_PRESET.cardDurationMs),
-      ),
-      refillDelayMs: Math.max(
-        0,
-        finite(merged.refillDelayMs, DEFAULT_PRESET.refillDelayMs),
-      ),
-      staggerMs: Math.max(
-        0,
-        finite(merged.staggerMs, DEFAULT_PRESET.staggerMs),
-      ),
-      arcLiftPx: Math.max(
-        18,
-        finite(merged.arcLiftPx, DEFAULT_PRESET.arcLiftPx),
-      ),
-      gemEasing: merged.gemEasing || DEFAULT_PRESET.gemEasing,
-      cardEasing: merged.cardEasing || DEFAULT_PRESET.cardEasing,
-      trailStyle:
-        preset.trailStyle === "prismatic-spark"
-          ? "prismatic-spark"
-          : "soft-gold",
-      rippleColor:
-        typeof merged.rippleColor === "string" && merged.rippleColor
-          ? merged.rippleColor
-          : DEFAULT_PRESET.rippleColor,
+      gemDurationMs: Math.max(60, finite(merged.gemDurationMs, DEFAULT_PRESET.gemDurationMs)),
+      cardDurationMs: Math.max(60, finite(merged.cardDurationMs, DEFAULT_PRESET.cardDurationMs)),
+      refillDelayMs: Math.max(0, finite(merged.refillDelayMs, DEFAULT_PRESET.refillDelayMs)),
+      staggerMs: Math.max(0, finite(merged.staggerMs, DEFAULT_PRESET.staggerMs)),
+      arcLiftPx: Math.max(18, finite(merged.arcLiftPx, DEFAULT_PRESET.arcLiftPx)),
+      trailStyle: preset.trailStyle === "prismatic-spark" ? "prismatic-spark" : "soft-gold",
+      rippleColor: merged.rippleColor || DEFAULT_PRESET.rippleColor,
       cardFlip3D: merged.cardFlip3D !== false,
       cardTiltDeg: finite(merged.cardTiltDeg, DEFAULT_PRESET.cardTiltDeg),
-      label: merged.label || DEFAULT_PRESET.label,
     };
     this.gemEase = easingFor(this.preset.gemEasing);
-    try {
-      this.rippleColor.set(this.preset.rippleColor);
-    } catch {
-      this.rippleColor.set(DEFAULT_PRESET.rippleColor);
-    }
-    try {
-      this.options.fallbackEngine?.setPreset(this.preset);
-    } catch {
-      /* fallback delegates own validation */
-    }
+    try { this.options.fallbackEngine?.setPreset(this.preset); } catch { /* noop */ }
   }
 
-  playEvent(
-    event: GpuTransitionEvent,
-    ctx: GpuTransitionContext,
-  ): Promise<void> {
-    const context =
-      ctx && typeof ctx === "object"
-        ? ctx
-        : ({ resolveAnchor: () => null } as GpuTransitionContext);
+  playEvent(event: GpuTransitionEvent, ctx: GpuTransitionContext): Promise<void> {
+    const context = ctx && typeof ctx === "object" ? ctx : ({ resolveAnchor: () => null } as GpuTransitionContext);
     const moves = Array.isArray(event?.moves) ? event.moves : [];
     if (!moves.length) return Promise.resolve();
     const reduced =
       context.reducedMotion ??
-      (typeof window !== "undefined" &&
-        window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true);
-    if (
-      this.disposed ||
-      !this.mounted ||
-      !this.canUseGpu() ||
-      reduced ||
-      !moves.some(isGemMove)
-    ) {
+      (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true);
+
+    if (this.disposed || !this.mounted || !this.canUseGpu() || reduced || !moves.some(isGemMove)) {
       return this.delegateFull(
         event,
-        reduced && context.reducedMotion !== true
-          ? { ...context, reducedMotion: true }
-          : context,
+        reduced && context.reducedMotion !== true ? { ...context, reducedMotion: true } : context,
       );
     }
 
@@ -605,53 +380,21 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     const now = performance.now();
     const stagger = Math.max(
       0,
-      context.localGesture
-        ? 50
-        : context.compressed
-          ? 35
-          : context.isOpponent
-            ? 120
-            : this.preset.staggerMs,
+      context.localGesture ? 50 : context.compressed ? 35 : context.isOpponent ? 120 : this.preset.staggerMs,
     );
-    const buyHold = context.compressed
-      ? 110
-      : context.isOpponent
-        ? 380
-        : 220;
-    const refillLead = moves.some(
-      (move) => move.variant === "buyCard" && move.phase !== "refill",
-    )
+    const buyHold = context.compressed ? 110 : context.isOpponent ? 380 : 220;
+    const refillLead = moves.some((m) => m.variant === "buyCard" && m.phase !== "refill")
       ? buyHold + (context.compressed ? 80 : 160)
       : (context.compressed ? 80 : 160);
+
     moves.forEach((move, index) => {
       const fromRect = this.resolveSourceRect(move, context, index);
       const toRect = this.resolveTargetRect(move, context, index);
       const startAt = now + index * stagger + (move.phase === "refill" ? refillLead : 0);
-      const useGpu =
-        isGemMove(move) &&
-        !shouldFallbackMove(move) &&
-        !fromRect.fallback &&
-        !toRect.fallback;
-      if (useGpu) {
-        this.queueGemMove(
-          batch,
-          event,
-          move,
-          context,
-          fromRect,
-          toRect,
-          startAt,
-        );
+      if (isGemMove(move) && !fromRect.fallback && !toRect.fallback) {
+        this.queueGemMove(batch, event, move, context, fromRect, toRect, startAt);
       } else {
-        this.queueFallbackMove(
-          batch,
-          event,
-          move,
-          context,
-          fromRect,
-          toRect,
-          startAt,
-        );
+        this.queueFallbackMove(batch, event, move, context, fromRect, toRect, startAt);
       }
     });
     this.resolveBatchIfDone(batch);
@@ -659,32 +402,15 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
   }
 
   cancelAll() {
-    for (const timeout of this.timeouts) window.clearTimeout(timeout);
+    for (const t of this.timeouts) window.clearTimeout(t);
     this.timeouts.clear();
-    for (const flight of [...this.flights]) {
-      this.releaseModel(flight);
-    }
     this.flights.length = 0;
-    this.particles.length = 0;
-    for (const ripple of this.ripples) {
-      ripple.active = false;
-      ripple.mesh.visible = false;
-    }
-    if (this.trail) {
-      this.trail.visible = false;
-      this.trailGeometry?.setDrawRange(0, 0);
-    }
-    for (const tracker of [...this.trackers]) {
-      this.cancelTracker(tracker);
-    }
+    this.pCount = 0;
+    for (const r of this.ripples) r.active = false;
+    for (const tracker of [...this.trackers]) this.cancelTracker(tracker);
     this.stopRaf();
-    this.clearCanvas();
-    this.writeParticles();
-    try {
-      this.options.fallbackEngine?.cancelAll();
-    } catch {
-      /* fallback cancellation stays isolated from GPU teardown */
-    }
+    this.deactivateCanvas();
+    try { this.options.fallbackEngine?.cancelAll(); } catch { /* noop */ }
   }
 
   dispose() {
@@ -700,355 +426,94 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       window.clearTimeout(this.restoreTimer);
       this.restoreTimer = 0;
     }
-    if (this.canvas) {
-      this.canvas.removeEventListener(
-        "webglcontextlost",
-        this.handleContextLost,
-      );
-      this.canvas.removeEventListener(
-        "webglcontextrestored",
-        this.handleContextRestored,
-      );
-      this.canvas.remove();
-    }
-    for (const model of this.models) disposeMesh(model);
-    this.models = [];
-    this.pools = Array.from({ length: 6 }, () => []);
-    if (this.particleGeometry) this.particleGeometry.dispose();
-    if (this.points) this.points.material.dispose();
-    if (this.trailGeometry) this.trailGeometry.dispose();
-    if (this.trail) this.trail.material.dispose();
-    const ringGeometry = this.ripples[0]?.mesh.geometry;
-    for (const ripple of this.ripples) ripple.mesh.material.dispose();
-    ringGeometry?.dispose();
-    this.ripples = [];
-    this.scene?.clear();
-    this.scene = null;
-    this.camera = null;
-    this.points = null;
-    this.particleGeometry = null;
-    this.trail = null;
-    this.trailGeometry = null;
-    this.trailPositions = null;
-    this.trailColors = null;
-    this.trailAlphas = null;
-    const renderer = this.renderer;
-    this.renderer = null;
-    this.gl = null;
-    this.loseContextExtension = null;
-    if (renderer) {
-      try {
-        renderer.dispose();
-        renderer.forceContextLoss();
-      } catch {
-        /* renderer already gone */
-      }
-    }
+    this.canvas?.remove();
     this.canvas = null;
-    this.host = null;
+    this.ctx2d = null;
     this.mounted = false;
   }
 
   getStats(): GpuEngineStats {
-    const ownContext =
-      this.renderer &&
-      this.gl &&
-      !this.contextLost &&
-      !this.gl.isContextLost()
-        ? 1
-        : 0;
-    const oldestParticleAge = this.particles.reduce(
-      (oldest, particle) => Math.max(oldest, particle.age),
-      0,
-    );
-    const shortestParticleLife = this.particles.reduce(
-      (shortest, particle) => Math.min(shortest, particle.life),
-      Number.POSITIVE_INFINITY,
-    );
+    let oldest = 0;
+    let shortest = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < this.pCount; i++) {
+      if (this.pAge[i] > oldest) oldest = this.pAge[i];
+      if (this.pLife[i] < shortest) shortest = this.pLife[i];
+    }
     return {
       contextLost: this.contextLost,
       activeGems: this.flights.length,
-      activeParticles: this.particles.length,
+      activeParticles: this.pCount,
       rafRunning: this.rafId !== 0,
-      webglContexts: ownContext + gemWebglContextCount(),
-      oldestParticleAge,
-      shortestParticleLife: Number.isFinite(shortestParticleLife)
-        ? shortestParticleLife
-        : 0,
+      webglContexts: 0,
+      oldestParticleAge: oldest,
+      shortestParticleLife: Number.isFinite(shortest) ? shortest : 0,
       lastDeltaSeconds: this.lastDelta,
     };
   }
 
   simulateContextLostForTest(): boolean {
-    if (this.disposed || this.contextLost || !this.gl) return false;
-    const extension =
-      this.loseContextExtension ?? this.gl.getExtension("WEBGL_lose_context");
-    if (!extension) return false;
-    try {
-      extension.loseContext();
-    } catch {
-      return false;
-    }
-    this.enterContextLost();
+    if (this.disposed || this.contextLost || !this.canvas) return false;
+    this.contextLost = true;
+    this.stopRaf();
+    const now = performance.now();
+    for (const flight of [...this.flights]) this.handoffFlight(flight, now);
+    this.flights.length = 0;
+    this.pCount = 0;
+    for (const r of this.ripples) r.active = false;
+    this.deactivateCanvas();
+    this.notifyStatus();
+    this.restoreTimer = window.setTimeout(() => {
+      this.restoreTimer = 0;
+      if (this.disposed) return;
+      this.contextLost = !this.ctx2d;
+      this.notifyStatus();
+    }, 1600);
     return true;
   }
 
-  private createCanvas() {
-    const canvas = document.createElement("canvas");
-    canvas.className = "gpu-transition-stage";
-    canvas.dataset.gpuStage = "true";
-    canvas.setAttribute("aria-hidden", "true");
-    const style = canvas.style;
-    style.position = "fixed";
-    style.setProperty("inset", "0");
-    style.top = "0";
-    style.left = "0";
-    style.width = "100vw";
-    style.height = "100vh";
-    style.display = "block";
-    style.pointerEvents = "none";
-    style.background = "transparent";
-    style.zIndex = String(this.options.zIndex ?? 60);
-    canvas.addEventListener("webglcontextlost", this.handleContextLost);
-    canvas.addEventListener("webglcontextrestored", this.handleContextRestored);
-    this.canvas = canvas;
+  private canUseGpu() {
+    return !!(this.canvas && this.ctx2d && !this.contextLost);
   }
 
-  private initGpu() {
-    if (this.disposed || this.initFailed || !this.canvas) return;
-    if (this.renderer) return;
-    let renderer: any = null;
-    try {
-      renderer = new WebGLRenderer({
-        canvas: this.canvas,
-        alpha: true,
-        antialias: true,
-        premultipliedAlpha: true,
-        powerPreference: "high-performance",
-      });
-      renderer.setClearColor(0x000000, 0);
-      renderer.setPixelRatio(this.dpr);
-      renderer.setSize(this.width, this.height, false);
-      const gl = renderer.getContext();
-      if (!gl || gl.isContextLost()) throw new Error("WebGL context unavailable");
-      this.renderer = renderer;
-      this.gl = gl;
-      this.loseContextExtension = gl.getExtension("WEBGL_lose_context");
-      this.setupScene();
-      this.prewarmGpu();
-      this.contextLost = false;
-      this.restoreAttempts = 0;
-      this.resize();
-      if (this.scene && this.camera) {
-        renderer.clear();
-      }
-      this.notifyStatus();
-    } catch {
-      if (renderer && renderer !== this.renderer) {
-        try {
-          renderer.dispose();
-          renderer.forceContextLoss();
-        } catch {
-          /* noop */
-        }
-      }
-      this.initFailed = true;
-      this.contextLost = true;
-      this.notifyStatus();
-    }
+  private hasActiveWork() {
+    return this.flights.length > 0 || this.pCount > 0 || this.ripples.some((r) => r.active);
   }
 
-  private setupScene() {
-    if (!this.renderer || !this.gl) throw new Error("renderer not ready");
-    const scene = new Scene();
-    const camera = new OrthographicCamera(
-      0,
-      this.width,
-      0,
-      -this.height,
-      0.1,
-      2000,
-    );
-    camera.position.set(0, 0, 600);
-    camera.updateProjectionMatrix();
-    this.scene = scene;
-    this.camera = camera;
-    this.models = Array.from({ length: 6 }, (_, index) => {
-      const model = createGemMesh(index) as GemMesh;
-      model.visible = false;
-      model.renderOrder = 1;
-      return model;
-    });
-    this.setupParticles();
-    this.setupTrail();
-    this.setupRipples();
+  private activateCanvas() {
+    if (!this.canvas || this.canvasActive) return;
+    this.canvasActive = true;
+    this.canvas.style.display = "block";
+    this.syncCanvasSize();
   }
 
-  private setupParticles() {
-    if (!this.scene) return;
-    const geometry = new BufferGeometry();
-    const attributes: Array<[string, number]> = [
-      ["position", 3],
-      ["hue", 3],
-      ["opacity", 1],
-      ["radius", 1],
-      ["spark", 1],
-    ];
-    for (const [name, itemSize] of attributes) {
-      geometry.setAttribute(
-        name,
-        new BufferAttribute(
-          new Float32Array(PARTICLE_CAPACITY * itemSize),
-          itemSize,
-        ).setUsage(DynamicDrawUsage),
-      );
-    }
-    geometry.setDrawRange(0, 0);
-    const material = new ShaderMaterial({
-      uniforms: { dpr: { value: this.dpr } },
-      vertexShader: particleVertex,
-      fragmentShader: particleFragment,
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-    });
-    const points = new Points(geometry, material);
-    points.frustumCulled = false;
-    points.renderOrder = 3;
-    points.visible = false;
-    this.particleGeometry = geometry;
-    this.points = points;
-    this.scene.add(points);
+  private deactivateCanvas() {
+    if (!this.canvas || !this.canvasActive) return;
+    this.canvasActive = false;
+    this.ctx2d?.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.canvas.style.display = "none";
+    this.canvas.width = 1;
+    this.canvas.height = 1;
   }
 
-  private setupTrail() {
-    if (!this.scene) return;
-    const geometry = new BufferGeometry();
-    this.trailPositions = new Float32Array(TRAIL_MAX_VERTICES * 3);
-    this.trailColors = new Float32Array(TRAIL_MAX_VERTICES * 3);
-    this.trailAlphas = new Float32Array(TRAIL_MAX_VERTICES);
-    geometry.setAttribute(
-      "position",
-      new BufferAttribute(this.trailPositions, 3).setUsage(
-        DynamicDrawUsage,
-      ),
-    );
-    geometry.setAttribute(
-      "aColor",
-      new BufferAttribute(this.trailColors, 3).setUsage(
-        DynamicDrawUsage,
-      ),
-    );
-    geometry.setAttribute(
-      "aAlpha",
-      new BufferAttribute(this.trailAlphas, 1).setUsage(
-        DynamicDrawUsage,
-      ),
-    );
-    geometry.setDrawRange(0, 0);
-    const material = new ShaderMaterial({
-      vertexShader: trailVertex,
-      fragmentShader: trailFragment,
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-      side: DoubleSide,
-    });
-    const mesh = new Mesh(geometry, material);
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 2;
-    this.trailGeometry = geometry;
-    this.trail = mesh;
-    this.scene.add(mesh);
-  }
-
-  private prewarmGpu() {
-    if (!this.renderer || !this.scene || !this.camera) return;
-    this.renderer.compile?.(this.scene, this.camera);
-    this.renderer.render(this.scene, this.camera);
-    this.renderer.clear();
-  }
-
-  private setupRipples() {
-    if (!this.scene) return;
-    const geometry = new PlaneGeometry(1, 1);
-    for (let i = 0; i < RIPPLE_COUNT; i += 1) {
-      const material = new ShaderMaterial({
-        uniforms: {
-          uColor: { value: new Color(this.rippleColor) },
-          uOpacity: { value: 0 },
-        },
-        vertexShader: rippleVertex,
-        fragmentShader: rippleFragment,
-        transparent: true,
-        depthWrite: false,
-        depthTest: false,
-        blending: AdditiveBlending,
-      });
-      const mesh = new Mesh(geometry, material);
-      mesh.visible = false;
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 0;
-      this.scene.add(mesh);
-      this.ripples.push({ mesh, active: false, age: 0, life: 0.5 });
-    }
-  }
-
-  private resize() {
+  private syncCanvasSize() {
     if (typeof window === "undefined" || !this.canvas) return;
-    const width = Math.max(
-      1,
-      window.innerWidth ||
-        document.documentElement?.clientWidth ||
-        this.canvas.clientWidth ||
-        1,
-    );
-    const height = Math.max(
-      1,
-      window.innerHeight ||
-        document.documentElement?.clientHeight ||
-        this.canvas.clientHeight ||
-        1,
-    );
-    const mobile = width <= 760;
-    const dpr = Math.min(
-      window.devicePixelRatio || 1,
-      mobile ? 1.25 : 1.5,
-    );
+    const width = Math.max(1, window.innerWidth || document.documentElement?.clientWidth || 1);
+    const height = Math.max(1, window.innerHeight || document.documentElement?.clientHeight || 1);
+    const dpr = Math.min(window.devicePixelRatio || 1, width <= 760 ? 1.25 : 1.5);
     this.width = width;
     this.height = height;
     this.dpr = dpr;
-    if (this.renderer && this.gl && !this.contextLost) {
-      try {
-        this.renderer.setPixelRatio(dpr);
-        this.renderer.setSize(width, height, false);
-        if (this.camera) {
-          this.camera.left = 0;
-          this.camera.right = width;
-          this.camera.top = 0;
-          this.camera.bottom = -height;
-          this.camera.updateProjectionMatrix();
-        }
-        if (this.points) this.points.material.uniforms.dpr.value = dpr;
-      } catch {
-        this.enterContextLost();
-      }
+    const pw = Math.round(width * dpr);
+    const ph = Math.round(height * dpr);
+    if (this.canvas.width !== pw || this.canvas.height !== ph) {
+      this.canvas.width = pw;
+      this.canvas.height = ph;
     }
-  }
-
-  private canUseGpu() {
-    return !!(
-      this.renderer &&
-      this.gl &&
-      this.scene &&
-      this.camera &&
-      !this.contextLost &&
-      !this.gl.isContextLost()
-    );
   }
 
   private wake() {
     if (this.disposed || this.rafId || !this.canUseGpu()) return;
+    this.activateCanvas();
     this.lastFrame = 0;
     this.rafId = window.requestAnimationFrame(this.frameCallback);
   }
@@ -1063,130 +528,309 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
 
   private frame(now: number) {
     this.rafId = 0;
-    if (this.disposed || !this.canUseGpu()) {
-      this.clearCanvas();
+    if (this.disposed || !this.canUseGpu() || !this.ctx2d) {
+      this.deactivateCanvas();
       return;
     }
-    const rawDt = this.lastFrame
-      ? clamp((now - this.lastFrame) / 1000, 0, 30)
-      : 1 / 60;
+    const rawDt = this.lastFrame ? clamp((now - this.lastFrame) / 1000, 0, 30) : 1 / 60;
     const dt = Math.min(rawDt, 0.05);
     this.lastDelta = rawDt;
     this.lastFrame = now;
-    try {
-      this.updateFlights(now, dt);
-      this.updateParticles(dt, rawDt);
-      this.updateRipples(rawDt);
-      this.buildTrail();
-      this.writeParticles();
-      if (this.scene && this.camera && this.renderer) {
-        this.renderer.render(this.scene, this.camera);
-      }
-    } catch {
-      this.enterContextLost();
+
+    this.updateFlights(now, dt);
+    this.updateParticles(dt, rawDt);
+    this.updateRipples(rawDt);
+
+    if (!this.hasActiveWork()) {
+      this.lastFrame = 0;
+      this.deactivateCanvas();
       return;
     }
-    const active =
-      this.flights.length > 0 ||
-      this.particles.length > 0 ||
-      this.ripples.some((ripple) => ripple.active);
-    if (active) {
-      this.rafId = window.requestAnimationFrame(this.frameCallback);
-    } else {
-      this.lastFrame = 0;
-      this.clearCanvas();
+
+    this.render(this.ctx2d);
+    this.rafId = window.requestAnimationFrame(this.frameCallback);
+  }
+
+  private render(ctx: CanvasRenderingContext2D) {
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.width, this.height);
+
+    // 1. Expanding landing ripples (additive)
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const r of this.ripples) {
+      if (!r.active) continue;
+      const p = r.age / r.life;
+      const radius = 12 + (1 - (1 - p) * (1 - p)) * 38;
+      const alpha = (1 - p) * (1 - p) * 0.78;
+      ctx.beginPath();
+      ctx.ellipse(r.x, r.y, radius, radius * 0.72, 0, 0, TAU);
+      ctx.strokeStyle = this.preset.rippleColor;
+      ctx.lineWidth = 2.2 * (1 - p * 0.5);
+      ctx.globalAlpha = alpha;
+      ctx.stroke();
+    }
+
+    // 2. Luminous tapered silk ribbons behind flying gems
+    const gala = this.preset.trailStyle === "prismatic-spark";
+    ctx.lineCap = "round";
+    for (const flight of this.flights) {
+      if (flight.raw <= 0.02) continue;
+      const tail = Math.min(flight.raw, flight.compressed ? 0.2 : 0.34);
+      const samples = flight.compressed ? 6 : TRAIL_SAMPLES;
+      const [cr, cg, cb] = GEM_RGB[flight.color] ?? GEM_RGB[0];
+      const baseAlpha = Math.sin(Math.PI * Math.min(1, flight.raw)) * (flight.compressed ? 0.65 : 0.52);
+      let prevX = 0, prevY = 0;
+      for (let i = 0; i <= samples; i++) {
+        const u = i / samples;
+        const eased = this.gemEase(Math.max(0, flight.raw - tail * (1 - u)));
+        const x = this.pathX(flight, eased);
+        const y = this.pathY(flight, eased);
+        if (i > 0) {
+          ctx.beginPath();
+          ctx.moveTo(prevX, prevY);
+          ctx.lineTo(x, y);
+          ctx.lineWidth = (1.5 + u * (gala ? 7.5 : 5.5)) * (flight.color === 5 ? 1.15 : 1);
+          ctx.globalAlpha = u * u * baseAlpha;
+          ctx.strokeStyle = gala && i > samples * 0.5
+            ? `rgb(${Math.min(255, cr + 75)},${Math.min(255, cg + 65)},${Math.min(255, cb + 70)})`
+            : `rgb(${Math.min(255, cr + 55)},${Math.min(255, cg + 48)},${Math.min(255, cb + 25)})`;
+          ctx.stroke();
+        }
+        prevX = x;
+        prevY = y;
+      }
+    }
+    ctx.restore();
+
+    // 3. Flying gem sprites with 3D-like tumble & specular gleam
+    for (const flight of this.flights) {
+      if (flight.raw <= 0) continue;
+      const eased = this.gemEase(flight.raw);
+      const lift = Math.sin(Math.PI * eased);
+      const size = flight.currentSize;
+      const img = getGemSprite(flight.color);
+      ctx.save();
+      ctx.translate(flight.currentX, flight.currentY);
+      // Soft ground shadow offset
+      ctx.globalAlpha = 0.22 * (1 - lift * 0.35);
+      ctx.fillStyle = "#2b1d0d";
+      ctx.beginPath();
+      ctx.ellipse(0, size * 0.34 + lift * 12, size * 0.34, size * 0.14, 0, 0, TAU);
+      ctx.fill();
+
+      ctx.globalAlpha = 1;
+      const spin = eased * 1.45 + lift * 0.35;
+      const foreshorten = 0.86 + 0.14 * Math.cos(eased * TAU * 1.1);
+      ctx.rotate(spin);
+      ctx.scale(foreshorten, 1);
+      if (img) {
+        ctx.drawImage(img, -size * 0.56, -size * 0.56, size * 1.12, size * 1.12);
+      } else {
+        ctx.fillStyle = GEM_HEX[flight.color] ?? GEM_HEX[0];
+        ctx.beginPath();
+        ctx.arc(0, 0, size * 0.42, 0, TAU);
+        ctx.fill();
+      }
+      // Subtle specular glint at apex
+      if (lift > 0.35) {
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = (lift - 0.35) * 0.55;
+        ctx.fillStyle = "#fff8dc";
+        ctx.beginPath();
+        ctx.arc(-size * 0.12, -size * 0.14, size * 0.18, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 4. Pooled sparkle & dust particles (additive, zero allocations)
+    if (this.pCount > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < this.pCount; i++) {
+        const fade = Math.max(0, 1 - this.pAge[i] / this.pLife[i]);
+        const r = this.pSize[i] * (0.55 + fade * 0.45);
+        const x = this.px[i];
+        const y = this.py[i];
+        const [cr, cg, cb] = GEM_RGB[this.pColor[i]] ?? GEM_RGB[5];
+        ctx.globalAlpha = fade * 0.88;
+        ctx.fillStyle = this.pStar[i]
+          ? "#fff7d6"
+          : `rgb(${Math.min(255, cr + 40)},${Math.min(255, cg + 38)},${Math.min(255, cb + 28)})`;
+        if (this.pStar[i]) {
+          // Crisp 4-point star sparkle
+          const arm = r * 1.45;
+          const mid = r * 0.28;
+          ctx.beginPath();
+          ctx.moveTo(x, y - arm);
+          ctx.lineTo(x + mid, y - mid);
+          ctx.lineTo(x + arm, y);
+          ctx.lineTo(x + mid, y + mid);
+          ctx.lineTo(x, y + arm);
+          ctx.lineTo(x - mid, y + mid);
+          ctx.lineTo(x - arm, y);
+          ctx.lineTo(x - mid, y - mid);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(x, y, r * 0.55, 0, TAU);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
     }
   }
 
   private updateFlights(now: number, dt: number) {
-    for (let index = this.flights.length - 1; index >= 0; index -= 1) {
-      const flight = this.flights[index];
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      const flight = this.flights[i];
       if (now < flight.startAt) continue;
       const raw = clamp((now - flight.startAt) / flight.duration, 0, 1);
       if (raw >= 1) {
-        this.landFlight(flight, index);
+        this.flights.splice(i, 1);
+        flight.raw = 1;
+        this.spawnLanding(flight);
+        flight.tracker.remaining -= 1;
+        if (flight.tracker.remaining <= 0) this.completeTracker(flight.tracker, true);
         continue;
       }
       flight.raw = raw;
       const eased = this.gemEase(raw);
-      const point = this.pathPoint(flight, eased);
       const lift = Math.sin(Math.PI * eased);
-      const sourceSize = Math.min(flight.from.w, flight.from.h, 43);
-      const targetSize = Math.min(flight.to.w, flight.to.h, 38);
-      const size = Math.max(
-        13,
-        mix(sourceSize * 0.81 + 11, targetSize * 0.81 + 11, eased) +
-          lift * (this.width <= 760 ? 16 : 25),
-      );
-      flight.currentX = point.x;
-      flight.currentY = point.y;
-      flight.currentSize = size;
-      const model = this.ensureModel(flight);
-      if (!model) continue;
-      const pose = defaultGemPose(flight.color);
-      const z = lift * this.arcHeight();
-      model.position.set(point.x, -point.y, z);
-      model.scale.setScalar(size * 0.61);
-      model.rotation.set(
-        pose.pitch + lift * 1.04,
-        pose.yaw + lift * 2.7 + eased * 7.2,
-        pose.roll + eased * 6.1,
+      const srcSize = Math.min(flight.from.w, flight.from.h, 43);
+      const dstSize = Math.min(flight.to.w, flight.to.h, 38);
+      flight.currentX = this.pathX(flight, eased);
+      flight.currentY = this.pathY(flight, eased);
+      flight.currentSize = Math.max(
+        18,
+        mix(srcSize * 0.85 + 8, dstSize * 0.85 + 8, eased) + lift * (this.width <= 760 ? 12 : 18),
       );
       this.emitTrailParticles(flight, dt);
     }
   }
 
-  private landFlight(flight: ActiveFlight, index: number) {
-    this.flights.splice(index, 1);
-    flight.raw = 1;
-    this.spawnLanding(flight);
-    this.releaseModel(flight);
-    const tracker = flight.tracker;
-    tracker.remaining -= 1;
-    if (tracker.remaining <= 0) this.completeTracker(tracker, true);
-  }
-
-  private ensureModel(flight: ActiveFlight): GemMesh | null {
-    if (flight.model) return flight.model;
-    if (!this.scene) return null;
-    const base = this.models[flight.color];
-    if (!base) return null;
-    let model = this.pools[flight.color].pop();
-    if (!model) model = base.clone(true) as GemMesh;
-    model.visible = true;
-    model.renderOrder = 1;
-    this.scene.add(model);
-    flight.model = model;
-    return model;
-  }
-
-  private releaseModel(flight: ActiveFlight) {
-    if (!flight.model) return;
-    this.scene?.remove(flight.model);
-    flight.model.visible = false;
-    const pool = this.pools[flight.color];
-    if (pool.length < 32) pool.push(flight.model);
-    flight.model = null;
-  }
-
-  private pathPoint(flight: ActiveFlight, t: number) {
+  private pathX(f: ActiveFlight, t: number): number {
     const p = 1 - t;
-    return {
-      x:
-        p * p * p * flight.a.x +
-        3 * p * p * t * flight.cx1 +
-        3 * p * t * t * flight.cx2 +
-        t * t * t * flight.b.x,
-      y:
-        p * p * p * flight.a.y +
-        3 * p * p * t * flight.cy1 +
-        3 * p * t * t * flight.cy2 +
-        t * t * t * flight.b.y,
-    };
+    return p * p * p * f.ax + 3 * p * p * t * f.cx1 + 3 * p * t * t * f.cx2 + t * t * t * f.bx;
   }
 
-  private arcHeight() {
-    return this.width <= 760 ? 46 : 68;
+  private pathY(f: ActiveFlight, t: number): number {
+    const p = 1 - t;
+    return p * p * p * f.ay + 3 * p * p * t * f.cy1 + 3 * p * t * t * f.cy2 + t * t * t * f.by;
+  }
+
+  private emitTrailParticles(flight: ActiveFlight, dt: number) {
+    if (flight.raw <= 0.04 || flight.raw >= 0.96) return;
+    const rate = flight.compressed ? 22 : 46;
+    flight.trailEmit = Math.min(2, flight.trailEmit + dt * rate);
+    while (flight.trailEmit >= 1) {
+      flight.trailEmit -= 1;
+      const jitter = flight.currentSize * 0.28;
+      this.addParticle(
+        flight.currentX + (Math.random() - 0.5) * jitter,
+        flight.currentY + (Math.random() - 0.5) * jitter,
+        (Math.random() - 0.5) * 18,
+        (Math.random() - 0.5) * 16 + 8,
+        0.16 + Math.random() * 0.2,
+        (flight.compressed ? 2.4 : 3.2) + Math.random() * 2.8,
+        flight.color,
+        Math.random() < (this.preset.trailStyle === "prismatic-spark" ? 0.35 : 0.2) ? 1 : 0,
+        24,
+        0.92,
+      );
+    }
+  }
+
+  private spawnLanding(flight: ActiveFlight) {
+    const tx = flight.to.x;
+    const ty = flight.to.y;
+    const ripple = this.ripples.find((r) => !r.active) ?? this.ripples[0];
+    if (ripple) {
+      ripple.active = true;
+      ripple.x = tx;
+      ripple.y = ty;
+      ripple.age = 0;
+      ripple.life = flight.compressed ? 0.3 : 0.46;
+    }
+    const count = (flight.compressed ? 6 : this.width <= 760 ? 10 : 14) + (flight.color === 5 ? 4 : 0);
+    for (let i = 0; i < count; i++) {
+      const angle = (TAU * i) / count + (Math.random() - 0.5) * 0.35;
+      const speed = 28 + Math.random() * 115;
+      this.addParticle(
+        tx + (Math.random() - 0.5) * 8,
+        ty + (Math.random() - 0.5) * 6,
+        Math.cos(angle) * speed,
+        Math.sin(angle) * speed * 0.62 - 28,
+        0.32 + Math.random() * 0.32,
+        2.6 + Math.random() * 3.8,
+        flight.color,
+        i % 3 === 0 ? 1 : 0,
+        220,
+        0.95,
+      );
+    }
+    this.addParticle(tx, ty, 0, 0, 0.18, flight.color === 5 ? 11 : 8.5, 5, 1, 0, 1);
+  }
+
+  private addParticle(
+    x: number, y: number, vx: number, vy: number,
+    life: number, size: number, color: number, star: number,
+    grav: number, drag: number,
+  ) {
+    const idx = this.pCount < MAX_PARTICLES ? this.pCount++ : (Math.random() * MAX_PARTICLES) | 0;
+    this.px[idx] = x;
+    this.py[idx] = y;
+    this.pvx[idx] = vx;
+    this.pvy[idx] = vy;
+    this.pAge[idx] = 0;
+    this.pLife[idx] = life;
+    this.pSize[idx] = size;
+    this.pColor[idx] = color;
+    this.pStar[idx] = star;
+    this.pGrav[idx] = grav;
+    this.pDrag[idx] = drag;
+  }
+
+  private updateParticles(motionDt: number, ageDt: number) {
+    let i = 0;
+    while (i < this.pCount) {
+      const nextAge = this.pAge[i] + ageDt;
+      if (nextAge >= this.pLife[i]) {
+        // O(1) swap-remove with last slot
+        const last = --this.pCount;
+        if (i < last) {
+          this.px[i] = this.px[last];
+          this.py[i] = this.py[last];
+          this.pvx[i] = this.pvx[last];
+          this.pvy[i] = this.pvy[last];
+          this.pAge[i] = this.pAge[last];
+          this.pLife[i] = this.pLife[last];
+          this.pSize[i] = this.pSize[last];
+          this.pColor[i] = this.pColor[last];
+          this.pStar[i] = this.pStar[last];
+          this.pGrav[i] = this.pGrav[last];
+          this.pDrag[i] = this.pDrag[last];
+        }
+        continue;
+      }
+      this.pAge[i] = nextAge;
+      const damp = Math.pow(this.pDrag[i], motionDt * 60);
+      this.pvx[i] *= damp;
+      this.pvy[i] = this.pvy[i] * damp + this.pGrav[i] * motionDt;
+      this.px[i] += this.pvx[i] * motionDt;
+      this.py[i] += this.pvy[i] * motionDt;
+      i++;
+    }
+  }
+
+  private updateRipples(dt: number) {
+    for (const r of this.ripples) {
+      if (!r.active) continue;
+      r.age += dt;
+      if (r.age >= r.life) r.active = false;
+    }
   }
 
   private queueGemMove(
@@ -1203,100 +847,54 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     const compressed = ctx.compressed === true;
     const duration =
       ctx.durationOverrideMs ??
-      (compressed
-        ? 260
-        : ctx.localGesture
-          ? 350
-          : ctx.isOpponent
-            ? 680
-            : Math.max(80, Math.min(540, this.preset.gemDurationMs)));
+      (compressed ? 260 : ctx.localGesture ? 350 : ctx.isOpponent ? 680 : Math.max(80, Math.min(540, this.preset.gemDurationMs)));
     const tracker: MoveTracker = {
-      move,
-      event,
-      ctx,
-      remaining: shown,
-      arrived: false,
-      completed: false,
-      batch,
-      fromRect: from,
-      toRect: to,
-      safetyTimer: 0,
+      move, event, ctx, remaining: shown, arrived: false, completed: false,
+      batch, fromRect: from, toRect: to, safetyTimer: 0,
     };
     this.trackers.add(tracker);
     batch.remaining += 1;
+
     const dx = to.x - from.x;
     const distance = Math.hypot(dx, to.y - from.y);
     const lift = ctx.localGesture
       ? clamp(distance * 0.22, 20, 92)
-      : clamp(
-          Math.min(
-            this.preset.arcLiftPx,
-            Math.max(18, distance * 0.26),
-          ),
-          18,
-          240,
-        );
+      : clamp(Math.min(this.preset.arcLiftPx, Math.max(18, distance * 0.26)), 18, 220);
     const drift = ((this.flightSeq % 3) - 1) * (compressed ? 5 : ctx.localGesture ? 8 : 14);
-    const perGem = compressed
-      ? 35
-      : ctx.localGesture
-        ? 0
-        : ctx.isOpponent
-          ? 105
-          : Math.min(56, Math.max(24, this.preset.staggerMs * 0.65));
-    for (let i = 0; i < shown; i += 1) {
-      const flightStart = startAt + i * perGem;
+    const perGem = compressed ? 35 : ctx.localGesture ? 0 : ctx.isOpponent ? 105 : Math.min(56, Math.max(24, this.preset.staggerMs * 0.65));
+    const color = gemColor(move);
+    getGemSprite(color);
+
+    for (let i = 0; i < shown; i++) {
       this.flights.push({
         id: ++this.flightSeq,
-        move,
-        event,
-        ctx,
-        tracker,
-        from,
-        to,
-        color: gemColor(move),
-        startAt: flightStart,
+        move, event, ctx, tracker, from, to, color,
+        startAt: startAt + i * perGem,
         duration,
         raw: 0,
         currentX: from.x,
         currentY: from.y,
         currentSize: Math.min(from.w, from.h, 43),
         compressed,
-        a: { x: from.x, y: from.y },
-        b: { x: to.x, y: to.y },
+        ax: from.x, ay: from.y,
+        bx: to.x, by: to.y,
         cx1: from.x + dx * 0.27 + drift,
         cx2: from.x + dx * 0.75 + drift,
         cy1: Math.max(18, from.y - lift),
         cy2: Math.max(18, to.y - lift * 0.91),
-        lift,
-        model: null,
         trailEmit: 0,
-        seed: this.flightSeq,
       });
     }
     this.wake();
   }
 
   private queueFallbackMove(
-    batch: PlayBatch,
-    event: GpuTransitionEvent,
-    move: GpuTransitionMove,
-    ctx: GpuTransitionContext,
-    from: NormalizedRect,
-    to: NormalizedRect,
-    startAt: number,
+    batch: PlayBatch, event: GpuTransitionEvent, move: GpuTransitionMove,
+    ctx: GpuTransitionContext, from: NormalizedRect, to: NormalizedRect, startAt: number,
   ) {
     const tracker: MoveTracker = {
-      move,
-      event,
-      ctx,
-      remaining: 1,
-      arrived: false,
-      completed: false,
-      batch,
-      fromRect: from,
-      toRect: to,
-      safetyTimer: 0,
+      move, event, ctx, remaining: 1, arrived: false, completed: false,
+      batch, fromRect: from, toRect: to, safetyTimer: 0,
     };
     this.trackers.add(tracker);
     batch.remaining += 1;
@@ -1315,31 +913,19 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     const baseResolve = ctx.resolveAnchor;
     const localContext: GpuTransitionContext = {
       ...ctx,
-      resolveAnchor: (anchor: any) => {
-        const key = String(anchor);
-        if (key === String(move.from)) return toAnchorBox(fromRect);
-        if (key === String(move.to)) return toAnchorBox(toRect);
-        try {
-          return baseResolve?.(anchor) ?? null;
-        } catch {
-          return null;
-        }
+      resolveAnchor: (anchor: string) => {
+        if (anchor === move.from) return toAnchorBox(fromRect);
+        if (anchor === move.to) return toAnchorBox(toRect);
+        try { return baseResolve?.(anchor) ?? null; } catch { return null; }
       },
-      sourceOverrides: withRect(ctx.sourceOverrides, String(move.from), fromRect),
-      snapshotRects: withRect(ctx.snapshotRects, String(move.to), toRect),
+      sourceOverrides: withRect(ctx.sourceOverrides, move.from, fromRect),
+      snapshotRects: withRect(ctx.snapshotRects, move.to, toRect),
       onArrive: () => this.markTrackerArrived(tracker),
     };
-    const singleEvent: GpuTransitionEvent = { ...event, moves: [move] };
-    tracker.safetyTimer = this.schedule(
-      () => this.finishTracker(tracker, true),
-      6000,
-    );
+    tracker.safetyTimer = this.schedule(() => this.finishTracker(tracker, true), 6000);
     try {
-      const result = fallback.playEvent(singleEvent, localContext);
-      Promise.resolve(result).then(
-        () => this.finishTracker(tracker, true),
-        () => this.finishTracker(tracker, true),
-      );
+      Promise.resolve(fallback.playEvent({ ...event, moves: [move] }, localContext))
+        .then(() => this.finishTracker(tracker, true), () => this.finishTracker(tracker, true));
     } catch {
       this.finishTracker(tracker, true);
     }
@@ -1349,74 +935,36 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     const tracker = flight.tracker;
     if (tracker.completed) return;
     const delay = Math.max(0, flight.startAt - now);
-    const midFlight = flight.raw > 0.001;
-    let guardTimer = 0;
-    const settle = () => {
-      if (guardTimer) {
-        window.clearTimeout(guardTimer);
-        this.timeouts.delete(guardTimer);
-        guardTimer = 0;
-      }
-      this.settleHandoffTracker(tracker);
-    };
     const run = () => {
       if (tracker.completed || this.disposed) return;
       const fallback = this.options.fallbackEngine;
-      if (!fallback) {
-        const wait = Math.max(
-          0,
-          flight.startAt + flight.duration - performance.now(),
-        );
-        guardTimer = this.schedule(settle, wait);
-        return;
-      }
-      const fromKey = String(flight.move.from);
-      const toKey = String(flight.move.to);
-      const currentRect: NormalizedRect = {
-        x: midFlight ? flight.currentX : flight.from.x,
-        y: midFlight ? flight.currentY : flight.from.y,
-        w: Math.max(18, midFlight ? flight.currentSize : flight.from.w),
-        h: Math.max(18, midFlight ? flight.currentSize : flight.from.h),
-        fallback: false,
-        el: null,
+      const settle = () => {
+        if (tracker.completed) return;
+        tracker.remaining -= 1;
+        if (tracker.remaining <= 0) this.completeTracker(tracker, true);
       };
-      const baseResolve = flight.ctx.resolveAnchor;
+      if (!fallback) { settle(); return; }
+      const mid = flight.raw > 0.001;
+      const currentRect: NormalizedRect = {
+        x: mid ? flight.currentX : flight.from.x,
+        y: mid ? flight.currentY : flight.from.y,
+        w: Math.max(18, mid ? flight.currentSize : flight.from.w),
+        h: Math.max(18, mid ? flight.currentSize : flight.from.h),
+        fallback: false, el: null,
+      };
       const localContext: GpuTransitionContext = {
         ...flight.ctx,
-        resolveAnchor: (anchor: any) => {
-          const key = String(anchor);
-          if (key === fromKey) return toAnchorBox(currentRect);
-          if (key === toKey) return toAnchorBox(flight.to);
-          try {
-            return baseResolve?.(anchor) ?? null;
-          } catch {
-            return null;
-          }
-        },
-        sourceOverrides: withRect(flight.ctx.sourceOverrides, fromKey, currentRect),
-        snapshotRects: withRect(
-          flight.ctx.snapshotRects,
-          String(flight.move.to),
-          flight.to,
-        ),
-        compressed: midFlight ? true : flight.compressed,
+        sourceOverrides: withRect(flight.ctx.sourceOverrides, flight.move.from, currentRect),
+        snapshotRects: withRect(flight.ctx.snapshotRects, flight.move.to, flight.to),
+        compressed: mid || flight.compressed,
         onArrive: () => this.markTrackerArrived(tracker),
       };
       const move: GpuTransitionMove = {
         ...flight.move,
-        piece:
-          flight.move.piece.kind === "gem"
-            ? { ...flight.move.piece, count: 1 }
-            : flight.move.piece,
+        piece: flight.move.piece.kind === "gem" ? { ...flight.move.piece, count: 1 } : flight.move.piece,
       };
-      const event: GpuTransitionEvent = { ...flight.event, moves: [move] };
-      guardTimer = this.schedule(settle, 6000);
       try {
-        const result = fallback.playEvent(event, localContext);
-        Promise.resolve(result).then(
-          settle,
-          settle,
-        );
+        Promise.resolve(fallback.playEvent({ ...flight.event, moves: [move] }, localContext)).then(settle, settle);
       } catch {
         settle();
       }
@@ -1425,20 +973,10 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     else run();
   }
 
-  private settleHandoffTracker(tracker: MoveTracker) {
-    if (tracker.completed) return;
-    tracker.remaining -= 1;
-    if (tracker.remaining <= 0) this.completeTracker(tracker, true);
-  }
-
   private markTrackerArrived(tracker: MoveTracker) {
     if (tracker.arrived || tracker.completed) return;
     tracker.arrived = true;
-    try {
-      tracker.ctx.onArrive?.(tracker.move, toAnchorBox(tracker.toRect));
-    } catch {
-      /* arrival hooks stay isolated from the engine loop */
-    }
+    try { tracker.ctx.onArrive?.(tracker.move, toAnchorBox(tracker.toRect)); } catch { /* noop */ }
   }
 
   private completeTracker(tracker: MoveTracker, emitArrival: boolean) {
@@ -1476,9 +1014,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
 
   private createBatch(): PlayBatch {
     let resolve: () => void = () => {};
-    const promise = new Promise<void>((settle) => {
-      resolve = settle;
-    });
+    const promise = new Promise<void>((r) => { resolve = r; });
     return { remaining: 0, settled: false, promise, resolve };
   }
 
@@ -1498,27 +1034,18 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     return id;
   }
 
-  private delegateFull(
-    event: GpuTransitionEvent,
-    ctx: GpuTransitionContext,
-  ): Promise<void> {
+  private delegateFull(event: GpuTransitionEvent, ctx: GpuTransitionContext): Promise<void> {
     const fallback = this.options.fallbackEngine;
     if (!fallback) return Promise.resolve();
     try {
       const result = fallback.playEvent(event, ctx);
-      return result && typeof result.then === "function"
-        ? result.catch(() => undefined)
-        : Promise.resolve();
+      return result && typeof result.then === "function" ? result.catch(() => undefined) : Promise.resolve();
     } catch {
       return Promise.resolve();
     }
   }
 
-  private resolveSourceRect(
-    move: GpuTransitionMove,
-    ctx: GpuTransitionContext,
-    index: number,
-  ) {
+  private resolveSourceRect(move: GpuTransitionMove, ctx: GpuTransitionContext, index: number) {
     const key = String(move?.from ?? "");
     return (
       lookupRect(ctx.sourceOverrides, key, index) ??
@@ -1527,11 +1054,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     );
   }
 
-  private resolveTargetRect(
-    move: GpuTransitionMove,
-    ctx: GpuTransitionContext,
-    index: number,
-  ) {
+  private resolveTargetRect(move: GpuTransitionMove, ctx: GpuTransitionContext, index: number) {
     const key = String(move?.to ?? "");
     return (
       lookupRect(ctx.snapshotRects, key, index) ??
@@ -1540,388 +1063,21 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     );
   }
 
-  private resolveAnchor(
-    ctx: GpuTransitionContext,
-    key: string,
-  ): NormalizedRect {
+  private resolveAnchor(ctx: GpuTransitionContext, key: string): NormalizedRect {
     try {
       const rect = asRect(ctx.resolveAnchor?.(key));
       if (rect) return rect;
-    } catch {
-      /* missing anchors fall back to the viewport centre */
-    }
-    return {
-      x: this.width / 2,
-      y: this.height / 2,
-      w: 40,
-      h: 40,
-      fallback: false,
-      el: null,
-    };
-  }
-
-  private emitTrailParticles(flight: ActiveFlight, dt: number) {
-    if (flight.raw <= 0.02 || flight.raw >= 0.98) return;
-    const palette = GEM_PALETTE[flight.color] ?? GEM_PALETTE[0];
-    const rate = flight.compressed ? 42 : 86;
-    flight.trailEmit = Math.min(3, flight.trailEmit + dt * rate);
-    let emitted = 0;
-    while (flight.trailEmit >= 1 && emitted < 3) {
-      flight.trailEmit -= 1;
-      emitted += 1;
-      const lift = Math.sin(Math.PI * flight.raw);
-      const jitter = flight.currentSize * 0.34;
-      this.addParticle({
-        x: flight.currentX + (Math.random() - 0.5) * jitter,
-        y: -flight.currentY + (Math.random() - 0.5) * jitter,
-        z: lift * this.arcHeight() + (Math.random() - 0.5) * 12,
-        vx: (Math.random() - 0.5) * 18,
-        vy: (Math.random() - 0.5) * 18 - 8,
-        vz: (Math.random() - 0.5) * 12,
-        age: 0,
-        life: 0.18 + Math.random() * 0.24,
-        size: (flight.compressed ? 3 : 4.4) + Math.random() * 4.8,
-        color: [palette[0], palette[1], palette[2]],
-        star:
-          Math.random() <
-          (this.preset.trailStyle === "prismatic-spark" ? 0.24 : 0.14)
-            ? 1
-            : 0,
-        gravity: -24,
-        drag: 0.9,
-      });
-    }
-  }
-
-  private spawnLanding(flight: ActiveFlight) {
-    const palette = GEM_PALETTE[flight.color] ?? GEM_PALETTE[0];
-    const target = flight.to;
-    this.spawnRipple(target.x, target.y, flight.compressed);
-    const count =
-      (flight.compressed ? 10 : this.width <= 760 ? 16 : 26) +
-      (flight.color === 5 ? 6 : 0);
-    for (let i = 0; i < count; i += 1) {
-      const angle = Math.random() * TAU;
-      const speed = 26 + Math.random() * 155;
-      const life = 0.38 + Math.random() * 0.42;
-      this.addParticle({
-        x: target.x + (Math.random() - 0.5) * 10,
-        y: -target.y + (Math.random() - 0.5) * 8,
-        z: 2 + Math.random() * 26,
-        vx: Math.cos(angle) * speed,
-        vy: -Math.sin(angle) * speed * 0.64 - 18,
-        vz: 8 + Math.random() * 52,
-        age: 0,
-        life,
-        size: 3.2 + Math.random() * 6.4,
-        color: [
-          mix(palette[0], 1, 0.14),
-          mix(palette[1], 0.96, 0.14),
-          mix(palette[2], 0.82, 0.14),
-        ],
-        star: i % 3 === 0 ? 1 : 0,
-        gravity: -250,
-        drag: 0.965,
-      });
-    }
-    this.addParticle({
-      x: target.x,
-      y: -target.y,
-      z: 18,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      age: 0,
-      life: 0.2,
-      size: flight.color === 5 ? 24 : 19,
-      color: [1, 0.92, 0.7],
-      star: 1,
-      gravity: 0,
-      drag: 1,
-    });
-  }
-
-  private spawnRipple(x: number, y: number, compressed: boolean) {
-    let ripple = this.ripples.find((item) => !item.active);
-    if (!ripple) ripple = this.ripples[0];
-    if (!ripple) return;
-    ripple.active = true;
-    ripple.age = 0;
-    ripple.life = compressed ? 0.34 : 0.54;
-    ripple.mesh.visible = true;
-    ripple.mesh.position.set(x, -y, -2);
-    ripple.mesh.scale.set(20, 14, 1);
-    const color = ripple.mesh.material.uniforms.uColor.value;
-    color.copy(this.rippleColor);
-    ripple.mesh.material.uniforms.uOpacity.value = 0.9;
-  }
-
-  private addParticle(particle: Particle) {
-    if (this.particles.length >= PARTICLE_CAPACITY) {
-      this.particles.shift();
-    }
-    this.particles.push(particle);
-  }
-
-  private updateParticles(motionDt: number, ageDt: number = motionDt) {
-    for (let index = this.particles.length - 1; index >= 0; index -= 1) {
-      const particle = this.particles[index];
-      particle.age += ageDt;
-      if (particle.age >= particle.life) {
-        this.particles.splice(index, 1);
-        continue;
-      }
-      particle.x += particle.vx * motionDt;
-      particle.y += particle.vy * motionDt;
-      particle.z += particle.vz * motionDt;
-      particle.vx *= Math.pow(particle.drag, motionDt * 60);
-      particle.vy *= Math.pow(particle.drag, motionDt * 60);
-      particle.vz *= Math.pow(particle.drag, motionDt * 60);
-      particle.vy += particle.gravity * motionDt;
-    }
-  }
-
-  private writeParticles() {
-    if (!this.points || !this.particleGeometry) return;
-    const attributes = this.particleGeometry.attributes as Record<string, any>;
-    const count = Math.min(this.particles.length, PARTICLE_CAPACITY);
-    for (let index = 0; index < count; index += 1) {
-      const particle = this.particles[index];
-      const fade = 1 - particle.age / particle.life;
-      attributes.position.setXYZ(index, particle.x, particle.y, particle.z);
-      attributes.hue.setXYZ(
-        index,
-        particle.color[0],
-        particle.color[1],
-        particle.color[2],
-      );
-      attributes.opacity.setX(index, Math.max(0, fade));
-      attributes.radius.setX(index, particle.size * (0.62 + fade * 0.38));
-      attributes.spark.setX(index, particle.star);
-    }
-    if (count > 0) {
-      for (const attribute of Object.values(attributes)) {
-        attribute.needsUpdate = true;
-      }
-    }
-    this.particleGeometry.setDrawRange(0, count);
-    this.points.visible = count > 0;
-  }
-
-  private updateRipples(dt: number) {
-    for (const ripple of this.ripples) {
-      if (!ripple.active) continue;
-      ripple.age += dt;
-      const progress = ripple.age / ripple.life;
-      if (progress >= 1) {
-        ripple.active = false;
-        ripple.mesh.visible = false;
-        continue;
-      }
-      const size = 24 + (1 - Math.pow(1 - progress, 2)) * 76;
-      ripple.mesh.scale.set(size, size * 0.72, 1);
-      ripple.mesh.material.uniforms.uOpacity.value =
-        Math.pow(1 - progress, 2) * 0.86;
-    }
-  }
-
-  private buildTrail() {
-    const geometry = this.trailGeometry;
-    const positions = this.trailPositions;
-    const colors = this.trailColors;
-    const alphas = this.trailAlphas;
-    if (!geometry || !positions || !colors || !alphas) return;
-    let vertex = 0;
-    for (const flight of this.flights) {
-      if (flight.raw <= 0.015 || vertex + TRAIL_SAMPLES * 6 > TRAIL_MAX_VERTICES) {
-        continue;
-      }
-      const samples = flight.compressed ? 8 : TRAIL_SAMPLES;
-      const tail = Math.min(flight.raw, flight.compressed ? 0.22 : 0.38);
-      const palette = GEM_PALETTE[flight.color] ?? GEM_PALETTE[0];
-      let previous: { x: number; y: number; z: number; u: number } | null =
-        null;
-      for (let index = 0; index <= samples; index += 1) {
-        const u = index / samples;
-        const sampleRaw = Math.max(0, flight.raw - tail * (1 - u));
-        const eased = this.gemEase(sampleRaw);
-        const point = this.pathPoint(flight, eased);
-        const z = Math.sin(Math.PI * eased) * this.arcHeight() * 0.82;
-        if (previous && index > 0) {
-          const dx = point.x - previous.x;
-          const dy = point.y - previous.y;
-          const length = Math.hypot(dx, dy) || 1;
-          const nx = dy / length;
-          const ny = dx / length;
-          const baseWidth =
-            (flight.compressed
-              ? this.width <= 760
-                ? 3.6
-                : 4.8
-              : this.width <= 760
-                ? 4.8
-                : 6.4) + (flight.color === 5 ? 1.2 : 0);
-          const previousWidth = baseWidth * (0.08 + previous.u * 0.92);
-          const width = baseWidth * (0.08 + (index / samples) * 0.92);
-          const alpha =
-            Math.pow(index / samples, 1.55) *
-            Math.sin(Math.PI * Math.min(1, flight.raw)) *
-            (flight.compressed ? 0.72 : 0.56);
-          const color = this.trailColor(palette, index / samples, flight);
-          const x0 = previous.x;
-          const y0 = -previous.y;
-          const x1 = point.x;
-          const y1 = -point.y;
-          const z0 = previous.z;
-          const z1 = z;
-          const points = [
-            [x0 + nx * previousWidth, y0 + ny * previousWidth, z0],
-            [x0 - nx * previousWidth, y0 - ny * previousWidth, z0],
-            [x1 + nx * width, y1 + ny * width, z1],
-            [x0 - nx * previousWidth, y0 - ny * previousWidth, z0],
-            [x1 - nx * width, y1 - ny * width, z1],
-            [x1 + nx * width, y1 + ny * width, z1],
-          ];
-          for (const [x, y, zValue] of points) {
-            const offset = vertex * 3;
-            positions[offset] = x;
-            positions[offset + 1] = y;
-            positions[offset + 2] = zValue;
-            colors[offset] = color[0];
-            colors[offset + 1] = color[1];
-            colors[offset + 2] = color[2];
-            alphas[vertex] = alpha;
-            vertex += 1;
-          }
-        }
-        previous = { x: point.x, y: point.y, z, u };
-      }
-    }
-    if (vertex > 0) {
-      geometry.attributes.position.needsUpdate = true;
-      geometry.attributes.aColor.needsUpdate = true;
-      geometry.attributes.aAlpha.needsUpdate = true;
-    }
-    geometry.setDrawRange(0, vertex);
-    if (this.trail) this.trail.visible = vertex > 0;
-  }
-
-  private trailColor(
-    palette: number[],
-    u: number,
-    flight: ActiveFlight,
-  ): [number, number, number] {
-    if (this.preset.trailStyle === "prismatic-spark") {
-      const rainbow =
-        PRISMATIC[
-          Math.min(
-            PRISMATIC.length - 1,
-            Math.floor(u * PRISMATIC.length),
-          )
-        ];
-      return [
-        mix(palette[0], rainbow[0], 0.6),
-        mix(palette[1], rainbow[1], 0.6),
-        mix(palette[2], rainbow[2], 0.6),
-      ];
-    }
-    const warm =
-      flight.color === 5 ? [1, 0.86, 0.52] : [1, 0.94, 0.76];
-    const amount = 0.2 + u * 0.4;
-    return [
-      mix(palette[0], warm[0], amount),
-      mix(palette[1], warm[1], amount),
-      mix(palette[2], warm[2], amount),
-    ];
-  }
-
-  private enterContextLost() {
-    if (this.disposed || this.contextLost) return;
-    this.contextLost = true;
-    this.restoreAttempts = 0;
-    this.stopRaf();
-    const now = performance.now();
-    for (const flight of [...this.flights]) {
-      this.releaseModel(flight);
-      this.handoffFlight(flight, now);
-    }
-    this.flights.length = 0;
-    this.particles.length = 0;
-    for (const ripple of this.ripples) {
-      ripple.active = false;
-      ripple.mesh.visible = false;
-    }
-    this.clearCanvas();
-    this.notifyStatus();
-    this.scheduleRestore(1600);
-  }
-
-  private scheduleRestore(delay: number) {
-    if (this.disposed || this.restoreTimer) return;
-    this.restoreTimer = window.setTimeout(() => {
-      this.restoreTimer = 0;
-      if (this.disposed) return;
-      this.restoreAttempts += 1;
-      try {
-        this.loseContextExtension?.restoreContext();
-      } catch {
-        /* browser decides whether restoration is possible */
-      }
-      if (this.contextLost && this.restoreAttempts < 3) {
-        this.scheduleRestore(900);
-      }
-    }, Math.max(0, delay));
-  }
-
-  private restoreContext() {
-    if (this.disposed || !this.renderer) return;
-    if (this.restoreTimer) {
-      window.clearTimeout(this.restoreTimer);
-      this.restoreTimer = 0;
-    }
-    try {
-      if (!this.scene || !this.camera) this.setupScene();
-      this.contextLost = false;
-      this.restoreAttempts = 0;
-      this.loseContextExtension =
-        this.gl?.getExtension("WEBGL_lose_context") ??
-        this.loseContextExtension;
-      this.renderer.resetState?.();
-      this.resize();
-      this.prewarmGpu();
-      if (this.scene && this.camera) {
-        this.renderer.clear();
-      }
-      this.notifyStatus();
-    } catch {
-      this.contextLost = true;
-      this.notifyStatus();
-      this.scheduleRestore(900);
-    }
-  }
-
-  private clearCanvas() {
-    if (this.contextLost || !this.renderer) return;
-    try {
-      this.renderer.clear();
-    } catch {
-      this.enterContextLost();
-    }
+    } catch { /* fallback to viewport centre */ }
+    return { x: this.width / 2, y: this.height / 2, w: 40, h: 40, fallback: false, el: null };
   }
 
   private notifyStatus() {
     if (this.lastNotified === this.contextLost) return;
     this.lastNotified = this.contextLost;
-    try {
-      this.options.onStatusChange?.({ contextLost: this.contextLost });
-    } catch {
-      /* diagnostics must never break rendering */
-    }
+    try { this.options.onStatusChange?.({ contextLost: this.contextLost }); } catch { /* noop */ }
   }
 }
 
-export function createGpuTransitionEngine(
-  options: GpuEngineOptions,
-): GpuTransitionEngine {
+export function createGpuTransitionEngine(options: GpuEngineOptions): GpuTransitionEngine {
   return new GpuTransitionEngineImpl(options);
 }

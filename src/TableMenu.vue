@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId } from "vue";
-import { ANIMATION_STYLES, type AnimationStyleId } from "./anim";
+import { ANIMATION_STYLES } from "./anim/styles";
+import type { AnimationStyleId } from "./anim/types";
 import { getVolume, setVolume } from "./audio";
 import { TABLE_COPY } from "./table-copy";
 

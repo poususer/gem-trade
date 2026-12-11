@@ -11,6 +11,16 @@ import {
 import { daylightPreset } from "./presets/daylight";
 import { galaPreset } from "./presets/gala";
 import { TransitionQueue, type EnqueueOptions } from "./queue";
+import {
+  ANIMATION_STYLE_STORAGE_KEY,
+  ANIMATION_STYLES,
+  normalizeAnimationStyle,
+  persistAnimationStyle as persistStyle,
+  readAnimationStyle,
+  readStoredStyle,
+  type AnimationStatus,
+  type AnimationStyleOption,
+} from "./styles";
 import type {
   AnchorBox,
   AnimationStyleId,
@@ -19,26 +29,14 @@ import type {
   TransitionEvent,
 } from "./types";
 
-export const ANIMATION_STYLE_STORAGE_KEY = "atelier-anim-style";
-
-export interface AnimationStyleOption {
-  id: AnimationStyleId;
-  label: string;
-  shortLabel: string;
-}
-
-export const ANIMATION_STYLES: readonly AnimationStyleOption[] = [
-  { id: "gpu", label: "GPU 华彩", shortLabel: "GPU" },
-  { id: "daylight", label: "日光清雅", shortLabel: "日光" },
-  { id: "gala", label: "盛典华彩", shortLabel: "盛典" },
-  { id: "reduced", label: "减弱动效", shortLabel: "减弱" },
-];
-
-export interface AnimationStatus {
-  style: AnimationStyleId;
-  contextLost: boolean;
-  message: string;
-}
+export {
+  ANIMATION_STYLE_STORAGE_KEY,
+  ANIMATION_STYLES,
+  normalizeAnimationStyle,
+  readAnimationStyle,
+  type AnimationStatus,
+  type AnimationStyleOption,
+};
 
 export interface AnimationStageStats {
   style: AnimationStyleId;
@@ -70,41 +68,6 @@ export interface PlayAnimationOptions extends EnqueueOptions {}
 
 export interface PlayLocalOptions extends EnqueueOptions {
   durationOverrideMs?: number;
-}
-
-const DEFAULT_ANIMATION_STYLE: AnimationStyleId = "gpu";
-const STYLE_IDS = new Set<AnimationStyleId>(
-  ANIMATION_STYLES.map((option) => option.id),
-);
-
-function readStoredStyle(): AnimationStyleId {
-  if (typeof localStorage === "undefined") return DEFAULT_ANIMATION_STYLE;
-  try {
-    const stored = localStorage.getItem(ANIMATION_STYLE_STORAGE_KEY);
-    return stored && STYLE_IDS.has(stored as AnimationStyleId)
-      ? (stored as AnimationStyleId)
-      : DEFAULT_ANIMATION_STYLE;
-  } catch {
-    return DEFAULT_ANIMATION_STYLE;
-  }
-}
-
-function persistStyle(style: AnimationStyleId): void {
-  try {
-    localStorage.setItem(ANIMATION_STYLE_STORAGE_KEY, style);
-  } catch {
-    // Storage can be unavailable in private or embedded contexts.
-  }
-}
-
-export function normalizeAnimationStyle(value: unknown): AnimationStyleId {
-  return typeof value === "string" && STYLE_IDS.has(value as AnimationStyleId)
-    ? (value as AnimationStyleId)
-    : readStoredStyle();
-}
-
-export function readAnimationStyle(): AnimationStyleId {
-  return readStoredStyle();
 }
 
 function domPresetFor(style: AnimationStyleId): MotionPreset {

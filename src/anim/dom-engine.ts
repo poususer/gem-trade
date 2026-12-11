@@ -116,32 +116,40 @@ function easeOutCubic(t: number): number {
   return 1 - inverse * inverse * inverse;
 }
 
+const domEasingCache = new Map<string, (t: number) => number>();
+
 function resolveEasing(value: string): (t: number) => number {
+  const cached = domEasingCache.get(value);
+  if (cached) return cached;
   const match =
     /cubic-bezier\(\s*([-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?)\s*,\s*([-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?)\s*,\s*([-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?)\s*,\s*([-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?)\s*\)/i.exec(
       value,
     );
+  let fn: (t: number) => number;
   if (!match) {
-    if (value.trim() === "linear") return (t) => t;
-    return easeOutCubic;
+    fn = value.trim() === "linear" ? (t) => t : easeOutCubic;
+  } else {
+    const x1 = Number(match[1]);
+    const y1 = Number(match[2]);
+    const x2 = Number(match[3]);
+    const y2 = Number(match[4]);
+    fn = ![x1, y1, x2, y2].every(Number.isFinite)
+      ? easeOutCubic
+      : (t: number) => {
+          if (t <= 0) return 0;
+          if (t >= 1) return 1;
+          let low = 0;
+          let high = 1;
+          for (let i = 0; i < 16; i++) {
+            const middle = (low + high) / 2;
+            if (bezierCoordinate(middle, x1, x2) < t) low = middle;
+            else high = middle;
+          }
+          return bezierCoordinate((low + high) / 2, y1, y2);
+        };
   }
-  const x1 = Number(match[1]);
-  const y1 = Number(match[2]);
-  const x2 = Number(match[3]);
-  const y2 = Number(match[4]);
-  if (![x1, y1, x2, y2].every(Number.isFinite)) return easeOutCubic;
-  return (t: number) => {
-    if (t <= 0) return 0;
-    if (t >= 1) return 1;
-    let low = 0;
-    let high = 1;
-    for (let i = 0; i < 20; i++) {
-      const middle = (low + high) / 2;
-      if (bezierCoordinate(middle, x1, x2) < t) low = middle;
-      else high = middle;
-    }
-    return bezierCoordinate((low + high) / 2, y1, y2);
-  };
+  domEasingCache.set(value, fn);
+  return fn;
 }
 
 function createFlightPath(

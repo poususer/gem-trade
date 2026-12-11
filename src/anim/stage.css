@@ -66,9 +66,8 @@
   position: absolute;
   inset: -24%;
   border-radius: 50%;
-  background: radial-gradient(circle at 42% 38%, #fffdf2 0 12%, var(--a3-tint) 38%, transparent 68%);
+  background: radial-gradient(circle at 42% 38%, #fffdf2 0 12%, var(--a3-tint) 36%, transparent 70%);
   opacity: 0.46;
-  filter: blur(3px);
   mix-blend-mode: screen;
 }
 
@@ -78,10 +77,9 @@
     circle at 42% 38%,
     #fffdf2 0 13%,
     #ffe6b0 31%,
-    var(--a3-tint) 52%,
-    transparent 69%
+    var(--a3-tint) 50%,
+    transparent 72%
   );
-  filter: blur(4px);
 }
 
 .a3-fly--gala .a3-gem-halo {
@@ -134,7 +132,6 @@
     rgba(255, 231, 170, 0.65) 72%,
     rgba(255, 253, 235, 0.92) 100%
   );
-  filter: blur(4px) drop-shadow(0 0 6px rgba(255, 219, 146, 0.55));
   mix-blend-mode: screen;
 }
 
@@ -147,7 +144,6 @@
     rgba(139, 232, 212, 0.66) 71%,
     rgba(255, 243, 196, 0.96) 100%
   );
-  filter: blur(2.5px) saturate(1.28) drop-shadow(0 0 8px rgba(246, 205, 255, 0.72));
   mix-blend-mode: screen;
 }
 
@@ -159,7 +155,6 @@
   opacity: 0;
   clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%);
   background: #fff8dd;
-  filter: drop-shadow(0 0 4px #ffe6a8);
   transform: translate(-50%, -50%);
   will-change: transform, opacity;
   pointer-events: none;
@@ -170,13 +165,11 @@
   height: 6px;
   border-radius: 50%;
   clip-path: none;
-  background: #ffe9b7;
-  filter: blur(1px) drop-shadow(0 0 5px #ffd98d);
+  background: radial-gradient(circle, #fff8dc 0 40%, #ffd98d00 100%);
 }
 
 .a3-spark--gala {
   background: linear-gradient(145deg, #fffdf2, #ffe29a 46%, #e7b7ff);
-  filter: drop-shadow(0 0 5px #ffdf9e) drop-shadow(0 0 8px rgba(186, 136, 255, 0.6));
 }
 
 /* 卡牌正反面 */
@@ -242,9 +235,7 @@
   z-index: 0;
   border-radius: 18px;
   background:
-    radial-gradient(circle at 50% 46%, rgba(255, 248, 217, 0.95) 0 18%, rgba(255, 205, 110, 0.72) 44%, rgba(255, 182, 72, 0) 72%),
-    conic-gradient(from 12deg, rgba(255, 239, 181, 0.42), rgba(255, 198, 92, 0.1), rgba(255, 239, 181, 0.42));
-  filter: blur(8px);
+    radial-gradient(circle at 50% 46%, rgba(255, 248, 217, 0.92) 0 18%, rgba(255, 205, 110, 0.56) 46%, rgba(255, 182, 72, 0) 74%);
   opacity: 0;
   mix-blend-mode: screen;
   pointer-events: none;
@@ -397,8 +388,7 @@
   border-radius: 50%;
   background:
     radial-gradient(circle at 50% 46%, rgba(255, 244, 200, 0.36), transparent 34%),
-    radial-gradient(circle at 50% 50%, rgba(198, 137, 251, 0.62), rgba(198, 137, 251, 0) 70%);
-  filter: blur(2px);
+    radial-gradient(circle at 50% 50%, rgba(198, 137, 251, 0.58), rgba(198, 137, 251, 0) 72%);
   mix-blend-mode: screen;
 }
 
@@ -478,7 +468,6 @@
   background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0 10%, var(--a3-tint) 36%, transparent 72%);
   opacity: 0;
   transform: translate(-50%, -50%);
-  filter: blur(0.6px);
   will-change: transform, opacity;
   pointer-events: none;
 }

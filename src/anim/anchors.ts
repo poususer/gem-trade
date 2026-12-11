@@ -1,4 +1,4 @@
-import type { AnchorBox } from "./types";
+import type { AnchorBox, TransitionEvent } from "./types";
 
 const SEAT_ANCHOR_RE = /^seat:(\d+):(.+)$/;
 const NOBLE_ANCHOR_RE = /^noble:(.+)$/;
@@ -45,22 +45,19 @@ export function rectToAnchorBox(
   };
 }
 
-function isElementVisible(el: HTMLElement): boolean {
-  if (!el.isConnected) return false;
-  if (el.getClientRects().length === 0) return false;
-  if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+export function measureAnchorElement(el: Element | null | undefined, fallback = false): AnchorBox | null {
+  if (!(el instanceof HTMLElement) || !el.isConnected) return null;
+  // Fast visibility check without forcing per-node getComputedStyle on hidden elements.
+  if (el.style.visibility === "hidden" || el.style.display === "none") return null;
+  const rect = el.getBoundingClientRect();
+  if (!isVisibleRect(rect)) return null;
+  if (el.offsetParent === null && typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
     const style = window.getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
-      return false;
+      return null;
     }
   }
-  return true;
-}
-
-export function measureAnchorElement(el: Element | null | undefined, fallback = false): AnchorBox | null {
-  if (!(el instanceof HTMLElement)) return null;
-  if (!isElementVisible(el)) return null;
-  return rectToAnchorBox(el.getBoundingClientRect(), el, fallback);
+  return rectToAnchorBox(rect, el, fallback);
 }
 
 function queryAnchorBox(root: ParentNode, id: string, fallback = false): AnchorBox | null {
@@ -74,13 +71,39 @@ function queryAnchorBox(root: ParentNode, id: string, fallback = false): AnchorB
 }
 
 /**
- * Capture a viewport-coordinate snapshot of all currently visible `[data-fly-anchor]` elements.
- * Call right BEFORE replacing `room` state so disappearing or replaced source rects are preserved.
+ * Capture viewport-coordinate boxes ONLY for anchors referenced by incoming events.
+ * Avoids scanning and forcing style/layout measurements on ~75 unrelated DOM anchors every turn.
  */
-export function captureAnchorSnapshot(root?: ParentNode | null): Map<string, AnchorBox> {
+export function captureAnchorSnapshot(
+  root?: ParentNode | null,
+  events?: readonly TransitionEvent[],
+): Map<string, AnchorBox> {
   const snapshot = new Map<string, AnchorBox>();
   const scope = getDefaultRoot(root);
   if (!scope) return snapshot;
+
+  if (events && events.length > 0) {
+    const keys = new Set<string>();
+    for (const event of events) {
+      keys.add(`seat:${event.seat}:badge`);
+      for (const move of event.moves) {
+        if (move.from) keys.add(move.from);
+        if (move.to) keys.add(move.to);
+        const seatFrom = SEAT_ANCHOR_RE.exec(move.from);
+        if (seatFrom) keys.add(`seat:${seatFrom[1]}:badge`);
+        const seatTo = SEAT_ANCHOR_RE.exec(move.to);
+        if (seatTo) keys.add(`seat:${seatTo[1]}:badge`);
+        if (NOBLE_ANCHOR_RE.test(move.from) || NOBLE_ANCHOR_RE.test(move.to)) {
+          keys.add("noble:cabinet");
+        }
+      }
+    }
+    for (const id of keys) {
+      const box = queryAnchorBox(scope, id, false);
+      if (box) snapshot.set(id, box);
+    }
+    return snapshot;
+  }
 
   const nodes = scope.querySelectorAll<HTMLElement>("[data-fly-anchor]");
   for (let i = 0; i < nodes.length; i++) {
@@ -127,15 +150,6 @@ export interface ResolveAnchorOptions {
   preferSnapshot?: boolean;
 }
 
-/**
- * Resolve a semantic anchor id (e.g. `bank:0`, `market:1:2`, `seat:2:wallet:3`, `noble:n1`).
- *
- * Mobile / hidden-slot fallback rules:
- * - Any hidden or missing `seat:{s}:*` anchor (wallet, bonus, collection, reserve, nobles, etc.)
- *   automatically falls back to `seat:{s}:badge` with `fallback: true`.
- * - Any missing `noble:{id}` anchor gracefully falls back to `[data-fly-anchor="noble:cabinet"]`
- *   or `.dl-cameos` with `fallback: true`.
- */
 export function resolveAnchor(id: string, options: ResolveAnchorOptions = {}): AnchorBox | null {
   if (!id) return null;
   const root = getDefaultRoot(options.root);
@@ -145,7 +159,6 @@ export function resolveAnchor(id: string, options: ResolveAnchorOptions = {}): A
   const direct = resolveDirect(id, root, snapshot, preferSnapshot, false);
   if (direct) return direct;
 
-  // Seat fallback: any seat:{s}:<subslot> (except badge itself) falls back to seat:{s}:badge
   const seatMatch = SEAT_ANCHOR_RE.exec(id);
   if (seatMatch && seatMatch[2] !== "badge") {
     const badgeId = `seat:${seatMatch[1]}:badge`;
@@ -153,7 +166,6 @@ export function resolveAnchor(id: string, options: ResolveAnchorOptions = {}): A
     if (badgeBox) return badgeBox;
   }
 
-  // Noble fallback: noble:{id} falls back to noble:cabinet or .dl-cameos
   const nobleMatch = NOBLE_ANCHOR_RE.exec(id);
   if (nobleMatch && nobleMatch[1] !== "cabinet") {
     const cabinetBox = resolveDirect("noble:cabinet", root, snapshot, preferSnapshot, true);
@@ -168,9 +180,6 @@ export function resolveAnchor(id: string, options: ResolveAnchorOptions = {}): A
   return null;
 }
 
-/**
- * Create a `PlaybackContext.resolveAnchor`-compatible resolver bound to a root container getter.
- */
 export function createAnchorResolver(
   getRoot?: () => ParentNode | null | undefined,
 ): (id: string, snapshot?: Map<string, AnchorBox>) => AnchorBox | null {

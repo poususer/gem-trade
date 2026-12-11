@@ -7,6 +7,15 @@ export const GEM_SLUGS = [
   "gold",
 ] as const;
 
+export const GEM_PALETTE: readonly (readonly [number, number, number])[] = [
+  [0.92, 0.038, 0.125],
+  [0.038, 0.28, 0.98],
+  [0.038, 0.79, 0.45],
+  [0.82, 0.89, 0.98],
+  [0.54, 0.135, 0.82],
+  [0.98, 0.66, 0.2],
+];
+
 const COLOR_ALIASES: Record<string, GemColorIndex> = {
   ruby: 0,
   red: 0,
@@ -88,41 +97,4 @@ export function defaultGemPose(color: GemColor | string, inDish = false, seed = 
     yaw: (inDish ? 0.12 : -0.25) + slotShift * 0.55,
     roll: BASE_ANGLES[i] + (inDish ? 0.16 + slotShift : 0),
   };
-}
-
-interface GemElementInfo {
-  getColorIndex: () => GemColorIndex;
-  getPose: () => GemPose;
-  getAngleDeg: () => number;
-  isWebglActive: () => boolean;
-}
-
-const registry = new WeakMap<Element, GemElementInfo>();
-
-export function registerGemElement(element: Element, info: GemElementInfo) {
-  registry.set(element, info);
-}
-
-export function unregisterGemElement(element: Element) {
-  registry.delete(element);
-}
-
-export function inspectGemElement(container: Element) {
-  const element = registry.has(container) ? container : container.querySelector("[data-gem-stone]");
-  const info = element && registry.get(element);
-  return info ? { element, ...info } : null;
-}
-
-type GemRenderer = typeof import("./jewels");
-let renderer: GemRenderer | undefined;
-let loading: Promise<GemRenderer | undefined> | undefined;
-
-export function loadGemRenderer(): Promise<GemRenderer | undefined> {
-  return (loading ??= import("./jewels")
-    .then((module) => (renderer = module))
-    .catch(() => undefined));
-}
-
-export function getGemRenderer(): GemRenderer | undefined {
-  return renderer;
 }

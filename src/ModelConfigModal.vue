@@ -4,7 +4,6 @@ import ThemeDropdown from "./ThemeDropdown.vue";
 import { TABLE_COPY, type TableNotice } from "./table-copy";
 import { ref, watch } from "vue";
 import type { ExternalProvider, ModelConfig, ProviderInfo } from "./types";
-import "./daylight-lobby.css";
 
 const props = defineProps<{ open: boolean; notice?: string }>();
 const emit = defineEmits<{ close: []; denied: [message: string]; notice: [notice: TableNotice] }>();

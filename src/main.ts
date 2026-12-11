@@ -1,4 +1,8 @@
 import { createApp } from "vue";
 import App from "./App.vue";
+import { thoughtStreamVersion } from "./ai-thoughts";
 import "./style.css";
-createApp(App).mount("#app");
+
+const app = createApp(App);
+app.provide("thoughtStreamVersion", thoughtStreamVersion);
+app.mount("#app");

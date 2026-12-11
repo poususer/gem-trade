@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
 import type { Room, Action, AiThoughtDelta, ModelChoice, SeatStrategyMessage, TransitionEvent } from "./types";
-import { applyAiThoughtDelta } from "./ai-thoughts";
-import AiTableControls from "./AiTableControls.vue";
-import PortraitTable from "./PortraitTable.vue";
-import DaylightTable from "./DaylightTable.vue";
-import GemStone from "./GemStone.vue";
+import { ingestAiThoughtDelta, mergeRoomState } from "./ai-thoughts";
+import {
+  AiTableControls,
+  DaylightTable,
+  GemStone,
+  LobbyView,
+  ModelConfigModal,
+  PortraitTable,
+  TableRulebook,
+  TableStage,
+  prefetchGameViews,
+} from "./async-views";
 import HomeLanding from "./HomeLanding.vue";
-import LobbyView from "./LobbyView.vue";
-import ModelConfigModal from "./ModelConfigModal.vue";
-import TableStage from "./TableStage.vue";
 import BrassDialog from "./BrassDialog.vue";
-import TableRulebook from "./TableRulebook.vue";
 import DaylightNotice from "./DaylightNotice.vue";
 import { createNoticeQueue, noticesForRoom, type ActiveNotice } from "./table-notices";
 import { TABLE_COPY } from "./table-copy";
@@ -33,9 +36,11 @@ import {
   normalizeAnimationStyle,
   readAnimationStyle,
   type AnimationStatus,
-  type AnimationStyleId,
-  type PlayAnimationOptions,
-  type PlayLocalOptions,
+} from "./anim/styles";
+import type {
+  AnimationStyleId,
+  PlayAnimationOptions,
+  PlayLocalOptions,
 } from "./anim";
 import { captureAnchorSnapshot, rectToAnchorBox } from "./anim/anchors";
 import type { AnchorBox, PlaybackContext } from "./anim/types";
@@ -157,7 +162,7 @@ function connect(frame: Record<string, unknown>) {
     if (sock !== ws) return;
     online.value = true;
     status.value = "";
-    msg(frame);
+    msg({ ...frame, compact: true });
   };
   sock.onmessage = (event) => {
     if (sock !== ws) return;
@@ -200,21 +205,22 @@ function connect(frame: Record<string, unknown>) {
       const current = room.value;
       if (!current) return;
       const frame = data as AiThoughtDelta;
-      const updated = applyAiThoughtDelta(current, frame);
-      if (updated !== current) {
-        room.value = updated;
+      const result = ingestAiThoughtDelta(current, frame);
+      if (result.changed) {
         if (frame.kind === "advisor" && frame.seat === current.me) requestingAdvice.value = false;
+        if (result.structural) room.value = { ...current };
       }
       return;
     }
     if (data.event === "state") {
+      const nextRoom = mergeRoomState(room.value, data);
       let playback: {
         events: TransitionEvent[];
         options: PlayAnimationOptions;
       } | null = null;
       let syncGame: { gameId: string; seq: number } | null = null;
       let clearStages = false;
-      const nextGame = data.game as Room["game"];
+      const nextGame = nextRoom.game as Room["game"];
       if (nextGame) {
         const sameGame = animationGameId === nextGame.gameId;
         const liveTable = sameGame && !!room.value;
@@ -240,7 +246,7 @@ function connect(frame: Record<string, unknown>) {
               syncGame = { gameId: nextGame.gameId, seq: nextGame.seq };
               lastTransitionSeq = nextGame.seq;
             } else {
-              const snapshotRects = captureAnchorSnapshot(document);
+              const snapshotRects = captureAnchorSnapshot(document, fresh);
               activeTable.value?.stageTransitions(fresh);
               const local = activeTable.value?.captureTransitionSources(fresh);
               playback = {
@@ -270,14 +276,14 @@ function connect(frame: Record<string, unknown>) {
         tableStage.value?.clear();
       }
       if (g.value && g.value.gameId !== nextGame?.gameId) notices.clear();
-      for (const notice of noticesForRoom(room.value, data, firstState && frame.type === "resume")) {
+      for (const notice of noticesForRoom(room.value, nextRoom, firstState && frame.type === "resume")) {
         notices.push(notice);
       }
       firstState = false;
-      room.value = data;
+      room.value = nextRoom;
       pending.value = false;
       requestingAdvice.value = false;
-      if (data.game) starting.value = false;
+      if (nextRoom.game) starting.value = false;
       if (syncGame) {
         void nextTick(() => tableStage.value?.syncState(
           syncGame!.gameId,
@@ -354,6 +360,7 @@ onMounted(() => {
   }
   window.addEventListener("hashchange", handleAddressChange);
   window.addEventListener("popstate", handleAddressChange);
+  prefetchGameViews(tableLayout.value);
 });
 function enter(type: string) {
   const code = normalizeRoomCode(invite.value);

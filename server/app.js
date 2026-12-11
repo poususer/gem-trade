@@ -1,9 +1,11 @@
 import http from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import { WebSocketServer } from "ws";
 import { actions, createGame, endGameEarly, play, view } from "./game.js";
 import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
@@ -81,6 +83,50 @@ function seatStrategy(seat) {
   return { strategy: normalizeStrategy(seat.strategy), blockOpponents: Boolean(seat.blockOpponents) };
 }
 
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webp": "image/webp",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".jpg": "image/jpeg",
+  ".wav": "audio/wav",
+};
+const COMPRESSIBLE = new Set([".html", ".js", ".css", ".json", ".svg", ".wav"]);
+const staticCache = new Map();
+const MAX_CACHE_FILE_BYTES = 512 * 1024;
+const MAX_CACHE_ENTRIES = 160;
+
+async function readStaticEntry(file, ext, fileStat) {
+  const cached = staticCache.get(file);
+  if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
+    return cached;
+  }
+  const raw = await readFile(file);
+  const etag = `W/"${fileStat.size.toString(36)}-${Math.trunc(fileStat.mtimeMs).toString(36)}"`;
+  const entry = {
+    mtimeMs: fileStat.mtimeMs,
+    size: fileStat.size,
+    etag,
+    raw,
+    br: null,
+    gzip: null,
+  };
+  if (COMPRESSIBLE.has(ext) && raw.length >= 512) {
+    entry.br = brotliCompressSync(raw, {
+      params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 },
+    });
+    entry.gzip = gzipSync(raw, { level: 6 });
+  }
+  if (staticCache.size >= MAX_CACHE_ENTRIES) {
+    staticCache.delete(staticCache.keys().next().value);
+  }
+  staticCache.set(file, entry);
+  return entry;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(new URL(req.url, "http://game").pathname);
@@ -93,21 +139,59 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
-    const file = resolve(root, "." + (path === "/" ? "/index.html" : path));
-    if (!file.startsWith(root + sep) || !statSync(file).isFile()) throw Error();
-    const mime = {
-      ".html": "text/html; charset=utf-8",
-      ".js": "text/javascript",
-      ".css": "text/css",
-      ".webp": "image/webp",
-      ".png": "image/png",
-      ".svg": "image/svg+xml",
-      ".jpg": "image/jpeg",
-      ".wav": "audio/wav",
-    };
+    const relPath = path === "/" ? "/index.html" : path;
+    const file = resolve(root, "." + relPath);
+    if (!file.startsWith(root + sep)) throw Error();
+    const fileStat = await stat(file);
+    if (!fileStat.isFile()) throw Error();
+
+    const ext = extname(file);
+    const contentType = MIME[ext] || "application/octet-stream";
+    const cacheControl = relPath.startsWith("/assets/")
+      ? "public, max-age=31536000, immutable"
+      : ext === ".html"
+        ? "no-cache"
+        : "public, max-age=86400";
+
+    if (fileStat.size <= MAX_CACHE_FILE_BYTES) {
+      const entry = await readStaticEntry(file, ext, fileStat);
+      if (req.headers["if-none-match"] === entry.etag) {
+        res.writeHead(304, { ETag: entry.etag, "Cache-Control": cacheControl });
+        res.end();
+        return;
+      }
+      const accept = String(req.headers["accept-encoding"] || "");
+      let body = entry.raw;
+      let encoding = "";
+      if (entry.br && accept.includes("br") && entry.br.length < body.length) {
+        body = entry.br;
+        encoding = "br";
+      } else if (entry.gzip && accept.includes("gzip") && entry.gzip.length < body.length) {
+        body = entry.gzip;
+        encoding = "gzip";
+      }
+      const headers = {
+        "Content-Type": contentType,
+        "Content-Length": body.length,
+        "Cache-Control": cacheControl,
+        ETag: entry.etag,
+        ...(COMPRESSIBLE.has(ext) ? { Vary: "Accept-Encoding" } : {}),
+        ...(encoding ? { "Content-Encoding": encoding } : {}),
+      };
+      res.writeHead(200, headers);
+      res.end(req.method === "HEAD" ? undefined : body);
+      return;
+    }
+
     res.writeHead(200, {
-      "Content-Type": mime[extname(file)] || "application/octet-stream",
+      "Content-Type": contentType,
+      "Content-Length": fileStat.size,
+      "Cache-Control": cacheControl,
     });
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
     createReadStream(file)
       .on("error", () => res.destroy())
       .pipe(res);
@@ -175,6 +259,22 @@ function trimThoughtHistory(history) {
   }
 }
 
+const pendingDeltaSym = Symbol("pendingDelta");
+const deltaTimerSym = Symbol("deltaTimer");
+const deltaActiveSym = Symbol("deltaActive");
+
+function flushThoughtDelta(r, thought) {
+  if (thought[deltaTimerSym]) {
+    clearTimeout(thought[deltaTimerSym]);
+    thought[deltaTimerSym] = null;
+  }
+  const delta = thought[pendingDeltaSym];
+  if (delta) {
+    thought[pendingDeltaSym] = "";
+    pushThought(r, thought, delta);
+  }
+}
+
 function appendThought(r, thought, thinking) {
   if (typeof thinking !== "string" || !thinking || thought[truncatedThought]) return;
   const room = thoughtLimit - thought.thinking.length;
@@ -182,10 +282,20 @@ function appendThought(r, thought, thinking) {
     const delta = thinking.slice(0, room);
     if (delta) {
       thought.thinking += delta;
-      pushThought(r, thought, delta);
+      // First chunk pushes immediately (0ms TTFT); subsequent rapid chunks coalesce every 45ms.
+      if (!thought[deltaActiveSym]) {
+        thought[deltaActiveSym] = true;
+        pushThought(r, thought, delta);
+      } else {
+        thought[pendingDeltaSym] = (thought[pendingDeltaSym] || "") + delta;
+        if (!thought[deltaTimerSym]) {
+          thought[deltaTimerSym] = setTimeout(() => flushThoughtDelta(r, thought), 45);
+        }
+      }
     }
   }
   if (thought.thinking.length >= thoughtLimit) {
+    flushThoughtDelta(r, thought);
     thought[truncatedThought] = true;
     thought.thinking += thoughtTruncationNotice;
     pushThought(r, thought, thoughtTruncationNotice);
@@ -193,6 +303,7 @@ function appendThought(r, thought, thinking) {
 }
 
 function finishThought(r, thought, action, summary) {
+  flushThoughtDelta(r, thought);
   thought.status = action ? "done" : "error";
   thought.actionId = action?.id ?? null;
   thought.actionLabel = action?.label ?? null;
@@ -218,13 +329,69 @@ function openGame(r) {
 
 function broadcast(r, onlySeat) {
   const providers = getProvidersView();
+  const providersJson = JSON.stringify(providers);
   const rescueModels = r.aiFault ? getRescueModels() : [];
   const seats = r.seats.map((seat, seatIndex) => seatView(r, seat, seatIndex));
   const inviteOrigin = resolveInviteOrigin({
     port: server.listening ? server.address()?.port : port,
   });
-  r.seats.forEach((s, me) =>
-    (onlySeat === undefined || onlySeat === me) && send(s.ws, {
+  r.seats.forEach((s, me) => {
+    if (onlySeat !== undefined && onlySeat !== me) return;
+    const ws = s.ws;
+    if (!ws || ws.readyState !== 1) return;
+
+    if (ws.compact) {
+      const sync = (ws.sync ??= { gameId: null, providersJson: "", lastSeq: -1, lastLogSeq: 0 });
+      const sameGame = Boolean(r.game && sync.gameId === r.game.gameId);
+      const sendProviders = sync.providersJson !== providersJson;
+      const gameView = r.game ? view(r.game, me, sameGame ? sync.lastSeq : -1) : null;
+      let logDelta;
+      if (gameView && sameGame) {
+        const deltaCount = (r.game.logSeq ?? 0) - sync.lastLogSeq;
+        if (deltaCount >= 0 && deltaCount <= gameView.log.length) {
+          logDelta = deltaCount > 0 ? gameView.log.slice(gameView.log.length - deltaCount) : [];
+          delete gameView.log;
+        }
+      }
+      const frame = {
+        event: "state",
+        code: r.code,
+        inviteOrigin,
+        me,
+        host: r.host,
+        busy: Boolean(r.inference),
+        hostTransfer: r.hostTransfer,
+        hostNotice: r.hostNotice,
+        aiFault: r.aiFault,
+        waitingSeat: waitingSeat(r),
+        rescueModels,
+        ...(sendProviders ? { providers, strategies: STRATEGIES } : {}),
+        seats,
+        game: gameView,
+        ...(logDelta !== undefined ? { logDelta } : {}),
+        plans: r.game && r.plans
+          ? r.plans.map((entry, seat) => entry && (seat === me || !entry.private) ? entry.plan : "")
+          : [],
+        ...(!sameGame ? {
+          aiThoughts: r.game ? r.aiThoughts.map((history) =>
+            history.map((thought) => visibleThought(thought, me)).filter(Boolean)) : [],
+        } : {}),
+      };
+      send(ws, frame);
+      sync.providersJson = providersJson;
+      if (r.game) {
+        sync.gameId = r.game.gameId;
+        sync.lastSeq = r.game.seq;
+        sync.lastLogSeq = r.game.logSeq ?? r.game.log.length;
+      } else {
+        sync.gameId = null;
+        sync.lastSeq = -1;
+        sync.lastLogSeq = 0;
+      }
+      return;
+    }
+
+    send(ws, {
       event: "state",
       code: r.code,
       inviteOrigin,
@@ -245,8 +412,8 @@ function broadcast(r, onlySeat) {
         : [],
       aiThoughts: r.game ? r.aiThoughts.map((history) =>
         history.map((thought) => visibleThought(thought, me)).filter(Boolean)) : [],
-    }),
-  );
+    });
+  });
 }
 
 function seatView(r, seat, seatIndex) {
@@ -343,6 +510,7 @@ function runInference(r, attempts = 0) {
     },
     (plan) => {
       if (!active()) return;
+      flushThoughtDelta(r, thought);
       thought.plan = plan;
       r.plans[seatIndex] = { plan, private: thought.privateThinking };
       pushThought(r, thought);
@@ -398,6 +566,7 @@ function adviseTurn(r, seat, m) {
     },
     (plan) => {
       if (r.advisor !== advisor) return;
+      flushThoughtDelta(r, thought);
       thought.plan = plan;
       r.plans[seat] = { plan, private: true };
       pushThought(r, thought);
@@ -729,6 +898,7 @@ sockets.on("connection", (ws, req) => {
       const m = JSON.parse(raw),
         r = ws.room;
       if (!r) {
+        if (m.compact === true) ws.compact = true;
         let room, i;
         if (m.type === "create") {
           const code = randomBytes(5).toString("hex").toUpperCase();
@@ -877,8 +1047,16 @@ if (isMainModule) {
       }
   }, 15000).unref();
   await refreshModels();
-  setInterval(() => refreshModels("ollama").then(broadcastAll).catch(() => {}), 60000).unref();
-  setInterval(() => refreshModels("bailian").then(broadcastAll).catch(() => {}), 300000).unref();
+  let lastProvidersSnapshot = JSON.stringify(getProvidersView());
+  const refreshIfChanged = (provider) => refreshModels(provider).then(() => {
+    const next = JSON.stringify(getProvidersView());
+    if (next !== lastProvidersSnapshot) {
+      lastProvidersSnapshot = next;
+      broadcastAll();
+    }
+  }).catch(() => {});
+  setInterval(() => refreshIfChanged("ollama"), 60000).unref();
+  setInterval(() => refreshIfChanged("bailian"), 300000).unref();
   server.listen(port, "0.0.0.0", () =>
     console.log("SPLENDOR listening on " + server.address().port),
   );

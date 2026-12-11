@@ -200,6 +200,7 @@ export function createGame(rngOrOptions = Math.random, maybeOptions) {
     passes: 0,
     winners: [],
     log: [],
+    logSeq: 0,
     seq: 0,
     transitions: [],
   };
@@ -327,6 +328,7 @@ export function play(g, seatOrId, actionId) {
     cs: a.cs,
     target: a.target,
   });
+  g.logSeq = (g.logSeq ?? 0) + 1;
   if (g.log.length > 60) g.log.shift();
   g.seq++;
   const moves = [];
@@ -438,12 +440,15 @@ export function play(g, seatOrId, actionId) {
   }
   advance(g);
 }
-export function view(g, seat) {
-  const { decks, transitions = [], ...rest } = g;
+export function view(g, seat, sinceSeq = -1) {
+  const { decks, transitions = [], logSeq: _logSeq, ...rest } = g;
+  const visibleTransitions = sinceSeq >= 0
+    ? transitions.filter((event) => event.seq > sinceSeq)
+    : transitions;
   return {
     ...rest,
     decks: decks.map((d) => d.length),
-    transitions: transitions.map((event) => ({
+    transitions: visibleTransitions.map((event) => ({
       ...event,
       moves: event.moves.map((move) => projectMove(move, seat, event.seat)),
     })),
@@ -481,6 +486,7 @@ export function endGameEarly(g, seat = -1) {
     type: "end",
     round: g.round,
   });
+  g.logSeq = (g.logSeq ?? 0) + 1;
   if (g.log.length > 60) g.log.shift();
   return g;
 }

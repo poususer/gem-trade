@@ -25,7 +25,22 @@ export type SoundPack = (typeof SOUND_PACKS)[number] | "ab";
 const FAR_GAIN = 10 ** (-4.5 / 20);
 const FAR_LOWPASS_HZ = 3600;
 const RIVAL_PAN_SPREAD = 0.42;
-const MAX_CONCURRENT_LOADS = 4;
+const MAX_CONCURRENT_LOADS = 2;
+const PRIORITY_FILES: readonly string[] = Object.freeze([
+  "gem-ruby.wav",
+  "gem-sapphire.wav",
+  "gem-emerald.wav",
+  "gem-diamond.wav",
+  "gem-onyx.wav",
+  "gem-gold.wav",
+  "take-confirm.wav",
+  "card-glide-down.wav",
+  "card-glide-up.wav",
+  "card-flip.wav",
+  "buy-tier1.wav",
+  "turn-mine.wav",
+  "dish-return.wav",
+]);
 export const MAX_VOICES = 24;
 const VOICE_FADE_S = 0.04;
 const RECENT_LIMIT = 32;
@@ -383,20 +398,40 @@ if (typeof document !== "undefined") {
 // 预加载与解码（唯一 `/sfx/` 缓存）
 // ---------------------------------------------------------------------------
 
+function yieldIdle(): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+    .requestIdleCallback;
+  if (typeof ric === "function") {
+    return new Promise((resolve) => ric(() => resolve(), { timeout: 600 }));
+  }
+  return new Promise((resolve) => setTimeout(resolve, 120));
+}
+
 function startPreload(): void {
   if (typeof fetch !== "function" || !ctx || preloadStarted) return;
   preloadStarted = true;
-  const queue = [...SFX_FILES];
+  const prioritySet = new Set(PRIORITY_FILES);
+  const tier1 = [...PRIORITY_FILES];
+  const tier2 = SFX_FILES.filter((file) => !prioritySet.has(file));
   const worker = async (): Promise<void> => {
-    while (queue.length) {
-      const file = queue.shift();
-      if (!file) return;
+    while (tier1.length) {
+      const file = tier1.shift();
+      if (!file) break;
       await loadFile(file);
     }
   };
   const workers: Promise<void>[] = [];
   for (let index = 0; index < MAX_CONCURRENT_LOADS; index++) workers.push(worker());
-  void Promise.all(workers).catch(() => {});
+  void Promise.all(workers)
+    .then(async () => {
+      for (const file of tier2) {
+        if (!ctx) return;
+        await yieldIdle();
+        await loadFile(file);
+      }
+    })
+    .catch(() => {});
 }
 
 function loadFile(file: string): Promise<AudioBuffer | undefined> {
@@ -586,8 +621,18 @@ export function playCue(cue: SfxCue, options: CueOptions = {}): void {
     suspendedQueue = 0;
   }
 
-  const decoded = buffers.get(file);
-  if (!decoded) void loadFile(file);
+  let decoded = buffers.get(file);
+  if (!decoded) {
+    void loadFile(file);
+    // If another variant of the same cue is already decoded, play it seamlessly instead of a synth beep.
+    for (const candidate of files) {
+      const hit = buffers.get(candidate);
+      if (hit) {
+        decoded = hit;
+        break;
+      }
+    }
+  }
   const buffer = decoded ?? fallbackBuffer(context, cue);
   if (!buffer) {
     record({ ...base, outcome: "no-context" });

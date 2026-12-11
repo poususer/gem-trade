@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import { playCue } from "./audio";
 import CardBackArt from "./CardBackArt.vue";
 import { honorArtUrl } from "./table-art";
@@ -77,8 +77,12 @@ const current = computed(
   () => props.rivals.find((r) => r.seat === props.activeSeat) ?? props.rivals[0],
 );
 
+const thoughtStreamVersion = inject<Ref<number> | null>("thoughtStreamVersion", null);
 const isSelf = computed(() => current.value?.seat === props.meSeat);
-const thoughtHistory = computed(() => props.thoughts?.slice().reverse() ?? []);
+const thoughtHistory = computed(() => {
+  void thoughtStreamVersion?.value;
+  return props.thoughts?.slice().reverse() ?? [];
+});
 const currentPlan = computed(() => props.plan?.trim() || "");
 const showThoughts = computed(() => (props.seat?.kind === "ai" && props.seat.provider !== "builtin") ||
   (isSelf.value && !!props.thoughts?.length) || !!currentPlan.value);

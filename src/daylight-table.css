@@ -1,9 +1,3 @@
-@property --dl-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
-}
-
 .shell:has(> .dl-table) {
   max-width: none;
   padding: 0;
@@ -36,7 +30,7 @@
   min-height: 680px;
   height: 100dvh;
   background: linear-gradient(90deg, #f8ead450, #f7efdfdd 8% 92%, #f0dbb699),
-    url("/window/canal.webp") left top / auto 115vh fixed repeat-x;
+    url("/window/canal.webp") left top / auto 115vh repeat-x;
   color-scheme: light;
   color: var(--dl-ink);
   font: 14px/1.25 "Microsoft YaHei", sans-serif;
@@ -401,7 +395,6 @@
   z-index: 2;
   padding: 3px;
   background: conic-gradient(
-    from var(--dl-angle),
     #0d8f6c,
     #8ff7cf,
     #12b085,
@@ -411,18 +404,23 @@
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
+  will-change: transform;
   animation: dl-flow 2.6s linear infinite;
 }
 .dl-avatar-turn::after {
   inset: -5px;
   z-index: 1;
   box-shadow: 0 0 12px 3px #1fc79a99;
+  will-change: opacity;
   animation: dl-glow 2.6s ease-in-out infinite;
 }
-.dl-avatar-breathing { animation: dl-breathe 2.6s ease-in-out infinite; }
+.dl-avatar-breathing {
+  will-change: transform;
+  animation: dl-breathe 2.6s ease-in-out infinite;
+}
 @keyframes dl-breathe {
-  0%, 100% { box-shadow: inset 0 1px 0 #ffffff3d, 0 0 0 0 #6fb9a033, 0 2px 4px #2a1c0f3d; }
-  50% { box-shadow: inset 0 1px 0 #ffffff3d, 0 0 0 4px #6fb9a02e, 0 2px 6px #2a1c0f52; }
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.04); }
 }
 .dl-seat-info { display: grid; gap: 3px; min-width: 0; }
 .dl-seat-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -506,8 +504,8 @@
   transform: none;
 }
 @keyframes dl-think-glow {
-  0%, 100% { opacity: .58; text-shadow: 0 0 2px #6dffc866; }
-  50% { opacity: 1; text-shadow: 0 0 6px #8fffd4, 0 0 11px #57e6ae66; }
+  0%, 100% { opacity: .55; transform: scale(.92); }
+  50% { opacity: 1; transform: scale(1.06); }
 }
 .dl-fame {
   flex: none;
@@ -866,7 +864,7 @@
   padding: 3px;
   border-radius: 9px;
   background: conic-gradient(
-    from var(--dl-angle),
+    from 35deg,
     #0d8f6c,
     #8ff7cf,
     #12b085,
@@ -876,7 +874,8 @@
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  animation: dl-flow 2.6s linear infinite;
+  will-change: opacity;
+  animation: dl-flow-pulse 2.6s ease-in-out infinite;
   pointer-events: none;
 }
 :is(.dl-table, .pt-table) .dl-card.dl-affordable:not(.dl-inspected-slot)::before {
@@ -886,12 +885,17 @@
   z-index: 2;
   border-radius: 10px;
   box-shadow: 0 0 12px 2px #1fc79a8c;
+  will-change: opacity;
   animation: dl-glow 2.6s ease-in-out infinite;
   pointer-events: none;
 }
-@keyframes dl-flow { to { --dl-angle: 360deg; } }
+@keyframes dl-flow { to { transform: rotate(360deg); } }
+@keyframes dl-flow-pulse {
+  0%, 100% { opacity: .72; }
+  50% { opacity: 1; }
+}
 @keyframes dl-glow {
-  0%, 100% { opacity: .55; }
+  0%, 100% { opacity: .52; }
   50% { opacity: 1; }
 }
 :is(.dl-reduced-motion, .pt-reduced-motion) .dl-card.dl-affordable:not(.dl-inspected-slot)::after {
@@ -1229,16 +1233,27 @@
 }
 .dl-workbench.is-mine,
 .pt-bottom.is-mine > .dl-sample {
+  position: relative;
   border-color: #d39b3a;
   box-shadow:
     inset 0 1px 1px #fff4d9,
     0 0 0 1px #e9c06a,
-    0 0 16px #f0b84a66;
+    0 0 10px #f0b84a48;
+}
+.dl-workbench.is-mine::after,
+.pt-bottom.is-mine > .dl-sample::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 2px #f0c15c, 0 0 22px #f5bd4d96;
+  pointer-events: none;
+  will-change: opacity;
   animation: dl-bench-breathe 2.4s ease-in-out infinite;
 }
 @keyframes dl-bench-breathe {
-  0%, 100% { box-shadow: inset 0 1px 1px #fff4d9, 0 0 0 1px #e9c06a, 0 0 10px #f0b84a4d; }
-  50% { box-shadow: inset 0 1px 1px #fff4d9, 0 0 0 2px #f0c15c, 0 0 24px #f5bd4da0; }
+  0%, 100% { opacity: .28; }
+  50% { opacity: 1; }
 }
 .dl-reserves, .dl-sample {
   min-width: 0;
@@ -1522,8 +1537,9 @@
   animation-name: dl-panel-fade-only;
   animation-duration: 140ms;
 }
-:is(.dl-reduced-motion, .pt-reduced-motion) :is(.dl-workbench.is-mine, .pt-bottom.is-mine > .dl-sample) {
+:is(.dl-reduced-motion, .pt-reduced-motion) :is(.dl-workbench.is-mine::after, .pt-bottom.is-mine > .dl-sample::after) {
   animation: none;
+  opacity: .55;
 }
 @keyframes dl-panel-fade-only {
   from { opacity: 0; }

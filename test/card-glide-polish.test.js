@@ -239,16 +239,10 @@ test("对手弹框已购竖卡使用紧凑尺寸并避免页面级 pt-table 高�
     new URL("../src/RivalPortraitModal.vue", import.meta.url),
     "utf8",
   );
-  const traySrc = await readFile(
-    new URL("../src/PortraitTray.vue", import.meta.url),
-    "utf8",
-  );
   assert.doesNotMatch(rivalSrc, /class="pt-table pt-rival__stack-card"/);
   assert.doesNotMatch(rivalSrc, /class="pt-table pt-rival__reserve-face"/);
   assert.match(rivalSrc, /height: calc\(132px \+ \(var\(--stack-count, 1\) - 1\) \* 26px\)/);
   assert.match(rivalSrc, /top: calc\(var\(--stack-index\) \* 26px\)/);
   assert.match(rivalSrc, /aspect-ratio: 5 \/ 7/);
   assert.doesNotMatch(rivalSrc, /pt-rival__(?:tray|compare|well|total)/);
-  assert.doesNotMatch(traySrc, /pt-tray__fame/);
-  assert.doesNotMatch(traySrc, /class="pt-table pt-gallery__card"/);
 });

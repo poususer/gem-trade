@@ -50,7 +50,7 @@
   overflow: hidden;
   background:
     linear-gradient(90deg, #f8ead450, #f7efdfdd 8% 92%, #f0dbb699),
-    url("/window/canal.webp") left top / auto 115vh fixed repeat-x;
+    url("/window/canal.webp") left top / auto 115vh repeat-x;
   color: var(--pt-ink);
   color-scheme: light;
   font: 13px/1.25 "Microsoft YaHei", sans-serif;

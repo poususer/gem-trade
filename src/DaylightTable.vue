@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { playCue, gemCue, unlock } from "./audio";
 import DaylightCardFace from "./DaylightCardFace.vue";
 import CardBackArt from "./CardBackArt.vue";
 import { nobleArtUrl } from "./table-art";
@@ -9,8 +8,22 @@ import TableMenu from "./TableMenu.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import GameTableSheet, { type TableSheet } from "./GameTableSheet.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
+import {
+  GEM_IMAGES as gemImages,
+  GOLD,
+  calculateCardPayment as calculatePayment,
+  canAffordCard,
+  captureDishButtonRects,
+  cloneCardNodeForGlide as cloneCardForGlide,
+  playCardGlideCue,
+  playDishCueSound,
+  playGemLandCue,
+  runDishFlipAnimation,
+  sumCounts as sum,
+  triggerDishLandingEffect,
+} from "./table-shared";
 import { colors, labels, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat } from "./types";
-import { REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim";
+import { REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim/types";
 import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
 import { StagedMarketTracker } from "./anim/queue";
 import type { AnchorBox, PlaybackContext, TransitionEvent } from "./anim/types";
@@ -103,14 +116,10 @@ defineSlots<{
   "dish-stone"(props: { color: number; index: number }): unknown;
 }>();
 
-const gemImages = ["ruby", "sapphire", "emerald", "moonstone", "amethyst", "gold"]
-  .map((name) => `/gems/${name}.png`);
 const shownTiers = [2, 1, 0];
 const shownSlots = [0, 1, 2, 3];
 const reserveSlots = [0, 1, 2] as const;
 const dishSlots = [0, 1, 2] as const;
-const GOLD = 5;
-const sum = (counts: readonly number[]) => counts.reduce((total, count) => total + count, 0);
 const game = computed(() => props.room.game);
 const player = computed(() => game.value?.players[props.room.me]);
 const reserved = computed(() => player.value?.reserve ?? []);
@@ -174,8 +183,16 @@ const returnPhase = computed(() => isMyTurn.value && !isAway.value && game.value
 const noblePhase = computed(() => isMyTurn.value && !isAway.value && game.value?.phase === "goal");
 const overflow = computed(() => Math.max(0, sum(player.value?.chips ?? []) - 10));
 
+const actionMap = computed(() => {
+  const map = new Map<string, Action>();
+  for (const action of moves.value) {
+    if (action.target) map.set(`${action.type}:${action.target}`, action);
+    else if (action.type === "blind" && action.t != null) map.set(`blind:${action.t}`, action);
+  }
+  return map;
+});
 function actionFor(type: string, target: string) {
-  return moves.value.find((action) => action.type === type && action.target === target);
+  return actionMap.value.get(`${type}:${target}`);
 }
 
 function act(action?: Action, adviceId?: string) {
@@ -243,7 +260,7 @@ const reserveAction = computed(() => {
 });
 
 function blindActionFor(tier: number) {
-  return moves.value.find(({ type, t }) => type === "blind" && t === tier);
+  return actionMap.value.get(`blind:${tier}`);
 }
 
 function canBlind(tier: number) {
@@ -281,20 +298,7 @@ function blindReserve(tier: number, event: MouseEvent) {
 const blindReserveLabel = computed(() => formatBlindReserveLabel(game.value?.bank[GOLD] ?? 0));
 
 const payment = computed(() => selectedCard.value && player.value ? calculatePayment(selectedCard.value, player.value) : null);
-
-function calculatePayment(card: Card, buyer: Player) {
-  const discounts = card.cost.map((price, color) => Math.min(price, buyer.bonus[color] ?? 0));
-  const payable = card.cost.map((price, color) => price - discounts[color]);
-  const stones = payable.map((amount, color) => Math.min(amount, buyer.chips[color] ?? 0));
-  const gaps = payable.map((amount, color) => amount - stones[color]);
-  const goldRequired = sum(gaps);
-  const gold = Math.min(goldRequired, buyer.chips[GOLD] ?? 0);
-  return { discounts, stones, gaps, gold, missing: goldRequired - gold };
-}
-
-function canAfford(card: Card) {
-  return !!player.value && calculatePayment(card, player.value).missing === 0;
-}
+const canAfford = (card: Card) => canAffordCard(card, player.value);
 
 const shortage = computed(() => {
   const bill = payment.value;
@@ -487,30 +491,7 @@ function removeReturningSlot(key: string) {
   }
 }
 
-/**
- * 纸牌滑行音效：每张牌的一次滑行只响一次（文件内已含滑行摩擦 + 落台纸拍），
- * 双向切牌时上滑与下滑错开 35ms，轻柔交错不爆音。
- */
-function playCardGlide(direction: "down" | "up", delay = 0) {
-  if (props.muted || typeof AudioContext === "undefined") return;
-  unlock();
-  playCue(direction === "down" ? "card-glide-down" : "card-glide-up", {
-    muted: props.muted,
-    delay,
-  });
-}
-
-function cloneCardForGlide(source: HTMLElement): HTMLElement {
-  const clone = source.cloneNode(true) as HTMLElement;
-  clone.classList.remove("dl-inspected-slot");
-  clone.classList.add("dl-card-ghost");
-  clone.removeAttribute("data-card-slot");
-  clone.removeAttribute("data-fly-anchor");
-  clone.removeAttribute("aria-pressed");
-  clone.removeAttribute("style");
-  clone.querySelector(".dl-slot-label")?.remove();
-  return clone;
-}
+const playCardGlide = (direction: "down" | "up", delay = 0) => playCardGlideCue(props.muted, direction, delay);
 
 function hijackFlight(key: string): { rect: DOMRect; clone: HTMLElement } | null {
   const existing = activeCardFlights.get(key);
@@ -786,120 +767,20 @@ function pickBlock(color: number) {
   });
 }
 
-const GEM_TINTS = ["#e04b63", "#4a88e0", "#3fb98c", "#cfe0f4", "#b07ae0", "#f0c451"] as const;
 const pickFlights = new Map<HTMLElement, Animation>();
 const pendingDishReveals = new Set<() => void>();
 const dishRipples = new Set<HTMLElement>();
-
-/** 宝石落入称量盘：按颜色材质 + 槽位序号音阶递增（每颗只响一次）。 */
-function playGemLand(color: number, slot: number) {
-  if (props.muted || typeof AudioContext === "undefined") return;
-  unlock();
-  gemCue(color, slot, { muted: props.muted });
-}
-
-/** 撤回 / 清空称量盘。 */
-function playDishCue(cue: "dish-return" | "dish-clear") {
-  if (props.muted || typeof AudioContext === "undefined") return;
-  unlock();
-  playCue(cue, { muted: props.muted });
-}
-
+const playGemLand = (color: number, slot: number) => playGemLandCue(props.muted, color, slot);
+const playDishCue = (cue: "dish-return" | "dish-clear") => playDishCueSound(props.muted, cue);
 function revealPendingDishGems() {
   for (const reveal of [...pendingDishReveals]) reveal();
   pendingDishReveals.clear();
 }
-
-function triggerDishLanding(dishButton: HTMLElement | null, color: number) {
-  if (!dishButton || !dishButton.isConnected) return;
-  const reduced = props.animationStyle === "reduced" || prefersReducedMotion();
-  const tint = GEM_TINTS[color] ?? GEM_TINTS[0];
-
-  if (!reduced && typeof dishButton.animate === "function") {
-    dishButton.animate(
-      [
-        { offset: 0, transform: "translateY(0) scale(1)" },
-        { offset: 0.28, transform: "translateY(3px) scale(0.88)" },
-        { offset: 0.65, transform: "translateY(-2px) scale(1.08)" },
-        { offset: 1, transform: "translateY(0) scale(1)" },
-      ],
-      { duration: 280, easing: "cubic-bezier(0.34, 1.56, 0.64, 1)" },
-    );
-  }
-
-  const ring = document.createElement("span");
-  ring.className = `dl-dish-ripple${reduced ? " dl-dish-ripple--soft" : ""}`;
-  ring.setAttribute("aria-hidden", "true");
-  ring.style.setProperty("--dl-ripple-tint", tint);
-  dishButton.append(ring);
-  dishRipples.add(ring);
-  const cleanup = () => {
-    ring.remove();
-    dishRipples.delete(ring);
-  };
-  if (typeof ring.animate === "function") {
-    const anim = ring.animate(
-      reduced
-        ? [
-            { offset: 0, opacity: 0, transform: "translate(-50%, -50%) scale(0.7)" },
-            { offset: 0.35, opacity: 0.85, transform: "translate(-50%, -50%) scale(1.05)" },
-            { offset: 1, opacity: 0, transform: "translate(-50%, -50%) scale(1.22)" },
-          ]
-        : [
-            { offset: 0, opacity: 0, transform: "translate(-50%, -50%) scale(0.4)" },
-            { offset: 0.22, opacity: 0.92, transform: "translate(-50%, -50%) scale(0.86)" },
-            { offset: 1, opacity: 0, transform: "translate(-50%, -50%) scale(1.55)" },
-          ],
-      {
-        duration: reduced ? 300 : 420,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        fill: "both",
-      },
-    );
-    anim.finished.catch(() => undefined).finally(cleanup);
-  } else {
-    setTimeout(cleanup, 360);
-  }
-}
-
-function captureDishRects(excludeId?: number): Map<number, DOMRect> {
-  const rects = new Map<number, DOMRect>();
-  if (!pan.value) return rects;
-  const buttons = pan.value.querySelectorAll<HTMLElement>("button[data-dish-id]");
-  for (let i = 0; i < buttons.length; i++) {
-    const btn = buttons[i];
-    const id = Number(btn.dataset.dishId);
-    if (!Number.isFinite(id) || id === excludeId) continue;
-    const rect = btn.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) rects.set(id, rect);
-  }
-  return rects;
-}
-
+const triggerDishLanding = (dishButton: HTMLElement | null, color: number) =>
+  triggerDishLandingEffect(dishButton, color, isReducedMotion.value, dishRipples);
+const captureDishRects = (excludeId?: number) => captureDishButtonRects(pan.value, excludeId);
 function animateDishFlip(prevRects: Map<number, DOMRect>) {
-  if (!pan.value || prevRects.size === 0) return;
-  const buttons = pan.value.querySelectorAll<HTMLElement>("button[data-dish-id]");
-  const reduced = isReducedMotion.value;
-  for (let i = 0; i < buttons.length; i++) {
-    const btn = buttons[i];
-    const id = Number(btn.dataset.dishId);
-    const prev = prevRects.get(id);
-    if (!prev || typeof btn.animate !== "function") continue;
-    const next = btn.getBoundingClientRect();
-    const dx = prev.left - next.left;
-    const dy = prev.top - next.top;
-    if (Math.hypot(dx, dy) < 0.5) continue;
-    btn.animate(
-      [
-        { transform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)` },
-        { transform: "translate3d(0, 0, 0)" },
-      ],
-      {
-        duration: reduced ? 190 : 260,
-        easing: CARD_GLIDE_EASING,
-      },
-    );
-  }
+  runDishFlipAnimation(pan.value, prevRects, isReducedMotion.value);
 }
 
 async function pick(color: number, event: MouseEvent) {
