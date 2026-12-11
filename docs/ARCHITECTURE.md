@@ -9,7 +9,7 @@
 
 - `app.js`：Node HTTP/WebSocket 入口。负责 `dist/` 静态资源、`/room` 房态广播、建房/加入/重连、房主迁移、AI 回合调度、早退与重开；同时向客户端下发 `inviteOrigin`。
 - `game.js`：服务端权威规则。构建并洗牌 90 张发展牌，生成贵族池，按人数配置宝石池，处理拿取、购买、预留、归还、贵族与终局；为每次合法行动生成 `TransitionEvent`。
-- `models.js`：模型供应商配置、连接探测、推断请求、错误脱敏与可选持久化；兼容 Ollama、百炼 OpenAI 兼容接口和内置规则 AI。
+- `models.js`：模型供应商配置、连接探测、推断请求、错误脱敏与可选持久化；兼容 Ollama、百炼 OpenAI 兼容接口和内置规则 AI。流式推理带首包、空闲与总时限，合法动作一到即收口；Ollama 思考轮不叠加 `format` 约束，百炼思考轮以 `max_tokens` 与 `thinking_budget` 限制推理长度。
 - `config-api.js`：`/api/model-config` 与刷新接口的访问控制、JSON 读取和统一错误响应。
 - `ai-strategy.js`、`rule-bot.js`：策略目录、规则 AI 与座位命名。
 - `env.js`：本地配置文件的读取与安全写入辅助；不向浏览器暴露真实密钥。

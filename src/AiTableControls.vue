@@ -57,7 +57,7 @@ const canAdvise = computed(() => canControl.value && !human.value?.away &&
   <section v-if="human && (!room.game?.done || preview)" class="ai-table-controls" aria-label="AI 参谋与托管">
     <h2>AI 参谋 &amp; 托管</h2>
     <template v-if="!room.game?.done">
-      <ThemeDropdown label="AI 引擎" :placeholder="ruleLabel" :groups="groups"
+      <ThemeDropdown label="AI 引擎" tone="walnut" :placeholder="ruleLabel" :groups="groups"
         :value="engine ? `${engine.provider}:${engine.model}` : 'builtin'"
         :disabled="!canControl || human.away" @choose="choose" />
       <div class="ai-table-actions">

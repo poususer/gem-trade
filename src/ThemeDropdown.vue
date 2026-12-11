@@ -9,6 +9,7 @@ const props = defineProps<{
   value?: string;
   selected?: string[];
   disabled?: boolean;
+  tone?: "parchment" | "walnut";
 }>();
 const emit = defineEmits<{ choose: [value: string]; toggle: [value: string] }>();
 const id = useId();
@@ -178,7 +179,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="theme-dropdown" :class="{ 'is-open': open }" @keydown="navigate">
+  <div
+    ref="root"
+    class="theme-dropdown"
+    :class="{ 'is-open': open }"
+    :data-tone="tone ?? 'parchment'"
+    @keydown="navigate"
+  >
     <button
       ref="trigger"
       type="button"
@@ -197,6 +204,7 @@ onBeforeUnmount(() => {
         :id="id"
         ref="panel"
         class="theme-dropdown-panel"
+        :data-tone="tone ?? 'parchment'"
         role="group"
         :aria-label="label"
         :style="panelStyle"

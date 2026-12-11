@@ -342,15 +342,6 @@ body:has(.daylight-lobby) {
   gap: 8px;
 }
 
-.invitation-setting select {
-  min-width: 0;
-  max-width: 100%;
-  min-height: 36px;
-  padding: 4px 8px;
-  border: 1px solid;
-  border-radius: 6px;
-}
-
 .invitation-label {
   font-weight: 700;
 }

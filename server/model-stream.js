@@ -1,6 +1,15 @@
 const maxOutput = 256 * 1024;
 const invalidResponse = () => Error("模型接口返回了非 JSON 响应");
 
+function stallError(ms, first = false) {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  const error = Error(first
+    ? `模型流式响应 ${seconds} 秒内未开始返回`
+    : `模型流式响应停滞超过 ${seconds} 秒`);
+  error.name = "TimeoutError";
+  return error;
+}
+
 function parseFrame(text) {
   if (text.length > maxOutput) throw Error("模型单条响应过长");
   try {
@@ -10,42 +19,85 @@ function parseFrame(text) {
   }
 }
 
-async function* responseLines(body) {
+// A stalled provider must fail fast instead of holding the room until the
+// whole-request timeout fires. Every read is raced against an idle deadline.
+async function* responseLines(body, { idleMs, firstByteMs = idleMs }) {
+  if (!body) throw invalidResponse();
   const decoder = new TextDecoder();
+  const reader = body.getReader();
   let pending = "";
-  for await (const bytes of body) {
-    pending += decoder.decode(bytes, { stream: true });
-    const lines = pending.split("\n");
-    pending = lines.pop();
-    for (const line of lines) yield line.replace(/\r$/, "");
-    if (pending.length > maxOutput) throw Error("模型单条响应过长");
+  let timer;
+  let first = true;
+  const read = () => new Promise((resolve, reject) => {
+    const isFirst = first;
+    const limit = isFirst ? firstByteMs : idleMs;
+    first = false;
+    timer = setTimeout(() => reject(stallError(limit, isFirst)), limit);
+    reader.read().then(resolve, reject);
+  });
+  try {
+    while (true) {
+      const { value, done } = await read().finally(() => clearTimeout(timer));
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop();
+      for (const line of lines) yield line.replace(/\r$/, "");
+      if (pending.length > maxOutput) throw Error("模型单条响应过长");
+    }
+    pending += decoder.decode();
+    if (pending) yield pending.replace(/\r$/, "");
+  } finally {
+    clearTimeout(timer);
+    // Breaking out early (legal action already parsed) closes the socket now.
+    try {
+      await reader.cancel();
+    } catch {}
   }
-  pending += decoder.decode();
-  if (pending) yield pending.replace(/\r$/, "");
 }
 
-async function* responseFrames(response) {
+async function readWholeResponse(response, limits) {
+  let text = "";
+  for await (const line of responseLines(response.body, limits)) text += line + "\n";
+  return parseFrame(text);
+}
+
+async function* responseFrames(response, limits) {
   const type = response.headers.get("content-type") ?? "";
   const sse = type.includes("text/event-stream");
   if (!sse && !type.includes("ndjson")) {
-    yield parseFrame(await response.text());
+    yield await readWholeResponse(response, limits);
     return;
   }
 
   let event = "";
-  for await (const line of responseLines(response.body)) {
+  for await (const line of responseLines(response.body, limits)) {
     if (!sse) {
       if (line.trim()) yield parseFrame(line);
     } else if (line.startsWith("data:")) {
-      event += line.slice(5).replace(/^ /, "") + "\n";
-      if (event.length > maxOutput) throw Error("模型单条响应过长");
+      const payload = line.slice(5).replace(/^ /, "");
+      if (payload.trim() === "[DONE]") return;
+      if (event) {
+        // Continuation of a multi-line data event.
+        event += payload;
+        if (event.length > maxOutput) throw Error("模型单条响应过长");
+        continue;
+      }
+      // OpenAI-compatible providers normally send one complete JSON per `data:`
+      // line. Parse it immediately so a missing blank separator cannot buffer
+      // the whole stream until the socket closes.
+      try {
+        yield JSON.parse(payload);
+      } catch {
+        event = payload;
+        if (event.length > maxOutput) throw Error("模型单条响应过长");
+      }
     } else if (!line && event) {
-      if (event.trim() === "[DONE]") return;
       yield parseFrame(event);
       event = "";
     }
   }
-  if (event && event.trim() !== "[DONE]") yield parseFrame(event);
+  if (event) yield parseFrame(event);
 }
 
 function trailingPrefixLength(text, token) {
@@ -77,7 +129,9 @@ function splitThinkTags(emit) {
   };
 }
 
-export async function readModelOutput(response, { local, onDelta, redact, key }) {
+export async function readModelOutput(response, {
+  local, onDelta, redact, key, idleMs = 15000, firstByteMs = 45000, stopWhen,
+}) {
   let thinking = "", content = "";
   const pending = { thinking: "", content: "" };
   // Retain partial key prefixes until the next fragment so a split key never reaches the client.
@@ -97,7 +151,7 @@ export async function readModelOutput(response, { local, onDelta, redact, key })
     forward(isThinking ? "thinking" : "content", text);
   };
   const consumeContent = local ? splitThinkTags(emit) : (text) => emit(false, text);
-  for await (const frame of responseFrames(response)) {
+  for await (const frame of responseFrames(response, { idleMs, firstByteMs })) {
     if (frame?.error) throw Error(redact(frame.error.message ?? frame.error));
     const choice = frame?.choices?.[0];
     const message = local ? frame?.message : choice?.delta ?? choice?.message;
@@ -105,6 +159,10 @@ export async function readModelOutput(response, { local, onDelta, redact, key })
     if (typeof reasoning === "string") emit(true, reasoning);
     if (typeof message?.content === "string") consumeContent(message.content);
     if (local && frame?.done === true) break;
+    // The finish marker is the last content-bearing frame: settle without
+    // waiting for [DONE] or a keep-alive connection to close.
+    if (!local && choice?.finish_reason) break;
+    if (stopWhen?.(content, thinking)) break;
   }
   consumeContent("", true);
   forward("thinking", "", true);

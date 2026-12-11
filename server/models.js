@@ -13,6 +13,10 @@ import {
 loadEnv();
 const env = process.env;
 
+const modelTimeoutMs = Math.max(2000, Number(env.MODEL_TIMEOUT_MS) || 90000);
+const modelStreamIdleMs = Math.max(200, Number(env.MODEL_STREAM_IDLE_MS) || 15000);
+const modelStreamFirstByteMs = Math.max(200, Number(env.MODEL_STREAM_FIRST_BYTE_MS) || 45000);
+
 const strategyDirectives = {
   均衡自适应: "全场最高分低于6且自己的折扣少于5时，优先买低价折扣牌并铺垫最近的贵族。中期兼顾声望、折扣与贵族进度，取石服务最快可买的目标。全场最高分达到10或自己达到11时，集中筹码买高分牌或拿贵族，尽快冲到15声望。",
   折扣引擎: "前期优先买便宜的一档折扣牌，即使是0声望也值得积累。取石优先凑最便宜的折扣牌，再考虑二三档牌里经常需要的颜色。折扣达到6后逐步提高声望优先级，利用折扣购买高分牌冲到15声望。",
@@ -440,42 +444,64 @@ export async function decide(game, seat, profile, signal, onDelta) {
     { role: "user", content: JSON.stringify(state) },
   ];
   const local = config.kind === "ollama";
-  const timeout = AbortSignal.timeout(120000);
-  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const request = (stream, thinking) => fetch(
-    local ? config.url + "/api/chat" : config.url + "/chat/completions",
-    {
-      method: "POST",
-      signal: requestSignal,
-      headers: {
-        "Content-Type": "application/json",
-        ...(config.key ? { Authorization: "Bearer " + config.key } : {}),
-      },
-      body: JSON.stringify(
-        {
-          model, messages, stream,
-          ...(local
-            ? { format: schema, options: { num_predict: thinking ? 4096 : 96 } }
-            : {}),
-          ...(thinking ? (local ? { think: true } : { enable_thinking: true }) : {}),
+  const actionIds = new Set(options.map((action) => action.id));
+  const hasAction = (text) => {
+    if (typeof text !== "string" || !text.includes("}")) return false;
+    return actionIds.has(extractAction(text));
+  };
+  const request = (state) => {
+    const timeout = AbortSignal.timeout(modelTimeoutMs);
+    return fetch(
+      local ? config.url + "/api/chat" : config.url + "/chat/completions",
+      {
+        method: "POST",
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        headers: {
+          "Content-Type": "application/json",
+          ...(config.key ? { Authorization: "Bearer " + config.key } : {}),
         },
-      ),
-    },
-  );
-  let stream = true, thinkingEnabled = true;
-  let response = await request(stream, thinkingEnabled);
-  while (!response.ok) {
+        body: JSON.stringify(
+          {
+            model, messages, stream: state.stream,
+            ...(local
+              ? {
+                  ...(state.thinking ? { think: true } : {}),
+                  // Ollama constrains structured output from the first token,
+                  // which fights the thinking pass; parse and validate instead.
+                  ...(state.thinking ? {} : { format: schema }),
+                  options: { num_predict: state.thinking ? 1536 : 128 },
+                }
+              : {
+                  ...(state.thinking ? { enable_thinking: true } : {}),
+                  // Bound the reasoning pass so a chatty model cannot hold the
+                  // seat open until the whole-request timeout.
+                  max_tokens: state.thinking ? 2048 : 256,
+                  ...(state.thinking && state.budgeted ? { thinking_budget: 1024 } : {}),
+                }),
+          },
+        ),
+      },
+    );
+  };
+  const mode = { stream: true, thinking: true, budgeted: !local };
+  let response = await request(mode);
+  for (let fallback = 0; !response.ok; fallback++) {
     const error = await httpError(response);
-    if (![400, 422, 501].includes(response.status)) throw error;
-    if (thinkingEnabled && /think|reasoning|思考/i.test(error.message)) thinkingEnabled = false;
-    else if (stream && /stream|流式/i.test(error.message)) {
-      stream = false;
-      thinkingEnabled = false;
+    if (![400, 422, 501].includes(response.status) || fallback >= 3) throw error;
+    if (!local && mode.thinking && mode.budgeted && /thinking_budget|budget/i.test(error.message))
+      mode.budgeted = false;
+    else if (mode.thinking && /think|reasoning|思考/i.test(error.message))
+      mode.thinking = false;
+    else if (mode.stream && /stream|流式/i.test(error.message)) {
+      mode.stream = false;
+      mode.thinking = false;
     } else throw error;
-    response = await request(stream, thinkingEnabled);
+    response = await request(mode);
   }
   const { content, thinking } = await readModelOutput(response, {
     local, onDelta, redact: redactModelError, key: config.key,
+    idleMs: modelStreamIdleMs, firstByteMs: modelStreamFirstByteMs,
+    stopWhen: (text, reasoning) => hasAction(text) || hasAction(reasoning),
   });
   const choice = extractAction(content) || extractAction(thinking);
   if (!options.some((action) => action.id === choice))

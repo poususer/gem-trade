@@ -24,6 +24,8 @@ test("百炼请求流式思考并兼容非流式 JSON 回包", async (t) => {
     assert.ok(!Object.hasOwn(board, "transitions"));
     assert.equal(request.stream, true);
     assert.equal(request.enable_thinking, true);
+    assert.equal(request.max_tokens, 2048);
+    assert.equal(request.thinking_budget, 1024);
     assert.equal(params.headers.Authorization, "Bearer " + fixtureKey);
     if (request.model === "glm-5.4") {
       return Response.json({
@@ -91,7 +93,9 @@ test("Ollama 从 NDJSON 接收 thinking、跨帧 think 标签和最终动作", a
     const request = JSON.parse(params.body);
     assert.equal(request.stream, true);
     assert.equal(request.think, true);
-    assert.ok(request.format.properties.action.enum.includes(id));
+    // Ollama 的 format 从首 token 起约束输出，会与思考过程冲突；思考轮只靠提示词与动作白名单收口。
+    assert.ok(!Object.hasOwn(request, "format"));
+    assert.equal(request.options.num_predict, 1536);
     const line = (message) => JSON.stringify({ message });
     return streamResponse("application/x-ndjson", [
       line({ thinking: "准备" }), line({ content: "<th" }),

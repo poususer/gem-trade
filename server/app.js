@@ -139,6 +139,11 @@ function pushThought(r, thought, delta = "") {
   });
 }
 
+function timeoutMessage(error) {
+  const message = redactModelError(error.message || "");
+  return /[\u4e00-\u9fa5]/.test(message) ? message : "模型响应超时";
+}
+
 function beginThought(r, kind, model) {
   const { turn: seat, round, seq, players } = r.game;
   const thought = {
@@ -307,7 +312,7 @@ function runInference(r, attempts = 0) {
       if (!active()) return;
       r.aiFault = {
         seatIndex, seq, provider: profile.provider, model,
-        message: error.name === "TimeoutError" ? "请求超时"
+        message: error.name === "TimeoutError" ? timeoutMessage(error)
           : thought.privateThinking ? "模型决策失败" : redactModelError(error.message),
         failedAt: Date.now(), attempts: attempts + 1, retrying: false,
       };
@@ -345,7 +350,8 @@ function adviseTurn(r, seat, m) {
     })
     .catch((error) => {
       if (r.advisor !== advisor) return;
-      finishThought(r, thought, null, error.name === "TimeoutError" ? "参谋请求超时。" : "参谋请求失败。");
+      finishThought(r, thought, null, error.name === "TimeoutError"
+        ? timeoutMessage(error) : "参谋请求失败。");
     })
     .finally(() => {
       if (r.advisor !== advisor) return;

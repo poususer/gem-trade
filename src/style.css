@@ -758,24 +758,6 @@ textarea {
   font-weight: 600;
 }
 
-.offlineCascade {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  gap: 8px;
-}
-
-.offlineCascade select,
-.compactSelect {
-  padding: 6px 9px;
-  border-radius: 6px;
-  font-size: 12px;
-}
-
-.compactSelect {
-  width: auto;
-  min-width: 124px;
-}
-
 .subtleBtn,
 .dangerGhostBtn {
   padding: 0.42rem 0.8rem;
@@ -1214,10 +1196,6 @@ input.theme-check[type="checkbox"]:disabled { opacity: .6; cursor: default; }
 
   .apiTabs {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .offlineCascade {
-    grid-template-columns: 1fr;
   }
 
   .launchActions {

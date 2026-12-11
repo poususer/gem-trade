@@ -171,9 +171,9 @@ async function startServer(t, prompts) {
       res.end(JSON.stringify({ models: [{ name: "strategy-fixture" }] }));
       return;
     }
-    const { messages, format } = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
+    const { messages } = JSON.parse(Buffer.concat(await Array.fromAsync(req)));
     prompts.push(messages[0].content);
-    const action = format.properties.action.enum[0];
+    const action = JSON.parse(messages[1].content).actions[0][0];
     res.end(JSON.stringify({ message: { content: JSON.stringify({ action }) } }));
   }).listen(0, "127.0.0.1");
   t.after(() => {
