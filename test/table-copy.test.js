@@ -40,6 +40,12 @@ test("牌桌文案区分有金、无金、预留满、空牌堆和阶段限制",
   assert.equal(copy.formatSeatStatus({ kind: "ai", name: "规则AI" }), "");
   assert.equal(copy.formatSeatStatus({ kind: "human", name: "玩家", online: true, away: true }), "AI 托管");
   assert.equal(copy.formatSeatStatus({ kind: "human", name: "玩家", online: false, away: false }), "离线");
+  assert.equal(copy.formatNobleRequirement(0, 0, 3), "红晶发展牌 · 已购 0 / 需 3 张");
+  assert.equal(copy.formatNobleRequirement(1, 2, 3), "蓝晶发展牌 · 已购 2 / 需 3 张");
+  assert.equal(
+    copy.NOBLE_TIP,
+    "集齐以下已购发展牌提供的永久折扣（不消耗宝石筹码），回合结束时该贵族自动来访并赠予 3 点声望。",
+  );
 });
 
 test("横竖版对牌堆、称量盘、规则、贵族和结算使用同一套文案绑定", async () => {
@@ -102,7 +108,7 @@ test("横竖版共用菜单、房主二次确认及对手详情，并移除可�
   const [horizontal, portrait, menu, css, sheet] = await Promise.all(
     ["DaylightTable.vue", "PortraitTable.vue", "TableMenu.vue", "style.css", "GameTableSheet.vue"].map(fromSource),
   );
-  const menuBinding = (source) => source.match(/<TableMenu[\s\S]*?\/>/)?.[0].replace(/\r?\n\s+/g, "\n");
+  const menuBinding = (source) => source.match(/<TableMenu\b([\s\S]*?)\s*\/?>/)?.[1].replace(/\r?\n\s+/g, "\n");
   assert.ok(menuBinding(horizontal));
   assert.equal(menuBinding(horizontal), menuBinding(portrait));
   for (const table of [horizontal, portrait]) {
@@ -156,6 +162,22 @@ test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省�
   assert.match(html, /src="\/window\/noble-g0.webp"/);
   assert.match(html, /src="\/window\/noble-g5.webp"/);
   assert.doesNotMatch(html, /筹码|pt-rival__compare/);
+
+  const detail = (seat, meSeat, thoughts, plan) => renderToString(createSSRApp(RivalDetail, {
+    rivals: [{ seat: 1, player }], activeSeat: 1, meScore: 2, seatName: () => "席位",
+    seatStatus: () => "", gemImages: ["/gem.png"], seat, meSeat, thoughts, plan,
+  }));
+  const decision = { id: "advisor", round: 1, kind: "advisor", model: "rule-bot", status: "done",
+    thinking: "先补红晶", summary: "补齐缺口", actionLabel: "取红晶", plan: "守住贵族路线" };
+  const collapsed = await detail({ kind: "human" }, 1, [decision], "守住贵族路线");
+  assert.match(collapsed, /AI 思考记录[\s\S]*第 1 轮 · AI 参谋[\s\S]*取红晶[\s\S]*便签：守住贵族路线/);
+  assert.match(collapsed, /当前战略计划[\s\S]*守住贵族路线/);
+  assert.doesNotMatch(collapsed, /建议动作|补齐缺口|先补红晶/);
+  const streaming = { ...decision, status: "streaming", actionLabel: null, summary: "", plan: "" };
+  assert.match(await detail({ kind: "human" }, 1, [streaming]), /AI 思考记录[\s\S]*先补红晶/);
+  assert.doesNotMatch(await detail({ kind: "human" }, 1, []), /AI 思考记录/);
+  assert.doesNotMatch(await detail({ kind: "ai", provider: "builtin" }, 0, [decision]), /AI 思考记录/);
+  assert.match(await detail({ kind: "ai", provider: "ollama" }, 0, []), /AI 思考记录[\s\S]*本局暂无思考记录/);
 });
 
 const { createNoticeQueue, noticesForRoom } = evaluateTypeScript(await fromSource("table-notices.ts"), {
@@ -275,7 +297,7 @@ test("牌桌事件和 App 统一使用蓝晶、红晶与翡翠三种模板", asy
       assert.ok(table.includes(`TABLE_COPY.notices.${trigger}`), trigger);
     }
   }
-  assert.equal(Array.from(app.matchAll(/@notice="notices.push"/g)).length, 2);
+  assert.equal(Array.from(app.matchAll(/@notice="notices.push"/g)).length, 3);
   assert.match(app, /<DaylightNotice :notice="activeNotice"/);
   for (const [kind, selector, animation] of [["turn", "tc-prism", "cSpin"], ["warn", "tc-glass", "cSlam"], ["hint", "tc-iris", "cIris"]]) {
     assert.ok(component.includes(`class="${selector}"`));
@@ -283,4 +305,46 @@ test("牌桌事件和 App 统一使用蓝晶、红晶与翡翠三种模板", asy
     assert.ok(css.includes(`.tw-${kind}`));
   }
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+});
+
+test("seat tray shows deep-thinking badge and turn halo", async () => {
+  const source = await fromSource("RivalSeatTray.vue");
+  const { descriptor, errors } = parse(source, { filename: "RivalSeatTray.vue" });
+  assert.deepEqual(errors, []);
+  const { content } = compileScript(descriptor, { id: "seat-tray-thinking", inlineTemplate: true });
+  const { default: SeatTray } = evaluateTypeScript(content, { "./types": types, "./table-copy": copy });
+  const props = {
+    seat: 1, name: "瀵规墜", statusText: "AI 鎵樼", active: true, thinking: true,
+    player: { chips: [2, 0, 0, 0, 0, 1], bonus: [0, 0, 0, 0, 0], bought: 0, score: 0, reserve: [] },
+    gemImages: types.colors.map(() => "/gem.png"),
+  };
+  const html = await renderToString(createSSRApp(SeatTray, props));
+  assert.match(html, /dl-seat-avatar[^"]*dl-avatar-turn/);
+  assert.match(html, /class="dl-seat-thinking"[^>]*><span class="dl-seat-thinking-spark">\u2726<\/span>\u6df1\u5ea6\u601d\u8003\u4e2d\u2026/);
+
+  const idle = await renderToString(createSSRApp(SeatTray, { ...props, active: false, thinking: false }));
+  assert.doesNotMatch(idle, /dl-seat-thinking|dl-avatar-turn/);
+
+  const [horizontal, portrait, css] = await Promise.all([
+    fromSource("DaylightTable.vue"),
+    fromSource("PortraitTable.vue"),
+    fromSource("daylight-table.css"),
+  ]);
+  for (const table of [horizontal, portrait]) {
+    assert.match(table, /function seatThinking\(seat: number\) \{\s*return props\.room\.aiThoughts\?\.\[seat\]\?\.some\(\(\{ status \}\) => status === "streaming"\) \?\? false;/s);
+    assert.match(table, /:active="!game\.done && game\.turn === entry\.seat"[\s\S]*?:thinking="seatThinking\(entry\.seat\)"/);
+  }
+  assert.match(css, /\.dl-avatar-turn::before \{[\s\S]*conic-gradient\([\s\S]*dl-flow 2\.6s linear infinite/);
+  assert.match(css, /\.dl-avatar-turn::after \{[^}]*box-shadow:[^}]*#1fc79a99[^}]*dl-glow 2\.6s ease-in-out infinite/);
+  assert.match(css, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-avatar-turn::before \{[\s\S]*animation: none;[\s\S]*border: 2px solid #0d8f6c;[\s\S]*-webkit-mask: none;/s);
+  assert.match(css, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-seat-thinking-spark \{[\s\S]*animation: none;[\s\S]*opacity: 1;/s);
+  assert.match(css, /\.dl-seat-thinking \{[^}]*position:\s*absolute;[^}]*transform:\s*translateY\(-30%\);/s);
+  assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-seat \{[^}]*overflow:\s*visible;/s);
+  assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-seat:has\(\.dl-seat-thinking\) \{\s*z-index:\s*4;/);
+  assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[^}]*grid-template-columns:\s*auto\s*minmax\(0,\s*1fr\);/s);
+  assert.match(css, /\.dl-noble-cameo \{[^}]*height:\s*100%;[^}]*aspect-ratio:\s*3 \/ 4;/s);
+  assert.match(css, /\.dl-noble-side \{[^}]*align-items:\s*flex-start;[^}]*justify-content:\s*flex-start;/s);
+  const portraitCss = await fromSource("portrait-table.css");
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble \{[^}]*grid-template-columns:\s*auto auto;[^}]*align-content:\s*center;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/s);
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble-side \{[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/s);
 });

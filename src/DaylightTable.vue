@@ -6,9 +6,10 @@ import CardBackArt from "./CardBackArt.vue";
 import { nobleArtUrl } from "./table-art";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import TableMenu from "./TableMenu.vue";
+import ThemeDropdown from "./ThemeDropdown.vue";
 import GameTableSheet, { type TableSheet } from "./GameTableSheet.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
-import { colors, labels, type Action, type Card, type ModelChoice, type Player, type Room, type Seat } from "./types";
+import { colors, labels, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat } from "./types";
 import { REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim";
 import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
 import { StagedMarketTracker } from "./anim/queue";
@@ -78,13 +79,11 @@ const props = withDefaults(defineProps<{
   connectionStatus?: string;
   animatePicks?: boolean;
   animationStyle?: AnimationStyleId;
-  animationContextLost?: boolean;
-  animationStatus?: string;
   isHost?: boolean;
 }>(), { animatePicks: true });
 const emit = defineEmits<{
-  act: [action: Action];
-  send: [frame: RescueFrame | { type: "away" | "back" }];
+  act: [action: Action, adviceId?: string];
+  send: [frame: RescueFrame];
   "open-config": [];
   "toggle-muted": [];
   restart: [];
@@ -99,6 +98,7 @@ const emit = defineEmits<{
   notice: [notice: TableNotice];
 }>();
 defineSlots<{
+  "ai-controls"(props: { inspect: () => void; executeAdvice: (thought: AiThought) => void }): unknown;
   "bank-stone"(props: { color: number; count: number; disabled: boolean }): unknown;
   "dish-stone"(props: { color: number; index: number }): unknown;
 }>();
@@ -139,6 +139,10 @@ function seatStatus(person?: Seat) {
   return formatSeatStatus(person);
 }
 
+function seatThinking(seat: number) {
+  return props.room.aiThoughts?.[seat]?.some(({ status }) => status === "streaming") ?? false;
+}
+
 const turnStatus = computed(() =>
   formatTurnStatus({
     online: props.online,
@@ -155,6 +159,11 @@ const turnStatus = computed(() =>
     phase: game.value?.phase,
   }),
 );
+const actionBusy = ref(false);
+watch([() => game.value?.gameId, () => game.value?.seq], () => { actionBusy.value = false; });
+watch([() => props.pending, () => props.online], ([pending, online]) => {
+  if (!pending || !online) actionBusy.value = false;
+});
 const actionBlock = computed(() => {
   if (!props.online || game.value?.done || fault.value || props.room.busy ||
       props.room.waitingSeat != null || !isMyTurn.value || isAway.value) return turnStatus.value;
@@ -169,17 +178,34 @@ function actionFor(type: string, target: string) {
   return moves.value.find((action) => action.type === type && action.target === target);
 }
 
-function act(action?: Action) {
-  if (!actionBlock.value && action && moves.value.some(({ id }) => id === action.id)) {
+function act(action?: Action, adviceId?: string) {
+  if (!actionBusy.value && !actionBlock.value && action && moves.value.some(({ id }) => id === action.id)) {
+    actionBusy.value = true;
     revealPendingDishGems();
-    emit("act", action);
+    if (adviceId) emit("act", action, adviceId);
+    else emit("act", action);
   }
+}
+
+function executeAdvice(thought: AiThought) {
+  const current = game.value;
+  if (!current || current.done || current.turn !== props.room.me ||
+      thought.round !== current.round || thought.seq !== current.seq || isAway.value ||
+      actionBlock.value) return;
+  const action = thought.actionId
+    ? moves.value.find(({ id }) => id === thought.actionId)
+    : undefined;
+  if (action) act(action, thought.id);
 }
 
 const rescueChoice = ref("");
 const modelKey = ({ provider, model }: ModelChoice) => JSON.stringify([provider, model]);
 const rescueOptions = computed(() => props.room.rescueModels.filter(({ provider, model }) =>
   provider !== "builtin" && (provider !== fault.value?.provider || model !== fault.value.model)));
+const rescueGroups = computed(() => [{ options: rescueOptions.value.map((choice) => ({
+  value: modelKey(choice),
+  label: labels[choice.provider] + " · " + choice.model,
+})) }]);
 const selectedModel = computed(() => rescueOptions.value.find((model) => modelKey(model) === rescueChoice.value));
 const rescueLocked = computed(() => !props.online || props.pending || props.room.busy || fault.value?.retrying);
 watch(() => [fault.value?.seq, fault.value?.provider, fault.value?.model].join("|"),
@@ -1176,7 +1202,6 @@ defineExpose({
         >{{ TABLE_COPY.layout.toPortrait }}</button>
         <TableMenu
           ref="menu"
-          :seat="mySeat"
           :online="online"
           :pending="pending"
           :muted="muted"
@@ -1184,15 +1209,20 @@ defineExpose({
           :is-host="isHost"
           :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
           :animation-style="animationStyle"
-          :animation-context-lost="animationContextLost"
-          :animation-status="animationStatus"
           @log="openSheet({ kind: 'log' })"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
-          @control="emit('send', { type: $event })"
           @restart="emit('restartImmediate')"
           @end="emit('endGame')"
-        />
+          @lobby="emit('restart')"
+        >
+          <template #ai-controls>
+            <slot name="ai-controls"
+              :inspect="() => openSheet({ kind: 'compare', seat: room.me })"
+              :execute-advice="executeAdvice"
+            />
+          </template>
+        </TableMenu>
       </div>
     </header>
 
@@ -1205,6 +1235,7 @@ defineExpose({
           :name="seatName(entry.seat)"
           :status-text="seatStatus(room.seats[entry.seat])"
           :active="!game.done && game.turn === entry.seat"
+          :thinking="seatThinking(entry.seat)"
           :player="entry.player"
           :gem-images="gemImages"
           :is-self="entry.seat === room.me"
@@ -1212,32 +1243,20 @@ defineExpose({
         />
       </section>
 
-      <div v-if="fault || room.waitingSeat != null" class="dl-notices">
-        <section v-if="fault || room.waitingSeat != null" class="dl-rescue" :aria-label="TABLE_COPY.rescue.ariaLabel">
-          <div class="dl-rescue-copy" role="status">
-            <template v-if="fault">
-              <strong>{{ TABLE_COPY.rescue.aiPaused(seatName(fault.seatIndex)) }}</strong>
-              <span>{{ TABLE_COPY.rescue.modelMeta(labels[fault.provider] || fault.provider, fault.model, fault.attempts) }}</span>
-              <p class="dl-rescue-reason">{{ fault.message }}</p>
-              <span v-if="fault.retrying">{{ TABLE_COPY.rescue.retrying }}</span>
-            </template>
-            <strong v-else-if="room.waitingSeat != null">{{ TABLE_COPY.rescue.waitingReconnect(seatName(room.waitingSeat)) }}</strong>
-            <span v-if="!isHost">{{ fault ? TABLE_COPY.rescue.waitHost : TABLE_COPY.rescue.hostCanRuleAi }}</span>
-          </div>
-          <div v-if="isHost" class="dl-rescue-actions">
+      <div v-if="isHost && (fault || room.waitingSeat != null)" class="dl-notices">
+        <section class="dl-rescue" :aria-label="TABLE_COPY.rescue.ariaLabel">
+          <div class="dl-rescue-actions">
             <template v-if="fault">
               <button type="button" :disabled="rescueLocked" @click="rescue('retry')">{{ TABLE_COPY.rescue.retryModel }}</button>
-              <select
+              <ThemeDropdown
                 v-if="rescueOptions.length"
-                v-model="rescueChoice"
-                :aria-label="TABLE_COPY.rescue.healthyModelsAria"
+                :value="rescueChoice"
+                :label="TABLE_COPY.rescue.healthyModelsAria"
+                :placeholder="TABLE_COPY.rescue.selectModel"
                 :disabled="rescueLocked"
-              >
-                <option value="" disabled>{{ TABLE_COPY.rescue.selectModel }}</option>
-                <option v-for="choice in rescueOptions" :key="modelKey(choice)" :value="modelKey(choice)">
-                  {{ labels[choice.provider] || choice.provider }} · {{ choice.model }}
-                </option>
-              </select>
+                :groups="rescueGroups"
+                @choose="rescueChoice = $event"
+              />
               <button v-if="rescueOptions.length" type="button" :disabled="rescueLocked || !selectedModel" @click="rescue('switch')">
                 {{ TABLE_COPY.rescue.switchModel }}
               </button>
@@ -1325,15 +1344,19 @@ defineExpose({
                 :data-fly-anchor="'noble:' + goal.id"
                 :class="{ 'dl-reserve-ready': noblePhase && actionFor('goal', goal.id) }"
                 :aria-label="formatNobleAriaLabel(goal.name)"
+                :title="goal.name"
                 @click="openSheet({ kind: 'noble', goal })"
               >
-                <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
-                <span class="dl-noble-name" :title="goal.name">{{ goal.name.replace(/之[印徽]$/, '') }}</span>
-                <span class="dl-fame">{{ NOBLE_FAME_TEXT }}</span>
-                <span class="dl-cost">
-                  <template v-for="(count, color) in goal.cost" :key="color">
-                    <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" />{{ count }}</span>
-                  </template>
+                <span class="dl-noble-cameo">
+                  <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
+                </span>
+                <span class="dl-noble-side">
+                  <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
+                  <span class="dl-cost">
+                    <template v-for="(count, color) in goal.cost" :key="color">
+                      <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
+                    </template>
+                  </span>
                 </span>
               </button>
               <small v-if="!game.goals.length" class="dl-empty">{{ TABLE_COPY.empty.noNobles }}</small>
@@ -1454,7 +1477,7 @@ defineExpose({
                   <button type="button" @click="takeMode(true)">{{ TABLE_COPY.buttons.cancelBlind }}</button>
                 </div>
               </template>
-              <p v-if="draft.length" class="dl-draft-badge" role="status">{{ TABLE_COPY.dock.draftBadge(draft.length) }}</p>
+
             </div>
           </div>
 
@@ -1488,7 +1511,7 @@ defineExpose({
                 >{{ goal.name }} · {{ NOBLE_FAME_TEXT }}</button>
               </div>
             </template>
-            <p v-if="actionBlock" class="dl-hint" role="status">{{ actionBlock }}</p>
+
           </div>
 
           <template v-else>
@@ -1532,7 +1555,7 @@ defineExpose({
                 <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">{{ TABLE_COPY.buttons.pass }}</button>
               </div>
               <div class="dl-hint" role="status">
-                <p>{{ hint || (reserveMode ? TABLE_COPY.dock.reserveModePrompt : takeGuide) }}</p>
+                <p>{{ reserveMode ? TABLE_COPY.dock.reserveModePrompt : takeGuide }}</p>
               </div>
             </div>
           </template>
@@ -1603,11 +1626,15 @@ defineExpose({
       :game="game"
       :seat-name="seatName"
       :seat-status="(s) => seatStatus(room.seats[s])"
+      :room-seats="room.seats"
+      :plans="room.plans"
+      :ai-thoughts="room.aiThoughts"
       :gem-images="gemImages"
       :can-claim="sheet?.kind === 'noble' && noblePhase && !actionBlock && !!actionFor('goal', sheet.goal.id)"
       :can-restart="online && !pending && isHost"
       :is-host="isHost"
       :reduced-motion="isReducedMotion"
+      @notice="emit('notice', $event)"
       @close="sheet = null"
       @select-seat="(seat) => (sheet = { kind: 'compare', seat })"
       @claim="(goal) => act(actionFor('goal', goal.id))"

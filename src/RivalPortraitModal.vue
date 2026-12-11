@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { playCue } from "./audio";
 import CardBackArt from "./CardBackArt.vue";
 import { honorArtUrl } from "./table-art";
@@ -12,7 +12,7 @@ import {
   formatPrestigeGap,
   formatVisibleReserveTitle,
 } from "./table-copy";
-import { colors, type Card, type Player } from "./types";
+import { colors, type AiThought, type Card, type Player, type Seat } from "./types";
 
 type MatPlayer = Player & { boughtCards?: Card[] };
 type ReserveView = Partial<Card> & {
@@ -36,6 +36,9 @@ const props = defineProps<{
   meScore: number;
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
+  seat?: Seat;
+  thoughts?: readonly AiThought[];
+  plan?: string;
   gemImages: readonly string[];
   reducedMotion?: boolean;
 }>();
@@ -75,6 +78,40 @@ const current = computed(
 );
 
 const isSelf = computed(() => current.value?.seat === props.meSeat);
+const thoughtHistory = computed(() => props.thoughts?.slice().reverse() ?? []);
+const currentPlan = computed(() => props.plan?.trim() || "");
+const showThoughts = computed(() => (props.seat?.kind === "ai" && props.seat.provider !== "builtin") ||
+  (isSelf.value && !!props.thoughts?.length) || !!currentPlan.value);
+const showEarlier = ref(false);
+const expandedThoughts = ref<Record<string, boolean>>({});
+const visibleThoughts = computed(() => showEarlier.value
+  ? thoughtHistory.value
+  : thoughtHistory.value.slice(0, 10));
+const olderCount = computed(() => Math.max(0, thoughtHistory.value.length - 10));
+
+function isThoughtOpen(thought: AiThought) {
+  return expandedThoughts.value[thought.id] ?? thought.status === "streaming";
+}
+
+function toggleThought(thought: AiThought) {
+  expandedThoughts.value = {
+    ...expandedThoughts.value,
+    [thought.id]: !isThoughtOpen(thought),
+  };
+}
+
+function thoughtResult(thought: AiThought) {
+  if (thought.status === "streaming") return "思考中…";
+  return thought.actionLabel || (thought.status === "error" ? "决策失败" : "已记录");
+}
+
+watch(
+  () => props.activeSeat,
+  () => {
+    showEarlier.value = false;
+    expandedThoughts.value = {};
+  },
+);
 
 const rivalName = computed(() =>
   current.value ? props.seatName(current.value.seat) : TABLE_COPY.rivalModal.fallbackName,
@@ -286,6 +323,62 @@ function boughtCardTitle(card: Card) {
             <span>{{ TABLE_COPY.rivalModal.noHonors }}</span>
           </div>
         </section>
+
+        <section v-if="showThoughts" class="pt-rival__thoughts" aria-label="AI 思考记录">
+          <div class="pt-rival__subhead">
+            <span>AI 思考记录</span>
+            <b v-if="thoughtHistory.length">{{ thoughtHistory.length }} 条</b>
+          </div>
+          <div v-if="currentPlan" class="pt-rival__plan" aria-label="当前战略计划">
+            <span class="pt-rival__plan-label">当前战略计划</span>
+            <p>{{ currentPlan }}</p>
+          </div>
+          <ol v-if="visibleThoughts.length" class="ai-thought-list">
+            <li
+              v-for="thought in visibleThoughts"
+              :key="thought.id"
+              class="ai-thought-entry"
+              :class="{ 'is-open': isThoughtOpen(thought) }"
+            >
+              <button
+                type="button"
+                class="ai-thought-toggle"
+                :aria-expanded="isThoughtOpen(thought)"
+                @click="toggleThought(thought)"
+              >
+                <span class="ai-thought-round">
+                  {{ TABLE_COPY.brand.roundLabel(thought.round) }} · {{ thought.kind === 'advisor' ? 'AI 参谋' : '回合决策' }}
+                </span>
+                <span class="ai-thought-result">{{ thoughtResult(thought) }}</span>
+                <span v-if="thought.status === 'streaming'" class="ai-thought-badge" role="status">思考中</span>
+                <span v-if="thought.plan" class="ai-thought-plan-preview">便签：{{ thought.plan }}</span>
+                <span class="ai-thought-chevron" aria-hidden="true"></span>
+              </button>
+              <div v-if="isThoughtOpen(thought)" class="ai-thought-body">
+                <div class="ai-thought-meta">
+                  <span>{{ thought.model === 'rule-bot' ? '规则 AI' : thought.model }}</span>
+                  <span v-if="thought.plan" class="ai-thought-plan">战略便签：{{ thought.plan }}</span>
+                </div>
+                <p v-if="thought.thinking || thought.status === 'streaming'" class="ai-thought-text"
+                  :class="{ 'is-streaming': thought.status === 'streaming' }"
+                >{{ thought.thinking || '正在等待引擎回应…' }}</p>
+                <p v-else-if="thought.thinkingArchived" class="ai-thought-archived">早期思考已归档。</p>
+                <p v-if="thought.summary" class="ai-thought-summary">{{ thought.summary }}</p>
+                <p v-if="thought.actionLabel" class="ai-thought-action">
+                  <b>{{ thought.kind === 'advisor' ? '建议动作' : '已执行' }}</b> {{ thought.actionLabel }}
+                </p>
+              </div>
+            </li>
+          </ol>
+          <p v-else>本局暂无思考记录。</p>
+          <button
+            v-if="olderCount && !showEarlier"
+            type="button"
+            class="ai-thought-earlier"
+            @click="showEarlier = true"
+          >显示更早记录（剩余 {{ olderCount }} 条）</button>
+        </section>
+
       </div>
     </Transition>
   </div>
@@ -295,9 +388,132 @@ function boughtCardTitle(card: Card) {
 .pt-rival__body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 340px);
-  grid-template-areas: "summary summary" "bought reserve" "bought honors";
+  grid-template-areas: "summary summary" "bought reserve" "bought honors" "thoughts thoughts";
   gap: 6px 28px;
 }
+.pt-rival__thoughts { grid-area: thoughts; min-width: 0; margin-top: 8px; }
+.pt-rival__plan {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 9px;
+  padding: 8px 12px;
+  border: 1px solid #c9a45d;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #fff6d9, #ead096);
+  color: #4a3517;
+  box-shadow: inset 0 1px #fffceb, 0 2px 5px #09070440;
+}
+.pt-rival__plan-label {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #5a4118, #352409);
+  color: #f7e6b4;
+  font: 700 10px/1.7 var(--brass-ui);
+  letter-spacing: .14em;
+  white-space: nowrap;
+  box-shadow: inset 0 1px #ffffff33;
+}
+.pt-rival__plan p { margin: 0; color: #4a3517; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.ai-thought-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ai-thought-entry {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #ac853e;
+  border-radius: 5px;
+  background: linear-gradient(145deg, #f1e1b9, #dfc38b);
+  color: #3b2a17;
+  box-shadow: inset 0 1px #fff8df, 0 2px 5px #09070450;
+}
+.pt-rival__thoughts .ai-thought-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pt-rival__thoughts .ai-thought-toggle:hover { background: #fff4d040; }
+.ai-thought-round { flex: none; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.ai-thought-result { flex: none; color: #395246; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.ai-thought-plan-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #79541a;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-thought-chevron {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-inline-start: auto;
+  border-right: 2px solid #79541a;
+  border-bottom: 2px solid #79541a;
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform .18s ease;
+}
+.ai-thought-entry.is-open .ai-thought-chevron { transform: rotate(225deg) translateY(-1px); }
+.ai-thought-badge { color: #79541a; white-space: nowrap; }
+.ai-thought-body { padding: 0 12px 10px; border-top: 1px solid #ac853e66; }
+.ai-thought-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  padding-top: 6px;
+  color: #6b5333;
+  font-size: 11px;
+}
+.ai-thought-plan { color: #79541a; font-weight: 700; }
+.ai-thought-entry p { margin-top: 5px; color: inherit; font-size: 13px; overflow-wrap: anywhere; }
+.ai-thought-text { white-space: pre-wrap; line-height: 1.5; }
+.ai-thought-text.is-streaming::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-inline-start: 3px;
+  background: #946319;
+  vertical-align: text-bottom;
+  animation: ai-thought-caret 1s step-end infinite;
+}
+@keyframes ai-thought-caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ai-thought-text.is-streaming::after { animation: none; } }
+.ai-thought-action {
+  padding-top: 5px;
+  border-top: 1px solid #ac853e80;
+}
+.ai-thought-action b { margin-inline-end: 4px; color: #395246; }
+.ai-thought-entry p.ai-thought-archived { color: #6b5333; font-style: italic; }
+.pt-rival__thoughts .ai-thought-earlier {
+  display: block;
+  min-height: 0;
+  margin: 9px auto 0;
+  padding: 5px 13px;
+  border: 1px solid #b99252;
+  border-radius: 999px;
+  background: #00000024;
+  color: #f1dfa0;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.pt-rival__thoughts .ai-thought-earlier:hover { background: #0000003a; }
 .pt-rival__banner { grid-area: summary; display: flex; align-items: center; gap: 16px; padding: 2px 0 8px; }
 .pt-rival__score { flex: none; width: 62px; height: 62px; align-content: center; }
 .pt-rival__score small { font-size: 10px; letter-spacing: .2em; }
@@ -491,9 +707,11 @@ function boughtCardTitle(card: Card) {
   display: grid;
   justify-items: center;
   gap: 6px;
+  max-width: 100%;
   color: #fff4d0;
   font: 700 13px var(--brass-ui);
 }
+.pt-rival__honor-seal span { max-width: 100%; white-space: nowrap; }
 .pt-rival__honor-seal img {
   height: 54px;
   width: auto;
@@ -516,11 +734,12 @@ function boughtCardTitle(card: Card) {
 @media (max-width: 720px) {
   .pt-rival__body {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "summary" "bought" "reserve" "honors";
+    grid-template-areas: "summary" "bought" "reserve" "honors" "thoughts";
   }
   .pt-rival__banner { flex-wrap: wrap; }
   .pt-rival__flags { margin-left: 0; }
   .pt-rival__column-head { flex-wrap: wrap; justify-content: center; white-space: normal; }
+  .pt-rival__plan { flex-direction: column; gap: 5px; }
 }
 .pt-mat-swap-enter-active { transition: opacity .36s cubic-bezier(.2, .8, .3, 1), transform .36s cubic-bezier(.2, .8, .3, 1); }
 .pt-mat-swap-enter-from { opacity: 0; transform: translateY(8px); }

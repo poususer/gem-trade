@@ -170,6 +170,7 @@
 .brass-you { position: absolute; right: 34px; top: 3px; padding: 0 4px; border-radius: 4px; color: #f1dfa0; background: #3a2608; text-shadow: none; font-size: 9px; }
 
 .brass-felt {
+  scrollbar-gutter: stable;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -241,9 +242,19 @@
 .brass-guide-gems img { width: 34px; height: 34px; object-fit: contain; }
 
 .brass-noble { display: grid; justify-items: center; gap: 8px; padding: 16px 12px; text-align: center; }
+.brass-noble h3 {
+  width: 100%;
+  max-width: 100%;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 20px;
+  line-height: 1.25;
+}
 .brass-cameo {
   width: auto;
-  height: 82px;
+  height: clamp(128px, 20dvh, 168px);
+  aspect-ratio: 3 / 4;
   object-fit: cover;
   object-position: center;
   border: 0;
@@ -257,7 +268,7 @@
 .brass-felt .brass-noble-note { margin-top: 14px; text-align: center; font-size: 12px; }
 
 .brass-log, .brass-rankings { margin: 0; padding: 0; list-style: none; }
-.brass-log { max-height: 392px; overflow: auto; }
+.brass-log { max-height: 392px; overflow: auto; scrollbar-gutter: stable; }
 .brass-log li { display: grid; grid-template-columns: 60px minmax(60px, 104px) 1fr; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #ffffff14; font-size: 13px; }
 .brass-log li.is-latest { background: linear-gradient(90deg, #e8c97a33, #0000); }
 .brass-log li.is-mine b { color: #ffd36a; }
@@ -268,7 +279,8 @@
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 6px;
+  gap: 9px;
+  min-width: 0;
   padding: 24px 14px;
   border-radius: 7px;
   color: #2c1d06;
@@ -277,8 +289,27 @@
   text-align: center;
   text-shadow: 0 1px 0 #ffe9a8aa;
 }
-.brass-winner b { font: 700 34px/1.1 var(--brass-ui); }
-.brass-winner strong { color: #5a1208; font: 700 64px/1 var(--brass-num); }
+.brass-winner-names {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brass-winner-names li {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid #9e7337;
+  border-radius: 16px;
+  background: #fff0be88;
+  font: 700 clamp(13px, 1.2vw, 18px)/1.3 var(--brass-ui);
+  overflow-wrap: anywhere;
+}
+.brass-winner strong { color: #5a1208; font: 700 clamp(40px, 5vw, 64px)/1 var(--brass-num); }
 .brass-winner strong small { margin-left: 6px; font: 13px var(--brass-ui); }
 .brass-rankings { display: grid; gap: 8px; align-content: center; }
 .brass-rankings li {
@@ -296,18 +327,58 @@
 .brass-rankings :is(.brass-rank, strong) { font: 700 18px var(--brass-num); color: var(--brass-gold); }
 .brass-rankings strong { font-size: 22px; color: #ffd36a; text-align: right; }
 
-.brass-config .configgrid { margin-top: 14px; }
-.brass-config :is(.providerCard, .configbar) { min-width: 0; border-color: var(--brass-line); border-radius: 7px; background: var(--brass-panel); }
-.brass-config label { color: var(--brass-soft); }
-.brass-config :is(.configMsg, .configError, .badge) { border-color: var(--brass-line); color: #f1dfa0; background: #0000002e; }
-.brass-config :is(.configError, .badge.error) { color: #ffe4dc; background: #652e2c; }
-.brass-config .badge.ok { color: #d2f0c6; }
-.brass-config .chipBtn { min-height: 30px; max-width: 100%; overflow-wrap: anywhere; }
-.brass-config .chipBtn.active { background: var(--brass-gold); }
-.brass-config :is(.providerHint, .modelchips .empty) { color: var(--brass-soft); }
-.brass-config .providerHint code { color: var(--brass-gold); }
+.brass-config .configgrid { margin-top: 14px; align-items: start; }
+.brass-config :is(.providerCard, .configbar) {
+  min-width: 0;
+  border-color: var(--brass-line);
+  border-radius: 5px;
+  background: var(--brass-panel);
+}
+.brass-config .providerCard {
+  padding: 14px;
+  border-top-color: #d7ac68;
+  background: linear-gradient(150deg, #4d3922, #2d2117 46%, #352719);
+  box-shadow: inset 0 0 0 2px #1a120a8f, inset 0 3px #ffe6aa1a, 0 5px 10px #140d0860;
+}
+.brass-config .providerHead h3 { color: var(--brass-gold); }
+.brass-config .providerMeta { margin-block: 4px 12px; color: var(--brass-soft); }
+.brass-config .providerStatus {
+  --seal: #ebcb87;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--seal) 46%, transparent);
+  border-radius: 3px;
+  background: linear-gradient(180deg, #ffffff0b, #0003), #281f15;
+  box-shadow: inset 0 1px #fff2;
+  color: var(--seal);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.brass-config .providerStatus::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  rotate: 45deg;
+  background: currentColor;
+}
+.brass-config .providerStatus.ok { --seal: #aee0bc; }
+.brass-config .providerStatus.error { --seal: #ffc2af; }
+.brass-config :is(.providerField, label, .configLoading) { color: var(--brass-soft); }
+.brass-config .providerField { display: grid; gap: 4px; margin-bottom: 10px; font-size: 13px; }
+.brass-config .providerField:last-child { margin-bottom: 0; }
+.brass-config .providerEmpty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px;
+  font-size: 12px;
+}
+.brass-config .providerEmpty button { min-height: 28px; padding: 3px 8px; font-size: inherit; }
 .brass-config .clearKeyCheck { color: #ffd0c1; }
-.brass-config input[type="checkbox"] { accent-color: #c9a24e; }
 .brass-config :is(input:not([type="checkbox"]), textarea),
 .brass-felt .copy-fallback-input {
   width: 100%;

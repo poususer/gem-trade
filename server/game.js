@@ -453,7 +453,7 @@ export function view(g, seat) {
         ? p.reserve
         : p.reserve.map((c) =>
             c.blind
-              ? { id: c.id, tier: c.tier, blind: true, hidden: true }
+              ? { tier: c.tier, blind: true, hidden: true }
               : { ...c, blind: false },
           ),
     })),

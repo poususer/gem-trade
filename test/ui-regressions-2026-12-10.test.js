@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const read = (path) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
 
-test("贵族肖像裁为满幅后共用同一圈金环", async () => {
+test("贵族大肖像使用椭圆金环，弹层与对手印章仍共用金环滤镜", async () => {
   const [drawerCss, rivalSrc, sharedCss, styleCss, stageCss] = await Promise.all([
     read("brass-dialog.css"),
     read("RivalPortraitModal.vue"),
@@ -16,7 +16,7 @@ test("贵族肖像裁为满幅后共用同一圈金环", async () => {
   assert.match(styleCss, /--cameo-ring:\s*drop-shadow\(/);
   assert.match(
     drawerCss,
-    /\.brass-cameo \{[^}]*width:\s*auto;[^}]*height:\s*82px;[^}]*object-position:\s*center;[^}]*border:\s*0;[^}]*filter:\s*var\(--cameo-ring\);/s,
+    /\.brass-cameo \{[^}]*width:\s*auto;[^}]*height:\s*clamp\([^)]*\);[^}]*aspect-ratio:\s*3 \/ 4;[^}]*object-position:\s*center;[^}]*border:\s*0;[^}]*filter:\s*var\(--cameo-ring\);/s,
   );
   assert.match(
     rivalSrc,
@@ -24,7 +24,11 @@ test("贵族肖像裁为满幅后共用同一圈金环", async () => {
   );
   assert.match(
     sharedCss,
-    /\.dl-portrait \{[^}]*height:\s*clamp\([^)]*\);[^}]*width:\s*auto;[^}]*object-position:\s*center;[^}]*justify-self:\s*center;[^}]*align-self:\s*center;[^}]*filter:\s*var\(--cameo-ring\);/s,
+    /\.dl-noble-cameo \{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;[^}]*border-radius:\s*50%;[^}]*box-shadow:[^}]*#c69a52/s,
+  );
+  assert.match(
+    sharedCss,
+    /\.dl-portrait \{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*object-fit:\s*cover;[^}]*object-position:\s*center 28%;/s,
   );
   assert.match(
     stageCss,
@@ -47,7 +51,7 @@ test("牌桌间距、竖卡铺图与候场厅提示保持本轮自查规格", as
   assert.doesNotMatch(portraitCss, /\.pt-menu-bar \.dl-round \{[^}]*margin-inline:/s);
   assert.match(portraitCss, /\.pt-right-rail \{[^}]*padding:\s*8px 6px;/s);
   assert.match(brassCss, /\.brass-actions \+ p \{ margin-top: 8px; \}/);
-  assert.match(lobbyCss, /\.splendor-copy-feedback \{[^}]*margin:\s*2px 0 0;/s);
+  assert.doesNotMatch(lobbyCss, /\.splendor-copy-feedback/);
 });
 
 test("弹框仅对纯键盘开闭保留焦点，鼠标操作关闭后清理残留焦点环", async () => {

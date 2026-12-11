@@ -8,6 +8,7 @@ const props = defineProps<{
   name: string;
   statusText?: string;
   active: boolean;
+  thinking?: boolean;
   player: Player;
   gemImages: readonly string[];
   isSelf?: boolean;
@@ -80,7 +81,7 @@ const ariaSummary = computed(() =>
     <span class="dl-seat-identity">
       <span
         class="dl-seat-avatar"
-        :class="{ 'dl-avatar-breathing': active }"
+        :class="{ 'dl-avatar-breathing': active, 'dl-avatar-turn': active }"
         :data-fly-anchor="'seat:' + seat + ':badge'"
         aria-hidden="true"
       >{{ monogram }}</span>
@@ -102,6 +103,8 @@ const ariaSummary = computed(() =>
         </span>
       </span>
     </span>
+
+    <span v-if="thinking" class="dl-seat-thinking" aria-hidden="true"><span class="dl-seat-thinking-spark">✦</span>深度思考中…</span>
 
     <span class="dl-rival-rack" aria-hidden="true">
       <span

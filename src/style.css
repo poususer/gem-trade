@@ -758,24 +758,6 @@ textarea {
   font-weight: 600;
 }
 
-.offlineCascade {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  gap: 8px;
-}
-
-.offlineCascade select,
-.compactSelect {
-  padding: 6px 9px;
-  border-radius: 6px;
-  font-size: 12px;
-}
-
-.compactSelect {
-  width: auto;
-  min-width: 124px;
-}
-
 .subtleBtn,
 .dangerGhostBtn {
   padding: 0.42rem 0.8rem;
@@ -1002,10 +984,6 @@ textarea {
   font-size: 13px;
 }
 
-.configbar .check input {
-  width: auto;
-}
-
 .configbar .gold {
   width: auto;
   min-width: 126px;
@@ -1042,43 +1020,6 @@ textarea {
   font: 17px var(--serif);
 }
 
-.providerIdTag {
-  margin-left: 8px;
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--cream);
-  color: var(--muted);
-  font: 11px Consolas, monospace;
-}
-
-.badge {
-  padding: 3px 9px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--cream);
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.badge.ok {
-  border-color: #90a999;
-  background: var(--jade-paper);
-  color: var(--jade);
-}
-
-.badge.error {
-  border-color: #c4907c;
-  background: var(--clay-paper);
-  color: var(--clay);
-}
-
-.badge.unconfigured {
-  border-color: #c7a6c4;
-  background: var(--plum-paper);
-  color: var(--plum);
-}
-
 .providerMeta {
   min-height: 20px;
   margin: 0 0 12px;
@@ -1086,28 +1027,17 @@ textarea {
   font-size: 12px;
 }
 
-.providerHint {
-  margin: 0 0 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.providerHint code {
-  color: var(--plum);
-}
-
-.providerCard label {
+.providerCard > label {
   margin-bottom: 10px;
   font-size: 13px;
 }
 
-.providerCard input,
-.providerCard textarea {
+.providerCard input:not([type="checkbox"]) {
   padding: 7px 9px;
   font-size: 13px;
 }
 
-.providerCard input:disabled {
+.providerCard input:not([type="checkbox"]):disabled {
   background: #eee4d1;
 }
 
@@ -1121,82 +1051,47 @@ textarea {
   cursor: pointer;
 }
 
-.clearKeyCheck input {
-  width: auto;
+input.theme-check[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  width: 16px;
+  height: 16px;
   margin: 0;
+  padding: 0;
+  place-items: center;
+  border: 1px solid #98713e;
+  border-radius: 4px;
+  background: linear-gradient(#fff5d6, #e6cda0);
+  box-shadow: inset 0 1px #fffae9, 0 1px 2px #34241540;
+  cursor: pointer;
 }
-
-.modelchipsWrap {
-  margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px solid #d7c7ac;
+input.theme-check[type="checkbox"]:checked {
+  border-color: #87602d;
+  background: linear-gradient(#ffe188, #c89c49);
 }
-
-.chipsLabel {
-  display: block;
-  margin-bottom: 6px;
-  color: var(--muted);
-  font-size: 12px;
+input.theme-check[type="checkbox"]::before {
+  content: "";
+  width: 8px;
+  height: 5px;
+  margin-top: -2px;
+  border: solid #493219;
+  border-width: 0 0 2px 2px;
+  rotate: -45deg;
+  visibility: hidden;
 }
-
-.modelchips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.chipBtn {
-  max-width: 100%;
-  padding: 3px 8px;
-  overflow-wrap: anywhere;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--panel);
-  color: var(--ink);
-  font: 11px Consolas, monospace;
-}
-
-.chipBtn:hover:enabled {
-  transform: none;
-  border-color: var(--jade);
-  background: var(--jade-paper);
-}
-
-.chipBtn.active {
-  border-color: #829f8b;
-  background: var(--jade-paper);
-  color: var(--jade);
-}
-
-.modelchips span.empty {
-  color: var(--muted);
-  font-size: 12px;
+input.theme-check[type="checkbox"]:checked::before { visibility: visible; }
+input.theme-check[type="checkbox"]:focus-visible { outline: 2px solid #b9812b; outline-offset: 2px; }
+input.theme-check[type="checkbox"]:disabled { opacity: .6; cursor: default; }
+@media (forced-colors: active) {
+  input.theme-check[type="checkbox"] { appearance: auto; }
+  input.theme-check[type="checkbox"]::before { display: none; }
 }
 
 .configLoading {
   padding: 24px;
   color: var(--muted);
   text-align: center;
-}
-
-.configError,
-.configMsg {
-  margin: 8px 0;
-  padding: 8px 12px;
-  border-radius: 7px;
-  font-size: 13px;
-}
-
-.configError {
-  border: 1px solid #c4907c;
-  background: var(--clay-paper);
-  color: var(--clay);
-}
-
-.configMsg {
-  border: 1px solid #829f8b;
-  background: var(--jade-paper);
-  color: var(--jade);
 }
 
 @media (max-width: 900px) {
@@ -1301,10 +1196,6 @@ textarea {
 
   .apiTabs {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .offlineCascade {
-    grid-template-columns: 1fr;
   }
 
   .launchActions {

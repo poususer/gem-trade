@@ -1,11 +1,11 @@
 import http from "node:http";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createReadStream, statSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
-import { createGame, endGameEarly, play, view } from "./game.js";
+import { actions, createGame, endGameEarly, play, view } from "./game.js";
 import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
 import {
   applyModelConfig,
@@ -25,11 +25,13 @@ const root = resolve("dist"),
 
 export function detectLanIpv4(interfaces = networkInterfaces()) {
   const candidates = [];
-  for (const entries of Object.values(interfaces || {})) {
+  for (const [name, entries] of Object.entries(interfaces || {})) {
+    if (/vmware|virtualbox|vbox|vmnet|wsl|vethernet|hyper[- ]?v|docker|loopback|^lo\d*$|^veth|^virbr|^br-[a-f0-9]+$|^cni\d|^flannel|^podman/i.test(name)) continue;
     for (const entry of entries || []) {
       const isIpv4 = entry?.family === "IPv4" || entry?.family === 4;
       if (!isIpv4 || entry.internal || !entry.address) continue;
-      if (entry.address.startsWith("169.254.")) continue;
+      // Exclude loopback, link-local and the defaults for VirtualBox host-only and Docker bridges.
+      if (/^(127\.|169\.254\.|192\.168\.56\.|172\.17\.)/.test(entry.address)) continue;
       candidates.push(entry.address);
     }
   }
@@ -69,6 +71,10 @@ function timeoutSetting(name, fallback) {
 const hostGraceMs = timeoutSetting("HOST_RECONNECT_GRACE_MS", 15000);
 const awayGraceMs = timeoutSetting("PLAYER_RECONNECT_GRACE_MS", 60000);
 const aiTurnDelayMs = timeoutSetting("AI_TURN_DELAY_MS", 1150);
+const thoughtLimit = 24000;
+const thoughtTruncationNotice = "\n…（思考过长已截断，正在继续决策）";
+const fullThoughtHistory = 6;
+const truncatedThought = Symbol("truncated");
 const emptySeat = () => ({ kind: "empty", blockOpponents: false });
 
 function seatStrategy(seat) {
@@ -121,7 +127,96 @@ const sockets = new WebSocketServer({
 const send = (ws, data) => {
   if (ws?.readyState === 1) ws.send(JSON.stringify(data));
 };
-function broadcast(r) {
+
+function visibleThought({ privateThinking, ...thought }, me) {
+  if (thought.kind === "advisor" && thought.seat !== me) return null;
+  if (privateThinking && thought.seat !== me) {
+    thought.thinking = "";
+    thought.plan = "";
+  }
+  return thought;
+}
+
+function pushThought(r, thought, delta = "") {
+  r.seats.forEach(({ ws }, me) => {
+    const visible = visibleThought(thought, me);
+    if (!ws || !visible || (delta && !visible.thinking)) return;
+    const { thinking, ...fields } = visible;
+    send(ws, { event: "ai_thought_delta", gameId: r.game.gameId, ...fields, delta });
+  });
+}
+
+function timeoutMessage(error) {
+  const message = redactModelError(error.message || "");
+  return /[\u4e00-\u9fa5]/.test(message) ? message : "模型响应超时";
+}
+
+function beginThought(r, kind, model) {
+  const { turn: seat, round, seq, players } = r.game;
+  const thought = {
+    id: randomUUID(), round, seq, seat, kind, model, status: "streaming",
+    thinking: "", plan: "", actionId: null, actionLabel: null, summary: "", ts: Date.now(),
+    privateThinking: players[seat].reserve.some((card) => card.blind),
+  };
+  const history = r.aiThoughts[seat];
+  history.push(thought);
+  if (history.length > 64) history.shift();
+  trimThoughtHistory(history);
+  pushThought(r, thought);
+  return thought;
+}
+
+function trimThoughtHistory(history) {
+  for (let index = 0; index < history.length - fullThoughtHistory; index++) {
+    const thought = history[index];
+    if (thought.thinkingArchived) continue;
+    thought.thinking = "";
+    thought.thinkingArchived = true;
+  }
+}
+
+function appendThought(r, thought, thinking) {
+  if (typeof thinking !== "string" || !thinking || thought[truncatedThought]) return;
+  const room = thoughtLimit - thought.thinking.length;
+  if (room > 0) {
+    const delta = thinking.slice(0, room);
+    if (delta) {
+      thought.thinking += delta;
+      pushThought(r, thought, delta);
+    }
+  }
+  if (thought.thinking.length >= thoughtLimit) {
+    thought[truncatedThought] = true;
+    thought.thinking += thoughtTruncationNotice;
+    pushThought(r, thought, thoughtTruncationNotice);
+  }
+}
+
+function finishThought(r, thought, action, summary) {
+  thought.status = action ? "done" : "error";
+  thought.actionId = action?.id ?? null;
+  thought.actionLabel = action?.label ?? null;
+  thought.summary = summary;
+  pushThought(r, thought);
+}
+
+const ruleReasons = {
+  take: "补充筹码，缩短购买目标牌所需的回合。",
+  buy: "把可用筹码转成永久折扣或声望。",
+  reserve: "提前锁定目标牌，保留后续购买机会。",
+  blind: "从牌堆预留一张牌，保留后续购买机会。",
+  return: "把筹码降回上限，优先保留更有用的颜色。",
+  goal: "用已有的永久折扣领取贵族声望。",
+  pass: "当前没有可用的拿取、购买或预留动作。",
+};
+
+function openGame(r) {
+  r.game = createGame();
+  r.aiThoughts = r.seats.map(() => []);
+  r.plans = r.seats.map(() => ({ plan: "", private: false }));
+}
+
+function broadcast(r, onlySeat) {
   const providers = getProvidersView();
   const rescueModels = r.aiFault ? getRescueModels() : [];
   const seats = r.seats.map((seat, seatIndex) => seatView(r, seat, seatIndex));
@@ -129,7 +224,7 @@ function broadcast(r) {
     port: server.listening ? server.address()?.port : port,
   });
   r.seats.forEach((s, me) =>
-    send(s.ws, {
+    (onlySeat === undefined || onlySeat === me) && send(s.ws, {
       event: "state",
       code: r.code,
       inviteOrigin,
@@ -145,6 +240,11 @@ function broadcast(r) {
       strategies: STRATEGIES,
       seats,
       game: r.game && view(r.game, me),
+      plans: r.game && r.plans
+        ? r.plans.map((entry, seat) => entry && (seat === me || !entry.private) ? entry.plan : "")
+        : [],
+      aiThoughts: r.game ? r.aiThoughts.map((history) =>
+        history.map((thought) => visibleThought(thought, me)).filter(Boolean)) : [],
     }),
   );
 }
@@ -156,9 +256,9 @@ function seatView(r, seat, seatIndex) {
   if (kind === "human")
     return {
       seatIndex, kind, name: seat.name, online: Boolean(seat.ws), isHost: r.host === seatIndex,
-      offlinePolicy: profile ? { mode: "ai", ...profile } : { mode: "wait" },
+      offlinePolicy: profile ? { mode: "ai", ...ruleBot } : { mode: "wait" },
       ...seatStrategy(seat),
-      ...(r.game ? { away: seat.away } : {}),
+      ...(r.game ? { away: seat.away, ...(seat.away ? { awayModel: seat.awayProfile ?? ruleBot } : {}) } : {}),
     };
   return { seatIndex, kind, blockOpponents: false };
 }
@@ -199,9 +299,16 @@ function waitingSeat(r) {
 
 function playRuleTurn(r) {
   const seat = r.game.turn;
-  const options = seatStrategy(r.seats[seat]);
+  const player = r.seats[seat];
+  const options = player.kind === "human"
+    ? { strategy: normalizeStrategy(player.awayStrategy), blockOpponents: player.awayBlockOpponents === true }
+    : seatStrategy(player);
   do {
-    play(r.game, decideByRules(r.game, options));
+    const thought = beginThought(r, "turn", ruleBot.model);
+    const id = decideByRules(r.game, options);
+    const action = actions(r.game).find((option) => option.id === id);
+    play(r.game, action.id);
+    finishThought(r, thought, action, ruleReasons[action.type]);
   } while (!r.game.done && r.game.turn === seat);
   r.aiFault = null;
   broadcast(r);
@@ -211,30 +318,52 @@ function playRuleTurn(r) {
 function runInference(r, attempts = 0) {
   const { seq, turn: seatIndex, gameId } = r.game;
   const seat = r.seats[seatIndex];
-  const profile = { ...seat.profile, ...seatStrategy(seat) };
-  const generation = r.aiGeneration ?? 0;
-  const inference = { seatIndex, controller: new AbortController() };
+  const profile = seat.kind === "human"
+    ? {
+        ...seat.awayProfile,
+        strategy: normalizeStrategy(seat.awayStrategy),
+        blockOpponents: seat.awayBlockOpponents === true,
+      }
+    : { ...seat.profile, ...seatStrategy(seat) };
+  const availableActions = actions(r.game);
+  const thought = beginThought(r, "turn", profile.model);
+  const inference = { seatIndex, thought, controller: new AbortController() };
   const active = () =>
     r.inference === inference &&
-    (r.aiGeneration ?? 0) === generation &&
     r.game?.gameId === gameId &&
     r.game.seq === seq;
   const { model } = profile;
   r.inference = inference;
   broadcast(r);
-  decide(r.game, seatIndex, profile, inference.controller.signal)
+  decide(
+    r.game, seatIndex, { ...profile, myPlan: r.plans?.[seatIndex]?.plan ?? "" },
+    inference.controller.signal,
+    ({ thinking }) => {
+      if (active()) appendThought(r, thought, thinking);
+    },
+    (plan) => {
+      if (!active()) return;
+      thought.plan = plan;
+      r.plans[seatIndex] = { plan, private: thought.privateThinking };
+      pushThought(r, thought);
+    },
+  )
     .then((id) => {
       if (!active()) return;
       play(r.game, id);
       r.aiFault = null;
+      const action = availableActions.find((action) => action.id === id);
+      finishThought(r, thought, action, "已从合法动作中选定并执行。");
     })
     .catch((error) => {
       if (!active()) return;
       r.aiFault = {
         seatIndex, seq, provider: profile.provider, model,
-        message: error.name === "TimeoutError" ? "请求超时" : redactModelError(error.message),
+        message: error.name === "TimeoutError" ? timeoutMessage(error)
+          : thought.privateThinking ? "模型决策失败" : redactModelError(error.message),
         failedAt: Date.now(), attempts: attempts + 1, retrying: false,
       };
+      finishThought(r, thought, null, "模型决策失败。");
     })
     .finally(() => {
       if (r.inference !== inference) return;
@@ -244,42 +373,110 @@ function runInference(r, attempts = 0) {
     });
 }
 
+function adviseTurn(r, seat, m) {
+  const player = r.seats[seat];
+  const game = r.game;
+  if (!game || game.done || game.turn !== seat || player.away || r.inference || r.aiFault ||
+      r.advisor || (m.seq !== undefined && m.seq !== game.seq))
+    throw Error("当前无法请求 AI 参谋");
+  const model = m.provider === undefined && m.model === undefined
+    ? ruleBot : lobbyModel(m.provider, m.model);
+  const profile = {
+    ...model,
+    strategy: normalizeStrategy(m.strategy),
+    blockOpponents: m.blockOpponents === true,
+  };
+  const availableActions = actions(game);
+  const thought = beginThought(r, "advisor", model.model);
+  const advisor = { seatIndex: seat, thought, controller: new AbortController() };
+  r.advisor = advisor;
+  decide(
+    game, seat, { ...profile, myPlan: r.plans?.[seat]?.plan ?? "" },
+    advisor.controller.signal,
+    ({ thinking }) => {
+      if (r.advisor === advisor) appendThought(r, thought, thinking);
+    },
+    (plan) => {
+      if (r.advisor !== advisor) return;
+      thought.plan = plan;
+      r.plans[seat] = { plan, private: true };
+      pushThought(r, thought);
+    },
+  )
+    .then((id) => {
+      if (r.advisor !== advisor) return;
+      const action = availableActions.find((action) => action.id === id);
+      finishThought(r, thought, action, model.provider === ruleBot.provider
+        ? ruleReasons[action.type] : "已从合法动作中选出建议。");
+    })
+    .catch((error) => {
+      if (r.advisor !== advisor) return;
+      finishThought(r, thought, null, error.name === "TimeoutError"
+        ? timeoutMessage(error) : "参谋请求失败。");
+    })
+    .finally(() => {
+      if (r.advisor !== advisor) return;
+      r.advisor = null;
+      broadcast(r, seat);
+    });
+}
+
+function checkAdviceExecution(r, seat, m) {
+  if (m.adviceId === undefined) return;
+  const thought = r.aiThoughts?.[seat]?.find(({ id }) => id === m.adviceId);
+  if (!thought || thought.kind !== "advisor" || thought.seat !== seat ||
+      thought.status !== "done" || thought.actionId !== m.id ||
+      thought.round !== r.game.round || thought.seq !== r.game.seq)
+    throw Error("该 AI 建议已过期");
+}
+
 function tick(r) {
   clearTimeout(r.timer);
   if (!r.game || r.game.done || r.inference || r.aiFault || !r.seats.some((s) => s.ws))
     return;
   const s = r.seats[r.game.turn];
-  if (s.kind === "human" && !s.away) {
-    if (s.ws || !s.profile) return;
-    const wait = s.deadline - Date.now();
-    if (wait > 0) {
-      r.timer = setTimeout(() => tick(r), wait);
-      return;
+  if (s.kind === "human") {
+    if (!s.away) {
+      if (s.ws || !s.profile) return;
+      const wait = s.deadline - Date.now();
+      if (wait > 0) {
+        r.timer = setTimeout(() => tick(r), wait);
+        return;
+      }
+      s.away = true;
     }
-    s.away = true;
+    if (s.awayProfile && s.awayProfile.provider !== ruleBot.provider) runInference(r);
+    else playRuleTurn(r);
+    return;
   }
   if (!s.profile || s.profile.provider === ruleBot.provider) playRuleTurn(r);
   else runInference(r);
+}
+
+function cancelThought(r, field) {
+  const pending = r[field];
+  if (!pending) return;
+  r[field] = null;
+  pending.controller.abort();
+  finishThought(r, pending.thought, null, "本次请求已取消。");
 }
 
 function reclaimSeat(r, i) {
   const s = r.seats[i];
   s.deadline = null;
   s.away = false;
-  if (r.inference?.seatIndex === i) {
-    r.inference.controller.abort();
-    r.inference = null;
-  }
+  s.awayProfile = null;
+  s.awayStrategy = null;
+  s.awayBlockOpponents = false;
+  if (r.inference?.seatIndex === i) cancelThought(r, "inference");
+  if (r.advisor?.seatIndex === i) cancelThought(r, "advisor");
   if (r.aiFault?.seatIndex === i) r.aiFault = null;
 }
 
 function cancelPendingAi(r) {
   clearTimeout(r.timer);
-  r.aiGeneration = (r.aiGeneration ?? 0) + 1;
-  if (r.inference) {
-    r.inference.controller.abort();
-    r.inference = null;
-  }
+  cancelThought(r, "inference");
+  cancelThought(r, "advisor");
   r.aiFault = null;
 }
 
@@ -292,7 +489,6 @@ function rescue(r, i, m) {
       : waitingSeat(r) !== m.seat || m.mode !== "ruleTurn")
   ) throw Error("当前席位无法救援，或操作已过期");
 
-  const s = r.seats[m.seat];
   switch (m.mode) {
     case "retry":
       r.aiFault = { ...fault, retrying: true };
@@ -304,23 +500,14 @@ function rescue(r, i, m) {
         (option.provider !== fault.provider || option.model !== fault.model),
       );
       if (!model) throw Error("请选择已检测可用的其他模型");
-      const keepRuleName = s.profile?.provider === ruleBot.provider &&
-        model.provider === ruleBot.provider;
-      s.profile = model;
-      if (s.kind === "ai")
-        s.name = model.provider === ruleBot.provider
-          ? ruleBotSeatName(r.seats, m.seat, keepRuleName)
-          : model.model;
+      setRescueModel(r.seats, m.seat, model);
       r.aiFault = null;
       if (model.provider === ruleBot.provider) playRuleTurn(r);
       else runInference(r);
       break;
     }
     case "ruleGame": {
-      const keepRuleName = s.profile?.provider === ruleBot.provider;
-      s.profile = ruleBot;
-      if (s.kind === "ai")
-        s.name = ruleBotSeatName(r.seats, m.seat, keepRuleName);
+      setRescueModel(r.seats, m.seat, ruleBot);
       playRuleTurn(r);
       break;
     }
@@ -331,6 +518,16 @@ function rescue(r, i, m) {
       throw Error("未知救援方式");
   }
 }
+
+function setRescueModel(seats, index, model) {
+  const seat = seats[index];
+  if (seat.kind === "human") seat.awayProfile = model;
+  else {
+    seat.name = aiSeatName(seats, index, model);
+    seat.profile = model;
+  }
+}
+
 function lobbySeat(r, seatIndex) {
   if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= r.seats.length)
     throw Error("无效席位");
@@ -349,24 +546,42 @@ function lobbyModel(provider, model, useDefaults = false) {
   return { provider, model };
 }
 
+function uniqueName(base, taken, maxLength = Infinity) {
+  if (!taken.has(base)) return base;
+  for (let number = 2; ; number++) {
+    const suffix = ` · ${number}`;
+    const candidate = Array.from(base).slice(0, maxLength - suffix.length).join("") + suffix;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+function aiSeatName(seats, index, profile) {
+  const seat = seats[index];
+  const sameModel = seat.profile?.provider === profile.provider && seat.profile?.model === profile.model;
+  if (profile.provider === ruleBot.provider) return ruleBotSeatName(seats, index, sameModel);
+  const taken = new Set(seats.filter((_, i) => i !== index).map((other) => other.name));
+  return sameModel && seat.name && !taken.has(seat.name) ? seat.name : uniqueName(profile.model, taken);
+}
+
 function fillEmptySeats(seats, profile) {
-  const filled = new Set();
-  const next = seats.map((seat, index) => {
-    if (seat.kind !== "empty") return seat;
-    filled.add(index);
-    return { kind: "ai", profile, name: profile.model, ...seatStrategy(seat) };
+  const next = [...seats];
+  next.forEach((seat, index) => {
+    if (seat.kind === "empty")
+      next[index] = { kind: "ai", profile, name: aiSeatName(next, index, profile), ...seatStrategy(seat) };
   });
-  for (const index of filled)
-    next[index].name = profile.provider === ruleBot.provider
-      ? ruleBotSeatName(next, index)
-      : profile.model;
   return next;
 }
 
-function refreshRuleBotNames(seats) {
+function humanSeatName(value, seats) {
+  const normalized = String(value || "").replace(/[\x00-\x1f\x7f]/g, "").trim() || "玩家";
+  const name = Array.from(normalized).slice(0, 16).join("");
+  const taken = new Set(seats.filter((seat) => seat.kind === "human").map((seat) => seat.name));
+  return uniqueName(name, taken, 16);
+}
+
+function refreshAiNames(seats) {
   seats.forEach((seat, index) => {
-    if (seat.kind === "ai" && seat.profile?.provider === ruleBot.provider)
-      seat.name = ruleBotSeatName(seats, index, true);
+    if (seat.kind === "ai") seat.name = aiSeatName(seats, index, seat.profile);
   });
 }
 
@@ -389,11 +604,13 @@ function lobbyCommand(r, i, m) {
     if (!r.game) throw Error("对局尚未结束");
     if (m.immediate === true) {
       cancelPendingAi(r);
-      r.game = createGame();
+      openGame(r);
       r.hostNotice = "";
       r.seats.forEach((seat) => {
         if (seat.kind !== "human") return;
         seat.away = false;
+        seat.awayProfile = null;
+        seat.awayBlockOpponents = false;
         seat.deadline = seat.ws ? null : Date.now() + awayGraceMs;
       });
       return;
@@ -401,6 +618,8 @@ function lobbyCommand(r, i, m) {
     if (!r.game?.done) throw Error("对局尚未结束");
     cancelPendingAi(r);
     r.game = null;
+    r.aiThoughts = [];
+    r.plans = [];
     r.hostNotice = "";
     r.seats.forEach((_, seat) => r.seats[seat].kind === "human" && reclaimSeat(r, seat));
     return;
@@ -417,15 +636,11 @@ function lobbyCommand(r, i, m) {
         : lobbyModel(m.provider, m.model, m.type === "add_model_ai");
       if (m.type === "add_model_ai" && profile.provider === ruleBot.provider)
         throw Error("请选择可用的大模型");
-      const keepRuleName = seat.kind === "ai" && seat.profile?.provider === ruleBot.provider;
-      const next = {
+      r.seats[m.seatIndex] = {
         kind: "ai", profile,
-        name: seat.kind === "ai" && keepRuleName ? seat.name : profile.model,
+        name: aiSeatName(r.seats, m.seatIndex, profile),
         ...seatStrategy(seat),
       };
-      r.seats[m.seatIndex] = next;
-      if (profile.provider === ruleBot.provider)
-        next.name = ruleBotSeatName(r.seats, m.seatIndex, keepRuleName);
       break;
     }
     case "clear_seat_ai":
@@ -447,16 +662,15 @@ function lobbyCommand(r, i, m) {
           throw Error("席位有变化，已更新阵容，请确认后再开局");
         }
       }
-      const game = createGame();
       r.seats = fillEmptySeats(r.seats, ruleBot);
-      r.game = game;
+      openGame(r);
       break;
     }
     case "set_human_offline_policy": {
       const seat = lobbySeat(r, m.seatIndex);
       if (seat.kind !== "human") throw Error("只有真人席位可以设置掉线策略");
       if (m.mode !== "wait" && m.mode !== "ai") throw Error("无效掉线策略");
-      seat.profile = m.mode === "ai" ? lobbyModel(m.provider, m.model, true) : null;
+      seat.profile = m.mode === "ai" ? ruleBot : null;
       break;
     }
     case "set_seat_strategy":
@@ -472,7 +686,7 @@ function lobbyCommand(r, i, m) {
     }
     case "start_game":
       if (r.seats.some((seat) => seat.kind === "empty")) throw Error("四个席位全部入座后才能开局");
-      r.game = createGame();
+      openGame(r);
       break;
   }
 }
@@ -527,7 +741,7 @@ sockets.on("connection", (ws, req) => {
             hostGraceExpired: false,
             aiFault: null,
             inference: null,
-            aiGeneration: 0,
+            advisor: null,
             game: null,
             emptySince: null,
           };
@@ -550,12 +764,12 @@ sockets.on("connection", (ws, req) => {
         }
         room.seats[i] = {
           kind: "human",
-          name: String(m.name || "玩家").slice(0, 16),
+          name: humanSeatName(m.name, room.seats),
           token: randomBytes(24).toString("hex"),
           ...seatStrategy(room.seats[i]),
-          profile: null,
+          profile: ruleBot,
         };
-        refreshRuleBotNames(room.seats);
+        refreshAiNames(room.seats);
         bind(ws, room, i);
         return;
       }
@@ -586,9 +800,25 @@ sockets.on("connection", (ws, req) => {
         !s.away &&
         m.seq === r.game.seq
       ) {
+        checkAdviceExecution(r, i, m);
         play(r.game, m.id);
+        cancelThought(r, "advisor");
         humanActed = true;
+      } else if (m.type === "advise_turn") {
+        adviseTurn(r, i, m);
+        return;
       } else if (m.type === "away" && r.game && !r.game.done) {
+        const profile = m.provider === undefined && m.model === undefined
+          ? ruleBot : lobbyModel(m.provider, m.model);
+        const strategy = normalizeStrategy(m.strategy);
+        const blockOpponents = m.blockOpponents === true;
+        if (!s.away || s.awayProfile?.provider !== profile.provider ||
+            s.awayProfile?.model !== profile.model || normalizeStrategy(s.awayStrategy) !== strategy ||
+            s.awayBlockOpponents !== blockOpponents)
+          reclaimSeat(r, i);
+        s.awayProfile = profile;
+        s.awayStrategy = strategy;
+        s.awayBlockOpponents = blockOpponents;
         s.away = true;
       } else if (m.type === "back" && r.game && !r.game.done) {
         reclaimSeat(r, i);
@@ -613,6 +843,7 @@ sockets.on("connection", (ws, req) => {
       s = r?.seats[ws.seat];
     if (s?.ws !== ws) return;
     s.ws = null;
+    if (r.advisor?.seatIndex === ws.seat) cancelThought(r, "advisor");
     s.deadline = Date.now() + awayGraceMs;
     if (r.host === ws.seat) scheduleHostTransfer(r);
     r.emptySince = Date.now();
@@ -641,6 +872,7 @@ if (isMainModule) {
         clearTimeout(r.timer);
         clearHostTransfer(r);
         r.inference?.controller.abort();
+        r.advisor?.controller.abort();
         rooms.delete(id);
       }
   }, 15000).unref();

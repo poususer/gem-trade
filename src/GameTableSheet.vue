@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import BrassDialog from "./BrassDialog.vue";
 import RivalPortraitModal from "./RivalPortraitModal.vue";
 import TableRulebook from "./TableRulebook.vue";
-import { NOBLE_FAME_TEXT, NOBLE_TIP, TABLE_COPY, formatNobleRequirement } from "./table-copy";
+import { NOBLE_FAME_TEXT, NOBLE_TIP, TABLE_COPY, formatNobleRequirement, type TableNotice } from "./table-copy";
 import { nobleArtUrl } from "./table-art";
-import type { Game, Goal, Player } from "./types";
+import type { AiThought, Game, Goal, Player, Seat } from "./types";
 
 export type TableSheet = { kind: "compare"; seat: number } | { kind: "noble"; goal: Goal } |
   { kind: "log" | "rules" | "results" };
@@ -18,14 +18,20 @@ const props = defineProps<{
   game: Game;
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
+  roomSeats: readonly Seat[];
+  plans?: readonly string[];
+  aiThoughts?: readonly AiThought[][];
   gemImages: readonly string[];
   canClaim: boolean;
   canRestart: boolean;
   isHost: boolean;
   reducedMotion: boolean;
 }>();
-const emit = defineEmits<{ close: []; selectSeat: [seat: number]; claim: [goal: Goal]; exit: []; restart: [] }>();
+const emit = defineEmits<{ close: []; selectSeat: [seat: number]; claim: [goal: Goal]; exit: []; restart: []; notice: [notice: TableNotice] }>();
 const { overlays, buttons, results, rules } = TABLE_COPY;
+watch(() => props.sheet?.kind, (kind) => {
+  if (kind === "results" && !props.isHost) emit("notice", TABLE_COPY.notices.waitHostRestart);
+});
 const title = computed(() => {
   switch (props.sheet?.kind) {
     case "compare": return overlays.seatTitle;
@@ -47,7 +53,7 @@ const rankings = computed(() => {
     return { ...entry, rank };
   });
 });
-const winner = computed(() => rankings.value[0]?.player);
+const winner = computed(() => props.game.players[props.game.winners[0]]);
 function monogram(seat: number) {
   return Array.from(props.seatName(seat).trim())[0]?.toUpperCase() || String(seat + 1);
 }
@@ -79,6 +85,9 @@ function monogram(seat: number) {
         :me-score="player.score"
         :seat-name="seatName"
         :seat-status="seatStatus"
+        :seat="roomSeats[sheet.seat]"
+        :thoughts="aiThoughts?.[sheet.seat]"
+        :plan="plans?.[sheet.seat]"
         :gem-images="gemImages"
         :reduced-motion="reducedMotion"
       />
@@ -119,7 +128,9 @@ function monogram(seat: number) {
         <div class="brass-results">
           <div v-if="winner" class="brass-winner">
             <small>{{ overlays.winner }}</small>
-            <b>{{ game.winners.map(seatName).join('、') }}</b>
+            <ul class="brass-winner-names">
+              <li v-for="seat in game.winners" :key="seat">{{ seatName(seat) }}</li>
+            </ul>
             <strong>{{ winner.score }}<small>{{ overlays.prestige }}</small></strong>
           </div>
           <ol class="brass-rankings" :aria-label="overlays.rankings">
@@ -138,7 +149,6 @@ function monogram(seat: number) {
           <button type="button" @click="close">{{ overlays.viewTable }}</button>
           <button type="button" @click="emit('exit')">{{ buttons.backToLobby }}</button>
         </div>
-        <p v-if="!isHost" role="status">{{ TABLE_COPY.host.waitHostRestart }}</p>
       </template>
     </template>
   </BrassDialog>

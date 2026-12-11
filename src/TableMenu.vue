@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { ANIMATION_STYLES, type AnimationStyleId } from "./anim";
+import { getVolume, setVolume } from "./audio";
 import { TABLE_COPY } from "./table-copy";
-import type { Seat } from "./types";
 
 const props = defineProps<{
-  seat?: Seat;
   online: boolean;
   pending?: boolean;
   muted?: boolean;
@@ -13,23 +12,22 @@ const props = defineProps<{
   isHost: boolean;
   lastActionTitle: string;
   animationStyle?: AnimationStyleId;
-  animationContextLost?: boolean;
-  animationStatus?: string;
 }>();
 
 const emit = defineEmits<{
   log: [];
   "toggle-muted": [];
   "set-animation-style": [style: AnimationStyleId];
-  control: [type: "away" | "back"];
   restart: [];
   end: [];
+  lobby: [];
 }>();
 
 const root = ref<HTMLElement | null>(null);
 const trigger = ref<HTMLButtonElement | null>(null);
 const menuId = useId();
 const open = ref(false);
+const volume = ref(getVolume());
 const hostConfirm = ref<"restart" | "end" | null>(null);
 
 function close() {
@@ -43,10 +41,15 @@ function closeAndFocus() {
   close()?.focus();
 }
 
-function changeControl() {
-  if (!props.online || props.pending || props.seat?.kind !== "human" || props.done) return;
+function returnToLobby() {
+  if (!props.isHost || !props.online || props.pending || !props.done) return;
   closeAndFocus();
-  emit("control", props.seat.away ? "back" : "away");
+  emit("lobby");
+}
+
+function changeVolume(event: Event) {
+  volume.value = (event.target as HTMLInputElement).valueAsNumber;
+  setVolume(volume.value);
 }
 
 function requestHostAction(action: "restart" | "end") {
@@ -62,7 +65,10 @@ function confirmHostAction() {
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (open.value && event.target instanceof Node && !root.value?.contains(event.target)) close();
+  if (!open.value || !(event.target instanceof Element) || root.value?.contains(event.target)) return;
+  const panel = event.target.closest(".theme-dropdown-panel");
+  const dropdown = root.value?.querySelector(".theme-dropdown-trigger[aria-expanded='true']");
+  if (!panel || panel.id !== dropdown?.getAttribute("aria-controls")) close();
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -95,18 +101,16 @@ defineExpose({ close });
       <span aria-hidden="true">{{ open ? '▴' : '▾' }}</span>
     </button>
     <div v-if="open" :id="menuId" class="dl-menu-items" role="group" :aria-label="TABLE_COPY.buttons.menuAria">
-      <div class="dl-menu-actions">
-        <button type="button" :aria-pressed="muted" @click="emit('toggle-muted')">
-          {{ muted ? TABLE_COPY.buttons.unmute : TABLE_COPY.buttons.mute }}
+      <div class="dl-volume" role="group" aria-label="声音设置">
+        <button type="button" :aria-pressed="muted" :aria-label="TABLE_COPY.buttons.mute"
+          :title="muted ? TABLE_COPY.buttons.unmute : TABLE_COPY.buttons.mute" @click="emit('toggle-muted')">
+          <span aria-hidden="true">{{ muted ? '🔇' : '🔊' }}</span>
         </button>
-        <button
-          v-if="seat?.kind === 'human' && !done"
-          type="button"
-          :disabled="!online || pending"
-          @click="changeControl"
-        >{{ seat.away ? TABLE_COPY.buttons.aiBack : TABLE_COPY.buttons.aiAway }}</button>
-        <button type="button" :title="lastActionTitle" @click="emit('log')">{{ TABLE_COPY.buttons.log }}</button>
+        <input type="range" min="0" max="1" step="0.01" :value="volume" aria-label="音量"
+          :style="{ '--volume': `${volume * 100}%` }" @input="changeVolume" />
       </div>
+      <button type="button" :title="lastActionTitle" @click="emit('log')">{{ TABLE_COPY.buttons.log }}</button>
+      <slot name="ai-controls" />
 
       <div class="dl-menu-section" role="group" :aria-label="TABLE_COPY.anim.title">
         <span class="dl-menu-title">{{ TABLE_COPY.anim.title }}</span>
@@ -119,9 +123,6 @@ defineExpose({ close });
             @click="emit('set-animation-style', option.id)"
           >{{ option.label }}</button>
         </div>
-        <p v-if="animationStatus || (animationContextLost && animationStyle === 'gpu')" class="dl-anim-status" role="status">
-          {{ animationStatus || TABLE_COPY.anim.gpuDegraded }}
-        </p>
       </div>
 
       <div v-if="isHost" class="dl-menu-section" role="group" :aria-label="TABLE_COPY.host.controlsTitle">
@@ -135,11 +136,11 @@ defineExpose({ close });
           >{{ TABLE_COPY.buttons.restartFull }}</button>
           <button
             type="button"
-            class="dl-menu-end"
-            :disabled="!online || pending || done"
-            :title="done ? TABLE_COPY.host.doneTitle : TABLE_COPY.host.endTitle"
-            @click="requestHostAction('end')"
-          >{{ TABLE_COPY.buttons.endFull }}</button>
+            :class="{ 'dl-menu-end': !done }"
+            :disabled="!online || pending"
+            :title="done ? TABLE_COPY.buttons.backToLobby : TABLE_COPY.host.endTitle"
+            @click="done ? returnToLobby() : requestHostAction('end')"
+          >{{ done ? TABLE_COPY.buttons.backToLobby : TABLE_COPY.buttons.endFull }}</button>
         </div>
         <div v-if="hostConfirm" class="dl-host-confirm" role="group" aria-live="polite">
           <span>{{ hostConfirm === "restart" ? TABLE_COPY.host.confirmRestart : TABLE_COPY.host.confirmEnd }}</span>

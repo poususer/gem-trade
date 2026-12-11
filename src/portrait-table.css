@@ -37,6 +37,7 @@
     + (var(--pt-market-pad) + 1px) * 2 + var(--pt-bank-w) + var(--pt-mid-gap)
   );
 
+  position: relative;
   display: grid;
   grid-template-columns: var(--pt-stage-w) var(--pt-rail-w);
   justify-content: center;
@@ -209,11 +210,6 @@
 .pt-table .pt-face .dl-cost-chip img { width: 15px; height: 15px; }
 .pt-table .pt-face .dl-cost-num { font-size: 13px; }
 .pt-face .dl-cost-free { font-size: 10px; }
-.pt-right-rail .dl-noble .dl-portrait {
-  height: 28px;
-  width: auto;
-}
-
 .pt-bank-col {
   display: grid;
   grid-template-rows: 16px minmax(0, 1fr);
@@ -310,22 +306,8 @@
   justify-content: space-between;
   gap: 6px 12px;
 }
-.pt-rescue__copy { min-width: 0; overflow-wrap: anywhere; }
-.pt-rescue__copy > * { margin-right: 8px; }
-.pt-rescue__reason { max-height: 3em; margin-top: 2px; overflow: auto; }
 .pt-rescue__actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 4px; }
 .pt-rescue__actions button { white-space: nowrap; }
-.pt-rescue__actions select {
-  width: auto;
-  min-width: 0;
-  max-width: min(24vw, 260px);
-  padding: 3px;
-  border: 1px solid var(--pt-rule);
-  border-radius: 4px;
-  background: #fff9eb;
-  color: var(--pt-ink);
-  font: inherit;
-}
 .pt-right-rail {
   display: flex;
   flex-direction: column;
@@ -372,6 +354,24 @@
 .pt-table .pt-right-rail .dl-seat-badges {
   gap: 2px;
 }
+.pt-table .pt-right-rail .dl-seat-thinking {
+  left: 7px;
+}
+.pt-table .pt-right-rail .dl-noble {
+  container-type: inline-size;
+  grid-template-columns: auto auto;
+  grid-template-rows: minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+}
+.pt-table .pt-right-rail .dl-noble-cameo {
+  max-height: calc((100cqw - 26px) * 4 / 3);
+}
+.pt-table .pt-right-rail .dl-noble-side {
+  align-items: center;
+  justify-content: center;
+}
 .pt-table .pt-right-rail .dl-rival-rack {
   gap: 1px;
 }
@@ -394,25 +394,21 @@
   font: 700 13px/17px Georgia, serif;
 }
 .pt-table .pt-right-rail .dl-cameos {
-  flex: 1 1 0;
-  min-height: 0;
+  flex: 1 1 auto;
   padding: 6px 8px;
-  overflow: hidden;
 }
 .pt-table .pt-right-rail .dl-cameos h2 {
   font-size: 15px;
   margin-bottom: 3px;
 }
 .pt-table .pt-right-rail .dl-nobles {
-  height: 100%;
-  min-height: 112px;
-  grid-template-rows: repeat(2, minmax(0, 58px));
-  align-content: center;
-  overflow: hidden;
+  grid-template-rows: none;
+  grid-auto-rows: minmax(0, 1fr);
 }
 .pt-table .pt-right-rail .dl-reserves {
   flex: none;
   align-self: stretch;
+  margin-top: auto;
   width: 100%;
   padding: 6px;
 }
@@ -445,20 +441,44 @@
   inset-inline-end: auto;
 }
 
+@media (min-height: 900px) and (min-width: 821px) {
+  .pt-right-rail { justify-content: space-between; }
+  .pt-table .pt-right-rail .pt-players { gap: 8px; }
+  .pt-table .pt-right-rail .dl-seat { height: clamp(66px, 7.8dvh, 84px); }
+  .pt-table .pt-right-rail .dl-rival-slot { grid-template-rows: 35px 18px; }
+  .pt-table .pt-right-rail .dl-rival-chip { width: 32px; height: 32px; }
+  .pt-table .pt-right-rail .dl-rival-coin img { width: 24px; height: 24px; }
+  .pt-table .pt-right-rail .dl-nobles { grid-auto-rows: minmax(0, 1fr); }
+  .pt-table .pt-right-rail .dl-reserves { margin-top: 0; }
+}
+
 @media (max-height: 800px) and (min-width: 821px) {
   .pt-right-rail { gap: 6px; }
   .pt-right-rail .pt-players { gap: 3px; }
-  .pt-right-rail .dl-seat {
+  .pt-table .pt-right-rail .dl-seat {
     height: clamp(52px, 7.4dvh, 58px);
-    padding: 3px 7px;
+    padding: 4px 7px;
   }
-  .pt-right-rail .dl-rival-slot { grid-template-rows: 27px 15px; }
+  /* Shrink the gem rack with the card so the chips keep even top/bottom breathing room. */
+  .pt-table .pt-right-rail .dl-rival-slot { grid-template-rows: 25px 15px; }
+  .pt-table .pt-right-rail .dl-rival-clasp { height: 15px; }
   .pt-right-rail .dl-rival-chip { width: 25px; height: 25px; }
   .pt-right-rail .dl-rival-coin img { width: 18px; height: 18px; }
   .pt-right-rail .dl-cameos { padding: 4px 7px; }
-  .pt-right-rail .dl-nobles {
+  .pt-table .pt-right-rail .dl-nobles {
+    grid-auto-rows: minmax(0, 1fr);
+  }
+  .pt-right-rail .dl-noble .dl-cost {
     min-height: 0;
-    grid-template-rows: repeat(2, minmax(0, 52px));
+    gap: 2px;
+  }
+  .pt-right-rail .dl-noble .dl-cost > span {
+    width: 18px;
+    height: 14px;
+  }
+  .pt-right-rail .dl-noble .dl-cost img {
+    width: 11px;
+    height: 11px;
   }
   .pt-right-rail .dl-reserves { padding: 5px; }
 }

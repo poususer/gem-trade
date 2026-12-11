@@ -112,10 +112,10 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.doesNotMatch(tableSrc, /详情\s*›/);
   assert.doesNotMatch(tableSrc, /已购\s*\{\{.*?\}\}\s*张/);
 
-  // 顶部控制行 → 以己方为首的席位 → 贵族 → 三格预留
+  // 顶部控制行 → 以己方为首的席位 → 贵族 → AI 参谋与托管 → 三格预留
   assert.match(tableSrc, /:is-self="entry\.seat === room\.me"/);
   assert.match(tableSrc, /class="pt-menu-bar">\s*<TableMenu[\s\S]*?TABLE_COPY\.brand\.roundLabel[\s\S]*?TABLE_COPY\.buttons\.rules[\s\S]*?TABLE_COPY\.layout\.toHorizontal/);
-  assert.match(tableSrc, /class="pt-right-rail"[^>]+>\s*<div class="pt-menu-bar">[\s\S]*?<section class="dl-rivals pt-players"[\s\S]*?<section class="dl-cameos"[\s\S]*?class="dl-nobles"[\s\S]*?<section class="dl-reserves"/);
+  assert.match(tableSrc, /class="pt-right-rail"[^>]+>\s*<div class="pt-menu-bar">[\s\S]*?<slot name="ai-controls"[\s\S]*?<section class="dl-rivals pt-players"[\s\S]*?<section class="dl-cameos"[\s\S]*?class="dl-nobles"[\s\S]*?<section class="dl-reserves"/);
   assert.match(tableSrc, /class="pt-left">\s*<div class="dl-brand">\s*<h1>\{\{ TABLE_COPY\.brand\.title \}\}<\/h1>\s*<\/div>/);
   assert.doesNotMatch(tableSrc, /brand\.collection|dl-collection|日光橱窗/);
   assert.match(css, /\.pt-left > \.dl-brand \{[^}]*position: fixed;[^}]*inset-block-start: 8px;[^}]*inset-inline-start: calc\(\(100vw - min\(96vw, 1520px\)\) \/ 2 \+ 14px\);/);
@@ -131,12 +131,12 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(sharedCss, /padding-right:\s*max\(6px,\s*var\(--dl-head-right\)\)/);
   assert.doesNotMatch(sharedCss, /\.dl-table \.dl-head \.dl-layout-toggle \{[^}]*top:/);
 
-  // 右栏纵向弹性布局：工具条固定、玩家条随高度紧凑、贵族吃满中段、预留区锁底。
+  // 贵族按实际行数占高，右栏为参谋控件留出空间，同时保留底部预留区。
   assert.match(css, /\.pt-right-rail \{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/);
   assert.match(css, /\.pt-right-rail \.dl-seat \{[^}]*height:\s*clamp\(52px,\s*7\.4dvh,\s*62px\);/);
-  assert.match(css, /\.pt-right-rail \.dl-cameos \{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*0;/);
-  assert.match(css, /\.pt-right-rail \.dl-nobles \{[^}]*height:\s*100%;[^}]*align-content:\s*center;[^}]*overflow:\s*hidden;/);
-  assert.match(css, /\.pt-right-rail \.dl-reserves \{[^}]*flex:\s*none;[^}]*align-self:\s*stretch;/);
+  assert.doesNotMatch(css, /\.pt-right-rail \.dl-cameos \{[^}]*flex:\s*1 1 0;/);
+  assert.match(css, /\.pt-right-rail \.dl-nobles \{[^}]*grid-template-rows:\s*none;[^}]*grid-auto-rows:/);
+  assert.match(css, /\.pt-right-rail \.dl-reserves \{[^}]*flex:\s*none;[^}]*align-self:\s*stretch;[^}]*margin-top:\s*auto;/);
 
   // 底部左侧全宽拉长原版称量盘（.dl-sample），对齐上方牌阵 + 宝石池总宽
   assert.match(tableSrc, /<section class="pt-bottom"[\s\S]*<section class="dl-sample"/);

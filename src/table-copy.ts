@@ -8,7 +8,7 @@ import { colors, type Card, type Seat } from "./types";
 
 export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 export const NOBLE_FAME_TEXT = "声望 3";
-export const NOBLE_TIP = "集齐永久折扣后回合结束自动来访 +3 声望，无需宝石购买。";
+export const NOBLE_TIP = "集齐以下已购发展牌提供的永久折扣（不消耗宝石筹码），回合结束时该贵族自动来访并赠予 3 点声望。";
 
 export type TableNotice = {
   kind: "turn" | "warn" | "hint";
@@ -61,7 +61,7 @@ export const TABLE_COPY = {
     endFull: "提前结束",
     rules: "玩法指南",
     aiAway: "交给 AI 托管",
-    aiBack: "收回席位",
+    aiBack: "接回操作",
     results: "对局结算",
     log: "行动记录",
     mute: "静音",
@@ -73,7 +73,6 @@ export const TABLE_COPY = {
     controlsTitle: "房主控制",
     restartTitle: "保留当前四席配置，立刻重开一局",
     endTitle: "按当前声望提前结束并结算",
-    doneTitle: "本局已结束",
     confirmRestart: "确认重开新局？",
     confirmEnd: "提前结束并结算？",
     waitHostRestart: "等待房主重开",
@@ -101,7 +100,6 @@ export const TABLE_COPY = {
     reserveStoneLabel: "预留",
     dishEmpty: "待取石",
     dishSelected: (count: number) => `已选 ${count} 枚`,
-    draftBadge: (count: number) => `已暂存 ${count} 枚宝石`,
     reserveModePrompt: "点市场明牌检视并预留；点左侧牌堆移入称量盘确认盲留。",
     reserveTargetHighlighted: "预留目标已高亮：点市场明牌检视并预留；点左侧牌堆移入称量盘确认盲留。",
     goldReserveButtonTitle: "点击开启预留模式：点明牌预留或点牌堆盲留",
@@ -136,7 +134,12 @@ export const TABLE_COPY = {
     disconnected: warning("连接中断", "正在重连…"),
     connectionFailed: warning("连接失败", "请重试"),
     replaced: warning("连接已替换", "该席位已在其他页面连接"),
-    aiFault: (seat: string) => warning("AI 行动暂停", `${seat}的模型未能完成操作`),
+    aiFault: (seat: string, reason?: string) => warning("AI 行动暂停", reason
+      ? `${seat} · ${reason}`
+      : `${seat}的模型未能完成操作`),
+    waitingReconnect: (seat: string) => warning("等待玩家重连", seat),
+    waitHostStart: hintNotice("等待房主开启对局"),
+    waitHostRestart: hintNotice("等待房主开始新一局"),
     configDenied: (detail?: string) => warning("模型配置不可用", detail || "仅本机回环地址可查看或修改模型配置"),
     configRemote: "模型密钥配置仅支持在宿主机本机（127.0.0.1）打开修改",
     configNeedModel: "外部大模型尚未配置，请由房主在宿主机本机（127.0.0.1）打开模型配置。内置规则 AI 随时可用",
@@ -205,13 +208,7 @@ export const TABLE_COPY = {
   },
   rescue: {
     ariaLabel: "牌局救援",
-    aiPaused: (name: string) => `${name} 的 AI 行动暂停`,
-    modelMeta: (providerLabel: string, model: string, attempts: number) =>
-      `${providerLabel} · ${model} · 连续失败 ${attempts} 次`,
     retrying: "正在重试当前模型…",
-    waitingReconnect: (name: string) => `正在等待 ${name} 重连`,
-    waitHost: "等待房主处理",
-    hostCanRuleAi: "房主可请规则 AI 代打本回合",
     retryModel: "重试当前模型",
     healthyModelsAria: "可切换的健康模型",
     selectModel: "选择可用模型",
@@ -485,7 +482,7 @@ export function formatBankStoneLabel(color: number, isGold: boolean, count: numb
 }
 
 export function formatNobleRequirement(color: number, owned: number, required: number): string {
-  return `${colors[color]} · 已有 ${owned} / 需要 ${required}`;
+  return `${colors[color]}发展牌 · 已购 ${owned} / 需 ${required} 张`;
 }
 
 export function formatNobleAriaLabel(name: string): string {

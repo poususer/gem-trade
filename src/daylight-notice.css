@@ -17,6 +17,7 @@
   overflow: clip;
   pointer-events: none;
 }
+.daylight-notices::backdrop { pointer-events: none; }
 .daylight-notices .tw { margin-top: 12px; }
 .daylight-notices .tw-turn { margin-top: 60px; }
 .daylight-notices .tw-hint { margin-top: 58px; }

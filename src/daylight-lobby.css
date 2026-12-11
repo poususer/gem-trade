@@ -342,15 +342,6 @@ body:has(.daylight-lobby) {
   gap: 8px;
 }
 
-.invitation-setting select {
-  min-width: 0;
-  max-width: 100%;
-  min-height: 36px;
-  padding: 4px 8px;
-  border: 1px solid;
-  border-radius: 6px;
-}
-
 .invitation-label {
   font-weight: 700;
 }
@@ -379,6 +370,7 @@ body:has(.daylight-lobby) {
 .invitation-models {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
   max-height: 220px;
+  scrollbar-gutter: stable;
   padding: 4px;
   overflow-y: auto;
   overscroll-behavior: contain;

@@ -98,18 +98,22 @@ export type GameView = Omit<Game, "players"> & { players: PlayerView[] };
 export type ExternalProvider = "bailian" | "ollama";
 export type ModelProvider = ExternalProvider | "builtin";
 
-export interface ProviderInfo {
+export interface SeatProviderInfo {
+  model: string;
+  models: string[];
+  available: boolean;
+  status: "ok" | "error" | "unknown" | "unconfigured";
+}
+
+export interface ProviderInfo extends SeatProviderInfo {
   id: ModelProvider;
   label: string;
   kind: "ollama" | "openai" | "builtin";
   url: string;
-  model: string;
-  models: string[];
-  available: boolean;
+  catalog: string[];
   configured: boolean;
   hasKey: boolean;
   keyHint: string;
-  status: "ok" | "error" | "unknown" | "unconfigured";
   message: string;
   latencyMs: number | null;
   checkedAt: string | null;
@@ -124,6 +128,27 @@ export interface ModelChoice {
   provider: ModelProvider;
   model: string;
 }
+export interface AiThought {
+  id: string;
+  round: number;
+  seq: number;
+  seat: number;
+  kind: "turn" | "advisor";
+  model: string;
+  status: "streaming" | "done" | "error";
+  thinking: string;
+  thinkingArchived?: boolean;
+  plan?: string;
+  actionId: string | null;
+  actionLabel: string | null;
+  summary: string;
+  ts: number;
+}
+export type AiThoughtDelta = Omit<AiThought, "thinking"> & {
+  event: "ai_thought_delta";
+  gameId: string;
+  delta: string;
+};
 export type OfflinePolicy = { mode: "wait" } | ({ mode: "ai" } & ModelChoice);
 
 export type SeatStrategyMessage =
@@ -142,6 +167,7 @@ export type Seat =
       strategy: string;
       blockOpponents: boolean;
       away?: boolean;
+      awayModel?: ModelChoice;
     }
   | ({
       seatIndex: number;
@@ -170,10 +196,12 @@ export interface Room {
   aiFault: AiFault | null;
   waitingSeat: number | null;
   rescueModels: ModelChoice[];
-  providers: Record<ModelProvider, ProviderInfo>;
+  providers: Record<ModelProvider, SeatProviderInfo>;
   strategies: string[];
   seats: Seat[];
   game: Game | null;
+  plans?: string[];
+  aiThoughts?: AiThought[][];
 }
 export const colors = ["红晶", "蓝晶", "翡翠", "月白", "紫晶", "黄金"];
 export const arts = [
