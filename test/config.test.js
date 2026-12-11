@@ -57,6 +57,7 @@ test("模型配置视图不回传明文 Key，留空更新保留原 Key", () => 
   assert.ok(!("apiKey" in view.providers.bailian));
   updateModelConfig({ bailian: { model: "qwen3.5-plus" } });
   view = getModelConfigView();
+  assert.equal(view.providers.bailian.model, "qwen-plus");
   assert.equal(view.providers.bailian.hasKey, true);
   assert.ok(!JSON.stringify(view).includes(secret));
 });
@@ -146,4 +147,33 @@ test("百炼和 Ollama 刷新完整目录，保留已选模型并允许清空", 
   assert.deepEqual(refreshed.providers.ollama.models, []);
   assert.equal(getProvidersView().ollama.available, false);
   assert.deepEqual(getModelConfigView().providers.bailian.catalog, cloud);
+});
+
+test("自动分配跳过不可用的已选模型并按已选列表顺序取首个可用模型", async (t) => {
+  applyModelConfig({
+    ollama: { model: "chat-a", models: ["missing", "chat-b", "chat-a"] },
+    bailian: { model: "cloud-a", models: ["missing", "cloud-b", "cloud-a"], apiKey: "fixture-selection" },
+  });
+  t.mock.method(globalThis, "fetch", async (url) => url.endsWith("/models")
+    ? Response.json({ data: ["cloud-a", "cloud-b:latest"].map((id) => ({ id })) })
+    : Response.json({ models: ["chat-a", "chat-b"].map((name) => ({ name })) }));
+  const { providers } = await refreshModels();
+  assert.equal(providers.ollama.model, "chat-b");
+  assert.equal(providers.bailian.model, "cloud-b");
+  assert.equal(getProvidersView().ollama.model, "chat-b");
+  assert.equal(getProvidersView().bailian.model, "cloud-b");
+  assert.deepEqual(defaultModel(), { provider: "ollama", model: "chat-b" });
+  applyModelConfig({ ollama: { models: [] } });
+  assert.deepEqual(defaultModel(), { provider: "bailian", model: "cloud-b" });
+});
+
+test("模型配置拒绝超长 URL 和 Key，保留原有配置并不回显输入", () => {
+  const before = getModelConfigView();
+  assert.throws(() => applyModelConfig({
+    ollama: { models: [] }, bailian: { url: "https://example.test/" + "u".repeat(2048) },
+  }), { message: "模型地址不能超过 2048 字符" });
+  assert.throws(() => applyModelConfig({
+    bailian: { apiKey: " ".repeat(2049) },
+  }), { message: "API Key 不能超过 2048 字符" });
+  assert.deepEqual(getModelConfigView(), before);
 });

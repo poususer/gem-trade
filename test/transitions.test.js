@@ -249,7 +249,7 @@ test("盲留仅持有者可见牌面，对手只收到牌背", () => {
   assert.equal(opponentMove.blind, true);
   assert.ok(!Object.hasOwn(opponentMove, "reserveSlot"));
   assert.deepEqual(opponent.players[0].reserve, [
-    { id: hidden.id, tier: 1, blind: true, hidden: true },
+    { tier: 1, blind: true, hidden: true },
   ]);
   assert.ok(!Object.hasOwn(opponent.players[0].reserve[0], "cost"));
   const serialized = JSON.stringify(opponent);

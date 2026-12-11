@@ -1,4 +1,5 @@
 import { view } from "./game.js";
+import { readModelOutput } from "./model-stream.js";
 import { decideByRules, ruleBot } from "./rule-bot.js";
 import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
 import {
@@ -57,7 +58,9 @@ function splitModels(value) {
 }
 
 function normalizeUrl(value, kind) {
-  let url = String(value || "").trim();
+  let url = String(value || "");
+  if (url.length > 2048) throw Error("模型地址不能超过 2048 字符");
+  url = url.trim();
   if (!url) return "";
   if (!/^https?:\/\//i.test(url))
     throw Error("模型地址必须以 http:// 或 https:// 开头");
@@ -71,8 +74,6 @@ function createConfigs() {
   const bailianModels = splitModels(
     env.BAILIAN_MODELS ?? env.DASHSCOPE_MODELS ?? bailianDefaults,
   );
-  const bailianModel = env.BAILIAN_MODEL ?? env.DASHSCOPE_MODEL ?? bailianModels[0] ?? "";
-  if (bailianModel && !bailianModels.includes(bailianModel)) bailianModels.unshift(bailianModel);
   return {
     ollama: {
       kind: "ollama",
@@ -80,7 +81,6 @@ function createConfigs() {
         env.OLLAMA_URL || "http://127.0.0.1:11434",
         "ollama",
       ),
-      model: env.OLLAMA_MODEL || "qwen3.5:4b",
       models: splitModels(env.OLLAMA_MODELS),
       autoModels: env.OLLAMA_MODELS === undefined,
     },
@@ -92,7 +92,6 @@ function createConfigs() {
           "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "openai",
       ),
-      model: bailianModel,
       models: bailianModels,
       key: env.BAILIAN_API_KEY || env.DASHSCOPE_API_KEY || "",
     },
@@ -150,7 +149,7 @@ function providerView(id) {
     label: labels[id] || id,
     kind: config.kind,
     url: config.url,
-    model: config.model,
+    model: preferredModel(config),
     models: [...config.models],
     catalog: [...(config.catalog ?? [])],
     available: isAvailable(id),
@@ -170,12 +169,19 @@ function externalProvidersView() {
   );
 }
 
+function preferredModel(config) {
+  const models = seatModels(config);
+  if (config.kind !== "ollama" && config.catalog?.length)
+    return models.find((id) => config.catalog.includes(id) || config.catalog.includes(id + ":latest")) ?? "";
+  return models[0] ?? "";
+}
+
 export function getProvidersView() {
   return {
     ...Object.fromEntries(Object.entries(configs).map(([id, config]) => {
       const models = seatModels(config);
       return [id, {
-        model: models.includes(config.model) ? config.model : models[0] ?? "",
+        model: preferredModel(config),
         models: [...models],
         available: isAvailable(id),
         status: status[id].state,
@@ -211,23 +217,16 @@ export function updateModelConfig(patch = {}) {
     const previous = configs[id];
     const config = { ...previous };
     if ("url" in next) config.url = normalizeUrl(next.url, config.kind);
-    if ("model" in next)
-      config.model = String(next.model || "").trim().slice(0, 120);
     if ("models" in next) {
       config.models = splitModels(next.models);
       config.autoModels = false;
     }
     if ("apiKey" in next) {
-      const key = String(next.apiKey || "").trim();
-      if (key) config.key = key;
+      const key = String(next.apiKey || "");
+      if (key.length > 2048) throw Error("API Key 不能超过 2048 字符");
+      if (key.trim()) config.key = key.trim();
     }
     if (next.clearKey === true) config.key = "";
-    if (!config.models.includes(config.model)) {
-      if ("models" in next) config.model = config.models[0] ?? "";
-      else if (config.kind !== "ollama" && config.model)
-        config.models = [config.model, ...config.models];
-      else if (config.kind !== "ollama") config.model = config.models[0] ?? "";
-    }
     configs[id] = config;
     if (config.url !== previous.url || config.key !== previous.key) {
       config.catalog = [];
@@ -243,11 +242,9 @@ export function persistModelConfig() {
     throw Error(".env 未被 .gitignore 忽略，已拒绝写入凭据");
   upsertEnv(envFile, {
     OLLAMA_URL: configs.ollama.url,
-    OLLAMA_MODEL: configs.ollama.model,
     OLLAMA_MODELS: configs.ollama.autoModels ? undefined : configs.ollama.models.join(","),
     BAILIAN_BASE_URL: configs.bailian.url,
     BAILIAN_API_KEY: configs.bailian.key,
-    BAILIAN_MODEL: configs.bailian.model,
     BAILIAN_MODELS: configs.bailian.models.join(","),
   });
   return true;
@@ -317,10 +314,7 @@ async function refreshProvider(id) {
         .filter((item) => !Array.isArray(item.capabilities) || item.capabilities.includes("completion"))
         .map((item) => item.name ?? item.model ?? ""));
       config.chatModels = models;
-      if (config.autoModels) {
-        config.models = models;
-        if (!models.includes(config.model)) config.model = models[0] ?? config.model;
-      }
+      if (config.autoModels) config.models = models;
       setStatus(
         id,
         models.length ? "ok" : "error",
@@ -348,17 +342,13 @@ async function refreshProvider(id) {
     if (!current()) return;
     const catalog = splitModels((data.data ?? []).map((item) => item.id ?? ""));
     config.catalog = catalog;
-    const found =
-      !config.model ||
-      !catalog.length ||
-      catalog.includes(config.model) ||
-      catalog.includes(config.model + ":latest");
+    const found = !config.models.length || Boolean(preferredModel(config));
     setStatus(
       id,
       "ok",
       found
         ? `已连接，目录 ${catalog.length} 个模型`
-        : `已连接，但目录中未找到 ${config.model}`,
+        : "已连接，但目录中未找到已选模型",
       started,
     );
   } catch (error) {
@@ -379,11 +369,7 @@ export const refreshLocalModel = () => refreshModels("ollama");
 export function defaultModel() {
   for (const [provider, config] of Object.entries(configs)) {
     if (status[provider].state !== "ok" || !isAvailable(provider)) continue;
-    const models = seatModels(config);
-    const model = [config.model, ...models].find((id) =>
-      models.includes(id) &&
-      (config.kind === "ollama" || config.catalog?.includes(id) || config.catalog?.includes(id + ":latest")),
-    );
+    const model = preferredModel(config);
     if (model) return { provider, model };
   }
   return ruleBot;
@@ -415,16 +401,24 @@ function extractAction(text) {
   return "";
 }
 
-export async function decide(game, seat, profile, signal) {
+const sixColorCost = (card) => ({ ...card, cost: [...card.cost.slice(0, 5), 0] });
+
+export async function decide(game, seat, profile, signal, onDelta) {
   if (profile.provider === ruleBot.provider) return decideByRules(game, profile);
   if (!Object.hasOwn(configs, profile.provider)) throw Error("未知模型供应商");
   const config = configs[profile.provider];
-  const { transitions, actions: options, log, ...board } = view(game, seat);
-  const model = profile.model || config.model;
+  const { players, bank, market, decks, goals, turn, round, phase, actions: options, log } = view(game, seat);
+  const model = profile.model || preferredModel(config);
   const state = {
-    ...board,
+    players: players.map(({ chips, bonus, score, bought, reserve, honors }) => ({
+      chips, bonus, score, bought, honors,
+      reserve: reserve.map((card) => card.hidden ? card : sixColorCost(card)),
+    })),
+    bank, decks, turn, round, phase,
+    market: market.map((row) => row.map((card) => card && sixColorCost(card))),
+    goals: goals.map(sixColorCost),
     actions: options.map((action) => [action.id, action.label]),
-    log: log.slice(-4),
+    log: log.slice(-6),
   };
   const schema = {
     type: "object",
@@ -438,51 +432,52 @@ export async function decide(game, seat, profile, signal) {
     {
       role: "system",
       content:
-        '你在玩四人宝石桌游，有玩家达到15声望后打完当前轮。颜色顺序红蓝绿白紫金。购买发展牌积累折扣与声望，满足贵族所需的折扣组合可领取3声望。players 数组中 turn 下标是你的席位。只返回合法动作的 JSON 对象 {"action":"动作id"}。' +
+        `本局有 ${players.length} 人，有玩家达到 15 声望后打完当前轮，players[turn] 是你的席位。` +
+        "cost、玩家的 bonus、chips、bank、goals.cost 都是六元数组 [红,蓝,绿,白,紫,金]，bonus 是永久折扣，逐色实付为 max(0,cost-bonus)，第 6 位的黄金可补任意颜色的筹码缺口。" +
+        '贵族按永久折扣达标自动触发领取（有领取动作时从 actions 选择），必须原样照抄 actions 中的动作 id，只返回 {"action":"动作id"}。' +
         buildStrategyDirective(profile.strategy, profile.blockOpponents),
     },
     { role: "user", content: JSON.stringify(state) },
   ];
   const local = config.kind === "ollama";
   const timeout = AbortSignal.timeout(120000);
-  const response = await fetch(
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const request = (stream, thinking) => fetch(
     local ? config.url + "/api/chat" : config.url + "/chat/completions",
     {
       method: "POST",
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      signal: requestSignal,
       headers: {
         "Content-Type": "application/json",
         ...(config.key ? { Authorization: "Bearer " + config.key } : {}),
       },
       body: JSON.stringify(
-        local
-          ? {
-              model,
-              messages,
-              stream: false,
-              format: schema,
-              think: false,
-              options: { num_predict: 96 },
-            }
-          : {
-              model,
-              messages,
-              stream: false,
-              ...(model === "glm-5.4" ? {} : { enable_thinking: false }),
-            },
+        {
+          model, messages, stream,
+          ...(local
+            ? { format: schema, options: { num_predict: thinking ? 4096 : 96 } }
+            : {}),
+          ...(thinking ? (local ? { think: true } : { enable_thinking: true }) : {}),
+        },
       ),
     },
   );
-  if (!response.ok) throw await httpError(response);
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    throw Error("模型接口返回了非 JSON 响应");
+  let stream = true, thinkingEnabled = true;
+  let response = await request(stream, thinkingEnabled);
+  while (!response.ok) {
+    const error = await httpError(response);
+    if (![400, 422, 501].includes(response.status)) throw error;
+    if (thinkingEnabled && /think|reasoning|思考/i.test(error.message)) thinkingEnabled = false;
+    else if (stream && /stream|流式/i.test(error.message)) {
+      stream = false;
+      thinkingEnabled = false;
+    } else throw error;
+    response = await request(stream, thinkingEnabled);
   }
-  const message = local ? data.message : data.choices?.[0]?.message;
-  const choice =
-    extractAction(message?.content) || extractAction(message?.reasoning_content);
+  const { content, thinking } = await readModelOutput(response, {
+    local, onDelta, redact: redactModelError, key: config.key,
+  });
+  const choice = extractAction(content) || extractAction(thinking);
   if (!options.some((action) => action.id === choice))
     throw Error("模型未返回合法动作");
   return choice;

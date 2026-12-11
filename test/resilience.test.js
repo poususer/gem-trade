@@ -28,14 +28,21 @@ before(async () => {
     }
     const payload = JSON.parse(await Array.fromAsync(req).then((chunks) => Buffer.concat(chunks)));
     const board = JSON.parse(payload.messages[1].content);
-    calls.push({ model: payload.model, seq: board.seq });
+    calls.push({ model: payload.model, logLength: board.log.length });
     if (payload.model === "failing") {
       res.statusCode = 503;
       res.end(JSON.stringify({ error: { message: "fixture model unavailable" } }));
       return;
     }
-    if (payload.model === "slow") await handleSlow?.();
     const message = { content: JSON.stringify({ action: board.actions[0][0] }) };
+    if (payload.model === "slow") {
+      res.setHeader("Content-Type", "application/x-ndjson");
+      const held = board.players[board.turn].reserve.find((card) => card.blind);
+      res.write(JSON.stringify({ message: { thinking: held ? `盲留 ${held.id}` : "比较筹码" } }) + "\n");
+      await handleSlow?.();
+      res.end(JSON.stringify({ message, done: true }));
+      return;
+    }
     res.end(JSON.stringify(req.url === "/chat/completions" ? { choices: [{ message }] } : { message }));
   }).listen(0, "127.0.0.1");
   await once(modelServer, "listening");
@@ -118,6 +125,7 @@ async function connect(t, frame) {
     joined,
     code: joined.code,
     mark: () => frames.length,
+    since: (index) => frames.slice(index),
     command(data, predicate) {
       const since = frames.length;
       send(data);
@@ -252,7 +260,7 @@ test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序�
   assert.equal((await joinRoom(t, host)).joined.message, "房间已开局");
 });
 
-test("不指定模型时用健康模型填空并保留已就绪席位", async (t) => {
+test("不指定模型时用首个已选可用模型填空并保留已就绪席位", async (t) => {
   const host = await create(t);
   const assigned = await assign(host, 2);
   const filled = await host.command({ type: "fill_empty_seats_ai" },
@@ -260,9 +268,180 @@ test("不指定模型时用健康模型填空并保留已就绪席位", async (t
   assert.deepEqual(filled.seats[2], assigned.seats[2]);
   for (const index of [1, 3]) {
     assert.equal(filled.seats[index].provider, "ollama");
-    assert.equal(filled.seats[index].model, "healthy");
+    assert.equal(filled.seats[index].model, "failing");
   }
   await start(host);
+});
+
+test("批量补席、手动添加、重新指派与故障切换均保留房间内唯一模型昵称", async (t) => {
+  const host = await create(t);
+  const model = { provider: "ollama", model: "healthy" };
+  await host.command({ type: "add_model_ai", seatIndex: 2, ...model },
+    (frame) => frame.seats?.[2].name === "healthy");
+  assert.equal((await assign(host, 3, model.provider, model.model)).seats[3].name, "healthy · 2");
+  const filled = await host.command({ type: "fill_empty_seats_ai", ...model },
+    (frame) => frame.seats?.[1].kind === "ai");
+  assert.deepEqual(filled.seats.slice(1).map(({ name }) => name), ["healthy · 3", "healthy", "healthy · 2"]);
+  assert.equal((await assign(host, 3, model.provider, model.model)).seats[3].name, "healthy · 2");
+
+  await assign(host, 1, "ollama", "failing");
+  act(host, await start(host));
+  const paused = await host.state(faultState(1));
+  const mark = host.mark();
+  host.send(rescue(paused, "switch", model));
+  const advanced = await host.state((frame) => frame.game?.seq > paused.game.seq, mark);
+  assert.deepEqual(advanced.seats.slice(1).map(({ name }) => name), ["healthy · 3", "healthy", "healthy · 2"]);
+});
+
+test("昵称去除控制字符和首尾空白，按 16 字截断，空昵称回退且房内唯一", async (t) => {
+  const host = await connect(t, { type: "create", name: " \x00\t甲\x1f乙\x7f \n " });
+  assert.equal((await host.state(() => true)).seats[0].name, "甲乙");
+  const guest = await joinRoom(t, host, "\x00\t \x7f");
+  assert.equal((await guest.state(() => true)).seats[1].name, "玩家");
+  const long = "😀".repeat(18);
+  const third = await joinRoom(t, host, long);
+  assert.equal((await third.state(() => true)).seats[2].name, "😀".repeat(16));
+  const fourth = await joinRoom(t, host, long);
+  const lineup = await fourth.state(() => true);
+  assert.equal(lineup.seats[3].name, "😀".repeat(12) + " · 2");
+  assert.equal(new Set(lineup.seats.map(({ name }) => name)).size, 4);
+});
+
+test("参谋仅供当前真人请求，规则和模型推荐动作都不会执行或向其他席位广播", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2);
+  await assign(host, 3);
+  const started = await start(host);
+  const { seq, actions } = started.game;
+  const suggest = { type: "advise_turn", seq, provider: "builtin", model: "rule-bot" };
+  const isAdvisorEvent = (frame) => frame.event === "ai_thought_delta" && frame.kind === "advisor";
+  const isDone = (frame) => isAdvisorEvent(frame) && frame.status === "done";
+  const guestMark = guest.mark();
+  await guest.command(suggest, error);
+  await host.command({ ...suggest, seq: seq + 1 }, error);
+  const rule = await host.command(suggest, isDone);
+  assert.equal(rule.seat, 0);
+  assert.equal(rule.seq, seq);
+  assert.equal(rule.round, started.game.round);
+  assert.equal(rule.gameId, started.game.gameId);
+  assert.ok(rule.summary);
+  assert.equal(rule.actionLabel, actions.find(({ id }) => id === rule.actionId).label);
+
+  const { promise: hold, resolve: release } = Promise.withResolvers();
+  handleSlow = () => hold;
+  t.after(() => { release(); handleSlow = null; });
+  const mark = host.mark();
+  const model = { ...suggest, provider: "ollama", model: "slow" };
+  const delta = await host.command(model, (frame) => isAdvisorEvent(frame) && frame.delta === "比较筹码");
+  assert.equal(delta.status, "streaming");
+  assert.equal(delta.actionId, null);
+  await host.command(model, error);
+  release();
+  const finished = await host.state((frame) => frame.aiThoughts[0].some((item) =>
+    item.id === delta.id && item.status === "done"), mark);
+  assert.equal(finished.game.seq, seq);
+  assert.equal(finished.game.turn, 0);
+  assert.deepEqual(finished.game.log, []);
+  const [savedRule, savedModel] = finished.aiThoughts[0];
+  assert.equal(savedRule.id, rule.id);
+  assert.equal(savedModel.thinking, "比较筹码");
+  assert.equal(savedModel.actionId, actions[0].id);
+  assert.equal(savedModel.actionLabel, actions[0].label);
+  assert.equal(guest.since(guestMark).some(isAdvisorEvent), false);
+
+  const returned = await resume(t, host);
+  assert.deepEqual((await returned.state(() => true)).aiThoughts[0], [savedRule, savedModel]);
+  const guestState = await guest.state((frame) => frame.game?.seq === seq, guestMark);
+  assert.deepEqual(guestState.aiThoughts[0], []);
+});
+
+test("真人可在参谋流式回复期间出牌，旧请求取消并且不会代打", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2);
+  await assign(host, 3);
+  const { game } = await start(host);
+  const { promise: hold, resolve: release } = Promise.withResolvers();
+  handleSlow = () => hold;
+  t.after(() => { release(); handleSlow = null; });
+  const started = await host.command({ type: "advise_turn", provider: "ollama", model: "slow" },
+    (frame) => frame.event === "ai_thought_delta" && Boolean(frame.delta));
+  const mark = host.mark();
+  host.send({ type: "act", seq: game.seq, id: "blind:0" });
+  const played = await host.state((frame) => frame.game?.turn === 1, mark);
+  release();
+  await guest.state((frame) => frame.game?.turn === 1);
+  assert.equal(played.game.seq, game.seq + 1);
+  assert.equal(played.game.players[0].reserve.length, 1);
+  assert.equal(played.aiThoughts[0][0].id, started.id);
+  assert.equal(played.aiThoughts[0][0].status, "error");
+  assert.equal(played.aiThoughts[0][0].actionId, null);
+});
+
+test("可选模型托管公开已执行动作，但只有托管席本人能收到涉及盲留牌的思考", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2);
+  await assign(host, 3);
+  const initial = await start(host);
+  host.send({ type: "act", seq: initial.game.seq, id: "blind:0" });
+  act(guest, await guest.state((frame) => frame.game?.turn === 1));
+  const hand = await host.state((frame) => frame.game?.round === 2 && frame.game.turn === 0);
+  const card = hand.game.players[0].reserve[0];
+  const { promise: hold, resolve: release } = Promise.withResolvers();
+  handleSlow = () => hold;
+  t.after(() => { release(); handleSlow = null; });
+  const guestMark = guest.mark();
+  const hostDelta = await host.command({ type: "away", provider: "ollama", model: "slow" },
+    (frame) => frame.event === "ai_thought_delta" && frame.delta === `盲留 ${card.id}`);
+  assert.equal(hostDelta.kind, "turn");
+  const busy = await guest.state((frame) => frame.busy && frame.game.turn === 0, guestMark);
+  assert.deepEqual(busy.seats[0].awayModel, { provider: "ollama", model: "slow" });
+  assert.equal(busy.seats[0].offlinePolicy.model, "rule-bot");
+  await host.command({ type: "advise_turn" }, error);
+  release();
+  const advanced = await guest.state((frame) => frame.game?.turn === 1, guestMark);
+  const thought = advanced.aiThoughts[0].find(({ id }) => id === hostDelta.id);
+  assert.ok(thought.actionId);
+  assert.equal(thought.actionLabel, advanced.game.log.at(-1).label);
+  assert.equal(thought.status, "done");
+  assert.equal(thought.thinking, "");
+  assert.deepEqual(advanced.game.players[0].reserve[0], { tier: 0, blind: true, hidden: true });
+  assert.equal(guest.since(guestMark).some(({ delta }) => delta?.includes(card.id)), false);
+  const restarted = await host.command({ type: "restart_game", immediate: true },
+    (frame) => frame.event === "state" && frame.game?.gameId !== initial.game.gameId);
+  assert.deepEqual(restarted.aiThoughts, [[], [], [], []]);
+});
+
+test("纯 AI 的公开思考实时送达房间，完成前保持游戏 seq 和动作记录", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2, "ollama", "slow");
+  await assign(host, 3);
+  const { promise: hold, resolve: release } = Promise.withResolvers();
+  handleSlow = () => hold;
+  t.after(() => { release(); handleSlow = null; });
+  act(host, await start(host));
+  const guestTurn = await guest.state((frame) => frame.game?.turn === 1);
+  const match = (frame) => frame.event === "ai_thought_delta" && frame.delta === "比较筹码";
+  const guestWait = guest.command({
+    type: "act", seq: guestTurn.game.seq, id: guestTurn.game.actions[0].id,
+  }, match);
+  const waiting = await host.state((frame) => frame.busy && frame.game?.turn === 2);
+  const delta = await guestWait;
+  assert.equal(delta.status, "streaming");
+  assert.equal(delta.kind, "turn");
+  assert.equal(delta.seat, 2);
+  assert.equal(delta.seq, waiting.game.seq);
+  assert.equal(waiting.game.seq, guestTurn.game.seq + 1);
+  assert.equal(delta.actionId, null);
+  const mark = guest.mark();
+  release();
+  const completed = await guest.state((frame) => frame.aiThoughts?.[2].some((thought) =>
+    thought.id === delta.id && thought.status === "done"), mark);
+  assert.equal(completed.aiThoughts[2][0].thinking, "比较筹码");
+  assert.equal(completed.aiThoughts[2][0].actionLabel, completed.game.log.find((entry) => entry.seat === 2).label);
 });
 
 test("房主快开在同一帧补规则 AI 并开局，保留已有真人和外部 AI", async (t) => {
@@ -446,7 +625,7 @@ test("外部失败保留 seq，拒绝越权和过期救援，交接后可重试�
   assert.equal(played.aiFault, null);
   assert.equal(played.seats[2].model, "healthy");
   assert.equal(played.game.log.at(-1).seat, 2);
-  assert.deepEqual(calls.at(-1), { model: "healthy", seq: paused.game.seq });
+  assert.deepEqual(calls.at(-1), { model: "healthy", logLength: paused.game.seq });
 });
 
 test("规则 AI 可只代打一个回合，也能持续托管纯 AI 席", async (t) => {
@@ -549,7 +728,7 @@ test("房主即时重开会丢弃旧对局尚未完成的外部推理", async (t
   act(host, game);
   const pending = await host.state((frame) => frame.busy);
   await Promise.race([requested, delay(2500, null, { ref: false })]);
-  assert.deepEqual(calls.at(-1), { model: "slow", seq: pending.game.seq });
+  assert.deepEqual(calls.at(-1), { model: "slow", logLength: pending.game.seq });
   const restarted = await host.command({ type: "restart_game", immediate: true },
     (frame) => frame.game && frame.game.gameId !== game.game.gameId);
   complete();
@@ -599,7 +778,7 @@ test("WebSocket 广播按接收席裁剪盲留牌面", async (t) => {
   const hiddenId = hostState.game.transitions[0].moves[0].piece.card.id;
   assert.equal(hostState.game.players[0].reserve[0].id, hiddenId);
   assert.deepEqual(guestState.game.players[0].reserve, [
-    { id: hiddenId, tier: blind.t, blind: true, hidden: true },
+    { tier: blind.t, blind: true, hidden: true },
   ]);
   assert.deepEqual(guestState.game.transitions[0].moves[0].piece, {
     kind: "cardBack",

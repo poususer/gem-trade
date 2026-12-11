@@ -12,7 +12,7 @@ test("盲留信息只对持有人可见，金池耗尽仍然可预留", () => {
   assert.ok(held.id);
   assert.equal(held.blind, true);
   assert.deepEqual(view(g, 1).players[0].reserve, [
-    { id: held.id, tier: 0, blind: true, hidden: true },
+    { tier: 0, blind: true, hidden: true },
   ]);
   assert.equal(g.players[0].chips[5], 0);
 });
@@ -138,7 +138,6 @@ test("已购卡牌全员公开，明留公开牌面而盲留仅揭示牌背与�
   const opponent = view(g, 1).players[0];
   assert.deepEqual(opponent.reserve[0], { ...visible, blind: false });
   assert.deepEqual(opponent.reserve[1], {
-    id: hidden.id,
     tier: 0,
     blind: true,
     hidden: true,
