@@ -213,6 +213,10 @@
   height: 24px;
   width: auto;
 }
+.pt-right-rail .dl-noble .dl-noble-name {
+  font-size: 12px;
+  line-height: 1.1;
+}
 
 .pt-bank-col {
   display: grid;
@@ -442,9 +446,26 @@
   .pt-right-rail .dl-rival-chip { width: 25px; height: 25px; }
   .pt-right-rail .dl-rival-coin img { width: 18px; height: 18px; }
   .pt-right-rail .dl-cameos { padding: 4px 7px; }
-  .pt-right-rail .dl-nobles {
+  .pt-table .pt-right-rail .dl-nobles {
     min-height: 0;
     grid-template-rows: repeat(2, minmax(0, 52px));
+  }
+  .pt-right-rail .dl-noble .dl-portrait { height: 21px; }
+  .pt-right-rail .dl-noble .dl-noble-name {
+    font-size: 12px;
+    line-height: 1.05;
+  }
+  .pt-right-rail .dl-noble .dl-cost {
+    min-height: 16px;
+    gap: 2px;
+  }
+  .pt-right-rail .dl-noble .dl-cost > span {
+    width: 15px;
+    height: 15px;
+  }
+  .pt-right-rail .dl-noble .dl-cost img {
+    width: 11px;
+    height: 11px;
   }
   .pt-right-rail .dl-reserves { padding: 5px; }
 }

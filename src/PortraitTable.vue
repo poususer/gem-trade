@@ -16,6 +16,7 @@ import { StagedMarketTracker } from "./anim/queue";
 import type { AnchorBox, PlaybackContext, TransitionEvent } from "./anim/types";
 import {
   GRADES,
+  NOBLE_FAME_SHORT,
   NOBLE_FAME_TEXT,
   TABLE_COPY,
   type TableNotice,
@@ -1464,14 +1465,17 @@ defineExpose({
             :data-fly-anchor="'noble:' + goal.id"
             :class="{ 'dl-reserve-ready': noblePhase && actionFor('goal', goal.id) }"
             :aria-label="formatNobleAriaLabel(goal.name)"
+            :title="goal.name"
             @click="openSheet({ kind: 'noble', goal })"
           >
-            <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
-            <span class="dl-noble-name" :title="goal.name">{{ goal.name.replace(/之[印徽]$/, '') }}</span>
-            <span class="dl-fame">{{ NOBLE_FAME_TEXT }}</span>
+            <span class="dl-noble-cameo">
+              <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
+              <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_SHORT }}</span>
+            </span>
+            <span class="dl-noble-name">{{ goal.name }}</span>
             <span class="dl-cost">
               <template v-for="(count, color) in goal.cost" :key="color">
-                <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" />{{ count }}</span>
+                <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
               </template>
             </span>
           </button>

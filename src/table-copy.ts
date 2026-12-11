@@ -8,6 +8,7 @@ import { colors, type Card, type Seat } from "./types";
 
 export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 export const NOBLE_FAME_TEXT = "声望 3";
+export const NOBLE_FAME_SHORT = "+3";
 export const NOBLE_TIP = "集齐永久折扣后回合结束自动来访 +3 声望，无需宝石购买。";
 
 export type TableNotice = {

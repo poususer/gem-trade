@@ -5,6 +5,10 @@ import ts from "typescript";
 import { computed, effectScope, nextTick, reactive, ref, watch } from "vue";
 
 const source = (file) => readFile(new URL(`../src/${file}`, import.meta.url), "utf8");
+const rule = (css, selector) => {
+  const start = css.indexOf(`${selector} {`);
+  return start < 0 ? "" : css.slice(start, css.indexOf("}", start) + 1);
+};
 
 test("横竖牌桌提交时锁住重复动作，收到成功状态或错误后解锁", async () => {
   for (const file of ["DaylightTable.vue", "PortraitTable.vue"]) {
@@ -103,20 +107,68 @@ test("大厅决策引擎按当前模式只渲染规则芯片或模型下拉", as
   assert.doesNotMatch(engine.slice(0, engine.indexOf("</div>")), /<button\b/);
 });
 
-test("贵族徽章名横竖牌桌独占整行，详情弹框与对手印章不截断", async () => {
-  const [css, portraitCss, brassCss, rival] = await Promise.all([
+test("下拉外层不再套第二层边框，hover 只保留自身一层描边", async () => {
+  const [lobbyCss, dropdownCss, dayCss, portraitCss, brassCss] = await Promise.all([
+    source("lobby-redesign.css"),
+    source("theme-dropdown.css"),
+    source("daylight-table.css"),
+    source("portrait-table.css"),
+    source("brass-dialog.css"),
+  ]);
+  assert.match(
+    rule(lobbyCss, ".splendor-engine-switch.is-model"),
+    /padding:\s*0;[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;/s,
+  );
+  assert.match(
+    rule(lobbyCss, ".splendor-engine-switch.is-rule"),
+    /padding:\s*2px;[^}]*border:\s*1px solid #cbb489;/s,
+  );
+  assert.doesNotMatch(
+    rule(lobbyCss, ".splendor-engine-switch.is-model .theme-dropdown-trigger"),
+    /border-color:\s*transparent|background:\s*transparent/,
+  );
+  assert.match(
+    dropdownCss,
+    /\.theme-dropdown \.theme-dropdown-trigger:hover:enabled,[\s\S]*?transform:\s*none;/s,
+  );
+  for (const [css, selector] of [
+    [dayCss, ".dl-rescue-actions"],
+    [portraitCss, ".pt-rescue__actions"],
+    [brassCss, ".brass-config .providerField"],
+  ]) {
+    assert.doesNotMatch(rule(css, selector), /\bborder(?:-[a-z]+)?\s*:/);
+  }
+});
+
+test("贵族徽章按横竖方案完整展示姓名，详情弹框与对手印章不截断", async () => {
+  const [css, portraitCss, brassCss, rival, daySrc, portraitSrc] = await Promise.all([
     source("daylight-table.css"),
     source("portrait-table.css"),
     source("brass-dialog.css"),
     source("RivalPortraitModal.vue"),
+    source("DaylightTable.vue"),
+    source("PortraitTable.vue"),
   ]);
   assert.match(
     css,
-    /\.dl-noble \{[\s\S]*grid-template-areas:\s*"name name"\s*"portrait fame"\s*"cost cost";/s,
+    /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[\s\S]*grid-template-areas:\s*"portrait"\s*"name"\s*"cost";/s,
   );
-  assert.match(css, /\.dl-noble-name \{[^}]*grid-area:\s*name;[^}]*justify-self:\s*stretch;[^}]*text-align:\s*center;/s);
-  assert.match(css, /\.dl-table \.dl-noble \.dl-portrait \{ height:\s*29px; \}/);
+  assert.match(css, /\.dl-table \.dl-noble \{ grid-template-areas:\s*"portrait"\s*"cost";/);
+  assert.match(css, /\.dl-table \.dl-noble \.dl-noble-name \{ display:\s*none; \}/);
+  assert.match(
+    css,
+    /\.dl-noble-name \{[^}]*justify-self:\s*stretch;[^}]*overflow:\s*visible;[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*clip;[^}]*text-align:\s*center;/s,
+  );
+  assert.match(css, /\.dl-noble \.dl-fame \{[^}]*position:\s*absolute;[^}]*top:\s*-3px;[^}]*right:\s*-8px;/s);
   assert.match(portraitCss, /\.pt-right-rail \.dl-noble \.dl-portrait \{[^}]*height:\s*24px;/s);
-  assert.match(brassCss, /\.brass-noble h3 \{[^}]*overflow-wrap:\s*anywhere;/s);
+  assert.match(portraitCss, /\.pt-right-rail \.dl-noble \.dl-noble-name \{[^}]*font-size:\s*12px;/s);
+  assert.match(brassCss, /\.brass-cameo \{[^}]*height:\s*clamp\(128px, 20dvh, 168px\);[^}]*aspect-ratio:\s*3 \/ 4;/s);
+  assert.match(brassCss, /\.brass-noble h3 \{[^}]*overflow-wrap:\s*anywhere;[^}]*white-space:\s*normal;/s);
+  for (const view of [daySrc, portraitSrc]) {
+    assert.match(view, /:title="goal\.name"/);
+    assert.match(view, /<span class="dl-noble-cameo">[\s\S]*?<span class="dl-fame"[^>]*>\{\{ NOBLE_FAME_SHORT \}\}/);
+    assert.match(view, /<span class="dl-noble-name">\{\{ goal\.name \}\}<\/span>/);
+    assert.doesNotMatch(view, /goal\.name\.replace/);
+  }
   assert.match(rival, /\.pt-rival__honor-seal span \{ max-width:\s*100%; white-space:\s*nowrap; \}/);
 });

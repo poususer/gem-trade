@@ -55,6 +55,7 @@
   outline-color: var(--dropdown-focus);
   color: var(--dropdown-fg);
   background: var(--dropdown-hover);
+  transform: none;
 }
 
 .theme-dropdown-panel {

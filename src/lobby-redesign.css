@@ -1326,11 +1326,22 @@ body:has(.splendor-lobby) {
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   min-width: 0;
+}
+
+.splendor-engine-switch.is-rule {
   padding: 2px;
   border: 1px solid #cbb489;
   border-radius: 8px;
   background: #e8d9bf;
   box-shadow: inset 0 1px 3px #59401f16;
+}
+
+.splendor-engine-switch.is-model {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .splendor-engine-current {
@@ -1374,11 +1385,9 @@ body:has(.splendor-lobby) {
   white-space: nowrap;
 }
 
-.splendor-engine-switch .theme-dropdown-trigger {
+.splendor-engine-switch.is-model .theme-dropdown-trigger {
   min-height: 29px;
   padding-block: 3px;
-  border-color: transparent;
-  background: transparent;
   font: 600 0.69rem Consolas, "Microsoft YaHei", monospace;
 }
 

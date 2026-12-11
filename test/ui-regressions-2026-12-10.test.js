@@ -16,7 +16,7 @@ test("贵族肖像裁为满幅后共用同一圈金环", async () => {
   assert.match(styleCss, /--cameo-ring:\s*drop-shadow\(/);
   assert.match(
     drawerCss,
-    /\.brass-cameo \{[^}]*width:\s*auto;[^}]*height:\s*82px;[^}]*object-position:\s*center;[^}]*border:\s*0;[^}]*filter:\s*var\(--cameo-ring\);/s,
+    /\.brass-cameo \{[^}]*width:\s*auto;[^}]*height:\s*clamp\([^)]*\);[^}]*aspect-ratio:\s*3 \/ 4;[^}]*object-position:\s*center;[^}]*border:\s*0;[^}]*filter:\s*var\(--cameo-ring\);/s,
   );
   assert.match(
     rivalSrc,

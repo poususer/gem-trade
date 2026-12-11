@@ -880,37 +880,45 @@
 :is(.dl-table, .pt-table) .dl-noble {
   grid-column: span 2;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    "name name"
-    "portrait fame"
-    "cost cost";
+    "portrait"
+    "name"
+    "cost";
   align-items: center;
   align-content: center;
   justify-content: center;
-  justify-items: start;
-  gap: 1px 3px;
+  justify-items: center;
+  gap: 1px;
   min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
 }
 :is(.dl-table, .pt-table) .dl-noble:nth-child(4) { grid-column: 2 / span 2; }
+.dl-noble-cameo {
+  position: relative;
+  grid-area: portrait;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
 .dl-noble-name {
   grid-area: name;
   justify-self: stretch;
   min-width: 0;
-  overflow: hidden;
-  padding-inline: 2px;
+  overflow: visible;
+  padding: 0;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   text-align: center;
-  font: 12px/1.15 var(--dl-serif);
+  font: 12px/1.1 var(--dl-serif);
 }
 .dl-portrait {
-  grid-area: portrait;
   height: clamp(30px, 3.2vw, 49px);
   width: auto;
+  aspect-ratio: 3 / 4;
   object-fit: cover;
   object-position: center;
   display: block;
@@ -918,10 +926,57 @@
   align-self: center;
   filter: var(--cameo-ring);
 }
-.dl-table .dl-noble .dl-portrait { height: 29px; }
-.dl-noble .dl-fame { grid-area: fame; justify-self: start; font-size: 10px; }
-.dl-noble .dl-cost { grid-area: cost; justify-self: center; gap: 1px; min-height: 14px; font-size: 12px; }
-.dl-noble .dl-cost img { width: 12px; height: 12px; }
+.dl-table .dl-noble { grid-template-areas: "portrait" "cost"; gap: 2px; }
+.dl-table .dl-noble .dl-noble-name { display: none; }
+.dl-table .dl-noble .dl-portrait { height: clamp(30px, 3vw, 40px); }
+.dl-noble .dl-fame {
+  position: absolute;
+  top: -3px;
+  right: -8px;
+  padding: 1px 3px;
+  border-radius: 999px;
+  background: #ede0ec;
+  color: #653c68;
+  box-shadow: inset 0 0 0 1px #c7a6c4, 0 1px 2px #3a261233;
+  font: 700 8px/1.1 Georgia, var(--dl-serif);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.dl-noble .dl-cost {
+  grid-area: cost;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 18px;
+  font-size: 0;
+}
+.dl-noble .dl-cost > span {
+  position: relative;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 1px solid #c4ab84;
+  border-radius: 3px;
+  background: #fffaf0;
+  box-shadow: inset 0 1px 0 #fff;
+}
+.dl-noble .dl-cost img { width: 13px; height: 13px; }
+.dl-noble .dl-cost b {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  min-width: 10px;
+  height: 10px;
+  padding: 0 1px;
+  border: 1px solid #c4ab84;
+  border-radius: 999px;
+  background: #fffaf0;
+  color: #5a4630;
+  font: 700 8px/8px Georgia, var(--dl-serif);
+  text-align: center;
+}
 .dl-nobles > .dl-empty { grid-column: 1/-1; align-self: center; text-align: center; }
 .dl-bank { display: grid; grid-template: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); gap: 2px; min-height: 0; }
 :is(.dl-table, .pt-table) .dl-stone {
@@ -1396,7 +1451,7 @@
   .dl-cameos, .dl-jewels { padding: 4px; }
   .dl-table .dl-noble { display: flex; flex-direction: column; align-self: center; gap: 1px; }
   .dl-noble .dl-noble-name, .dl-noble .dl-cost { display: none; }
-  .dl-noble .dl-portrait { height: 23px; width: auto; }
+  .dl-table .dl-noble .dl-portrait { height: 23px; width: auto; }
   .dl-noble .dl-fame { padding: 1px 3px; font-size: 9px; }
   .dl-bank-gem { height: 27px; }
   .dl-stone-label, .dl-stone:last-child .dl-stone-label { font-size: 9px; }
