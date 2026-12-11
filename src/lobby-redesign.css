@@ -2170,6 +2170,7 @@ body:has(.splendor-lobby) {
     left: 16px;
     width: auto;
     max-height: min(68svh, 430px);
+    scrollbar-gutter: stable;
     overflow-y: auto;
   }
 

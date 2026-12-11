@@ -11,18 +11,16 @@ const emit = defineEmits<{ close: []; denied: [message: string]; notice: [notice
 
 interface ProviderDraft {
   url: string;
-  model: string;
   models: string[];
   apiKey: string;
   clearKey: boolean;
   selectionEdited: boolean;
-  defaultEdited: boolean;
 }
 
 const providerIds: ExternalProvider[] = ["bailian", "ollama"];
 const providerTitles = { bailian: "阿里云百炼 API", ollama: "Docker Ollama" };
 function emptyDraft(): ProviderDraft {
-  return { url: "", model: "", models: [], apiKey: "", clearKey: false, selectionEdited: false, defaultEdited: false };
+  return { url: "", models: [], apiKey: "", clearKey: false, selectionEdited: false };
 }
 
 const draft = ref({ bailian: emptyDraft(), ollama: emptyDraft() });
@@ -37,8 +35,7 @@ function applyConfig(data: ModelConfig) {
   for (const id of providerIds) {
     const p = data.providers[id];
     draft.value[id] = {
-      url: p.url, model: p.model, models: [...p.models], apiKey: "", clearKey: false,
-      selectionEdited: false, defaultEdited: false,
+      url: p.url, models: [...p.models], apiKey: "", clearKey: false, selectionEdited: false,
     };
   }
 }
@@ -53,12 +50,6 @@ function toggleModel(entry: ProviderDraft, model: string) {
   entry.models = entry.models.includes(model)
     ? entry.models.filter((value) => value !== model)
     : [...entry.models, model];
-  if (!entry.models.includes(entry.model)) entry.model = entry.models[0] ?? "";
-}
-
-function selectDefault(entry: ProviderDraft, model: string) {
-  entry.defaultEdited = true;
-  entry.model = model;
 }
 
 function statusLabel(p: ProviderInfo): string {
@@ -118,7 +109,6 @@ async function refreshOnly(provider?: ExternalProvider) {
       const entry = draft.value[id];
       if (entry.selectionEdited) continue;
       entry.models = [...data.providers[id].models];
-      if (!entry.defaultEdited || !entry.models.includes(entry.model)) entry.model = data.providers[id].model;
     }
     feedback("已刷新连接与模型目录", provider ? data.providers[provider].message : undefined);
   } catch (e) {
@@ -137,8 +127,7 @@ async function saveAndRefresh() {
       const entry = draft.value[id];
       providers[id] = {
         url: entry.url.trim(),
-        ...(entry.selectionEdited ? { models: entry.models, model: entry.model } : {}),
-        ...(entry.defaultEdited ? { model: entry.model } : {}),
+        ...(entry.selectionEdited ? { models: entry.models } : {}),
         ...(entry.clearKey ? { clearKey: true } : entry.apiKey.trim() ? { apiKey: entry.apiKey.trim() } : {}),
       };
     }
@@ -149,8 +138,8 @@ async function saveAndRefresh() {
     if (!refreshed) return;
     applyConfig(refreshed);
     feedback("已保存模型配置", persist.value
-      ? "已写回本机配置，候场选座列表已同步更新"
-      : "候场选座列表已同步更新");
+      ? "已写回本机配置，模型选择列表已同步更新"
+      : "模型选择列表已同步更新");
   } catch (e) {
     showError(e, "保存模型配置失败");
   } finally {
@@ -164,7 +153,7 @@ watch(() => props.open, (isOpen) => { if (isOpen) void loadConfig(); }, { immedi
 <template>
   <BrassDialog :open="open" :title="TABLE_COPY.overlays.modelTitle" @close="emit('close')">
     <form class="brass-config" autocomplete="off" @submit.prevent="saveAndRefresh">
-      <p class="configHint">API Key 仅保存在本机服务端。保存后，勾选的模型会出现在候场选座列表中。</p>
+      <p class="configHint">API Key 仅保存在本机服务端。勾选的模型用于候场选座和牌桌 AI 引擎选择。</p>
       <div v-if="loading" class="configLoading" aria-live="polite">正在读取本机模型配置…</div>
       <button v-else-if="!config" type="button" @click="loadConfig">重新读取配置</button>
       <template v-else>
@@ -183,20 +172,20 @@ watch(() => props.open, (isOpen) => { if (isOpen) void loadConfig(); }, { immedi
 
             <label>
               服务地址
-              <input v-model="entry.url" spellcheck="false" :disabled="busy"
+              <input v-model="entry.url" spellcheck="false" maxlength="2048" :disabled="busy"
                 :placeholder="id === 'bailian' ? 'https://dashscope.aliyuncs.com/compatible-mode/v1' : 'http://127.0.0.1:11435'" />
             </label>
             <template v-if="id === 'bailian'">
               <label>
                 API Key
                 <input
-                  v-model="entry.apiKey" type="password" autocomplete="off"
+                  v-model="entry.apiKey" type="password" autocomplete="off" maxlength="2048"
                   :disabled="busy || entry.clearKey"
                   :placeholder="config.providers[id].hasKey ? '留空保留已配置 Key' : '输入阿里云百炼 API Key'"
                 />
               </label>
               <label v-if="config.providers[id].hasKey" class="clearKeyCheck">
-                <input v-model="entry.clearKey" type="checkbox" :disabled="busy"
+                <input v-model="entry.clearKey" type="checkbox" class="theme-check" :disabled="busy"
                   @change="entry.apiKey = entry.clearKey ? '' : entry.apiKey" />
                 <span>清除已保存的 Key（当前：{{ config.providers[id].keyHint }}）</span>
               </label>
@@ -219,20 +208,11 @@ watch(() => props.open, (isOpen) => { if (isOpen) void loadConfig(); }, { immedi
                 </template>
               </ThemeDropdown>
             </div>
-
-            <div v-if="entry.models.length" class="providerField">
-              <span>默认模型</span>
-              <ThemeDropdown
-                :label="providerTitles[id] + ' 默认模型'" placeholder="选择默认模型"
-                :groups="[{ options: entry.models.map(model => ({ value: model, label: model })) }]"
-                :value="entry.model" :disabled="busy" @choose="selectDefault(entry, $event)"
-              />
-            </div>
           </article>
         </div>
         <div class="configbar">
           <label class="check">
-            <input v-model="persist" type="checkbox" :disabled="busy" />
+            <input v-model="persist" type="checkbox" class="theme-check" :disabled="busy" />
             <span>同步写入本机 .env（已被 Git 忽略）</span>
           </label>
           <div class="configActions">

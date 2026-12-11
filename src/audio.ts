@@ -30,6 +30,7 @@ export const MAX_VOICES = 24;
 const VOICE_FADE_S = 0.04;
 const RECENT_LIMIT = 32;
 const MASTER_GAIN = 0.9;
+const VOLUME_STORAGE_KEY = "atelier-volume";
 const SUSPENDED_QUEUE_LIMIT = 8;
 
 export const SFX_CUES = [
@@ -202,6 +203,30 @@ export function seatPan(seat: number): number {
 // ---------------------------------------------------------------------------
 
 let sessionMuted = false;
+let sessionVolume = MASTER_GAIN;
+
+export function getVolume(): number {
+  try {
+    const stored = localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (stored !== null && stored.trim() && Number.isFinite(Number(stored))) {
+      return Math.max(0, Math.min(1, Number(stored)));
+    }
+  } catch {
+    /* ignore storage restrictions */
+  }
+  return sessionVolume;
+}
+
+export function setVolume(volume: number): void {
+  if (!Number.isFinite(volume)) return;
+  sessionVolume = Math.max(0, Math.min(1, volume));
+  if (out) out.gain.value = isMuted() ? 0 : sessionVolume;
+  try {
+    localStorage.setItem(VOLUME_STORAGE_KEY, String(sessionVolume));
+  } catch {
+    /* ignore storage restrictions */
+  }
+}
 
 export function isMuted(): boolean {
   try {
@@ -213,6 +238,7 @@ export function isMuted(): boolean {
 
 export function setMuted(muted: boolean): void {
   sessionMuted = muted;
+  if (out) out.gain.value = muted ? 0 : getVolume();
   try {
     localStorage.setItem(MUTE_STORAGE_KEY, muted ? "1" : "0");
   } catch {
@@ -258,6 +284,7 @@ interface ActiveVoice {
 
 let ctx: AudioContext | undefined;
 let bus: GainNode | undefined;
+let out: GainNode | undefined;
 const buffers = new Map<string, AudioBuffer>();
 const loading = new Map<string, Promise<AudioBuffer | undefined>>();
 const fallbacks = new Map<string, AudioBuffer>();
@@ -303,7 +330,7 @@ function record(entry: PlayRecord): void {
 
 function createContext(): AudioContext | undefined {
   if (ctx) return ctx;
-  if (typeof window === "undefined") return undefined;
+  if (typeof window === "undefined" || window.navigator.userActivation?.hasBeenActive === false) return undefined;
   try {
     const AudioCtor =
       window.AudioContext ||
@@ -317,11 +344,12 @@ function createContext(): AudioContext | undefined {
     mix.ratio.value = 4;
     mix.attack.value = 0.005;
     mix.release.value = 0.12;
-    const out = created.createGain();
-    out.gain.value = MASTER_GAIN;
-    input.connect(mix).connect(out).connect(created.destination);
+    const output = created.createGain();
+    output.gain.value = isMuted() ? 0 : getVolume();
+    input.connect(mix).connect(output).connect(created.destination);
     ctx = created;
     bus = input;
+    out = output;
     return ctx;
   } catch {
     return undefined;

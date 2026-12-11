@@ -8,7 +8,6 @@ import { colors, type Card, type Seat } from "./types";
 
 export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 export const NOBLE_FAME_TEXT = "声望 3";
-export const NOBLE_FAME_SHORT = "+3";
 export const NOBLE_TIP = "集齐永久折扣后回合结束自动来访 +3 声望，无需宝石购买。";
 
 export type TableNotice = {
@@ -62,7 +61,7 @@ export const TABLE_COPY = {
     endFull: "提前结束",
     rules: "玩法指南",
     aiAway: "交给 AI 托管",
-    aiBack: "收回席位",
+    aiBack: "接回操作",
     results: "对局结算",
     log: "行动记录",
     mute: "静音",
@@ -74,7 +73,6 @@ export const TABLE_COPY = {
     controlsTitle: "房主控制",
     restartTitle: "保留当前四席配置，立刻重开一局",
     endTitle: "按当前声望提前结束并结算",
-    doneTitle: "本局已结束",
     confirmRestart: "确认重开新局？",
     confirmEnd: "提前结束并结算？",
     waitHostRestart: "等待房主重开",

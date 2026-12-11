@@ -80,6 +80,6 @@ test("竖版右栏恢复顶部内边距并保持横竖切换按钮坐标一致",
     css,
     /\.pt-right-rail \{[^}]*height:\s*100%;[^}]*margin-top:\s*0;[^}]*padding:\s*8px 6px;[^}]*border-top-width:\s*0;/s,
   );
-  assert.match(css, /\.pt-right-rail \.dl-cameos \{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*0;/);
-  assert.match(css, /\.pt-right-rail \.dl-reserves \{[^}]*flex:\s*none;[^}]*align-self:\s*stretch;/);
+  assert.match(css, /\.pt-right-rail > \* \{[^}]*flex:\s*none;/);
+  assert.match(css, /\.pt-right-rail \.dl-reserves \{[^}]*flex:\s*none;[^}]*align-self:\s*stretch;[^}]*margin-top:\s*auto;/);
 });

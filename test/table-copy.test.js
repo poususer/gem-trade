@@ -102,7 +102,7 @@ test("横竖版共用菜单、房主二次确认及对手详情，并移除可�
   const [horizontal, portrait, menu, css, sheet] = await Promise.all(
     ["DaylightTable.vue", "PortraitTable.vue", "TableMenu.vue", "style.css", "GameTableSheet.vue"].map(fromSource),
   );
-  const menuBinding = (source) => source.match(/<TableMenu[\s\S]*?\/>/)?.[0].replace(/\r?\n\s+/g, "\n");
+  const menuBinding = (source) => source.match(/<TableMenu\b([\s\S]*?)\s*\/?>/)?.[1].replace(/\r?\n\s+/g, "\n");
   assert.ok(menuBinding(horizontal));
   assert.equal(menuBinding(horizontal), menuBinding(portrait));
   for (const table of [horizontal, portrait]) {
@@ -156,6 +156,17 @@ test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省�
   assert.match(html, /src="\/window\/noble-g0.webp"/);
   assert.match(html, /src="\/window\/noble-g5.webp"/);
   assert.doesNotMatch(html, /筹码|pt-rival__compare/);
+
+  const detail = (seat, meSeat, thoughts) => renderToString(createSSRApp(RivalDetail, {
+    rivals: [{ seat: 1, player }], activeSeat: 1, meScore: 2, seatName: () => "席位",
+    seatStatus: () => "", gemImages: ["/gem.png"], seat, meSeat, thoughts,
+  }));
+  const decision = { id: "advisor", round: 1, kind: "advisor", model: "rule-bot", status: "done",
+    thinking: "先补红晶", summary: "补齐缺口", actionLabel: "取红晶" };
+  assert.match(await detail({ kind: "human" }, 1, [decision]), /AI 思考记录[\s\S]*先补红晶[\s\S]*建议动作[\s\S]*取红晶/);
+  assert.doesNotMatch(await detail({ kind: "human" }, 1, []), /AI 思考记录/);
+  assert.doesNotMatch(await detail({ kind: "ai", provider: "builtin" }, 0, [decision]), /AI 思考记录/);
+  assert.match(await detail({ kind: "ai", provider: "ollama" }, 0, []), /AI 思考记录[\s\S]*本局暂无思考记录/);
 });
 
 const { createNoticeQueue, noticesForRoom } = evaluateTypeScript(await fromSource("table-notices.ts"), {

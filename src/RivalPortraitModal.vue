@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { playCue } from "./audio";
 import CardBackArt from "./CardBackArt.vue";
 import { honorArtUrl } from "./table-art";
@@ -12,7 +12,7 @@ import {
   formatPrestigeGap,
   formatVisibleReserveTitle,
 } from "./table-copy";
-import { colors, type Card, type Player } from "./types";
+import { colors, type AiThought, type Card, type Player, type Seat } from "./types";
 
 type MatPlayer = Player & { boughtCards?: Card[] };
 type ReserveView = Partial<Card> & {
@@ -36,6 +36,8 @@ const props = defineProps<{
   meScore: number;
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
+  seat?: Seat;
+  thoughts?: readonly AiThought[];
   gemImages: readonly string[];
   reducedMotion?: boolean;
 }>();
@@ -75,6 +77,15 @@ const current = computed(
 );
 
 const isSelf = computed(() => current.value?.seat === props.meSeat);
+const showThoughts = computed(() => (props.seat?.kind === "ai" && props.seat.provider !== "builtin") ||
+  (isSelf.value && !!props.thoughts?.length));
+const thoughtHistory = computed(() => props.thoughts?.slice().reverse() ?? []);
+const thoughtList = ref<HTMLOListElement>();
+watch([thoughtHistory, thoughtList], () => {
+  thoughtList.value?.querySelectorAll<HTMLElement>(".ai-thought-text.is-streaming").forEach((text) => {
+    text.scrollTop = text.scrollHeight;
+  });
+}, { flush: "post" });
 
 const rivalName = computed(() =>
   current.value ? props.seatName(current.value.seat) : TABLE_COPY.rivalModal.fallbackName,
@@ -173,6 +184,27 @@ function boughtCardTitle(card: Card) {
               :class="{ 'is-ahead': scoreDiff < 0, 'is-behind': scoreDiff > 0 }"
             >· {{ prestigeGapLabel }}</span>
           </div>
+        </section>
+
+        <section v-if="showThoughts" class="pt-rival__thoughts" aria-label="AI 思考记录">
+          <div class="pt-rival__subhead"><span>AI 思考记录</span></div>
+          <ol v-if="thoughtHistory.length" ref="thoughtList" class="ai-thought-list">
+            <li v-for="thought in thoughtHistory" :key="thought.id" class="ai-thought-entry">
+              <header>
+                <b>{{ TABLE_COPY.brand.roundLabel(thought.round) }} · {{ thought.kind === 'advisor' ? 'AI 参谋' : '回合决策' }}</b>
+                <span class="ai-thought-model">{{ thought.model === 'rule-bot' ? '规则 AI' : thought.model }}</span>
+                <span v-if="thought.status === 'streaming'" class="ai-thought-badge" role="status">思考中</span>
+              </header>
+              <p v-if="thought.thinking || thought.status === 'streaming'" class="ai-thought-text"
+                :class="{ 'is-streaming': thought.status === 'streaming' }" tabindex="0"
+              >{{ thought.thinking || '正在等待引擎回应…' }}</p>
+              <p v-if="thought.summary" class="ai-thought-summary">{{ thought.summary }}</p>
+              <p v-if="thought.actionLabel" class="ai-thought-action">
+                <b>{{ thought.kind === 'advisor' ? '建议动作' : '已执行' }}</b> {{ thought.actionLabel }}
+              </p>
+            </li>
+          </ol>
+          <p v-else>本局暂无思考记录。</p>
         </section>
 
         <!-- 已购发展牌：按 5 色列竖卡叠放，露出每张卡顶的折扣与声望 -->
@@ -286,6 +318,7 @@ function boughtCardTitle(card: Card) {
             <span>{{ TABLE_COPY.rivalModal.noHonors }}</span>
           </div>
         </section>
+
       </div>
     </Transition>
   </div>
@@ -298,6 +331,51 @@ function boughtCardTitle(card: Card) {
   grid-template-areas: "summary summary" "bought reserve" "bought honors";
   gap: 6px 28px;
 }
+.pt-rival__body:has(.pt-rival__thoughts) {
+  grid-template-areas: "summary summary" "thoughts thoughts" "bought reserve" "bought honors";
+}
+.pt-rival__thoughts { grid-area: thoughts; min-width: 0; margin-bottom: 6px; }
+.ai-thought-list {
+  display: grid;
+  gap: 8px;
+  max-height: 20rem;
+  margin: 0;
+  padding: 2px 5px 5px 2px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  list-style: none;
+}
+.ai-thought-entry {
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid #ac853e;
+  border-radius: 5px;
+  background: linear-gradient(145deg, #f1e1b9, #dfc38b);
+  color: #3b2a17;
+  box-shadow: inset 0 1px #fff8df, 0 2px 5px #09070450;
+}
+.ai-thought-entry header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 12px; }
+.ai-thought-entry .ai-thought-model { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ai-thought-badge { color: #79541a; white-space: nowrap; }
+.ai-thought-entry p { margin-top: 5px; color: inherit; font-size: 13px; overflow-wrap: anywhere; }
+.ai-thought-text { max-height: 8rem; overflow: auto; scrollbar-gutter: stable; white-space: pre-wrap; line-height: 1.5; }
+.ai-thought-text.is-streaming::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-inline-start: 3px;
+  background: #946319;
+  vertical-align: text-bottom;
+  animation: ai-thought-caret 1s step-end infinite;
+}
+@keyframes ai-thought-caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ai-thought-text.is-streaming::after { animation: none; } }
+.ai-thought-action {
+  padding-top: 5px;
+  border-top: 1px solid #ac853e80;
+}
+.ai-thought-action b { margin-inline-end: 4px; color: #395246; }
 .pt-rival__banner { grid-area: summary; display: flex; align-items: center; gap: 16px; padding: 2px 0 8px; }
 .pt-rival__score { flex: none; width: 62px; height: 62px; align-content: center; }
 .pt-rival__score small { font-size: 10px; letter-spacing: .2em; }
@@ -520,6 +598,7 @@ function boughtCardTitle(card: Card) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "summary" "bought" "reserve" "honors";
   }
+  .pt-rival__body:has(.pt-rival__thoughts) { grid-template-areas: "summary" "thoughts" "bought" "reserve" "honors"; }
   .pt-rival__banner { flex-wrap: wrap; }
   .pt-rival__flags { margin-left: 0; }
   .pt-rival__column-head { flex-wrap: wrap; justify-content: center; white-space: normal; }

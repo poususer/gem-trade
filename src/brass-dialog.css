@@ -170,6 +170,7 @@
 .brass-you { position: absolute; right: 34px; top: 3px; padding: 0 4px; border-radius: 4px; color: #f1dfa0; background: #3a2608; text-shadow: none; font-size: 9px; }
 
 .brass-felt {
+  scrollbar-gutter: stable;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -267,7 +268,7 @@
 .brass-felt .brass-noble-note { margin-top: 14px; text-align: center; font-size: 12px; }
 
 .brass-log, .brass-rankings { margin: 0; padding: 0; list-style: none; }
-.brass-log { max-height: 392px; overflow: auto; }
+.brass-log { max-height: 392px; overflow: auto; scrollbar-gutter: stable; }
 .brass-log li { display: grid; grid-template-columns: 60px minmax(60px, 104px) 1fr; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #ffffff14; font-size: 13px; }
 .brass-log li.is-latest { background: linear-gradient(90deg, #e8c97a33, #0000); }
 .brass-log li.is-mine b { color: #ffd36a; }
@@ -278,7 +279,8 @@
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 6px;
+  gap: 9px;
+  min-width: 0;
   padding: 24px 14px;
   border-radius: 7px;
   color: #2c1d06;
@@ -287,8 +289,27 @@
   text-align: center;
   text-shadow: 0 1px 0 #ffe9a8aa;
 }
-.brass-winner b { font: 700 34px/1.1 var(--brass-ui); }
-.brass-winner strong { color: #5a1208; font: 700 64px/1 var(--brass-num); }
+.brass-winner-names {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brass-winner-names li {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid #9e7337;
+  border-radius: 16px;
+  background: #fff0be88;
+  font: 700 clamp(13px, 1.2vw, 18px)/1.3 var(--brass-ui);
+  overflow-wrap: anywhere;
+}
+.brass-winner strong { color: #5a1208; font: 700 clamp(40px, 5vw, 64px)/1 var(--brass-num); }
 .brass-winner strong small { margin-left: 6px; font: 13px var(--brass-ui); }
 .brass-rankings { display: grid; gap: 8px; align-content: center; }
 .brass-rankings li {
@@ -358,7 +379,6 @@
 }
 .brass-config .providerEmpty button { min-height: 28px; padding: 3px 8px; font-size: inherit; }
 .brass-config .clearKeyCheck { color: #ffd0c1; }
-.brass-config input[type="checkbox"] { accent-color: #c9a24e; }
 .brass-config :is(input:not([type="checkbox"]), textarea),
 .brass-felt .copy-fallback-input {
   width: 100%;

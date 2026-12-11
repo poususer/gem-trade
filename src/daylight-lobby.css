@@ -379,6 +379,7 @@ body:has(.daylight-lobby) {
 .invitation-models {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
   max-height: 220px;
+  scrollbar-gutter: stable;
   padding: 4px;
   overflow-y: auto;
   overscroll-behavior: contain;

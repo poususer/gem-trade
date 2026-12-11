@@ -16,7 +16,6 @@ import { StagedMarketTracker } from "./anim/queue";
 import type { AnchorBox, PlaybackContext, TransitionEvent } from "./anim/types";
 import {
   GRADES,
-  NOBLE_FAME_SHORT,
   NOBLE_FAME_TEXT,
   TABLE_COPY,
   type TableNotice,
@@ -84,7 +83,7 @@ const props = withDefaults(defineProps<{
 }>(), { animatePicks: true });
 const emit = defineEmits<{
   act: [action: Action];
-  send: [frame: RescueFrame | { type: "away" | "back" }];
+  send: [frame: RescueFrame];
   "open-config": [];
   "toggle-muted": [];
   restart: [];
@@ -99,6 +98,7 @@ const emit = defineEmits<{
   notice: [notice: TableNotice];
 }>();
 defineSlots<{
+  "ai-controls"(props: { inspect: () => void }): unknown;
   "bank-stone"(props: { color: number; count: number; disabled: boolean }): unknown;
   "dish-stone"(props: { color: number; index: number }): unknown;
 }>();
@@ -1186,7 +1186,6 @@ defineExpose({
         >{{ TABLE_COPY.layout.toPortrait }}</button>
         <TableMenu
           ref="menu"
-          :seat="mySeat"
           :online="online"
           :pending="pending"
           :muted="muted"
@@ -1197,10 +1196,14 @@ defineExpose({
           @log="openSheet({ kind: 'log' })"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
-          @control="emit('send', { type: $event })"
           @restart="emit('restartImmediate')"
           @end="emit('endGame')"
-        />
+          @lobby="emit('restart')"
+        >
+          <template #ai-controls>
+            <slot name="ai-controls" :inspect="() => openSheet({ kind: 'compare', seat: room.me })" />
+          </template>
+        </TableMenu>
       </div>
     </header>
 
@@ -1326,9 +1329,8 @@ defineExpose({
               >
                 <span class="dl-noble-cameo">
                   <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
-                  <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_SHORT }}</span>
+                  <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
                 </span>
-                <span class="dl-noble-name">{{ goal.name }}</span>
                 <span class="dl-cost">
                   <template v-for="(count, color) in goal.cost" :key="color">
                     <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
@@ -1602,6 +1604,8 @@ defineExpose({
       :game="game"
       :seat-name="seatName"
       :seat-status="(s) => seatStatus(room.seats[s])"
+      :room-seats="room.seats"
+      :ai-thoughts="room.aiThoughts"
       :gem-images="gemImages"
       :can-claim="sheet?.kind === 'noble' && noblePhase && !actionBlock && !!actionFor('goal', sheet.goal.id)"
       :can-restart="online && !pending && isHost"

@@ -77,6 +77,21 @@ test("大厅和救援共用主题下拉，模型配置通过同组件勾选 API 
   assert.doesNotMatch(modal, /<textarea\b|modelchips|configMsg/);
 });
 
+test("模型配置只提交生效目录，三个原生勾选框使用主题外观", async () => {
+  const [modal, dropdown, theme] = await Promise.all(
+    ["ModelConfigModal.vue", "ThemeDropdown.vue", "style.css"].map(source),
+  );
+  assert.doesNotMatch(modal, /默认模型|defaultEdited|selectDefault|entry\.model\b/);
+  assert.match(modal, /selectionEdited \? \{ models: entry.models \}/);
+  assert.match(modal, /v-model="entry.url"[^>]*maxlength="2048"/);
+  assert.match(modal, /v-model="entry.apiKey"[^>]*maxlength="2048"/);
+  const checkboxes = (modal + dropdown).match(/<input\b[^>]*type="checkbox"[^>]*>/g);
+  assert.equal(checkboxes.length, 3);
+  assert.ok(checkboxes.every((input) => input.includes('class="theme-check"')));
+  assert.match(theme, /input\.theme-check\[type="checkbox"\] \{[^}]*appearance:\s*none;/);
+  assert.match(theme, /input\.theme-check\[type="checkbox"\]:checked::before \{ visibility:\s*visible;/);
+});
+
 test("自定义下拉浮层挂到 body 顶层并随视口翻转、同步滚动缩放", async () => {
   const [dropdown, css, modal] = await Promise.all([
     source("ThemeDropdown.vue"),
@@ -140,7 +155,7 @@ test("下拉外层不再套第二层边框，hover 只保留自身一层描边",
   }
 });
 
-test("贵族徽章按横竖方案完整展示姓名，详情弹框与对手印章不截断", async () => {
+test("横竖贵族徽章共用肖像、声望和门槛布局，姓名保留在详情与悬停", async () => {
   const [css, portraitCss, brassCss, rival, daySrc, portraitSrc] = await Promise.all([
     source("daylight-table.css"),
     source("portrait-table.css"),
@@ -151,23 +166,16 @@ test("贵族徽章按横竖方案完整展示姓名，详情弹框与对手印�
   ]);
   assert.match(
     css,
-    /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[\s\S]*grid-template-areas:\s*"portrait"\s*"name"\s*"cost";/s,
+    /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[^}]*grid-template-areas:\s*"portrait"\s*"cost";/s,
   );
-  assert.match(css, /\.dl-table \.dl-noble \{ grid-template-areas:\s*"portrait"\s*"cost";/);
-  assert.match(css, /\.dl-table \.dl-noble \.dl-noble-name \{ display:\s*none; \}/);
-  assert.match(
-    css,
-    /\.dl-noble-name \{[^}]*justify-self:\s*stretch;[^}]*overflow:\s*visible;[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*clip;[^}]*text-align:\s*center;/s,
-  );
-  assert.match(css, /\.dl-noble \.dl-fame \{[^}]*position:\s*absolute;[^}]*top:\s*-3px;[^}]*right:\s*-8px;/s);
-  assert.match(portraitCss, /\.pt-right-rail \.dl-noble \.dl-portrait \{[^}]*height:\s*24px;/s);
-  assert.match(portraitCss, /\.pt-right-rail \.dl-noble \.dl-noble-name \{[^}]*font-size:\s*12px;/s);
+  assert.match(css, /\.dl-noble \.dl-fame \{[^}]*position:\s*absolute;[^}]*top:\s*-3px;/s);
+  assert.match(portraitCss, /\.pt-right-rail \.dl-noble \.dl-portrait \{[^}]*height:\s*clamp\(/s);
   assert.match(brassCss, /\.brass-cameo \{[^}]*height:\s*clamp\(128px, 20dvh, 168px\);[^}]*aspect-ratio:\s*3 \/ 4;/s);
   assert.match(brassCss, /\.brass-noble h3 \{[^}]*overflow-wrap:\s*anywhere;[^}]*white-space:\s*normal;/s);
   for (const view of [daySrc, portraitSrc]) {
     assert.match(view, /:title="goal\.name"/);
-    assert.match(view, /<span class="dl-noble-cameo">[\s\S]*?<span class="dl-fame"[^>]*>\{\{ NOBLE_FAME_SHORT \}\}/);
-    assert.match(view, /<span class="dl-noble-name">\{\{ goal\.name \}\}<\/span>/);
+    assert.match(view, /<span class="dl-noble-cameo">[\s\S]*?<span class="dl-fame"[^>]*>\{\{ NOBLE_FAME_TEXT \}\}[\s\S]*?<span class="dl-cost">/);
+    assert.doesNotMatch(view, /class="dl-noble-name"/);
     assert.doesNotMatch(view, /goal\.name\.replace/);
   }
   assert.match(rival, /\.pt-rival__honor-seal span \{ max-width:\s*100%; white-space:\s*nowrap; \}/);

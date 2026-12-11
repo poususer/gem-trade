@@ -66,6 +66,7 @@
   max-height: min(240px, 45vh);
   margin: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   padding: 4px;
   border: 1px solid var(--dropdown-line);
@@ -104,12 +105,7 @@
   transform: none;
 }
 
-.theme-dropdown-option input[type="checkbox"] {
-  flex: none;
-  width: auto;
-  margin: 2px 0 0;
-  padding: 0;
-}
+.theme-dropdown-option input.theme-check[type="checkbox"] { margin-top: 2px; }
 .theme-dropdown-option span { min-width: 0; }
 .theme-dropdown-option:has(input:not(:disabled)) { cursor: pointer; }
 .theme-dropdown-option:has(input:not(:disabled)):hover { background: var(--dropdown-hover); }

@@ -60,7 +60,8 @@ function syncPosition() {
   const margin = 8;
   const gap = 4;
   const width = Math.min(Math.max(rect.width, 180), viewportWidth - margin * 2);
-  const naturalHeight = Math.min(panelEl.scrollHeight || 240, 240);
+  const borderHeight = panelEl.offsetHeight - panelEl.clientHeight;
+  const naturalHeight = Math.min((panelEl.scrollHeight || 240) + borderHeight, 240);
   const below = Math.max(0, viewportHeight - rect.bottom - gap - margin);
   const above = Math.max(0, rect.top - gap - margin);
   const flip = naturalHeight > below && above > below;
@@ -208,6 +209,7 @@ onBeforeUnmount(() => {
             <label v-if="selected" class="theme-dropdown-option">
               <input
                 type="checkbox"
+                class="theme-check"
                 :checked="selected.includes(option.value)"
                 :disabled="option.disabled"
                 @change="emit('toggle', option.value)"

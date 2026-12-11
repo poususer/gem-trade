@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
-import type { Room, Action, SeatStrategyMessage, TransitionEvent } from "./types";
+import type { Room, Action, AiThoughtDelta, ModelChoice, SeatStrategyMessage, TransitionEvent } from "./types";
+import { applyAiThoughtDelta } from "./ai-thoughts";
+import AiTableControls from "./AiTableControls.vue";
 import PortraitTable from "./PortraitTable.vue";
 import DaylightTable from "./DaylightTable.vue";
 import GemStone from "./GemStone.vue";
@@ -46,6 +48,8 @@ const isHost = computed(() => room.value?.host === me.value),
       location.hostname.toLowerCase(),
     ),
   );
+const tableEngine = ref<ModelChoice>();
+const requestingAdvice = ref(false);
 const name = ref(localStorage.getItem("atelier-name") || ""),
   invite = ref(
     roomCodeFromLocation({ hash: location.hash, search: location.search }),
@@ -175,6 +179,7 @@ function connect(frame: Record<string, unknown>) {
     }
     if (data.event === "error") {
       pending.value = false;
+      requestingAdvice.value = false;
       starting.value = false;
       notices.push(noticeCopy.rejected(data.message));
       if (
@@ -186,6 +191,17 @@ function connect(frame: Record<string, unknown>) {
         room.value = null;
         sessionStorage.removeItem("atelier-room");
         sock.close();
+      }
+      return;
+    }
+    if (data.event === "ai_thought_delta") {
+      const current = room.value;
+      if (!current) return;
+      const frame = data as AiThoughtDelta;
+      const updated = applyAiThoughtDelta(current, frame);
+      if (updated !== current) {
+        room.value = updated;
+        if (frame.kind === "advisor" && frame.seat === current.me) requestingAdvice.value = false;
       }
       return;
     }
@@ -258,6 +274,7 @@ function connect(frame: Record<string, unknown>) {
       firstState = false;
       room.value = data;
       pending.value = false;
+      requestingAdvice.value = false;
       if (data.game) starting.value = false;
       if (syncGame) {
         void nextTick(() => tableStage.value?.syncState(
@@ -285,6 +302,7 @@ function connect(frame: Record<string, unknown>) {
     if (sock !== ws) return;
     online.value = false;
     pending.value = false;
+    requestingAdvice.value = false;
     starting.value = false;
     if (manual) return;
     const saved = session();
@@ -395,6 +413,14 @@ function endGameNow() {
   ) return;
   pending.value = true;
   msg({ type: "end_game" });
+}
+function sendAiControl(type: "advise_turn" | "away" | "back", engine?: ModelChoice) {
+  if (!online.value || pending.value || !g.value || g.value.done) return;
+  if (type === "advise_turn") {
+    if (requestingAdvice.value) return;
+    requestingAdvice.value = true;
+  } else pending.value = true;
+  msg({ type, ...engine, ...(type === "advise_turn" ? { seq: g.value.seq } : {}) });
 }
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 async function copyText(text: string): Promise<boolean> {
@@ -819,6 +845,11 @@ function flyClear(flights: {
       <template #dish-stone="{ color, index }">
         <GemStone :color="color" size="dish" :seed="index" />
       </template>
+      <template #ai-controls="{ inspect }">
+        <AiTableControls v-model="tableEngine" :room="room" :online="online"
+          :pending="pending" :requesting-advice="requestingAdvice"
+          @send="sendAiControl" @inspect="inspect" />
+      </template>
     </PortraitTable>
     <DaylightTable
       v-else
@@ -852,6 +883,11 @@ function flyClear(flights: {
       </template>
       <template #dish-stone="{ color, index }">
         <GemStone :color="color" size="dish" :seed="index" />
+      </template>
+      <template #ai-controls="{ inspect }">
+        <AiTableControls v-model="tableEngine" :room="room" :online="online"
+          :pending="pending" :requesting-advice="requestingAdvice"
+          @send="sendAiControl" @inspect="inspect" />
       </template>
     </DaylightTable>
     <TableStage

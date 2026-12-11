@@ -41,6 +41,40 @@ const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const publicDir = path.join(repo, "public");
 const sfxDir = path.join(publicDir, "sfx");
 
+test("主音量限制在 0–1 内并独立于静音持久化", () => {
+  assert.equal(audio.getVolume(), 0.9);
+  audio.setVolume(0.35);
+  assert.equal(storage.get("atelier-volume"), "0.35");
+  audio.setMuted(true);
+  assert.equal(audio.getVolume(), 0.35);
+  audio.setVolume(2);
+  assert.equal(audio.getVolume(), 1);
+  audio.setVolume(-1);
+  assert.equal(audio.getVolume(), 0);
+  audio.setVolume(Number.NaN);
+  assert.equal(storage.get("atelier-volume"), "0");
+  audio.setVolume(0.9);
+  storage.delete("atelier-volume");
+  audio.setMuted(false);
+});
+
+test("重连推送在用户手势前不会启动 AudioContext", async () => {
+  const freshAudio = await import("../src/audio.ts?before-activation");
+  let created = 0;
+  globalThis.window = {
+    navigator: { userActivation: { hasBeenActive: false } },
+    AudioContext: class { constructor() { created++; } },
+  };
+  try {
+    freshAudio.playCue("turn-mine");
+    freshAudio.unlock();
+    assert.equal(created, 0);
+    assert.equal(freshAudio.audioDebug().recent.at(-1).outcome, "no-context");
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 const HIGH_FREQUENCY = [
   "gem-ruby",
   "gem-sapphire",
