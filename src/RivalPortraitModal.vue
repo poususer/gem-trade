@@ -491,9 +491,11 @@ function boughtCardTitle(card: Card) {
   display: grid;
   justify-items: center;
   gap: 6px;
+  max-width: 100%;
   color: #fff4d0;
   font: 700 13px var(--brass-ui);
 }
+.pt-rival__honor-seal span { max-width: 100%; white-space: nowrap; }
 .pt-rival__honor-seal img {
   height: 54px;
   width: auto;

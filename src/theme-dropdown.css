@@ -58,11 +58,12 @@
 }
 
 .theme-dropdown-panel {
-  position: absolute;
-  z-index: 4;
-  inset: calc(100% + 3px) 0 auto;
+  position: fixed;
+  z-index: 2147483000;
+  inset: auto;
   min-width: 0;
   max-height: min(240px, 45vh);
+  margin: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 4px;
@@ -73,11 +74,11 @@
   box-shadow: 0 5px 12px #231a1340;
 }
 
-.theme-dropdown.is-inline .theme-dropdown-panel { position: static; margin-top: 3px; }
+.theme-dropdown-panel:popover-open { inset: auto; margin: 0; }
 .theme-dropdown-group + .theme-dropdown-group { border-top: 1px solid var(--dropdown-line); }
-.theme-dropdown .theme-dropdown-heading { margin: 0; padding: 6px 7px 3px; font-size: 0.73rem; }
+.theme-dropdown-panel .theme-dropdown-heading { margin: 0; padding: 6px 7px 3px; font-size: 0.73rem; }
 
-.theme-dropdown .theme-dropdown-panel .theme-dropdown-option {
+.theme-dropdown-panel .theme-dropdown-option {
   display: flex;
   align-items: start;
   gap: 7px;
@@ -96,7 +97,7 @@
   overflow-wrap: anywhere;
 }
 
-.theme-dropdown .theme-dropdown-panel .theme-dropdown-option:is(:hover:enabled, :focus-visible, :focus-within, [aria-pressed="true"]) {
+.theme-dropdown-panel .theme-dropdown-option:is(:hover:enabled, :focus-visible, :focus-within, [aria-pressed="true"]) {
   border-color: var(--dropdown-focus);
   background: var(--dropdown-hover);
   transform: none;

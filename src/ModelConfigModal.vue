@@ -205,7 +205,7 @@ watch(() => props.open, (isOpen) => { if (isOpen) void loadConfig(); }, { immedi
             <div class="providerField">
               <span>生效模型</span>
               <ThemeDropdown
-                inline :label="providerTitles[id] + ' 生效模型'" placeholder="勾选模型"
+                :label="providerTitles[id] + ' 生效模型'" placeholder="勾选模型"
                 :groups="modelGroups(config.providers[id], entry)" :selected="entry.models"
                 :disabled="busy" @toggle="toggleModel(entry, $event)"
               >
@@ -223,7 +223,7 @@ watch(() => props.open, (isOpen) => { if (isOpen) void loadConfig(); }, { immedi
             <div v-if="entry.models.length" class="providerField">
               <span>默认模型</span>
               <ThemeDropdown
-                inline :label="providerTitles[id] + ' 默认模型'" placeholder="选择默认模型"
+                :label="providerTitles[id] + ' 默认模型'" placeholder="选择默认模型"
                 :groups="[{ options: entry.models.map(model => ({ value: model, label: model })) }]"
                 :value="entry.model" :disabled="busy" @choose="selectDefault(entry, $event)"
               />

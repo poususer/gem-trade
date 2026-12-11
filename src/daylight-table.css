@@ -880,7 +880,11 @@
 :is(.dl-table, .pt-table) .dl-noble {
   grid-column: span 2;
   display: grid;
-  grid-template-columns: auto minmax(0, max-content);
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "name name"
+    "portrait fame"
+    "cost cost";
   align-items: center;
   align-content: center;
   justify-content: center;
@@ -893,14 +897,18 @@
 }
 :is(.dl-table, .pt-table) .dl-noble:nth-child(4) { grid-column: 2 / span 2; }
 .dl-noble-name {
+  grid-area: name;
+  justify-self: stretch;
   min-width: 0;
   overflow: hidden;
+  padding-inline: 2px;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font: 12px var(--dl-serif);
+  text-align: center;
+  font: 12px/1.15 var(--dl-serif);
 }
 .dl-portrait {
-  grid-row: span 2;
+  grid-area: portrait;
   height: clamp(30px, 3.2vw, 49px);
   width: auto;
   object-fit: cover;
@@ -910,8 +918,9 @@
   align-self: center;
   filter: var(--cameo-ring);
 }
-.dl-noble .dl-fame { font-size: 10px; }
-.dl-noble .dl-cost { justify-self: center; grid-column: span 2; gap: 1px; min-height: 14px; font-size: 12px; }
+.dl-table .dl-noble .dl-portrait { height: 29px; }
+.dl-noble .dl-fame { grid-area: fame; justify-self: start; font-size: 10px; }
+.dl-noble .dl-cost { grid-area: cost; justify-self: center; gap: 1px; min-height: 14px; font-size: 12px; }
 .dl-noble .dl-cost img { width: 12px; height: 12px; }
 .dl-nobles > .dl-empty { grid-column: 1/-1; align-self: center; text-align: center; }
 .dl-bank { display: grid; grid-template: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); gap: 2px; min-height: 0; }

@@ -108,6 +108,24 @@ function modelValue(seat: Seat): string {
   return `${seat.provider}::${seat.model}`;
 }
 
+const seatModelMemory = new Map<number, { provider: ExternalProvider; model: string }>();
+
+watch(
+  () => props.room.seats.map((seat) =>
+    seat.kind === "ai" && seat.provider !== "builtin"
+      ? `${seat.seatIndex}:${seat.provider}:${seat.model}`
+      : "",
+  ),
+  () => {
+    for (const seat of props.room.seats) {
+      if (seat.kind === "ai" && seat.provider !== "builtin") {
+        seatModelMemory.set(seat.seatIndex, { provider: seat.provider, model: seat.model });
+      }
+    }
+  },
+  { immediate: true },
+);
+
 function firstCharacter(name: string): string {
   return Array.from(name.trim())[0] || "✦";
 }
@@ -136,9 +154,27 @@ function changeSeatModel(seat: Seat, value: string) {
     if (!value.startsWith(prefix)) continue;
     const model = value.slice(prefix.length);
     const info = props.room.providers[provider];
-    if (info?.available && info.models.includes(model)) assignAi(seat.seatIndex, provider, model);
+    if (info?.available && info.models.includes(model)) {
+      seatModelMemory.set(seat.seatIndex, { provider, model });
+      assignAi(seat.seatIndex, provider, model);
+    }
     return;
   }
+}
+
+function switchSeatEngine(seat: Extract<Seat, { kind: "ai" }>, mode: "builtin" | "model") {
+  if (!canEdit.value) return;
+  if (mode === "builtin") {
+    if (seat.provider !== "builtin") assignAi(seat.seatIndex, "builtin", "rule-bot");
+    return;
+  }
+  const choice = seatModelMemory.get(seat.seatIndex) ?? defaultModelChoice();
+  if (!choice) {
+    emit("open-config", "need-model");
+    return;
+  }
+  if (seat.provider === choice.provider && seat.model === choice.model) return;
+  assignAi(seat.seatIndex, choice.provider, choice.model);
 }
 
 function setStrategy(seat: Seat, strategy: string) {
@@ -280,15 +316,36 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
               <h2 :title="seat.name">{{ seat.name }}</h2>
               <div class="splendor-seat-badges">
                 <span
+                  v-if="seat.provider !== 'builtin'"
                   class="splendor-seat-type"
                   :class="`provider-${seat.provider}`"
                 >
-                  {{ seat.provider === "builtin" ? "规则 AI" : seat.model }}
+                  {{ seat.model }}
                 </span>
                 <span class="splendor-ready-badge">
                   <i aria-hidden="true"></i>
                   已就绪
                 </span>
+                <div class="splendor-engine-toggle" role="group" aria-label="决策引擎模式">
+                  <button
+                    type="button"
+                    :class="{ active: seat.provider === 'builtin' }"
+                    :aria-pressed="seat.provider === 'builtin'"
+                    :disabled="!canEdit"
+                    @click="switchSeatEngine(seat, 'builtin')"
+                  >
+                    规则 AI
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: seat.provider !== 'builtin' }"
+                    :aria-pressed="seat.provider !== 'builtin'"
+                    :disabled="!canEdit"
+                    @click="switchSeatEngine(seat, 'model')"
+                  >
+                    大模型
+                  </button>
+                </div>
               </div>
             </div>
             <button
@@ -307,19 +364,15 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
           <div class="splendor-ai-controls">
             <div class="splendor-control-row">
               <span class="splendor-control-label">决策引擎</span>
-              <div class="splendor-engine-switch">
-                <button
-                  type="button"
-                  :class="{ active: seat.provider === 'builtin' }"
-                  :aria-pressed="seat.provider === 'builtin'"
-                  :disabled="!canEdit"
-                  @click="assignAi(seat.seatIndex, 'builtin', 'rule-bot')"
-                >
-                  规则 AI
-                </button>
+              <div class="splendor-engine-switch" :class="seat.provider === 'builtin' ? 'is-rule' : 'is-model'">
+                <span v-if="seat.provider === 'builtin'" class="splendor-engine-current">
+                  <i aria-hidden="true">✦</i>
+                  <strong>规则 AI</strong>
+                  <small>内置策略 · 即开即用</small>
+                </span>
                 <ThemeDropdown
+                  v-else
                   class="splendor-model-select"
-                  :class="{ active: seat.provider !== 'builtin' }"
                   label="选择大模型"
                   placeholder="选择大模型"
                   :value="modelValue(seat)"

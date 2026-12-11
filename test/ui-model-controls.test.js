@@ -72,3 +72,51 @@ test("大厅和救援共用主题下拉，模型配置通过同组件勾选 API 
   assert.match(modal, /:selected="entry\.models"/);
   assert.doesNotMatch(modal, /<textarea\b|modelchips|configMsg/);
 });
+
+test("自定义下拉浮层挂到 body 顶层并随视口翻转、同步滚动缩放", async () => {
+  const [dropdown, css, modal] = await Promise.all([
+    source("ThemeDropdown.vue"),
+    source("theme-dropdown.css"),
+    source("ModelConfigModal.vue"),
+  ]);
+  assert.match(dropdown, /<Teleport :to="panelTarget">/);
+  assert.match(dropdown, /panelTarget\.value = root\.value\?\.closest\("dialog"\) \?\? "body";/);
+  assert.match(dropdown, /popover="manual"/);
+  assert.match(dropdown, /const flip = naturalHeight > below && above > below;/);
+  assert.match(dropdown, /panelStyle\.value = \{[\s\S]*top:[\s\S]*left:[\s\S]*width:[\s\S]*maxHeight:/);
+  assert.match(dropdown, /window\.addEventListener\("scroll", handleScroll, true\)/);
+  assert.match(dropdown, /window\.addEventListener\("resize", schedulePosition\)/);
+  assert.match(css, /\.theme-dropdown-panel \{[^}]*position:\s*fixed;[^}]*z-index:\s*2147483000;/s);
+  assert.doesNotMatch(modal, /\binline\b/);
+});
+
+test("大厅决策引擎按当前模式只渲染规则芯片或模型下拉", async () => {
+  const lobby = await source("LobbyView.vue");
+  assert.match(lobby, /class="splendor-engine-toggle"/);
+  assert.match(lobby, /switchSeatEngine\(seat, 'builtin'\)/);
+  assert.match(lobby, /switchSeatEngine\(seat, 'model'\)/);
+  assert.match(
+    lobby,
+    /v-if="seat\.provider === 'builtin'"[\s\S]*class="splendor-engine-current"[\s\S]*<ThemeDropdown\s+v-else/s,
+  );
+  const engine = lobby.slice(lobby.indexOf('class="splendor-engine-switch"'));
+  assert.doesNotMatch(engine.slice(0, engine.indexOf("</div>")), /<button\b/);
+});
+
+test("贵族徽章名横竖牌桌独占整行，详情弹框与对手印章不截断", async () => {
+  const [css, portraitCss, brassCss, rival] = await Promise.all([
+    source("daylight-table.css"),
+    source("portrait-table.css"),
+    source("brass-dialog.css"),
+    source("RivalPortraitModal.vue"),
+  ]);
+  assert.match(
+    css,
+    /\.dl-noble \{[\s\S]*grid-template-areas:\s*"name name"\s*"portrait fame"\s*"cost cost";/s,
+  );
+  assert.match(css, /\.dl-noble-name \{[^}]*grid-area:\s*name;[^}]*justify-self:\s*stretch;[^}]*text-align:\s*center;/s);
+  assert.match(css, /\.dl-table \.dl-noble \.dl-portrait \{ height:\s*29px; \}/);
+  assert.match(portraitCss, /\.pt-right-rail \.dl-noble \.dl-portrait \{[^}]*height:\s*24px;/s);
+  assert.match(brassCss, /\.brass-noble h3 \{[^}]*overflow-wrap:\s*anywhere;/s);
+  assert.match(rival, /\.pt-rival__honor-seal span \{ max-width:\s*100%; white-space:\s*nowrap; \}/);
+});

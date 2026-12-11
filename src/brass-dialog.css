@@ -241,6 +241,7 @@
 .brass-guide-gems img { width: 34px; height: 34px; object-fit: contain; }
 
 .brass-noble { display: grid; justify-items: center; gap: 8px; padding: 16px 12px; text-align: center; }
+.brass-noble h3 { max-width: 100%; overflow-wrap: anywhere; }
 .brass-cameo {
   width: auto;
   height: 82px;
