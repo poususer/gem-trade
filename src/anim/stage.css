@@ -218,86 +218,6 @@
   transform: rotateY(180deg);
 }
 
-/* 工坊牌背 */
-.a3-card-back {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  border-radius: 5px;
-  background:
-    radial-gradient(circle at 50% 38%, rgba(255, 247, 215, 0.2), transparent 52%),
-    repeating-linear-gradient(45deg, rgba(255, 228, 160, 0.13) 0 2px, transparent 2px 10px),
-    repeating-linear-gradient(-45deg, rgba(255, 228, 160, 0.07) 0 1px, transparent 1px 9px),
-    linear-gradient(145deg, #37624f, #1e4036 54%, #17342c);
-  color: #f7e6b4;
-  text-align: center;
-}
-
-.a3-card-back::before {
-  content: "";
-  position: absolute;
-  inset: 7%;
-  border: 1px solid rgba(247, 218, 151, 0.58);
-  border-radius: 3px;
-  box-shadow:
-    inset 0 0 0 2px rgba(247, 218, 151, 0.13),
-    inset 0 0 18px rgba(255, 228, 160, 0.08);
-}
-
-.a3-card-back__rule {
-  position: absolute;
-  top: 15%;
-  left: 17%;
-  width: 66%;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(247, 218, 151, 0.72), transparent);
-}
-
-.a3-card-back__rule--bottom {
-  top: auto;
-  bottom: 15%;
-}
-
-.a3-card-back__emblem {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: 2.9em;
-  height: 2.9em;
-  border: 1px solid rgba(247, 218, 151, 0.72);
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 32%, rgba(255, 249, 220, 0.22), rgba(25, 52, 43, 0.58));
-  box-shadow:
-    0 0 0 0.28em rgba(247, 218, 151, 0.08),
-    0 0 10px rgba(255, 227, 157, 0.22);
-  color: #ffe8ad;
-  font: 1.38em/1 Georgia, serif;
-}
-
-.a3-card-back__tier {
-  position: absolute;
-  top: 5%;
-  right: 9%;
-  z-index: 1;
-  color: rgba(255, 235, 184, 0.92);
-  font: 700 0.9em/1 Georgia, serif;
-}
-
-.a3-card-back__label {
-  position: absolute;
-  bottom: 7%;
-  left: 0;
-  right: 0;
-  z-index: 1;
-  color: rgba(255, 238, 193, 0.9);
-  font: 0.62em/1 var(--dl-serif);
-  letter-spacing: 0.28em;
-  text-indent: 0.28em;
-}
-
 /* 真实日光工坊卡面（复用 DaylightCardFace 的结构与类名） */
 .a3-stage .dl-art {
   position: absolute;
@@ -305,14 +225,14 @@
   display: block;
   width: 100%;
   height: 100%;
-  background-position: center 42%;
+  background-position: center;
   background-size: cover;
 }
 
 .a3-stage .dl-art-canvas {
   position: absolute;
   inset: 0;
-  background-position: center 42%;
+  background-position: center;
   background-size: cover;
 }
 
@@ -717,20 +637,6 @@
 .a3-bubble b {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.a3-bubble__mini-back {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 18px;
-  border: 1px solid #e2c687;
-  border-radius: 2px;
-  background:
-    repeating-linear-gradient(45deg, rgba(255, 228, 160, 0.18) 0 1px, transparent 1px 5px),
-    linear-gradient(145deg, #37624f, #1e4036);
-  color: #ffe8ad;
-  font: 9px/1 Georgia, serif;
 }
 
 .a3-bubble::after {

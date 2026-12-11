@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { playCue } from "./audio";
+import CardBackArt from "./CardBackArt.vue";
+import { honorArtUrl } from "./table-art";
 import PortraitCardFace from "./PortraitCardFace.vue";
 import {
   GRADES,
   NOBLE_FAME_TEXT,
-  NOBLE_PREFIXES,
   TABLE_COPY,
   formatBoughtCardTitle,
   formatPrestigeGap,
@@ -37,7 +38,6 @@ const props = defineProps<{
   seatStatus: (seat: number) => string;
   gemImages: readonly string[];
   reducedMotion?: boolean;
-  cardArt?: (card: Card) => string;
 }>();
 
 const GOLD = 5;
@@ -89,28 +89,6 @@ const scoreDiff = computed(
 );
 
 const prestigeGapLabel = computed(() => formatPrestigeGap(scoreDiff.value));
-
-function honorCameo(honorName: string, index: number) {
-  const matched = NOBLE_PREFIXES.findIndex((prefix) => honorName.startsWith(prefix));
-  const slot = matched >= 0 ? matched : index % 5;
-  return `/window/cameo-${"abcde"[slot]}.webp`;
-}
-
-function hashString(value: string) {
-  let hash = 0;
-  for (let index = 0; index < value.length; index++) {
-    hash = (hash * 31 + value.charCodeAt(index)) | 0;
-  }
-  return Math.abs(hash);
-}
-
-function cardArtFor(card: Card) {
-  if (props.cardArt) return props.cardArt(card);
-  const art = Number(card.art);
-  const edition = Number.isFinite(art) ? Math.abs(Math.trunc(art)) % 4 : hashString(card.id) % 4;
-  const tier = Math.max(0, Math.min(2, Math.trunc(card.tier)));
-  return `/window/painting-${"abcdefghijkl"[(2 - tier) * 4 + edition]}.webp`;
-}
 
 function cardColor(card: Card) {
   const color = Number((card as Card & { color?: number }).color);
@@ -229,7 +207,6 @@ function boughtCardTitle(card: Card) {
                 >
                   <PortraitCardFace
                     :card="card"
-                    :art-url="cardArtFor(card)"
                     :gem-images="gemImages"
                     compact
                   />
@@ -270,17 +247,15 @@ function boughtCardTitle(card: Card) {
                 >
                   <PortraitCardFace
                     :card="slotView.visible"
-                    :art-url="cardArtFor(slotView.visible)"
                     :gem-images="gemImages"
                   />
                 </div>
                 <span class="pt-rival__reserve-tag">{{ TABLE_COPY.rivalModal.visibleTag }}</span>
               </template>
               <template v-else-if="slotView.hidden">
-                <span class="pt-rival__blind-card" :data-tier="slotView.tier">
+                <span class="pt-rival__blind-card">
+                  <CardBackArt :tier="slotView.tier" />
                   <span class="pt-rival__blind-tier">{{ GRADES[slotView.tier] }}</span>
-                  <span class="pt-rival__blind-emblem">◇</span>
-                  <span class="pt-rival__blind-label">{{ TABLE_COPY.rivalModal.blindTag }}</span>
                 </span>
                 <span class="pt-rival__reserve-tag is-blind">{{ TABLE_COPY.rivalModal.blindTag }}</span>
               </template>
@@ -302,7 +277,7 @@ function boughtCardTitle(card: Card) {
               class="pt-rival__honor-seal"
               :title="honor + ' · ' + NOBLE_FAME_TEXT"
             >
-              <img :src="honorCameo(honor, idx)" alt="" draggable="false" />
+              <img v-if="honorArtUrl(honor)" :src="honorArtUrl(honor)" alt="" draggable="false" />
               <span>{{ honor }}</span>
             </span>
           </div>
@@ -492,9 +467,7 @@ function boughtCardTitle(card: Card) {
   aspect-ratio: 5 / 7;
   border: 3px double #dfc28b;
   border-radius: 6px;
-  background:
-    repeating-linear-gradient(45deg, transparent 0 5px, #ffe9be20 5px 6px),
-    linear-gradient(145deg, #8a6a3e, #5f4826);
+  background: #5f4826;
   box-shadow: 2px 2px #d4b889, 4px 4px #967e64;
   color: #f7e6b4;
 }
@@ -508,16 +481,11 @@ function boughtCardTitle(card: Card) {
   position: absolute;
   top: 6%;
   right: 9%;
-  font: 700 13px/1 Georgia, serif;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: #281b11;
+  font: 700 11px/1 Georgia, serif;
 }
-.pt-rival__blind-emblem { font: 20px/1 Georgia, serif; }
-.pt-rival__blind-label {
-  position: absolute;
-  bottom: 7%;
-  font: 11px/1 var(--brass-song);
-  letter-spacing: .2em;
-}
-
 .pt-rival__seals { display: flex; flex-wrap: wrap; gap: 18px; }
 .pt-rival__honor-seal {
   display: grid;

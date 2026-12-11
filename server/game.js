@@ -16,6 +16,18 @@ const rotate = (v, n) =>
   Array.from({ length: 5 }, (_, i) => v[(i + 5 - n) % 5]);
 const titles = ["露台工坊", "潮汐工坊", "玻璃花房", "晨星工坊", "暮光工坊"];
 const works = ["切面镜", "刻花杯", "星盘", "棱镜灯", "珐琅匣", "镶嵌环", "日晷仪", "万花筒"];
+const nobleNames = [
+  "琉璃大公夫人",
+  "红晶公爵",
+  "翡翠女伯爵",
+  "月白总督",
+  "紫晶主教夫人",
+  "雕金大师",
+  "星图女爵",
+  "海运大商",
+  "珠宝鉴赏家",
+  "金库执政官",
+];
 const cardLabel = (card) =>
   `${grades[card.tier] ?? grades[0]}级 ${card.points}分 ${cardColors[card.bonus] ?? "发展"}牌`;
 const bankGemsByPlayers = { 2: 4, 3: 5, 4: 7 };
@@ -161,9 +173,7 @@ export function createGame(rngOrOptions = Math.random, maybeOptions) {
   const goals = shuffle(
     Array.from({ length: 10 }, (_, i) => ({
       id: "g" + i,
-      name:
-        ["雕金师", "琉璃师", "镶嵌师", "星图师", "珠宝师"][i % 5] +
-        (i < 5 ? "之印" : "之徽"),
+      name: nobleNames[i],
       cost: rotate(i < 5 ? [4, 4, 0, 0, 0] : [3, 3, 3, 0, 0], i % 5),
     })),
     rng,

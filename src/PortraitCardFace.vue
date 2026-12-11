@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { cardArtUrl } from "./table-art";
 import { TABLE_COPY } from "./table-copy";
 import { colors, type Card } from "./types";
 
@@ -10,7 +11,6 @@ import { colors, type Card } from "./types";
  */
 const props = defineProps<{
   card: Card;
-  artUrl: string;
   gemImages: readonly string[];
   compact?: boolean;
 }>();
@@ -22,7 +22,7 @@ const hasCost = computed(() => props.card.cost.some((count) => count > 0));
   <span class="dl-art pt-face" :class="{ 'pt-face--compact': compact }">
     <span
       class="dl-art-canvas pt-face__art"
-      :style="{ backgroundImage: 'url(' + artUrl + ')' }"
+      :style="{ backgroundImage: 'url(' + cardArtUrl(card) + ')' }"
       aria-hidden="true"
     ></span>
     <span class="dl-fame">{{ TABLE_COPY.cards.fame(card.points) }}</span>

@@ -72,7 +72,7 @@ test("基础牌局使用 90 张发展牌与五项公开奖励，并拒绝旧订�
   assert.equal(g.players[0].score, 0);
 });
 
-test("发展牌每局随机分配 0..11 画作且各档开局四张互不重图", () => {
+test("发展牌保留随机分配的旧版 art 索引且各档开局四张的索引分组互异", () => {
   const columnArts = Array.from({ length: 3 }, () =>
     Array.from({ length: 4 }, () => new Set()),
   );

@@ -6,6 +6,7 @@ import { compileScript, parse } from "vue/compiler-sfc";
 import { createSSRApp } from "vue";
 import { renderToString } from "vue/server-renderer";
 import ts from "typescript";
+import * as tableArt from "../src/table-art.ts";
 
 const fromSource = (name) => readFile(new URL("../src/" + name, import.meta.url), "utf8");
 const require = createRequire(import.meta.url);
@@ -124,17 +125,23 @@ test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省�
   const { descriptor, errors } = parse(source, { filename: "RivalPortraitModal.vue" });
   assert.deepEqual(errors, []);
   const { content } = compileScript(descriptor, { id: "rival-detail", inlineTemplate: true });
+  const { descriptor: back } = parse(await fromSource("CardBackArt.vue"), { filename: "CardBackArt.vue" });
+  const cardBack = evaluateTypeScript(compileScript(back, { id: "card-back", inlineTemplate: true }).content, {
+    "./table-art": tableArt,
+  });
   const { default: RivalDetail } = evaluateTypeScript(content, {
     "./types": types,
     "./table-copy": copy,
+    "./table-art": tableArt,
     "./audio": { playCue() {} },
+    "./CardBackArt.vue": { __esModule: true, ...cardBack },
     "./PortraitCardFace.vue": { __esModule: true, default: { props: ["card"], template: "<span>{{ card.name }}</span>" } },
   });
   const card = { id: "public-card", name: "公开蓝宝石牌", bonus: 1, cost: [1], points: 1, tier: 0 };
   const player = {
     score: 3, bought: 1, boughtCards: [card], chips: [3, 0, 2, 0, 0, 1], bonus: [0, 1, 0, 0, 0],
-    reserve: [{ ...card, id: "open", name: "明留宝石牌" }, { ...card, id: "hidden", name: "保密宝石牌", hidden: true }],
-    honors: ["琉璃师之印"],
+    reserve: [{ ...card, id: "open", name: "明留宝石牌" }, { id: "hidden", tier: 2, blind: true, hidden: true }],
+    honors: ["琉璃大公夫人", "雕金大师"],
   };
   const html = await renderToString(createSSRApp(RivalDetail, {
     rivals: [{ seat: 1, player }, { seat: 2, player }],
@@ -142,10 +149,13 @@ test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省�
     seatStatus: () => "AI", gemImages: ["/gem.png"],
   }));
   assert.match(html, /pt-rival__identity[^>]*><strong>对手1<\/strong>/);
-  for (const text of ["公开蓝宝石牌", "明留宝石牌", "盲留", "琉璃师之印"]) {
+  for (const text of ["公开蓝宝石牌", "明留宝石牌", "盲留", "琉璃大公夫人"]) {
     assert.ok(html.includes(text), text);
   }
-  assert.doesNotMatch(html, /保密宝石牌|筹码|pt-rival__compare/);
+  assert.match(html, /class="pt-rival__blind-card"><span[^>]+><img src="\/window\/back-t3.webp"/);
+  assert.match(html, /src="\/window\/noble-g0.webp"/);
+  assert.match(html, /src="\/window\/noble-g5.webp"/);
+  assert.doesNotMatch(html, /筹码|pt-rival__compare/);
 });
 
 const { createNoticeQueue, noticesForRoom } = evaluateTypeScript(await fromSource("table-notices.ts"), {
@@ -203,7 +213,7 @@ test("真实房态变化只触发一次轮次、贵族、终局、还石与席�
   };
   const event = {
     gameId: "game", seq: 6, seat: 1, kind: "goal",
-    moves: [{ piece: { kind: "noble", goal: { name: "琉璃师" } } }],
+    moves: [{ piece: { kind: "noble", goal: { name: "琉璃大公夫人" } } }],
   };
   const next = {
     ...previous, game: {
@@ -212,7 +222,7 @@ test("真实房态变化只触发一次轮次、贵族、终局、还石与席�
     },
   };
   assert.deepEqual(noticesForRoom(previous, next, false), [
-    notices.noble("对手", "琉璃师"), notices.finalRound, notices.turn(4), notices.overflow,
+    notices.noble("对手", "琉璃大公夫人"), notices.finalRound, notices.turn(4), notices.overflow,
   ]);
   assert.deepEqual(noticesForRoom(next, next, false), []);
   assert.deepEqual(noticesForRoom(previous, next, true), []);

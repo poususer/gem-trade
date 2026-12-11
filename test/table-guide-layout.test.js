@@ -54,7 +54,7 @@ test("盲留只抽出牌背，牌堆本体留在原地并保留剩余张数", as
     assert.match(src, /'dl-deck-active': blindTier === tier/);
     assert.doesNotMatch(src, /'dl-inspected-slot': isSlotCarved\('blind:' \+ tier\)/);
     assert.doesNotMatch(src, /class="dl-slot-label"[^>]*TABLE_COPY\.slots\.confirming/);
-    assert.match(src, /<span class="dl-deck-face">\{\{ GRADES\[tier\] \}\}<small>\{\{ TABLE_COPY\.slots\.deckRemaining\(game\.decks\[tier\]\) \}\}<\/small><\/span>/);
+    assert.match(src, /<CardBackArt :tier="tier" \/>\s*<span class="dl-deck-face" aria-hidden="true">\s*<b>\{\{ GRADES\[tier\] \}\}<\/b>\s*<small>\{\{ TABLE_COPY\.slots\.deckRemaining\(game\.decks\[tier\]\) \}\}<\/small>/);
   }
   assert.match(daylightCss, /button\.dl-deck\.dl-deck-active \{\s*outline: 2px solid #e7c681;/);
   assert.match(portraitCss, /\.pt-shelf > \.dl-deck/);
@@ -66,6 +66,7 @@ test("横版盲留牌背飞入称量盘时旋转 90 度并停靠为横版比例"
   assert.match(daylightSrc, /target\.kind === "blind"\s*\?\s*marketDockRatio\(\)/);
   assert.match(daylightSrc, /nextClone\.classList\.add\("dl-rotating-blind"\)/);
   assert.match(daylightSrc, /endRotation: target\.kind === "blind" \? 90 : 0/);
+  assert.match(daylightSrc, /<CardBackArt v-else-if="blindTier != null" :tier="blindTier" horizontal \/>/);
   assert.match(motionSrc, /rotatedQuarterTurn = Math\.abs\([\s\S]*?endRotation % 180[\s\S]*?\) < 0\.01/);
   assert.match(motionSrc, /rotatedQuarterTurn \? to\.height : to\.width/);
   assert.match(motionSrc, /rotatedQuarterTurn \? to\.width : to\.height/);

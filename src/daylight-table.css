@@ -617,16 +617,11 @@
   border: 3px double #dfc28b;
   border-radius: 4px;
   color: #faf1d3;
-  background: repeating-linear-gradient(45deg, transparent 0 5px, #ffe9be20 5px 6px), #4d6655;
+  background: #394239;
   box-shadow: 2px 2px #d4b889, 4px 4px #967e64;
   font: 600 16px Georgia, STSong, serif;
 }
-.dl-table .dl-shelf > .dl-deck { align-self: center; height: 65%; }
-.dl-deck[data-tier="1"] { --dl-back-color: #825b49; }
-.dl-deck[data-tier="0"] { --dl-back-color: #577077; }
-:is(.dl-table, .pt-table) button.dl-deck:hover:enabled:not(.dl-inspected-slot),
-:is(.dl-table, .pt-table) .dl-deck,
-.dl-card-ghost.dl-deck { background-color: var(--dl-back-color, #4d6655); }
+.dl-table .dl-shelf > .dl-deck { align-self: center; aspect-ratio: 5 / 7; }
 :is(.dl-table, .pt-table) button.dl-deck.dl-deck-blind-ready:not(.dl-inspected-slot) {
   cursor: pointer;
   outline: 1px solid #d8bb78;
@@ -648,9 +643,21 @@
     0 0 22px rgba(255, 216, 128, 0.62),
     3px 5px 10px rgba(55, 36, 16, 0.34);
 }
-:is(.dl-table, .pt-table) .dl-deck small,
-.dl-card-ghost.dl-deck small { display: block; color: #fff5d7; font: 10px/1.2 "Microsoft YaHei", sans-serif; }
-.dl-deck-face { text-align: center; }
+.dl-deck-face {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.dl-deck-face > :is(b, small) {
+  position: absolute;
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: #281b11;
+  color: #fff5d7;
+  white-space: nowrap;
+}
+.dl-deck-face b { top: 1px; left: 1px; font: 600 10px/1.2 Georgia, serif; }
+.dl-deck-face small { right: 1px; bottom: 1px; font: 600 10px/1.2 "Microsoft YaHei", sans-serif; }
 :is(.dl-table, .pt-table) .dl-reserve-ready { outline: 1px solid #267361; outline-offset: -1px; }
 :is(.dl-table, .pt-table) .dl-card,
 .dl-card-ghost.dl-card {
@@ -740,7 +747,7 @@
   outline-offset: -4px;
   box-shadow: inset 0 3px 8px #4a301638, inset 0 1px 2px #4a301624;
 }
-.dl-inspected-slot > :is(.dl-art, .dl-deck-face) { visibility: hidden; }
+.dl-inspected-slot > :is(.dl-art, .card-back-art) { visibility: hidden; }
 :is(.dl-table, .pt-table) .dl-card.dl-refill-pending {
   border: 1px dashed #ac9370;
   background:
@@ -788,7 +795,7 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  background-position: center 42%;
+  background-position: center;
   background-size: cover;
   pointer-events: none;
 }

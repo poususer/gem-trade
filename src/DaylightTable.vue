@@ -2,11 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { playCue, gemCue, unlock } from "./audio";
 import DaylightCardFace from "./DaylightCardFace.vue";
+import CardBackArt from "./CardBackArt.vue";
+import { nobleArtUrl } from "./table-art";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import TableMenu from "./TableMenu.vue";
 import GameTableSheet, { type TableSheet } from "./GameTableSheet.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
-import { colors, labels, type Action, type Card, type Goal, type ModelChoice, type Player, type Room, type Seat } from "./types";
+import { colors, labels, type Action, type Card, type ModelChoice, type Player, type Room, type Seat } from "./types";
 import { REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim";
 import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
 import { StagedMarketTracker } from "./anim/queue";
@@ -110,30 +112,6 @@ const dishSlots = [0, 1, 2] as const;
 const GOLD = 5;
 const sum = (counts: readonly number[]) => counts.reduce((total, count) => total + count, 0);
 const game = computed(() => props.room.game);
-const shownCameos = new Map<string, number>();
-watch([() => props.room.code, game], ([code, state], [previousCode]) => {
-  if (code !== previousCode || !state) shownCameos.clear();
-  state?.goals.forEach((goal, index) => {
-    if (!shownCameos.has(goal.id)) shownCameos.set(goal.id, index);
-  });
-}, { immediate: true });
-
-function hashString(value: string) {
-  let hash = 0;
-  for (let index = 0; index < value.length; index++) {
-    hash = (hash * 31 + value.charCodeAt(index)) | 0;
-  }
-  return Math.abs(hash);
-}
-
-const cardArt = (card: Card) => {
-  const art = Number(card.art);
-  const edition = Number.isFinite(art) ? Math.abs(Math.trunc(art)) % 4 : hashString(card.id) % 4;
-  const tier = Math.max(0, Math.min(2, Math.trunc(card.tier)));
-  return `/window/painting-${"abcdefghijkl"[(2 - tier) * 4 + edition]}.webp`;
-};
-const nobleArt = (goal: Goal) => `/window/cameo-${"abcde"[shownCameos.get(goal.id) ?? 0]}.webp`;
-
 const player = computed(() => game.value?.players[props.room.me]);
 const reserved = computed(() => player.value?.reserve ?? []);
 const rivals = computed(() => (game.value?.players ?? []).flatMap((rival, seat) =>
@@ -1294,7 +1272,11 @@ defineExpose({
                 }"
                 @click="blindReserve(tier, $event)"
               >
-                <span class="dl-deck-face">{{ GRADES[tier] }}<small>{{ TABLE_COPY.slots.deckRemaining(game.decks[tier]) }}</small></span>
+                <CardBackArt :tier="tier" />
+                <span class="dl-deck-face" aria-hidden="true">
+                  <b>{{ GRADES[tier] }}</b>
+                  <small>{{ TABLE_COPY.slots.deckRemaining(game.decks[tier]) }}</small>
+                </span>
               </button>
               <template v-for="index in shownSlots" :key="index">
                 <template v-for="card in [displayMarket[tier]?.[index]]" :key="card?.id ?? index">
@@ -1316,7 +1298,7 @@ defineExpose({
                     :title="formatMarketCardTitle(card, canAfford(card))"
                     @click="inspect({ kind: 'market', id: card.id }, $event)"
                   >
-                    <DaylightCardFace :card="card" :art-url="cardArt(card)" :gem-images="gemImages" />
+                    <DaylightCardFace :card="card" :gem-images="gemImages" />
                     <span v-if="isSlotCarved('market:' + card.id)" class="dl-slot-label" aria-hidden="true">{{ TABLE_COPY.slots.inspecting }}</span>
                   </button>
                   <span
@@ -1345,7 +1327,7 @@ defineExpose({
                 :aria-label="formatNobleAriaLabel(goal.name)"
                 @click="openSheet({ kind: 'noble', goal })"
               >
-                <img class="dl-portrait" :src="nobleArt(goal)" alt="" />
+                <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
                 <span class="dl-noble-name" :title="goal.name">{{ goal.name.replace(/之[印徽]$/, '') }}</span>
                 <span class="dl-fame">{{ NOBLE_FAME_TEXT }}</span>
                 <span class="dl-cost">
@@ -1418,10 +1400,8 @@ defineExpose({
                 :role="blindTier == null ? undefined : 'img'"
                 :aria-label="blindTier == null ? undefined : formatBlindDockAriaLabel(blindTier, game.decks[blindTier])"
               >
-                <DaylightCardFace v-if="selectedCard" :card="selectedCard" :art-url="cardArt(selectedCard)" :gem-images="gemImages" />
-                <span v-else-if="blindTier != null" class="dl-deck-face">
-                  {{ GRADES[blindTier] }}<small>{{ TABLE_COPY.slots.deckRemaining(game.decks[blindTier]) }}</small>
-                </span>
+                <DaylightCardFace v-if="selectedCard" :card="selectedCard" :gem-images="gemImages" />
+                <CardBackArt v-else-if="blindTier != null" :tier="blindTier" horizontal />
               </div>
             </div>
             <div class="dl-inspection-actions">
@@ -1582,9 +1562,10 @@ defineExpose({
                 :title="formatReserveCardTitle(reserved[slot]!, canAfford(reserved[slot]!))"
                 @click="inspect({ kind: 'reserve', id: reserved[slot]!.id }, $event)"
               >
+                <CardBackArt v-if="reserved[slot]!.blind" :tier="reserved[slot]!.tier" horizontal />
                 <DaylightCardFace
+                  v-else
                   :card="reserved[slot]!"
-                  :art-url="cardArt(reserved[slot]!)"
                   :gem-images="gemImages"
                 />
                 <span v-if="isSlotCarved('reserve:' + reserved[slot]!.id)" class="dl-slot-label" aria-hidden="true">{{ TABLE_COPY.slots.inspecting }}</span>
@@ -1623,8 +1604,6 @@ defineExpose({
       :seat-name="seatName"
       :seat-status="(s) => seatStatus(room.seats[s])"
       :gem-images="gemImages"
-      :card-art="cardArt"
-      :noble-art="nobleArt"
       :can-claim="sheet?.kind === 'noble' && noblePhase && !actionBlock && !!actionFor('goal', sheet.goal.id)"
       :can-restart="online && !pending && isHost"
       :is-host="isHost"

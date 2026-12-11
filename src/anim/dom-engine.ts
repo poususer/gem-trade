@@ -1,4 +1,5 @@
 import type { Card } from "../types";
+import { cardArtUrl, cardBackUrl, nobleArtUrl } from "../table-art";
 import { daylightPreset } from "./presets/daylight";
 import { galaPreset } from "./presets/gala";
 import { REFILL_ARRIVED_EVENT } from "./types";
@@ -24,8 +25,6 @@ const GEM_SLUGS = ["ruby", "sapphire", "emerald", "moonstone", "amethyst", "gold
 const GEM_NAMES = ["红晶", "蓝晶", "翠绿", "月白", "紫晶", "黄金"] as const;
 const GEM_TINTS = ["#e04b63", "#4a88e0", "#3fb98c", "#cfe0f4", "#b07ae0", "#f0c451"] as const;
 const TIER_MARKS = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
-const PAINTING_KEYS = "abcdefghijkl";
-const CAMEOS = "abcde";
 const CARD_TINT = "#ffd788";
 const NOBLE_TINT = "#c689fb";
 
@@ -209,14 +208,6 @@ function createFlightPath(
   return { source: start, target: end, control1, control2, distance, point, angle };
 }
 
-function hashString(value: string): number {
-  let hash = 0;
-  for (let i = 0; i < value.length; i++) {
-    hash = (hash * 31 + value.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash);
-}
-
 function gemColorOf(piece: TransitionPiece): number {
   if (piece.kind !== "gem") return 0;
   return clamp(Math.trunc(piece.color) || 0, 0, GEM_SLUGS.length - 1);
@@ -253,13 +244,6 @@ function tierMark(tier: number): string {
   return TIER_MARKS[clamp(Math.trunc(tier) || 0, 0, 2)];
 }
 
-function cardArtUrl(card: Card): string {
-  const art = Number(card.art);
-  const edition = Number.isFinite(art) ? clamp(Math.abs(Math.trunc(art)) % 4, 0, 3) : hashString(card.id) % 4;
-  const index = (2 - clamp(card.tier, 0, 2)) * 4 + edition;
-  return `/window/painting-${PAINTING_KEYS[index]}.webp`;
-}
-
 function isRefillMove(move: TransitionMove): boolean {
   return move.variant === "refill" || move.phase === "refill";
 }
@@ -292,8 +276,8 @@ function announceRefillArrival(move: TransitionMove): void {
   }));
 }
 
-function nobleArtUrl(goalId: string): string {
-  return `/window/cameo-${CAMEOS[hashString(goalId) % CAMEOS.length]}.webp`;
+function isHorizontalFlight(source: AnchorBox, target: AnchorBox): boolean {
+  return !!(source.element?.closest(".dl-table") || target.element?.closest(".dl-table"));
 }
 
 class FlightSession {
@@ -881,6 +865,7 @@ class DomTransitionEngine implements DomTransitionEngineController {
     const buy = isBuyCardMove(move);
     const reserve = isReserveCardMove(move);
     const blindReserve = reserve && (move as TransitionMove & { blind?: boolean }).blind === true;
+    const horizontal = isHorizontalFlight(source, target);
     const hold = buy ? buyHoldMs(ctx) : 0;
     const compressed = ctx.compressed === true;
     const duration =
@@ -913,7 +898,8 @@ class DomTransitionEngine implements DomTransitionEngineController {
 
     if (refill) {
       baseWidth = clamp(target.width > 20 ? target.width : 120, 80, 180);
-      baseHeight = clamp(target.height > 30 ? target.height : baseWidth * 1.32, 100, 240);
+      baseHeight = horizontal ? baseWidth * 5 / 7 :
+        clamp(target.height > 30 ? target.height : baseWidth * 1.32, 100, 240);
       startScale = clamp(
         Math.min((source.width || 80) / baseWidth, (source.height || 90) / baseHeight),
         0.42,
@@ -922,7 +908,8 @@ class DomTransitionEngine implements DomTransitionEngineController {
       endScale = 1;
     } else {
       baseWidth = clamp(source.width || 130, 84, 172);
-      baseHeight = clamp(source.height || baseWidth * 1.32, 110, 226);
+      baseHeight = horizontal ? baseWidth * 5 / 7 :
+        clamp(source.height || baseWidth * 1.32, 110, 226);
       startScale = clamp(source.width / baseWidth, 0.68, 1.3);
       endScale = clamp(
         Math.min(target.width / baseWidth, target.height / baseHeight),
@@ -947,13 +934,14 @@ class DomTransitionEngine implements DomTransitionEngineController {
 
     const cardBackDesign = this.buildCardBack(
       piece.kind === "cardBack" ? piece.tier : piece.card.tier,
+      horizontal,
     );
     if (piece.kind === "card" && blindReserve) {
       front.append(cardBackDesign);
       back.append(cardBackDesign.cloneNode(true));
     } else if (piece.kind === "card") {
       front.append(
-        this.cloneFace(source) ?? this.buildCardFace(piece.card),
+        this.cloneFace(source) ?? this.buildCardFace(piece.card, horizontal),
       );
       back.append(cardBackDesign);
     } else if (refill) {
@@ -1341,7 +1329,8 @@ class DomTransitionEngine implements DomTransitionEngineController {
     }
 
     const width = clamp(Math.min(source.width || 68, 72), 48, 74);
-    const height = Math.round(width * 1.32);
+    const horizontal = isHorizontalFlight(source, target);
+    const height = Math.round(width * (horizontal ? 5 / 7 : 1.32));
     const node = makeElement("div", "a3-reduced-glide a3-reduced-glide--card");
     node.style.width = `${width}px`;
     node.style.height = `${height}px`;
@@ -1350,16 +1339,16 @@ class DomTransitionEngine implements DomTransitionEngineController {
     const blindReserve = isReserveCardMove(move) &&
       (move as TransitionMove & { blind?: boolean }).blind === true;
     if (move.piece.kind === "card" && blindReserve) {
-      node.append(this.buildCardBack(move.piece.card.tier));
+      node.append(this.buildCardBack(move.piece.card.tier, horizontal));
     } else if (move.piece.kind === "card" && isRefillMove(move)) {
-      const back = this.buildCardBack(move.piece.card.tier);
-      const face = this.buildCardFace(move.piece.card);
+      const back = this.buildCardBack(move.piece.card.tier, horizontal);
+      const face = this.buildCardFace(move.piece.card, horizontal);
       face.classList.add("a3-reduced-refill-face");
       node.append(back, face);
     } else if (move.piece.kind === "card") {
-      node.append(this.cloneFace(source) ?? this.buildCardFace(move.piece.card));
+      node.append(this.cloneFace(source) ?? this.buildCardFace(move.piece.card, horizontal));
     } else {
-      node.append(this.buildCardBack(move.piece.tier));
+      node.append(this.buildCardBack(move.piece.tier, horizontal));
     }
     return { node, width, height };
   }
@@ -1676,7 +1665,7 @@ class DomTransitionEngine implements DomTransitionEngineController {
     }
     if (move.piece.kind === "card") {
       const image = makeElement("img");
-      image.src = cardArtUrl(move.piece.card);
+      image.src = move.blind ? cardBackUrl(move.piece.card.tier) : cardArtUrl(move.piece.card);
       image.alt = "";
       bubble.append(image);
       return;
@@ -1688,7 +1677,10 @@ class DomTransitionEngine implements DomTransitionEngineController {
       bubble.append(image);
       return;
     }
-    bubble.append(makeSpan("a3-bubble__mini-back", "◇"));
+    const image = makeElement("img");
+    image.src = cardBackUrl(move.piece.tier);
+    image.alt = "";
+    bubble.append(image);
   }
 
   private nudgeTarget(element: HTMLElement | null | undefined): void {
@@ -1718,10 +1710,10 @@ class DomTransitionEngine implements DomTransitionEngineController {
     }
   }
 
-  private buildCardFace(card: Card): HTMLSpanElement {
+  private buildCardFace(card: Card, horizontal: boolean): HTMLSpanElement {
     const face = makeSpan("dl-art");
     const canvas = makeSpan("dl-art-canvas");
-    canvas.style.backgroundImage = `url("${cardArtUrl(card)}")`;
+    canvas.style.backgroundImage = `url("${cardArtUrl(card, horizontal)}")`;
     face.append(canvas);
     face.append(makeSpan("dl-fame", `声望 ${card.points}`));
     if (card.bonus >= 0) {
@@ -1768,13 +1760,12 @@ class DomTransitionEngine implements DomTransitionEngineController {
     return face;
   }
 
-  private buildCardBack(tier: number): HTMLDivElement {
-    const back = makeElement("div", "a3-card-back");
-    back.append(makeSpan("a3-card-back__rule"));
-    back.append(makeSpan("a3-card-back__rule a3-card-back__rule--bottom"));
-    back.append(makeSpan("a3-card-back__emblem", "◇"));
-    back.append(makeSpan("a3-card-back__tier", tierMark(tier)));
-    back.append(makeSpan("a3-card-back__label", "璀璨宝石"));
+  private buildCardBack(tier: number, horizontal: boolean): HTMLSpanElement {
+    const back = makeSpan(horizontal ? "card-back-art card-back-art--horizontal" : "card-back-art");
+    const image = makeElement("img");
+    image.src = cardBackUrl(tier);
+    image.alt = "";
+    back.append(image);
     return back;
   }
 

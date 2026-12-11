@@ -4,7 +4,8 @@ import BrassDialog from "./BrassDialog.vue";
 import RivalPortraitModal from "./RivalPortraitModal.vue";
 import TableRulebook from "./TableRulebook.vue";
 import { NOBLE_FAME_TEXT, NOBLE_TIP, TABLE_COPY, formatNobleRequirement } from "./table-copy";
-import type { Card, Game, Goal, Player } from "./types";
+import { nobleArtUrl } from "./table-art";
+import type { Game, Goal, Player } from "./types";
 
 export type TableSheet = { kind: "compare"; seat: number } | { kind: "noble"; goal: Goal } |
   { kind: "log" | "rules" | "results" };
@@ -18,8 +19,6 @@ const props = defineProps<{
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
   gemImages: readonly string[];
-  cardArt: (card: Card) => string;
-  nobleArt: (goal: Goal) => string;
   canClaim: boolean;
   canRestart: boolean;
   isHost: boolean;
@@ -82,11 +81,10 @@ function monogram(seat: number) {
         :seat-status="seatStatus"
         :gem-images="gemImages"
         :reduced-motion="reducedMotion"
-        :card-art="cardArt"
       />
       <template v-else-if="sheet?.kind === 'noble'">
         <section class="brass-noble">
-          <img class="brass-cameo" :src="nobleArt(sheet.goal)" alt="" />
+          <img class="brass-cameo" :src="nobleArtUrl(sheet.goal.id)" alt="" />
           <h3>{{ sheet.goal.name }}</h3>
           <b>{{ NOBLE_FAME_TEXT }}</b>
           <ul>
