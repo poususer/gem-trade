@@ -300,7 +300,9 @@ function waitingSeat(r) {
 function playRuleTurn(r) {
   const seat = r.game.turn;
   const player = r.seats[seat];
-  const options = seatStrategy(player.kind === "human" ? {} : player);
+  const options = player.kind === "human"
+    ? { strategy: normalizeStrategy(player.awayStrategy), blockOpponents: false }
+    : seatStrategy(player);
   do {
     const thought = beginThought(r, "turn", ruleBot.model);
     const id = decideByRules(r.game, options);
@@ -317,7 +319,7 @@ function runInference(r, attempts = 0) {
   const { seq, turn: seatIndex, gameId } = r.game;
   const seat = r.seats[seatIndex];
   const profile = seat.kind === "human"
-    ? { ...seat.awayProfile, ...seatStrategy({}) }
+    ? { ...seat.awayProfile, strategy: normalizeStrategy(seat.awayStrategy), blockOpponents: false }
     : { ...seat.profile, ...seatStrategy(seat) };
   const availableActions = actions(r.game);
   const thought = beginThought(r, "turn", profile.model);
@@ -375,7 +377,11 @@ function adviseTurn(r, seat, m) {
     throw Error("当前无法请求 AI 参谋");
   const model = m.provider === undefined && m.model === undefined
     ? ruleBot : lobbyModel(m.provider, m.model);
-  const profile = { ...model, ...seatStrategy(player) };
+  const profile = {
+    ...model,
+    strategy: normalizeStrategy(m.strategy),
+    blockOpponents: Boolean(player.blockOpponents),
+  };
   const availableActions = actions(game);
   const thought = beginThought(r, "advisor", model.model);
   const advisor = { seatIndex: seat, thought, controller: new AbortController() };
@@ -409,6 +415,15 @@ function adviseTurn(r, seat, m) {
       r.advisor = null;
       broadcast(r, seat);
     });
+}
+
+function checkAdviceExecution(r, seat, m) {
+  if (m.adviceId === undefined) return;
+  const thought = r.aiThoughts?.[seat]?.find(({ id }) => id === m.adviceId);
+  if (!thought || thought.kind !== "advisor" || thought.seat !== seat ||
+      thought.status !== "done" || thought.actionId !== m.id ||
+      thought.round !== r.game.round || thought.seq !== r.game.seq)
+    throw Error("该 AI 建议已过期");
 }
 
 function tick(r) {
@@ -447,6 +462,7 @@ function reclaimSeat(r, i) {
   s.deadline = null;
   s.away = false;
   s.awayProfile = null;
+  s.awayStrategy = null;
   if (r.inference?.seatIndex === i) cancelThought(r, "inference");
   if (r.advisor?.seatIndex === i) cancelThought(r, "advisor");
   if (r.aiFault?.seatIndex === i) r.aiFault = null;
@@ -778,6 +794,7 @@ sockets.on("connection", (ws, req) => {
         !s.away &&
         m.seq === r.game.seq
       ) {
+        checkAdviceExecution(r, i, m);
         play(r.game, m.id);
         cancelThought(r, "advisor");
         humanActed = true;
@@ -787,9 +804,12 @@ sockets.on("connection", (ws, req) => {
       } else if (m.type === "away" && r.game && !r.game.done) {
         const profile = m.provider === undefined && m.model === undefined
           ? ruleBot : lobbyModel(m.provider, m.model);
-        if (!s.away || s.awayProfile?.provider !== profile.provider || s.awayProfile?.model !== profile.model)
+        const strategy = normalizeStrategy(m.strategy);
+        if (!s.away || s.awayProfile?.provider !== profile.provider ||
+            s.awayProfile?.model !== profile.model || normalizeStrategy(s.awayStrategy) !== strategy)
           reclaimSeat(r, i);
         s.awayProfile = profile;
+        s.awayStrategy = strategy;
         s.away = true;
       } else if (m.type === "back" && r.game && !r.game.done) {
         reclaimSeat(r, i);

@@ -239,6 +239,7 @@
 }
 .dl-volume input[type="range"]:focus-visible { outline: 2px solid #a87939; outline-offset: 5px; }
 .ai-table-controls {
+  position: relative;
   display: grid;
   gap: 4px;
   min-width: 0;
@@ -249,27 +250,64 @@
   box-shadow: inset 0 1px #fff8e5;
   color: #594129;
 }
-:is(.dl-table, .pt-table) .ai-table-controls h2 { margin: 0; color: #604325; font: 700 13px/1.2 var(--dl-serif); }
+.ai-table-selects {
+  display: grid;
+  grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
+  gap: 4px;
+  min-width: 0;
+}
 .ai-table-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 :is(.dl-table, .pt-table) .ai-table-controls button { min-height: 25px; padding: 3px 6px; font-size: 11px; }
 :is(.dl-table, .pt-table) .ai-table-controls .theme-dropdown-trigger { width: 100%; }
-:is(.dl-table, .pt-table) .ai-table-controls .ai-advice-preview {
+.ai-advice {
+  display: grid;
+  gap: 5px;
+  padding: 6px 7px;
+  border: 1px solid #b98d52;
+  border-radius: 6px;
+  background:
+    linear-gradient(145deg, #fff6dd, #efd9ad 62%, #e7c991);
+  box-shadow:
+    inset 0 1px 0 #fffdf2,
+    0 7px 18px #3c271447;
+  color: #54391f;
+}
+.ai-advice p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.ai-advice p b { color: #7a451d; }
+.ai-advice-overlay {
+  position: absolute;
+  z-index: 60;
+}
+.ai-advice-inline { box-shadow: inset 0 1px 0 #fffdf2; }
+.ai-advice-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
-  min-height: 22px;
-  background: #fff8e4;
-  color: #5c482c;
-  text-align: start;
+  gap: 4px;
 }
-.ai-advice-preview span:first-child, .ai-table-engine {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.ai-advice-actions .ai-advice-execute {
+  border-color: #164939;
+  background: #275f51;
+  color: #fff9ee;
 }
-.ai-table-engine { font-size: 11px; }
+.ai-advice-actions .ai-advice-execute:hover:enabled { background-color: #1c4d40; }
+.ai-advice-actions .ai-advice-execute:disabled {
+  border-color: #8fa89e;
+  background: #527568;
+  color: #fff9ee;
+}
+.ai-advice-actions .ai-advice-close {
+  width: 25px;
+  min-width: 25px;
+  margin-left: auto;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
 .dl-host-confirm {
   display: flex;
   align-items: center;

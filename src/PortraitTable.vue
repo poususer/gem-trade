@@ -9,7 +9,7 @@ import RivalSeatTray from "./RivalSeatTray.vue";
 import TableMenu from "./TableMenu.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
-import { colors, labels, type Action, type Card, type ModelChoice, type Player, type Room, type Seat } from "./types";
+import { colors, labels, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat } from "./types";
 import { REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim";
 import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
 import { StagedMarketTracker } from "./anim/queue";
@@ -81,7 +81,7 @@ const props = withDefaults(defineProps<{
   isHost?: boolean;
 }>(), { animatePicks: true });
 const emit = defineEmits<{
-  act: [action: Action];
+  act: [action: Action, adviceId?: string];
   send: [frame: RescueFrame];
   "open-config": [];
   "toggle-muted": [];
@@ -97,7 +97,7 @@ const emit = defineEmits<{
   notice: [notice: TableNotice];
 }>();
 defineSlots<{
-  "ai-controls"(props: { inspect: () => void }): unknown;
+  "ai-controls"(props: { inspect: () => void; executeAdvice: (thought: AiThought) => void }): unknown;
   "bank-stone"(props: { color: number; count: number; disabled: boolean }): unknown;
   "dish-stone"(props: { color: number; index: number }): unknown;
 }>();
@@ -177,12 +177,24 @@ function actionFor(type: string, target: string) {
   return moves.value.find((action) => action.type === type && action.target === target);
 }
 
-function act(action?: Action) {
+function act(action?: Action, adviceId?: string) {
   if (!actionBusy.value && !actionBlock.value && action && moves.value.some(({ id }) => id === action.id)) {
     actionBusy.value = true;
     revealPendingDishGems();
-    emit("act", action);
+    if (adviceId) emit("act", action, adviceId);
+    else emit("act", action);
   }
+}
+
+function executeAdvice(thought: AiThought) {
+  const current = game.value;
+  if (!current || current.done || current.turn !== props.room.me ||
+      thought.round !== current.round || thought.seq !== current.seq || isAway.value ||
+      actionBlock.value) return;
+  const action = thought.actionId
+    ? moves.value.find(({ id }) => id === thought.actionId)
+    : undefined;
+  if (action) act(action, thought.id);
 }
 
 const rescueChoice = ref("");
@@ -1442,7 +1454,10 @@ defineExpose({
           @click="emit('toggle-layout')"
         >{{ TABLE_COPY.layout.toHorizontal }}</button>
       </div>
-      <slot name="ai-controls" :inspect="() => openSheet({ kind: 'compare', seat: room.me })" />
+      <slot name="ai-controls"
+        :inspect="() => openSheet({ kind: 'compare', seat: room.me })"
+        :execute-advice="executeAdvice"
+      />
       <section class="dl-rivals pt-players" :aria-label="TABLE_COPY.sections.seats">
         <RivalSeatTray
           v-for="entry in tableSeats"

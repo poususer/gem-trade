@@ -49,6 +49,7 @@ const isHost = computed(() => room.value?.host === me.value),
     ),
   );
 const tableEngine = ref<ModelChoice>();
+const tableStrategy = ref("均衡自适应");
 const requestingAdvice = ref(false);
 const name = ref(localStorage.getItem("atelier-name") || ""),
   invite = ref(
@@ -414,13 +415,17 @@ function endGameNow() {
   pending.value = true;
   msg({ type: "end_game" });
 }
-function sendAiControl(type: "advise_turn" | "away" | "back", engine?: ModelChoice) {
+function sendAiControl(type: "advise_turn" | "away" | "back", engine?: ModelChoice, strategy?: string) {
   if (!online.value || pending.value || !g.value || g.value.done) return;
   if (type === "advise_turn") {
     if (requestingAdvice.value) return;
     requestingAdvice.value = true;
   } else pending.value = true;
-  msg({ type, ...engine, ...(type === "advise_turn" ? { seq: g.value.seq } : {}) });
+  const chosen = room.value?.strategies.includes(strategy ?? "") ? strategy : undefined;
+  msg({
+    type, ...engine, ...(chosen ? { strategy: chosen } : {}),
+    ...(type === "advise_turn" ? { seq: g.value.seq } : {}),
+  });
 }
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 async function copyText(text: string): Promise<boolean> {
@@ -530,10 +535,10 @@ function startGame(expectedEmptySeats: number[]) {
     ? { type: "quick_start_rule_ai", expectedEmptySeats }
     : { type: "start_game" });
 }
-function act(a?: Action) {
+function act(a?: Action, adviceId?: string) {
   if (a && online.value && !pending.value) {
     pending.value = true;
-    msg({ type: "act", id: a.id, seq: g.value?.seq });
+    msg({ type: "act", id: a.id, seq: g.value?.seq, ...(adviceId ? { adviceId } : {}) });
   }
 }
 function toggle() {
@@ -845,10 +850,11 @@ function flyClear(flights: {
       <template #dish-stone="{ color, index }">
         <GemStone :color="color" size="dish" :seed="index" />
       </template>
-      <template #ai-controls="{ inspect }">
-        <AiTableControls v-model="tableEngine" :room="room" :online="online"
+      <template #ai-controls="{ inspect, executeAdvice }">
+        <AiTableControls v-model="tableEngine" v-model:strategy="tableStrategy"
+          layout="rail" :room="room" :online="online"
           :pending="pending" :requesting-advice="requestingAdvice"
-          @send="sendAiControl" @inspect="inspect" />
+          @send="sendAiControl" @inspect="inspect" @execute="executeAdvice" />
       </template>
     </PortraitTable>
     <DaylightTable
@@ -884,10 +890,11 @@ function flyClear(flights: {
       <template #dish-stone="{ color, index }">
         <GemStone :color="color" size="dish" :seed="index" />
       </template>
-      <template #ai-controls="{ inspect }">
-        <AiTableControls v-model="tableEngine" :room="room" :online="online"
+      <template #ai-controls="{ inspect, executeAdvice }">
+        <AiTableControls v-model="tableEngine" v-model:strategy="tableStrategy"
+          layout="menu" :room="room" :online="online"
           :pending="pending" :requesting-advice="requestingAdvice"
-          @send="sendAiControl" @inspect="inspect" />
+          @send="sendAiControl" @inspect="inspect" @execute="executeAdvice" />
       </template>
     </DaylightTable>
     <TableStage

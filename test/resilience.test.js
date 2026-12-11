@@ -383,6 +383,65 @@ test("参谋仅供当前真人请求，规则和模型推荐动作都不会执�
   assert.deepEqual(guestState.aiThoughts[0], []);
 });
 
+test("AI 参谋按所选策略提示模型，一键执行校验建议 ID 与回合后真实推进", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2);
+  await assign(host, 3);
+  const started = await start(host);
+  const { seq } = started.game;
+  const guestMark = guest.mark();
+  const isDone = (frame) => frame.event === "ai_thought_delta" &&
+    frame.kind === "advisor" && frame.status === "done";
+  const advice = await host.command({
+    type: "advise_turn", seq, provider: "ollama", model: "planner", strategy: "贵族优先",
+  }, isDone);
+  assert.equal(advice.round, started.game.round);
+  assert.equal(advice.seq, seq);
+  assert.ok(advice.actionId);
+  assert.ok(advice.actionLabel);
+  assert.match(requests.at(-1).prompt, /贵族优先/);
+
+  const other = started.game.actions.find(({ id }) => id !== advice.actionId);
+  assert.deepEqual(await host.command({
+    type: "act", seq, id: other.id, adviceId: advice.id,
+  }, error), { event: "error", message: "该 AI 建议已过期" });
+
+  const played = await host.command({
+    type: "act", seq, id: advice.actionId, adviceId: advice.id,
+  }, (frame) => frame.event === "state" && frame.game?.seq === seq + 1);
+  assert.equal(played.game.turn, 1);
+  assert.equal(played.game.log.at(-1).label, advice.actionLabel);
+  assert.equal((await host.command({
+    type: "act", seq, id: advice.actionId, adviceId: advice.id,
+  }, error)).event, "error");
+  assert.equal(guest.since(guestMark).some(({ event, kind }) =>
+    event === "ai_thought_delta" && kind === "advisor"), false);
+});
+
+test("手动 AI 托管按所选策略提示模型并执行托管回合", async (t) => {
+  const host = await create(t);
+  await joinRoom(t, host);
+  await assign(host, 2);
+  await assign(host, 3);
+  const started = await start(host);
+  const isTurnDone = (frame) => frame.event === "ai_thought_delta" &&
+    frame.kind === "turn" && frame.status === "done";
+  const away = await host.command({
+    type: "away", provider: "ollama", model: "planner", strategy: "折扣引擎",
+  }, isTurnDone);
+  assert.equal(away.seq, started.game.seq);
+  assert.match(requests.at(-1).prompt, /折扣引擎/);
+  assert.ok(requests.at(-1).prompt.includes("均衡自适应") === false);
+  const advanced = await host.state((frame) =>
+    frame.game?.seq === started.game.seq + 1 && frame.game?.turn === 1);
+  assert.equal(advanced.game.log.at(-1).label, away.actionLabel);
+
+  const returned = await host.command({ type: "back" },
+    (frame) => frame.event === "state" && frame.seats[0].away === false);
+  assert.equal(returned.seats[0].away, false);
+});
+
 test("真人可在参谋流式回复期间出牌，旧请求取消并且不会代打", async (t) => {
   const host = await create(t);
   const guest = await joinRoom(t, host);

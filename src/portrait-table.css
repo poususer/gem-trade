@@ -37,6 +37,7 @@
     + (var(--pt-market-pad) + 1px) * 2 + var(--pt-bank-w) + var(--pt-mid-gap)
   );
 
+  position: relative;
   display: grid;
   grid-template-columns: var(--pt-stage-w) var(--pt-rail-w);
   justify-content: center;

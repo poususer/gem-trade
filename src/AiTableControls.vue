@@ -1,14 +1,22 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import { TABLE_COPY } from "./table-copy";
-import type { ExternalProvider, ModelChoice, Room } from "./types";
+import type { AiThought, ExternalProvider, ModelChoice, Room } from "./types";
 
-const props = defineProps<{ room: Room; online: boolean; pending: boolean; requestingAdvice: boolean }>();
+const props = withDefaults(defineProps<{
+  room: Room;
+  online: boolean;
+  pending: boolean;
+  requestingAdvice: boolean;
+  layout?: "rail" | "menu";
+}>(), { layout: "rail" });
 const selected = defineModel<ModelChoice>();
+const strategy = defineModel<string>("strategy", { default: "均衡自适应" });
 const emit = defineEmits<{
-  send: [type: "advise_turn" | "away" | "back", engine?: ModelChoice];
+  send: [type: "advise_turn" | "away" | "back", engine?: ModelChoice, strategy?: string];
   inspect: [];
+  execute: [thought: AiThought];
 }>();
 
 const ruleLabel = "规则 AI（均衡自适应）";
@@ -40,36 +48,106 @@ const seat = computed(() => props.room.seats[props.room.me]);
 const human = computed(() => seat.value?.kind === "human" ? seat.value : undefined);
 const history = computed(() => props.room.aiThoughts?.[props.room.me] ?? []);
 const latestAdvice = computed(() => history.value.slice().reverse().find(({ kind }) => kind === "advisor"));
-const preview = computed(() => {
-  const thought = latestAdvice.value;
-  if (props.requestingAdvice) return "AI 正在思考…";
-  if (thought?.status === "streaming") return thought.thinking.slice(-120) || "AI 正在思考…";
-  if (thought?.actionLabel) return `建议 · ${thought.actionLabel}`;
-  return thought?.summary || (history.value.length ? "查看 AI 思考记录" : "");
-});
+const strategyGroups = computed(() => [{
+  options: props.room.strategies.map((value) => ({ value, label: value })),
+}]);
+const strategyValue = computed(() =>
+  props.room.strategies.includes(strategy.value) ? strategy.value : props.room.strategies[0] ?? "均衡自适应",
+);
 const canControl = computed(() => props.online && !props.pending && !props.room.game?.done && !!human.value);
 const canAdvise = computed(() => canControl.value && !human.value?.away &&
   props.room.game?.turn === props.room.me && !props.room.busy && !props.room.aiFault &&
   !props.requestingAdvice && latestAdvice.value?.status !== "streaming");
+const dismissed = ref<string | null>(null);
+const root = ref<HTMLElement>();
+const teleportTarget = ref<string | HTMLElement>(".pt-table");
+const overlayStyle = ref<Record<string, string>>({});
+const advice = computed(() => {
+  const thought = latestAdvice.value;
+  const game = props.room.game;
+  if (!thought || thought.status !== "done" || !thought.id || !thought.actionId ||
+      !thought.actionLabel || dismissed.value === thought.id || !game || game.done)
+    return null;
+  if (thought.round !== game.round || thought.seq !== game.seq || game.turn !== props.room.me)
+    return null;
+  return thought;
+});
+function syncOverlay() {
+  const section = root.value;
+  const table = section?.closest<HTMLElement>(".pt-table");
+  if (!section || !table) return;
+  const rect = section.getBoundingClientRect();
+  const base = table.getBoundingClientRect();
+  overlayStyle.value = {
+    top: `${Math.round(rect.bottom - base.top + 5)}px`,
+    left: `${Math.round(rect.left - base.left)}px`,
+    width: `${Math.round(rect.width)}px`,
+  };
+}
+watch([advice, () => props.layout], async () => {
+  if (!advice.value || props.layout !== "rail") return;
+  await nextTick();
+  syncOverlay();
+}, { flush: "post" });
+onMounted(() => {
+  teleportTarget.value = root.value?.closest<HTMLElement>(".pt-table") ?? ".pt-table";
+  window.addEventListener("resize", syncOverlay);
+});
+onBeforeUnmount(() => window.removeEventListener("resize", syncOverlay));
+const executable = computed(() => canControl.value && !human.value?.away && !props.room.busy &&
+  !props.room.aiFault && !!advice.value &&
+  props.room.game?.actions.some(({ id }) => id === advice.value?.actionId));
+
+function chooseStrategy(value: string) {
+  strategy.value = value;
+}
+
+function execute() {
+  const thought = advice.value;
+  if (!thought || !executable.value) return;
+  dismissed.value = thought.id;
+  emit("execute", thought);
+}
 </script>
 
 <template>
-  <section v-if="human && (!room.game?.done || preview)" class="ai-table-controls" aria-label="AI 参谋与托管">
-    <h2>AI 参谋 &amp; 托管</h2>
-    <template v-if="!room.game?.done">
-      <ThemeDropdown label="AI 引擎" :placeholder="ruleLabel" :groups="groups"
+  <section v-if="human && !room.game?.done" ref="root" class="ai-table-controls" aria-label="AI 参谋与托管">
+    <div class="ai-table-selects">
+      <ThemeDropdown label="模型" :placeholder="ruleLabel" :groups="groups"
         :value="engine ? `${engine.provider}:${engine.model}` : 'builtin'"
         :disabled="!canControl || human.away" @choose="choose" />
-      <div class="ai-table-actions">
-        <button type="button" :disabled="!canAdvise" @click="emit('send', 'advise_turn', engine)">AI 参谋一回合</button>
-        <button type="button" :disabled="!canControl"
-          @click="human.away ? emit('send', 'back') : emit('send', 'away', engine)"
-        >{{ human.away ? TABLE_COPY.buttons.aiBack : TABLE_COPY.buttons.aiAway }}</button>
+      <ThemeDropdown label="策略" :placeholder="strategyValue" :groups="strategyGroups"
+        :value="strategyValue" :disabled="!canControl || human.away" @choose="chooseStrategy" />
+    </div>
+    <div class="ai-table-actions">
+      <button type="button" :disabled="!canAdvise"
+        @click="emit('send', 'advise_turn', engine, strategyValue)"
+      >AI 参谋一回合</button>
+      <button type="button" :disabled="!canControl"
+        @click="human.away ? emit('send', 'back') : emit('send', 'away', engine, strategyValue)"
+      >{{ human.away ? TABLE_COPY.buttons.aiBack : TABLE_COPY.buttons.aiAway }}</button>
+    </div>
+    <Teleport v-if="advice && layout === 'rail'" :to="teleportTarget">
+      <div class="ai-advice ai-advice-overlay" :style="overlayStyle" role="status">
+        <p>第 {{ advice.round }} 轮，建议：<b>{{ advice.actionLabel }}</b></p>
+        <div class="ai-advice-actions">
+          <button type="button" class="ai-advice-execute" :disabled="!executable" @click="execute">执行</button>
+          <button type="button" @click="emit('inspect')">看思考</button>
+          <button type="button" class="ai-advice-close" aria-label="关闭 AI 建议" title="关闭"
+            @click="dismissed = advice.id"
+          >×</button>
+        </div>
       </div>
-      <p v-if="human.away" class="ai-table-engine">托管中 · {{ human.awayModel?.provider === 'builtin' || !human.awayModel ? ruleLabel : human.awayModel.model }}</p>
-    </template>
-    <button v-if="preview" type="button" class="ai-advice-preview" :disabled="!history.length" @click="emit('inspect')">
-      <span>{{ preview }}</span><span aria-hidden="true">›</span>
-    </button>
+    </Teleport>
+    <div v-if="advice && layout === 'menu'" class="ai-advice ai-advice-inline" role="status">
+      <p>第 {{ advice.round }} 轮，建议：<b>{{ advice.actionLabel }}</b></p>
+      <div class="ai-advice-actions">
+        <button type="button" class="ai-advice-execute" :disabled="!executable" @click="execute">执行</button>
+        <button type="button" @click="emit('inspect')">看思考</button>
+        <button type="button" class="ai-advice-close" aria-label="关闭 AI 建议" title="关闭"
+          @click="dismissed = advice.id"
+        >×</button>
+      </div>
+    </div>
   </section>
 </template>
