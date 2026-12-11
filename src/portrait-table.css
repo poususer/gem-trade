@@ -435,11 +435,13 @@
 @media (max-height: 800px) and (min-width: 821px) {
   .pt-right-rail { gap: 6px; }
   .pt-right-rail .pt-players { gap: 3px; }
-  .pt-right-rail .dl-seat {
+  .pt-table .pt-right-rail .dl-seat {
     height: clamp(52px, 7.4dvh, 58px);
-    padding: 3px 7px;
+    padding: 4px 7px;
   }
-  .pt-right-rail .dl-rival-slot { grid-template-rows: 27px 15px; }
+  /* Shrink the gem rack with the card so the chips keep even top/bottom breathing room. */
+  .pt-table .pt-right-rail .dl-rival-slot { grid-template-rows: 25px 15px; }
+  .pt-table .pt-right-rail .dl-rival-clasp { height: 15px; }
   .pt-right-rail .dl-rival-chip { width: 25px; height: 25px; }
   .pt-right-rail .dl-rival-coin img { width: 18px; height: 18px; }
   .pt-right-rail .dl-cameos { padding: 4px 7px; }
