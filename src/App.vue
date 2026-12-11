@@ -50,6 +50,7 @@ const isHost = computed(() => room.value?.host === me.value),
   );
 const tableEngine = ref<ModelChoice>();
 const tableStrategy = ref("均衡自适应");
+const tableBlockOpponents = ref(false);
 const requestingAdvice = ref(false);
 const name = ref(localStorage.getItem("atelier-name") || ""),
   invite = ref(
@@ -415,7 +416,12 @@ function endGameNow() {
   pending.value = true;
   msg({ type: "end_game" });
 }
-function sendAiControl(type: "advise_turn" | "away" | "back", engine?: ModelChoice, strategy?: string) {
+function sendAiControl(
+  type: "advise_turn" | "away" | "back",
+  engine?: ModelChoice,
+  strategy?: string,
+  blockOpponents = false,
+) {
   if (!online.value || pending.value || !g.value || g.value.done) return;
   if (type === "advise_turn") {
     if (requestingAdvice.value) return;
@@ -424,6 +430,7 @@ function sendAiControl(type: "advise_turn" | "away" | "back", engine?: ModelChoi
   const chosen = room.value?.strategies.includes(strategy ?? "") ? strategy : undefined;
   msg({
     type, ...engine, ...(chosen ? { strategy: chosen } : {}),
+    ...(type === "back" ? {} : { blockOpponents: Boolean(blockOpponents) }),
     ...(type === "advise_turn" ? { seq: g.value.seq } : {}),
   });
 }
@@ -852,6 +859,7 @@ function flyClear(flights: {
       </template>
       <template #ai-controls="{ inspect, executeAdvice }">
         <AiTableControls v-model="tableEngine" v-model:strategy="tableStrategy"
+          v-model:block-opponents="tableBlockOpponents"
           layout="rail" :room="room" :online="online"
           :pending="pending" :requesting-advice="requestingAdvice"
           @send="sendAiControl" @inspect="inspect" @execute="executeAdvice" />
@@ -892,6 +900,7 @@ function flyClear(flights: {
       </template>
       <template #ai-controls="{ inspect, executeAdvice }">
         <AiTableControls v-model="tableEngine" v-model:strategy="tableStrategy"
+          v-model:block-opponents="tableBlockOpponents"
           layout="menu" :room="room" :online="online"
           :pending="pending" :requesting-advice="requestingAdvice"
           @send="sendAiControl" @inspect="inspect" @execute="executeAdvice" />

@@ -23,10 +23,31 @@
   text-align: start;
 }
 
-.theme-dropdown-trigger span {
+.theme-dropdown-trigger .theme-dropdown-caption {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.theme-dropdown-caption-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.theme-dropdown-badge {
+  flex: none;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border: 1px solid #8d6730;
+  border-radius: 7px;
+  background: linear-gradient(#ffe59a, #d6a952);
+  box-shadow: inset 0 1px #fff7d8;
+  color: #513713;
+  font: 700 9px/12px "Microsoft YaHei", sans-serif;
+  text-align: center;
 }
 
 .theme-dropdown-trigger i {
@@ -69,6 +90,16 @@
 }
 
 .theme-dropdown-panel:popover-open { inset: auto; margin: 0; }
+.theme-dropdown-leading {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--dropdown-line);
+}
+.theme-dropdown-panel .theme-dropdown-leading .theme-dropdown-option {
+  gap: 5px;
+  padding-inline: 4px;
+  white-space: nowrap;
+}
 .theme-dropdown-group + .theme-dropdown-group { border-top: 1px solid var(--dropdown-line); }
 .theme-dropdown-panel .theme-dropdown-heading { margin: 0; padding: 6px 7px 3px; font-size: 0.73rem; }
 

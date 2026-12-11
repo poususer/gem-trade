@@ -13,13 +13,14 @@ const props = withDefaults(defineProps<{
 }>(), { layout: "rail" });
 const selected = defineModel<ModelChoice>();
 const strategy = defineModel<string>("strategy", { default: "均衡自适应" });
+const blockOpponents = defineModel<boolean>("blockOpponents", { default: false });
 const emit = defineEmits<{
-  send: [type: "advise_turn" | "away" | "back", engine?: ModelChoice, strategy?: string];
+  send: [type: "advise_turn" | "away" | "back", engine?: ModelChoice, strategy?: string, blockOpponents?: boolean];
   inspect: [];
   execute: [thought: AiThought];
 }>();
 
-const ruleLabel = "规则 AI（均衡自适应）";
+const ruleLabel = "规则 AI";
 const providers: { id: ExternalProvider; label: string }[] = [
   { id: "bailian", label: "阿里云百炼" },
   { id: "ollama", label: "Docker Ollama" },
@@ -117,14 +118,24 @@ function execute() {
         :value="engine ? `${engine.provider}:${engine.model}` : 'builtin'"
         :disabled="!canControl || human.away" @choose="choose" />
       <ThemeDropdown label="策略" :placeholder="strategyValue" :groups="strategyGroups"
-        :value="strategyValue" :disabled="!canControl || human.away" @choose="chooseStrategy" />
+        :value="strategyValue" :disabled="!canControl || human.away" match-trigger-width
+        :badge="blockOpponents ? '守' : undefined" badge-title="防守卡人已开启"
+        @choose="chooseStrategy">
+        <template #leading>
+          <label class="theme-dropdown-option ai-strategy-block">
+            <input v-model="blockOpponents" type="checkbox" class="theme-check"
+              :disabled="!canControl || human.away" />
+            <span>防守卡人</span>
+          </label>
+        </template>
+      </ThemeDropdown>
     </div>
     <div class="ai-table-actions">
       <button type="button" :disabled="!canAdvise"
-        @click="emit('send', 'advise_turn', engine, strategyValue)"
+        @click="emit('send', 'advise_turn', engine, strategyValue, blockOpponents)"
       >AI 参谋一回合</button>
       <button type="button" :disabled="!canControl"
-        @click="human.away ? emit('send', 'back') : emit('send', 'away', engine, strategyValue)"
+        @click="human.away ? emit('send', 'back') : emit('send', 'away', engine, strategyValue, blockOpponents)"
       >{{ human.away ? TABLE_COPY.buttons.aiBack : TABLE_COPY.buttons.aiAway }}</button>
     </div>
     <Teleport v-if="advice && layout === 'rail'" :to="teleportTarget">

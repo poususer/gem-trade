@@ -401,6 +401,7 @@ test("AI 参谋按所选策略提示模型，一键执行校验建议 ID 与回�
   assert.ok(advice.actionId);
   assert.ok(advice.actionLabel);
   assert.match(requests.at(-1).prompt, /贵族优先/);
+  assert.match(requests.at(-1).prompt, /防守卡人关闭/);
 
   const other = started.game.actions.find(({ id }) => id !== advice.actionId);
   assert.deepEqual(await host.command({
@@ -417,6 +418,32 @@ test("AI 参谋按所选策略提示模型，一键执行校验建议 ID 与回�
   }, error)).event, "error");
   assert.equal(guest.since(guestMark).some(({ event, kind }) =>
     event === "ai_thought_delta" && kind === "advisor"), false);
+});
+
+test("真人参谋与手动托管均可透传防守卡人开关", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2);
+  await assign(host, 3);
+  const started = await start(host);
+  const { seq } = started.game;
+  const isDone = (frame) => frame.event === "ai_thought_delta" &&
+    frame.kind === "advisor" && frame.status === "done";
+  await host.command({
+    type: "advise_turn", seq, provider: "ollama", model: "planner",
+    strategy: "均衡自适应", blockOpponents: true,
+  }, isDone);
+  assert.match(requests.at(-1).prompt, /防守卡人开启/);
+
+  const mark = guest.mark();
+  host.send({
+    type: "away", provider: "ollama", model: "planner",
+    strategy: "均衡自适应", blockOpponents: true,
+  });
+  const advanced = await guest.state((frame) => frame.game?.turn === 1, mark);
+  assert.equal(advanced.seats[0].away, true);
+  assert.match(requests.at(-1).prompt, /防守卡人开启/);
+  host.send({ type: "back" });
 });
 
 test("手动 AI 托管按所选策略提示模型并执行托管回合", async (t) => {

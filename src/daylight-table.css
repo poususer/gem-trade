@@ -256,6 +256,11 @@
   gap: 4px;
   min-width: 0;
 }
+.ai-table-controls .ai-strategy-block:has(input:checked) {
+  border-color: #a97b37;
+  background: #f7e3b0;
+  color: #5b3b14;
+}
 .ai-table-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 :is(.dl-table, .pt-table) .ai-table-controls button { min-height: 25px; padding: 3px 6px; font-size: 11px; }
 :is(.dl-table, .pt-table) .ai-table-controls .theme-dropdown-trigger { width: 100%; }

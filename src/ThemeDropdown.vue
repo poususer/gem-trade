@@ -8,6 +8,9 @@ const props = defineProps<{
   groups: { label?: string; options: { value: string; label: string; disabled?: boolean }[] }[];
   value?: string;
   selected?: string[];
+  badge?: string;
+  badgeTitle?: string;
+  matchTriggerWidth?: boolean;
   disabled?: boolean;
 }>();
 const emit = defineEmits<{ choose: [value: string]; toggle: [value: string] }>();
@@ -59,7 +62,10 @@ function syncPosition() {
   }
   const margin = 8;
   const gap = 4;
-  const width = Math.min(Math.max(rect.width, 180), viewportWidth - margin * 2);
+  const width = Math.min(
+    props.matchTriggerWidth ? rect.width : Math.max(rect.width, 180),
+    viewportWidth - margin * 2,
+  );
   const borderHeight = panelEl.offsetHeight - panelEl.clientHeight;
   const naturalHeight = Math.min((panelEl.scrollHeight || 240) + borderHeight, 240);
   const below = Math.max(0, viewportHeight - rect.bottom - gap - margin);
@@ -189,7 +195,10 @@ onBeforeUnmount(() => {
       :disabled="disabled"
       @click="togglePanel"
     >
-      <span>{{ caption }}</span><i aria-hidden="true"></i>
+      <span class="theme-dropdown-caption">
+        <span class="theme-dropdown-caption-text">{{ caption }}</span>
+        <b v-if="badge" class="theme-dropdown-badge" :title="badgeTitle" :aria-label="badgeTitle">{{ badge }}</b>
+      </span><i aria-hidden="true"></i>
     </button>
     <Teleport :to="panelTarget">
       <div
@@ -203,6 +212,9 @@ onBeforeUnmount(() => {
         popover="manual"
         @keydown="navigate"
       >
+        <div v-if="$slots.leading" class="theme-dropdown-leading">
+          <slot name="leading" />
+        </div>
         <div v-for="(group, index) in groups" :key="index" class="theme-dropdown-group">
           <p v-if="group.label" class="theme-dropdown-heading">{{ group.label }}</p>
           <template v-for="option in group.options" :key="option.value">

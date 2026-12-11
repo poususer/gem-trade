@@ -301,7 +301,7 @@ function playRuleTurn(r) {
   const seat = r.game.turn;
   const player = r.seats[seat];
   const options = player.kind === "human"
-    ? { strategy: normalizeStrategy(player.awayStrategy), blockOpponents: false }
+    ? { strategy: normalizeStrategy(player.awayStrategy), blockOpponents: player.awayBlockOpponents === true }
     : seatStrategy(player);
   do {
     const thought = beginThought(r, "turn", ruleBot.model);
@@ -319,7 +319,11 @@ function runInference(r, attempts = 0) {
   const { seq, turn: seatIndex, gameId } = r.game;
   const seat = r.seats[seatIndex];
   const profile = seat.kind === "human"
-    ? { ...seat.awayProfile, strategy: normalizeStrategy(seat.awayStrategy), blockOpponents: false }
+    ? {
+        ...seat.awayProfile,
+        strategy: normalizeStrategy(seat.awayStrategy),
+        blockOpponents: seat.awayBlockOpponents === true,
+      }
     : { ...seat.profile, ...seatStrategy(seat) };
   const availableActions = actions(r.game);
   const thought = beginThought(r, "turn", profile.model);
@@ -380,7 +384,7 @@ function adviseTurn(r, seat, m) {
   const profile = {
     ...model,
     strategy: normalizeStrategy(m.strategy),
-    blockOpponents: Boolean(player.blockOpponents),
+    blockOpponents: m.blockOpponents === true,
   };
   const availableActions = actions(game);
   const thought = beginThought(r, "advisor", model.model);
@@ -463,6 +467,7 @@ function reclaimSeat(r, i) {
   s.away = false;
   s.awayProfile = null;
   s.awayStrategy = null;
+  s.awayBlockOpponents = false;
   if (r.inference?.seatIndex === i) cancelThought(r, "inference");
   if (r.advisor?.seatIndex === i) cancelThought(r, "advisor");
   if (r.aiFault?.seatIndex === i) r.aiFault = null;
@@ -605,6 +610,7 @@ function lobbyCommand(r, i, m) {
         if (seat.kind !== "human") return;
         seat.away = false;
         seat.awayProfile = null;
+        seat.awayBlockOpponents = false;
         seat.deadline = seat.ws ? null : Date.now() + awayGraceMs;
       });
       return;
@@ -805,11 +811,14 @@ sockets.on("connection", (ws, req) => {
         const profile = m.provider === undefined && m.model === undefined
           ? ruleBot : lobbyModel(m.provider, m.model);
         const strategy = normalizeStrategy(m.strategy);
+        const blockOpponents = m.blockOpponents === true;
         if (!s.away || s.awayProfile?.provider !== profile.provider ||
-            s.awayProfile?.model !== profile.model || normalizeStrategy(s.awayStrategy) !== strategy)
+            s.awayProfile?.model !== profile.model || normalizeStrategy(s.awayStrategy) !== strategy ||
+            s.awayBlockOpponents !== blockOpponents)
           reclaimSeat(r, i);
         s.awayProfile = profile;
         s.awayStrategy = strategy;
+        s.awayBlockOpponents = blockOpponents;
         s.away = true;
       } else if (m.type === "back" && r.game && !r.game.done) {
         reclaimSeat(r, i);
