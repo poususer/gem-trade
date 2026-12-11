@@ -303,7 +303,7 @@
   align-items: center;
   height: 66px;
   padding: 4px 9px 4px 8px;
-  overflow: hidden;
+  overflow: visible;
   text-align: left;
   cursor: pointer;
   background: linear-gradient(118deg, #fffdf4, #f4e8d3 58%, #eadcc0);
@@ -426,31 +426,45 @@
   font-size: 9px;
 }
 .dl-seat-thinking {
+  position: absolute;
+  top: -1px;
+  right: 10px;
+  z-index: 6;
   display: inline-flex;
   flex: none;
-  align-self: flex-start;
   align-items: center;
-  gap: 3px;
-  margin-top: -1px;
-  padding: 1px 5px;
+  gap: 4px;
+  padding: 2px 8px 2px 6px;
+  transform: translateY(-28%);
   border-radius: 999px;
-  background: linear-gradient(135deg, #1d4d3d, #2f7a5b);
-  color: #dcffef;
-  box-shadow: inset 0 0 0 1px #8fe0c0, 0 0 6px #2fae7d66;
-  font: 600 8px/1.15 var(--dl-serif);
+  background: linear-gradient(135deg, #1b4a3b, #2f7a5b 62%, #27684f);
+  color: #eafff4;
+  box-shadow:
+    inset 0 0 0 1px #9aecd0,
+    0 1px 4px #234e3d4d,
+    0 0 9px #48d19c3d;
+  font: 600 9px/1.15 var(--dl-serif);
+  letter-spacing: .02em;
   white-space: nowrap;
+  pointer-events: auto;
 }
-.dl-seat-thinking i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: #7dffd0;
-  box-shadow: 0 0 5px #70ffcf;
-  animation: dl-think-pulse 1.6s ease-in-out infinite;
+.dl-seat-thinking-spark {
+  display: inline-block;
+  color: #a9ffe2;
+  font-size: 10px;
+  line-height: 1;
+  text-shadow: 0 0 4px #6dffc8b3;
+  animation: dl-think-glow 2.2s ease-in-out infinite;
 }
-@keyframes dl-think-pulse {
-  0%, 100% { opacity: .35; transform: scale(.75); }
-  50% { opacity: 1; transform: scale(1); }
+:is(.dl-table, .pt-table) .dl-seat:has(.dl-seat-thinking) {
+  z-index: 4;
+}
+:is(.dl-table, .pt-table) .dl-seat:has(.dl-seat-thinking):hover {
+  transform: none;
+}
+@keyframes dl-think-glow {
+  0%, 100% { opacity: .58; text-shadow: 0 0 2px #6dffc866; }
+  50% { opacity: 1; text-shadow: 0 0 6px #8fffd4, 0 0 11px #57e6ae66; }
 }
 .dl-fame {
   flex: none;
@@ -868,10 +882,10 @@
   animation: none;
   opacity: 1;
 }
-:is(.dl-reduced-motion, .pt-reduced-motion) .dl-seat-thinking i {
+:is(.dl-reduced-motion, .pt-reduced-motion) .dl-seat-thinking-spark {
   animation: none;
   opacity: 1;
-  transform: none;
+  text-shadow: 0 0 4px #8fffd4, 0 0 8px #57e6ae80;
 }
 :is(.dl-table, .pt-table) :is(.dl-deck, .dl-card).dl-inspected-slot {
   background: radial-gradient(ellipse at 50% 45%, #f8ebcf, #d9bf96);

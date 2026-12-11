@@ -101,11 +101,10 @@ const ariaSummary = computed(() =>
           >{{ TABLE_COPY.seatTray.boughtShort(player.bought) }}</span>
           <span v-if="statusText" class="dl-seat-tag">{{ statusText }}</span>
         </span>
-        <span v-if="thinking" class="dl-seat-thinking">
-          <i aria-hidden="true"></i>深度思考中…
-        </span>
       </span>
     </span>
+
+    <span v-if="thinking" class="dl-seat-thinking" aria-hidden="true"><span class="dl-seat-thinking-spark">✦</span>深度思考中…</span>
 
     <span class="dl-rival-rack" aria-hidden="true">
       <span

@@ -320,7 +320,7 @@ test("seat tray shows deep-thinking badge and turn halo", async () => {
   };
   const html = await renderToString(createSSRApp(SeatTray, props));
   assert.match(html, /dl-seat-avatar[^"]*dl-avatar-turn/);
-  assert.match(html, /class="dl-seat-thinking"[^>]*><i aria-hidden="true"><\/i>\u6df1\u5ea6\u601d\u8003\u4e2d\u2026/);
+  assert.match(html, /class="dl-seat-thinking"[^>]*><span class="dl-seat-thinking-spark">\u2726<\/span>\u6df1\u5ea6\u601d\u8003\u4e2d\u2026/);
 
   const idle = await renderToString(createSSRApp(SeatTray, { ...props, active: false, thinking: false }));
   assert.doesNotMatch(idle, /dl-seat-thinking|dl-avatar-turn/);
@@ -337,8 +337,14 @@ test("seat tray shows deep-thinking badge and turn halo", async () => {
   assert.match(css, /\.dl-avatar-turn::before \{[\s\S]*conic-gradient\([\s\S]*dl-flow 2\.6s linear infinite/);
   assert.match(css, /\.dl-avatar-turn::after \{[^}]*box-shadow:[^}]*#1fc79a99[^}]*dl-glow 2\.6s ease-in-out infinite/);
   assert.match(css, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-avatar-turn::before \{[\s\S]*animation: none;[\s\S]*border: 2px solid #0d8f6c;[\s\S]*-webkit-mask: none;/s);
-  assert.match(css, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-seat-thinking i \{[\s\S]*animation: none;[\s\S]*opacity: 1;/s);
+  assert.match(css, /:is\(\.dl-reduced-motion, \.pt-reduced-motion\) \.dl-seat-thinking-spark \{[\s\S]*animation: none;[\s\S]*opacity: 1;/s);
+  assert.match(css, /\.dl-seat-thinking \{[^}]*position:\s*absolute;[^}]*transform:\s*translateY\(-28%\);/s);
+  assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-seat \{[^}]*overflow:\s*visible;/s);
+  assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-seat:has\(\.dl-seat-thinking\) \{\s*z-index:\s*4;/);
   assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[^}]*grid-template-columns:\s*auto\s*minmax\(0,\s*1fr\);/s);
   assert.match(css, /\.dl-noble-cameo \{[^}]*height:\s*100%;[^}]*aspect-ratio:\s*3 \/ 4;/s);
   assert.match(css, /\.dl-noble-side \{[^}]*align-items:\s*flex-start;[^}]*justify-content:\s*flex-start;/s);
+  const portraitCss = await fromSource("portrait-table.css");
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble \{[^}]*grid-template-columns:\s*auto auto;[^}]*align-content:\s*center;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/s);
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble-side \{[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/s);
 });

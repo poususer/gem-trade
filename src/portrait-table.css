@@ -353,6 +353,16 @@
 .pt-table .pt-right-rail .dl-seat-badges {
   gap: 2px;
 }
+.pt-table .pt-right-rail .dl-noble {
+  grid-template-columns: auto auto;
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+}
+.pt-table .pt-right-rail .dl-noble-side {
+  align-items: center;
+  justify-content: center;
+}
 .pt-table .pt-right-rail .dl-rival-rack {
   gap: 1px;
 }
