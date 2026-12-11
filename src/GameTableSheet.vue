@@ -19,6 +19,7 @@ const props = defineProps<{
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
   roomSeats: readonly Seat[];
+  plans?: readonly string[];
   aiThoughts?: readonly AiThought[][];
   gemImages: readonly string[];
   canClaim: boolean;
@@ -86,6 +87,7 @@ function monogram(seat: number) {
         :seat-status="seatStatus"
         :seat="roomSeats[sheet.seat]"
         :thoughts="aiThoughts?.[sheet.seat]"
+        :plan="plans?.[sheet.seat]"
         :gem-images="gemImages"
         :reduced-motion="reducedMotion"
       />

@@ -71,6 +71,10 @@ function timeoutSetting(name, fallback) {
 const hostGraceMs = timeoutSetting("HOST_RECONNECT_GRACE_MS", 15000);
 const awayGraceMs = timeoutSetting("PLAYER_RECONNECT_GRACE_MS", 60000);
 const aiTurnDelayMs = timeoutSetting("AI_TURN_DELAY_MS", 1150);
+const thoughtLimit = 24000;
+const thoughtTruncationNotice = "\n…（思考过长已截断，正在继续决策）";
+const fullThoughtHistory = 6;
+const truncatedThought = Symbol("truncated");
 const emptySeat = () => ({ kind: "empty", blockOpponents: false });
 
 function seatStrategy(seat) {
@@ -126,7 +130,10 @@ const send = (ws, data) => {
 
 function visibleThought({ privateThinking, ...thought }, me) {
   if (thought.kind === "advisor" && thought.seat !== me) return null;
-  if (privateThinking && thought.seat !== me) thought.thinking = "";
+  if (privateThinking && thought.seat !== me) {
+    thought.thinking = "";
+    thought.plan = "";
+  }
   return thought;
 }
 
@@ -148,21 +155,41 @@ function beginThought(r, kind, model) {
   const { turn: seat, round, seq, players } = r.game;
   const thought = {
     id: randomUUID(), round, seq, seat, kind, model, status: "streaming",
-    thinking: "", actionId: null, actionLabel: null, summary: "", ts: Date.now(),
+    thinking: "", plan: "", actionId: null, actionLabel: null, summary: "", ts: Date.now(),
     privateThinking: players[seat].reserve.some((card) => card.blind),
   };
   const history = r.aiThoughts[seat];
   history.push(thought);
   if (history.length > 64) history.shift();
+  trimThoughtHistory(history);
   pushThought(r, thought);
   return thought;
 }
 
+function trimThoughtHistory(history) {
+  for (let index = 0; index < history.length - fullThoughtHistory; index++) {
+    const thought = history[index];
+    if (thought.thinkingArchived) continue;
+    thought.thinking = "";
+    thought.thinkingArchived = true;
+  }
+}
+
 function appendThought(r, thought, thinking) {
-  const delta = thinking?.slice(0, 4096 - thought.thinking.length);
-  if (!delta) return;
-  thought.thinking += delta;
-  pushThought(r, thought, delta);
+  if (typeof thinking !== "string" || !thinking || thought[truncatedThought]) return;
+  const room = thoughtLimit - thought.thinking.length;
+  if (room > 0) {
+    const delta = thinking.slice(0, room);
+    if (delta) {
+      thought.thinking += delta;
+      pushThought(r, thought, delta);
+    }
+  }
+  if (thought.thinking.length >= thoughtLimit) {
+    thought[truncatedThought] = true;
+    thought.thinking += thoughtTruncationNotice;
+    pushThought(r, thought, thoughtTruncationNotice);
+  }
 }
 
 function finishThought(r, thought, action, summary) {
@@ -186,6 +213,7 @@ const ruleReasons = {
 function openGame(r) {
   r.game = createGame();
   r.aiThoughts = r.seats.map(() => []);
+  r.plans = r.seats.map(() => ({ plan: "", private: false }));
 }
 
 function broadcast(r, onlySeat) {
@@ -212,6 +240,9 @@ function broadcast(r, onlySeat) {
       strategies: STRATEGIES,
       seats,
       game: r.game && view(r.game, me),
+      plans: r.game && r.plans
+        ? r.plans.map((entry, seat) => entry && (seat === me || !entry.private) ? entry.plan : "")
+        : [],
       aiThoughts: r.game ? r.aiThoughts.map((history) =>
         history.map((thought) => visibleThought(thought, me)).filter(Boolean)) : [],
     }),
@@ -298,9 +329,19 @@ function runInference(r, attempts = 0) {
   const { model } = profile;
   r.inference = inference;
   broadcast(r);
-  decide(r.game, seatIndex, profile, inference.controller.signal, ({ thinking }) => {
-    if (active()) appendThought(r, thought, thinking);
-  })
+  decide(
+    r.game, seatIndex, { ...profile, myPlan: r.plans?.[seatIndex]?.plan ?? "" },
+    inference.controller.signal,
+    ({ thinking }) => {
+      if (active()) appendThought(r, thought, thinking);
+    },
+    (plan) => {
+      if (!active()) return;
+      thought.plan = plan;
+      r.plans[seatIndex] = { plan, private: thought.privateThinking };
+      pushThought(r, thought);
+    },
+  )
     .then((id) => {
       if (!active()) return;
       play(r.game, id);
@@ -339,9 +380,19 @@ function adviseTurn(r, seat, m) {
   const thought = beginThought(r, "advisor", model.model);
   const advisor = { seatIndex: seat, thought, controller: new AbortController() };
   r.advisor = advisor;
-  decide(game, seat, profile, advisor.controller.signal, ({ thinking }) => {
-    if (r.advisor === advisor) appendThought(r, thought, thinking);
-  })
+  decide(
+    game, seat, { ...profile, myPlan: r.plans?.[seat]?.plan ?? "" },
+    advisor.controller.signal,
+    ({ thinking }) => {
+      if (r.advisor === advisor) appendThought(r, thought, thinking);
+    },
+    (plan) => {
+      if (r.advisor !== advisor) return;
+      thought.plan = plan;
+      r.plans[seat] = { plan, private: true };
+      pushThought(r, thought);
+    },
+  )
     .then((id) => {
       if (r.advisor !== advisor) return;
       const action = availableActions.find((action) => action.id === id);
@@ -546,6 +597,7 @@ function lobbyCommand(r, i, m) {
     cancelPendingAi(r);
     r.game = null;
     r.aiThoughts = [];
+    r.plans = [];
     r.hostNotice = "";
     r.seats.forEach((_, seat) => r.seats[seat].kind === "human" && reclaimSeat(r, seat));
     return;

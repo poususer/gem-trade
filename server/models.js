@@ -406,14 +406,68 @@ function extractAction(text) {
   return "";
 }
 
+function balancedJsonObjects(text) {
+  const starts = [];
+  const objects = [];
+  let quoted = false;
+  let escaped = false;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') quoted = false;
+      continue;
+    }
+    if (char === '"') quoted = true;
+    else if (char === "{") starts.push(index);
+    else if (char === "}" && starts.length)
+      objects.push(text.slice(starts.pop(), index + 1));
+  }
+  return objects;
+}
+
+export function normalizePlan(value) {
+  const text = String(value ?? "")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return Array.from(text).slice(0, 160).join("");
+}
+
+export function extractPlan(text) {
+  if (typeof text !== "string") return "";
+  let plan = "";
+  for (const candidate of balancedJsonObjects(text)) {
+    try {
+      const value = JSON.parse(candidate).plan;
+      if (typeof value === "string") plan = value;
+    } catch {}
+  }
+  if (!plan) {
+    const matches = text.match(/"plan"\s*:\s*"((?:\\.|[^"\\])*)"/g) || [];
+    const last = matches.at(-1);
+    if (last) {
+      const raw = last.slice(last.indexOf(":") + 1).trim().replace(/^"|"$/g, "");
+      try {
+        plan = JSON.parse(`"${raw}"`);
+      } catch {
+        plan = raw;
+      }
+    }
+  }
+  return normalizePlan(plan);
+}
+
 const sixColorCost = (card) => ({ ...card, cost: [...card.cost.slice(0, 5), 0] });
 
-export async function decide(game, seat, profile, signal, onDelta) {
+export async function decide(game, seat, profile, signal, onDelta, onPlan) {
   if (profile.provider === ruleBot.provider) return decideByRules(game, profile);
   if (!Object.hasOwn(configs, profile.provider)) throw Error("未知模型供应商");
   const config = configs[profile.provider];
   const { players, bank, market, decks, goals, turn, round, phase, actions: options, log } = view(game, seat);
   const model = profile.model || preferredModel(config);
+  const myPlan = normalizePlan(profile.myPlan);
   const state = {
     players: players.map(({ chips, bonus, score, bought, reserve, honors }) => ({
       chips, bonus, score, bought, honors,
@@ -423,12 +477,14 @@ export async function decide(game, seat, profile, signal, onDelta) {
     market: market.map((row) => row.map((card) => card && sixColorCost(card))),
     goals: goals.map(sixColorCost),
     actions: options.map((action) => [action.id, action.label]),
-    log: log.slice(-6),
+    log: log.slice(-8),
+    ...(myPlan ? { myPlan } : {}),
   };
   const schema = {
     type: "object",
     properties: {
       action: { type: "string", enum: options.map((action) => action.id) },
+      plan: { type: "string", maxLength: 160 },
     },
     required: ["action"],
     additionalProperties: false,
@@ -439,8 +495,9 @@ export async function decide(game, seat, profile, signal, onDelta) {
       content:
         `本局有 ${players.length} 人，有玩家达到 15 声望后打完当前轮，players[turn] 是你的席位。` +
         "cost、玩家的 bonus、chips、bank、goals.cost 都是六元数组 [红,蓝,绿,白,紫,金]，bonus 是永久折扣，逐色实付为 max(0,cost-bonus)，第 6 位的黄金可补任意颜色的筹码缺口。" +
-        '贵族按永久折扣达标自动触发领取（有领取动作时从 actions 选择），必须原样照抄 actions 中的动作 id，只返回 {"action":"动作id"}。' +
-        '请全程使用简体中文进行思考分析，最后只输出合法动作 JSON 对象 {"action":"动作id"}。' +
+        "贵族按永久折扣达标自动触发领取（有领取动作时从 actions 选择），必须原样照抄 actions 中的动作 id。" +
+        '请全程使用简体中文进行思考分析，最后返回 JSON 对象 {"action":"动作id","plan":"30-60字下步战略计划（说明目标发展牌/贵族路线与防对手要点）"}。' +
+        "myPlan 是你上一回合留给自己的战略便签，可沿用或根据最新局面修订；plan 为可选字段，但请尽量填写。" +
         buildStrategyDirective(profile.strategy, profile.blockOpponents),
     },
     { role: "user", content: "当前局面如下，请用简体中文分析后选择最佳合法动作：" + JSON.stringify(state) },
@@ -502,5 +559,7 @@ export async function decide(game, seat, profile, signal, onDelta) {
       `模型未返回合法动作（finish_reason=${finishReason || "未提供"}；末段内容：${tail || "（空）"}）`,
     );
   }
+  const plan = extractPlan(content) || extractPlan(thinking);
+  if (plan) onPlan?.(plan);
   return choice;
 }

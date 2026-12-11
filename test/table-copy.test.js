@@ -163,13 +163,18 @@ test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省�
   assert.match(html, /src="\/window\/noble-g5.webp"/);
   assert.doesNotMatch(html, /筹码|pt-rival__compare/);
 
-  const detail = (seat, meSeat, thoughts) => renderToString(createSSRApp(RivalDetail, {
+  const detail = (seat, meSeat, thoughts, plan) => renderToString(createSSRApp(RivalDetail, {
     rivals: [{ seat: 1, player }], activeSeat: 1, meScore: 2, seatName: () => "席位",
-    seatStatus: () => "", gemImages: ["/gem.png"], seat, meSeat, thoughts,
+    seatStatus: () => "", gemImages: ["/gem.png"], seat, meSeat, thoughts, plan,
   }));
   const decision = { id: "advisor", round: 1, kind: "advisor", model: "rule-bot", status: "done",
-    thinking: "先补红晶", summary: "补齐缺口", actionLabel: "取红晶" };
-  assert.match(await detail({ kind: "human" }, 1, [decision]), /AI 思考记录[\s\S]*先补红晶[\s\S]*建议动作[\s\S]*取红晶/);
+    thinking: "先补红晶", summary: "补齐缺口", actionLabel: "取红晶", plan: "守住贵族路线" };
+  const collapsed = await detail({ kind: "human" }, 1, [decision], "守住贵族路线");
+  assert.match(collapsed, /AI 思考记录[\s\S]*第 1 轮 · AI 参谋[\s\S]*取红晶[\s\S]*便签：守住贵族路线/);
+  assert.match(collapsed, /当前战略计划[\s\S]*守住贵族路线/);
+  assert.doesNotMatch(collapsed, /建议动作|补齐缺口|先补红晶/);
+  const streaming = { ...decision, status: "streaming", actionLabel: null, summary: "", plan: "" };
+  assert.match(await detail({ kind: "human" }, 1, [streaming]), /AI 思考记录[\s\S]*先补红晶/);
   assert.doesNotMatch(await detail({ kind: "human" }, 1, []), /AI 思考记录/);
   assert.doesNotMatch(await detail({ kind: "ai", provider: "builtin" }, 0, [decision]), /AI 思考记录/);
   assert.match(await detail({ kind: "ai", provider: "ollama" }, 0, []), /AI 思考记录[\s\S]*本局暂无思考记录/);

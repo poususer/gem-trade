@@ -137,6 +137,8 @@ export interface AiThought {
   model: string;
   status: "streaming" | "done" | "error";
   thinking: string;
+  thinkingArchived?: boolean;
+  plan?: string;
   actionId: string | null;
   actionLabel: string | null;
   summary: string;
@@ -198,6 +200,7 @@ export interface Room {
   strategies: string[];
   seats: Seat[];
   game: Game | null;
+  plans?: string[];
   aiThoughts?: AiThought[][];
 }
 export const colors = ["红晶", "蓝晶", "翡翠", "月白", "紫晶", "黄金"];

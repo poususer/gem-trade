@@ -7,9 +7,9 @@
 
 ### `server/`
 
-- `app.js`：Node HTTP/WebSocket 入口。负责 `dist/` 静态资源、`/room` 房态广播、建房/加入/重连、房主迁移、AI 回合调度、早退与重开；同时向客户端下发 `inviteOrigin`。
+- `app.js`：Node HTTP/WebSocket 入口。负责 `dist/` 静态资源、`/room` 房态广播、建房/加入/重连、房主迁移、AI 回合调度、早退与重开；同时向客户端下发 `inviteOrigin`、每席最新 `plans` 与思考记录。单条思考上限 24000 字符，触顶追加一次显式截断提示；每席仅最近 6 条保留完整全文，更早记录归档为 `thinkingArchived`。
 - `game.js`：服务端权威规则。构建并洗牌 90 张发展牌，生成贵族池，按人数配置宝石池，处理拿取、购买、预留、归还、贵族与终局；为每次合法行动生成 `TransitionEvent`。
-- `models.js`：模型供应商配置、连接探测、推断请求、错误脱敏与可选持久化；兼容 Ollama、百炼 OpenAI 兼容接口和内置规则 AI。流式推理仅保留 60s 首包、60s 空闲与 180s 总时限兜底，严格读到 `[DONE]`、`done:true` 或流 EOF 后再解析动作；思考轮不设截断上限，Ollama 思考轮不叠加 `format` 与 `num_predict`，提示词要求全程简体中文思考并只输出动作 JSON。
+- `models.js`：模型供应商配置、连接探测、推断请求、错误脱敏与可选持久化；兼容 Ollama、百炼 OpenAI 兼容接口和内置规则 AI。流式推理仅保留 60s 首包、60s 空闲与 180s 总时限兜底，严格读到 `[DONE]`、`done:true` 或流 EOF 后再解析动作；思考轮不设截断上限，Ollama 思考轮不叠加 `format` 与 `num_predict`。提示词要求全程简体中文思考并返回 `{"action":"动作id","plan":"..."}`；`plan` 为可选宽松字段（≤160 字），下回合作为 `myPlan` 注入最近 8 条日志的局面快照。
 - `config-api.js`：`/api/model-config` 与刷新接口的访问控制、JSON 读取和统一错误响应。
 - `ai-strategy.js`、`rule-bot.js`：策略目录、规则 AI 与座位命名。
 - `env.js`：本地配置文件的读取与安全写入辅助；不向浏览器暴露真实密钥。
@@ -24,7 +24,7 @@
 - `table-copy.ts`：横竖牌桌及对手详情共用的文案和格式化函数，覆盖回合与行动提示、盲留、贵族、规则、结算以及控件的无障碍文案。
 - `PortraitCardFace.vue`：竖版卡面。顶部插画上直接显示共用声望徽章与圆形永久折扣徽章，底部竖排宝石费用筹码，不渲染文字名称。
 - `RivalSeatTray.vue`：横竖版均以当前玩家为首席，保留声望、筹码、折扣及飞行动画锚点。对手席位可打开共用详情，己方席位禁点且省去重复的预留锚点。
-- `RivalPortraitModal.vue`：横竖版共用对手详情。提供对手切换、声望差、公开已购卡廊、明留与盲留及贵族印章。
+- `RivalPortraitModal.vue`：横竖版共用对手详情。提供对手切换、声望差、公开已购卡廊、明留与盲留及贵族印章；底部为当前战略计划与 AI 思考手风琴，默认折叠仅显示单行结果，实时思考自动展开，超过 10 条时按需加载更早记录。
 - `portrait-table.css`：竖版布局及响应式样式。桌面牌堆约 56×78.4px，使用与横版共用的斜纹、金色盲留描边及悬停抬升。手机以 390×844 为基线纵向重排。
 - `LobbyView.vue`、`HomeLanding.vue`：大厅与落地页；`ModelConfigModal.vue`、`room-code.ts`：本机模型配置和房间邀请辅助。
 
@@ -134,3 +134,4 @@ npm start
 | 2026-12-10 | 弹框统一近顶停靠；横版顶栏改为轮次/指南/切换/菜单并校准横竖切换按钮坐标；双版品牌去除「日光橱窗」并对齐；移除普通 AI 席位标记；卡面去除文字名称，竖版费用改竖排且与横版同尺寸 | `src/brass-dialog.css`、双版牌桌与卡面、`src/table-copy.ts`、`server/game.js`、回归测试 | `vue-tsc --noEmit`、`npm test`、`npm run build`、18094 无头 Edge 1366×768/1920×1080 坐标与实拍检查 |
 | 2026-12-10 | 贵族肖像外框改为贴合头像宽高比的椭圆；鼠标开闭弹框后清理残留焦点环；已购牌廊为 hover 上浮补足顶部空间并提升层级；房主离线倒计时与接任提醒接入日光棱镜全局提示，移除横竖牌桌静态房主提示条 | `src/BrassDialog.vue`、`src/brass-dialog.css`、`src/RivalPortraitModal.vue`、`src/table-copy.ts`、`src/table-notices.ts`、双版牌桌与样式、回归测试 | `vue-tsc --noEmit`、`npm test`、`npm run build`、18094 无头 Edge 1366×768 实拍与几何/console/pageerror 检查 |
 | 2026-12-10 | 玩法指南新增目标条与三张回合动作卡；盲留只抽出单张牌背并保留牌堆，横版盲牌旋转 90° 横停；横版菜单拉满至席位栏右端，竖版右栏顶边与切换按钮齐平并压缩贵族高度；贵族椭圆框按头像固有比例自适应并居中 | 双版牌桌、玩法指南、横向运动与贵族样式、回归测试 | `vue-tsc --noEmit`、`npm test`、`npm run build`、18094 无头 Edge 1280×720/1366×768/1920×1080/2560×1440 双版实测 |
+| 2026-12-11 | 单条思考上限放宽至 24000 字符并在触顶时明确提示；落地每席最新 `plan` 与 `myPlan` 回传，重开清空；席位详情思考区移至底部并改为默认折叠手风琴，取消嵌套滚动；每席仅最近 6 条保留全文，前端默认展示最近 10 条 | `server/models.js`、`server/app.js`、`src/RivalPortraitModal.vue`、`src/GameTableSheet.vue`、`src/types.ts`、回归测试 | `npx vue-tsc --noEmit`、`npm test`、`npm run build`（0 警告、`dist/sfx` 47 WAV） |

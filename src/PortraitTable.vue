@@ -1538,6 +1538,7 @@ defineExpose({
       :seat-name="seatName"
       :seat-status="(s) => seatStatus(room.seats[s])"
       :room-seats="room.seats"
+      :plans="room.plans"
       :ai-thoughts="room.aiThoughts"
       :gem-images="gemImages"
       :can-claim="sheet?.kind === 'noble' && noblePhase && !actionBlock && !!actionFor('goal', sheet.goal.id)"

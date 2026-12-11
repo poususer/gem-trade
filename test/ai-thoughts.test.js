@@ -46,3 +46,16 @@ test("重连时继续拼接快照中的未完成记录，按服务端上限保�
   assert.equal(streamed.aiThoughts[0][0].id, "new-1");
   assert.equal(streamed.aiThoughts[0].at(-1).id, "new-64");
 });
+
+test("战略便签与归档标记随实时增量一起进入前端记录", () => {
+  const started = applyAiThoughtDelta(initial(), frame({ delta: "先看市场" }));
+  const planned = applyAiThoughtDelta(started, frame({
+    delta: "", plan: "先补蓝晶，兼顾贵族路线", status: "done", actionId: "take.0",
+  }));
+  assert.equal(planned.aiThoughts[0][0].plan, "先补蓝晶，兼顾贵族路线");
+  assert.equal(planned.aiThoughts[0][0].thinking, "先看市场");
+  const archived = applyAiThoughtDelta(planned, frame({
+    id: "old", delta: "", status: "done", thinkingArchived: true,
+  }));
+  assert.equal(archived.aiThoughts[0].at(-1).thinkingArchived, true);
+});

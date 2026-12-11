@@ -42,6 +42,38 @@ test("百炼请求流式思考并兼容非流式 JSON 回包", async (t) => {
   assert.equal(api.mock.callCount(), 2);
 });
 
+test("plan 作为可选字段宽松提取，过滤控制字符并截断到 160 字", async (t) => {
+  const g = createGame();
+  const id = actions(g)[0].id;
+  const plans = [];
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    choices: [{ message: {
+      content: `先分析局面。\n${JSON.stringify({
+        action: id,
+        plan: `  先补蓝晶\n再走贵族\u0000${"防".repeat(180)}  `,
+      })}`,
+    } }],
+  }));
+  assert.equal(await decide(g, 0, { provider: "bailian", model: "qwen4-max" },
+    undefined, undefined, (plan) => plans.push(plan)), id);
+  assert.equal(plans.length, 1);
+  assert.match(plans[0], /^先补蓝晶 再走贵族/);
+  assert.ok(!/[\u0000-\u001f\u007f]/.test(plans[0]));
+  assert.equal(Array.from(plans[0]).length, 160);
+});
+
+test("弱模型只返回 action 时照常决策且不产生战略便签", async (t) => {
+  const g = createGame();
+  const id = actions(g)[0].id;
+  const plans = [];
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    choices: [{ message: { content: JSON.stringify({ action: id }) } }],
+  }));
+  assert.equal(await decide(g, 0, { provider: "bailian", model: "qwen4-max" },
+    undefined, undefined, (plan) => plans.push(plan)), id);
+  assert.deepEqual(plans, []);
+});
+
 function streamResponse(type, body) {
   const bytes = new TextEncoder().encode(body);
   return new Response(new ReadableStream({
@@ -128,7 +160,7 @@ test("模型拒绝思考或流式参数时逐步回退并保留合法动作校�
   assert.deepEqual(modes, [[true, true], [true, undefined], [false, undefined]]);
 });
 
-test("模型提示词使用 2–4 人局和最近六条日志，统一六色费用且省略冗余与隐藏牌数据", async (t) => {
+test("模型提示词使用 2–4 人局和最近八条日志，统一六色费用且省略冗余与隐藏牌数据", async (t) => {
   const prompts = [];
   t.mock.method(globalThis, "fetch", async (_, { body }) => {
     const { messages } = JSON.parse(body);
@@ -140,15 +172,18 @@ test("模型提示词使用 2–4 人局和最近六条日志，统一六色费�
     const g = createGame({ playerCount });
     play(g, "blind:0");
     const hidden = g.players[0].reserve[0];
-    for (let i = 1; i < 8; i++) g.log.push({ label: `fixture ${i}` });
-    await decide(g, g.turn, { provider: "bailian", model: "qwen4-max" });
+    for (let i = 1; i <= 10; i++) g.log.push({ label: `fixture ${i}` });
+    await decide(g, g.turn, {
+      provider: "bailian", model: "qwen4-max", myPlan: " 沿用旧计划\n先防对手抢分 ",
+    });
     const { prompt, board } = prompts.at(-1);
     assert.match(prompt, new RegExp(`本局有 ${playerCount} 人`));
     assert.match(prompt, /\[红,蓝,绿,白,紫,金\].*max\(0,cost-bonus\)/);
     assert.match(prompt, /贵族.*原样照抄 actions/);
     for (const field of ["gameId", "seq", "done", "passes", "winners", "transitions", "boughtCards"])
       assert.ok(!JSON.stringify(board).includes(`"${field}"`), field);
-    assert.deepEqual(board.log.map(({ label }) => label), [2, 3, 4, 5, 6, 7].map((i) => `fixture ${i}`));
+    assert.deepEqual(board.log.map(({ label }) => label), [3, 4, 5, 6, 7, 8, 9, 10].map((i) => `fixture ${i}`));
+    assert.equal(board.myPlan, "沿用旧计划 先防对手抢分");
     assert.deepEqual(board.players[0].reserve, [{ tier: 0, blind: true, hidden: true }]);
     assert.ok(!JSON.stringify(board).includes(hidden.id));
     for (const card of [...board.market.flat(), ...board.goals])

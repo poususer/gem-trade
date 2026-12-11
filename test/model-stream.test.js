@@ -246,7 +246,7 @@ test("流自然结束仍无合法动作时，报错透出 finish_reason 与末�
   );
 });
 
-test("提问使用中文引导，系统提示要求全程简体中文思考并只输出动作 JSON", async (t) => {
+test("提问使用中文引导，系统提示要求全程简体中文思考并返回动作与战略便签", async (t) => {
   const game = createGame();
   const id = actions(game)[0].id;
   let messages;
@@ -257,7 +257,8 @@ test("提问使用中文引导，系统提示要求全程简体中文思考并�
   updateModelConfig({ bailian: { url: "https://example.test/v1", apiKey: "fixture-key", models: ["m"] } });
   assert.equal(await decide(game, 0, { provider: "bailian", model: "m" }), id);
   assert.match(messages[0].content, /请全程使用简体中文进行思考分析/);
-  assert.match(messages[0].content, /只输出合法动作 JSON 对象 \{"action":"动作id"\}/);
+  assert.match(messages[0].content, /返回 JSON 对象 \{"action":"动作id","plan":"30-60字/);
+  assert.match(messages[0].content, /myPlan 是你上一回合留给自己的战略便签/);
   assert.match(messages[1].content, /^当前局面如下，请用简体中文分析后选择最佳合法动作：\{/);
   assert.ok(JSON.parse(messages[1].content.slice(messages[1].content.indexOf("{"))).actions.length > 0);
 });

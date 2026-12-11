@@ -12,13 +12,15 @@ import { WebSocket } from "ws";
 
 const grace = 350;
 const calls = [];
+const requests = [];
 let handleSlow, fixture, modelServer, gameServer, url;
 
 before(async () => {
   modelServer = http.createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (req.url === "/api/tags") {
-      res.end(JSON.stringify({ models: ["failing", "healthy", "slow"].map((name) => ({ name })) }));
+      res.end(JSON.stringify({ models: ["failing", "healthy", "slow", "planner", "verbose"]
+        .map((name) => ({ name })) }));
       return;
     }
     if (req.url === "/models") {
@@ -29,9 +31,34 @@ before(async () => {
     const payload = JSON.parse(await Array.fromAsync(req).then((chunks) => Buffer.concat(chunks)));
     const board = JSON.parse(payload.messages[1].content.slice(payload.messages[1].content.indexOf("{")));
     calls.push({ model: payload.model, logLength: board.log.length });
+    requests.push({ model: payload.model, board, prompt: payload.messages[0].content });
     if (payload.model === "failing") {
       res.statusCode = 503;
       res.end(JSON.stringify({ error: { message: "fixture model unavailable" } }));
+      return;
+    }
+    if (payload.model === "planner") {
+      const attempt = requests.filter((call) => call.model === "planner").length;
+      res.setHeader("Content-Type", "application/x-ndjson");
+      res.write(JSON.stringify({ message: { thinking: `第 ${attempt} 次查看筹码与贵族` } }) + "\n");
+      res.end(JSON.stringify({
+        message: {
+          content: JSON.stringify({
+            action: board.actions[0][0],
+            plan: "先补蓝晶，兼顾贵族路线，防对手抢分",
+          }),
+        },
+        done: true,
+      }));
+      return;
+    }
+    if (payload.model === "verbose") {
+      res.setHeader("Content-Type", "application/x-ndjson");
+      res.write(JSON.stringify({ message: { thinking: "谋".repeat(25000) } }) + "\n");
+      res.end(JSON.stringify({
+        message: { content: JSON.stringify({ action: board.actions[0][0] }) },
+        done: true,
+      }));
       return;
     }
     const message = { content: JSON.stringify({ action: board.actions[0][0] }) };
@@ -191,13 +218,13 @@ test("房间 WebSocket 只广播选席字段，本机 REST 可看供应商目录
   for (const provider of Object.values(ws.providers)) {
     assert.deepEqual(Object.keys(provider).sort(), ["available", "model", "models", "status"]);
   }
-  assert.deepEqual(ws.providers.ollama.models, ["failing", "healthy", "slow"]);
+  assert.deepEqual(ws.providers.ollama.models, ["failing", "healthy", "slow", "planner", "verbose"]);
 
   const endpoint = url.replace("ws:", "http:").replace("/room", "/api/model-config");
   const response = await fetch(endpoint);
   assert.ok(response.ok);
   const { providers } = await response.json();
-  assert.deepEqual(providers.ollama.catalog, ["failing", "healthy", "slow"]);
+  assert.deepEqual(providers.ollama.catalog, ["failing", "healthy", "slow", "planner", "verbose"]);
   assert.equal(providers.bailian.keyHint, "***");
   assert.match(providers.bailian.url, /^http:\/\/127\.0\.0\.1:/);
   assert.equal(typeof providers.ollama.latencyMs, "number");
@@ -933,4 +960,81 @@ test("终局后仅房主可发起 restart_game，返回候场并保留席位配�
   const replayed = await start(guest);
   assert.notEqual(replayed.game.gameId, originalGameId);
   assert.deepEqual(replayed.game.transitions, []);
+});
+
+test("战略便签随回合滚动保留，下回合自动透传并随重开清空", async (t) => {
+  const plan = "先补蓝晶，兼顾贵族路线，防对手抢分";
+  const plannerCallsBefore = requests.filter((call) => call.model === "planner").length;
+  const host = await create(t);
+  await assign(host, 1, "ollama", "planner");
+  await assign(host, 2);
+  await assign(host, 3);
+  const initial = await start(host);
+  act(host, initial);
+  const planned = await host.state((frame) => frame.aiThoughts?.[1]?.some((thought) =>
+    thought.status === "done" && thought.plan === plan));
+  const first = planned.aiThoughts[1].find((thought) => thought.plan === plan);
+  assert.equal(planned.plans[1], plan);
+  assert.equal(first.thinkingArchived, undefined);
+
+  const secondRound = await host.state((frame) =>
+    frame.game?.round >= 2 && frame.game.turn === 0 && !frame.busy);
+  const mark = host.mark();
+  act(host, secondRound);
+  await host.state((frame) =>
+    frame.aiThoughts?.[1]?.filter((thought) => thought.status === "done").length >= 2, mark);
+  const plannerCalls = requests.filter((call) => call.model === "planner").slice(plannerCallsBefore);
+  assert.ok(plannerCalls.length >= 2);
+  assert.equal(plannerCalls.at(-1).board.myPlan, plan);
+  assert.ok(plannerCalls.at(-1).board.log.length <= 8);
+
+  const restarted = await host.command({ type: "restart_game", immediate: true },
+    (frame) => frame.event === "state" && frame.game?.gameId !== initial.game.gameId);
+  assert.deepEqual(restarted.plans, ["", "", "", ""]);
+  assert.deepEqual(restarted.aiThoughts, [[], [], [], []]);
+});
+
+test("每席位仅最近六条思考保留全文，更早记录归档但仍保留便签", async (t) => {
+  const plan = "先补蓝晶，兼顾贵族路线，防对手抢分";
+  const host = await create(t);
+  for (const seatIndex of [1, 2, 3]) await assign(host, seatIndex);
+  const { game } = await start(host);
+  const isAdvisorDone = (frame) =>
+    frame.event === "ai_thought_delta" && frame.kind === "advisor" && frame.status === "done";
+  for (let index = 1; index <= 7; index++) {
+    await host.command({
+      type: "advise_turn", seq: game.seq, provider: "ollama", model: "planner",
+    }, isAdvisorDone);
+    await host.state((frame) => frame.aiThoughts?.[0]?.length === index);
+  }
+  const state = await host.state((frame) => frame.aiThoughts?.[0]?.length === 7);
+  const history = state.aiThoughts[0];
+  assert.equal(history[0].thinkingArchived, true);
+  assert.equal(history[0].thinking, "");
+  assert.equal(history[0].plan, plan);
+  assert.ok(history.slice(1).every((thought) =>
+    thought.thinkingArchived === undefined && thought.thinking.includes("查看筹码与贵族")));
+});
+
+test("单条思考触及 24000 字符上限时仅追加一次明确提示并继续决策", async (t) => {
+  const host = await create(t);
+  for (const seatIndex of [1, 2, 3]) await assign(host, seatIndex);
+  await start(host);
+  const mark = host.mark();
+  const done = await host.command({ type: "advise_turn", provider: "ollama", model: "verbose" },
+    (frame) => frame.event === "ai_thought_delta" && frame.kind === "advisor" &&
+      frame.status === "done");
+  const notice = "\n…（思考过长已截断，正在继续决策）";
+  const notices = host.since(mark).filter((frame) =>
+    frame.event === "ai_thought_delta" && frame.delta?.includes("思考过长已截断"));
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].delta, notice);
+  const state = await host.state((frame) =>
+    frame.aiThoughts?.[0]?.some((thought) => thought.id === done.id));
+  const thought = state.aiThoughts[0].find((item) => item.id === done.id);
+  assert.equal(thought.status, "done");
+  assert.ok(thought.actionId);
+  assert.ok(thought.thinking.endsWith(notice));
+  assert.equal(thought.thinking.length, 24000 + notice.length);
+  assert.ok(!thought.thinking.slice(0, 24000).includes("思考过长已截断"));
 });
