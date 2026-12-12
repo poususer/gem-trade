@@ -2,6 +2,8 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import { playCue } from "./audio";
 import CardBackArt from "./CardBackArt.vue";
+import ThemeDropdown from "./ThemeDropdown.vue";
+import type { ModelGroup } from "./model-search";
 import { honorArtUrl } from "./table-art";
 import PortraitCardFace from "./PortraitCardFace.vue";
 import {
@@ -12,7 +14,18 @@ import {
   formatPrestigeGap,
   formatVisibleReserveTitle,
 } from "./table-copy";
-import { colors, type AiThought, type Card, type Player, type ReserveCard, type Seat } from "./types";
+import {
+  colors,
+  labels,
+  type AiThought,
+  type Card,
+  type ModelChoice,
+  type ModelProvider,
+  type Player,
+  type ReserveCard,
+  type Room,
+  type Seat,
+} from "./types";
 
 type MatPlayer = Player & { boughtCards?: Card[] };
 type ReserveView = Partial<Card> & {
@@ -37,16 +50,19 @@ const props = defineProps<{
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
   seat?: Seat;
+  providers: Room["providers"];
   thoughts?: readonly AiThought[];
   plan?: string;
   canInterrupt?: boolean;
   interrupting?: boolean;
+  canChangeModel?: boolean;
   gemImages: readonly string[];
   reducedMotion?: boolean;
 }>();
 
 const emit = defineEmits<{
   interrupt: [];
+  changeModel: [choice: ModelChoice];
 }>();
 
 function handleInterrupt() {
@@ -87,6 +103,53 @@ const matTransitionName = computed(() =>
 const current = computed(
   () => props.rivals.find((r) => r.seat === props.activeSeat) ?? props.rivals[0],
 );
+const aiSeat = computed(() => props.seat?.kind === "ai" ? props.seat : null);
+const externalProviders = computed(() =>
+  Object.keys(props.providers).filter((id): id is ModelProvider => id !== "builtin"),
+);
+const providerLabels = computed<Partial<Record<ModelProvider, string>>>(() => {
+  const result: Partial<Record<ModelProvider, string>> = {};
+  for (const provider of externalProviders.value) result[provider] = labels[provider] ?? provider;
+  return result;
+});
+const currentModelValue = computed(() =>
+  aiSeat.value ? `${aiSeat.value.provider}:${aiSeat.value.model}` : "",
+);
+const currentModelLabel = computed(() =>
+  aiSeat.value?.provider === "builtin" ? "规则 AI" : aiSeat.value?.model ?? "",
+);
+const modelGroups = computed<ModelGroup[]>(() => {
+  const groups: ModelGroup[] = [{
+    options: [{ value: "builtin:rule-bot", label: "规则 AI" }],
+  }];
+  for (const provider of externalProviders.value) {
+    const info = props.providers[provider];
+    const models = new Set(info?.models ?? []);
+    if (aiSeat.value?.provider === provider) models.add(aiSeat.value.model);
+    if (!models.size) continue;
+    groups.push({
+      label: `${providerLabels.value[provider] ?? provider}${info?.available ? "" : " · 未连接"}`,
+      options: [...models].map((model) => ({
+        value: `${provider}:${model}`,
+        label: model,
+        disabled: !info?.available || !info.models.includes(model),
+      })),
+    });
+  }
+  return groups;
+});
+
+function chooseModel(value: string) {
+  if (!props.canChangeModel || !aiSeat.value) return;
+  const option = modelGroups.value.flatMap(({ options }) => options).find((item) => item.value === value);
+  if (!option || option.disabled) return;
+  const separator = value.indexOf(":");
+  if (separator < 0) return;
+  const provider = value.slice(0, separator) as ModelProvider;
+  const model = value.slice(separator + 1);
+  if (provider === aiSeat.value.provider && model === aiSeat.value.model) return;
+  emit("changeModel", { provider, model });
+}
 
 const thoughtStreamVersion = inject<Ref<number> | null>("thoughtStreamVersion", null);
 const isSelf = computed(() => current.value?.seat === props.meSeat);
@@ -226,6 +289,20 @@ function boughtCardTitle(card: Card) {
               :class="{ 'is-ahead': scoreDiff < 0, 'is-behind': scoreDiff > 0 }"
             >· {{ prestigeGapLabel }}</span>
           </div>
+        </section>
+
+        <section v-if="aiSeat && canChangeModel" class="pt-rival__model" aria-label="对局模型">
+          <span class="pt-rival__model-label">对局模型</span>
+          <small class="pt-rival__model-note">慢模型可直接切换，并重试当前思考</small>
+          <ThemeDropdown
+            class="pt-rival__model-select"
+            label="对局模型"
+            searchable
+            :placeholder="currentModelLabel"
+            :value="currentModelValue"
+            :groups="modelGroups"
+            @choose="chooseModel"
+          />
         </section>
 
         <!-- 已购发展牌：按 5 色列竖卡叠放，露出每张卡顶的折扣与声望 -->
@@ -440,8 +517,67 @@ function boughtCardTitle(card: Card) {
 .pt-rival__body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 340px);
-  grid-template-areas: "summary summary" "bought reserve" "bought honors" "thoughts thoughts";
+  grid-template-areas: "summary summary" "model model" "bought reserve" "bought honors" "thoughts thoughts";
   gap: 6px 28px;
+}
+.pt-rival__model {
+  --dropdown-line: #b99252;
+  --dropdown-focus: #f0d184;
+  --dropdown-fg: #f7e6b4;
+  --dropdown-bg: #2b2015;
+  --dropdown-hover: #4a361d;
+  --dropdown-input-bg: #1d150e;
+  --dropdown-input-fg: #f7e6b4;
+  grid-area: model;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 10px 7px 12px;
+  border: 1px solid #b99252aa;
+  border-radius: 6px;
+  background:
+    linear-gradient(90deg, #120d09d9, #2d2115d9),
+    repeating-linear-gradient(135deg, #ffffff08 0 2px, transparent 2px 7px);
+  box-shadow: inset 0 1px #ffffff1c, 0 2px 6px #0000003d;
+}
+.pt-rival__model::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #fff3c0, #a57f34);
+  box-shadow: 0 0 0 1px #5f451c;
+}
+.pt-rival__model-label {
+  flex: none;
+  color: #f7e6b4;
+  font: 800 12px/1.2 var(--brass-ui);
+  letter-spacing: .14em;
+  white-space: nowrap;
+}
+.pt-rival__model-note {
+  min-width: 0;
+  overflow: hidden;
+  color: #cdbb8b;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pt-rival__model .theme-dropdown {
+  flex: 0 1 320px;
+  width: min(100%, 320px);
+  margin-left: auto;
+}
+.pt-rival__model .theme-dropdown-trigger {
+  min-height: 32px;
+  font: 700 12px/1.3 var(--brass-ui);
+  box-shadow: inset 0 1px #ffffff24, 0 1px 3px #00000033;
+}
+.pt-rival__model .theme-dropdown-trigger:hover:enabled,
+.pt-rival__model .theme-dropdown-trigger:focus-visible {
+  color: #fff6d7;
 }
 .pt-rival__thoughts { grid-area: thoughts; min-width: 0; margin-top: 8px; }
 .pt-rival__plan {
@@ -859,10 +995,13 @@ function boughtCardTitle(card: Card) {
 @media (max-width: 720px) {
   .pt-rival__body {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "summary" "bought" "reserve" "honors" "thoughts";
+    grid-template-areas: "summary" "model" "bought" "reserve" "honors" "thoughts";
   }
   .pt-rival__banner { flex-wrap: wrap; }
   .pt-rival__flags { margin-left: 0; }
+  .pt-rival__model { flex-wrap: wrap; }
+  .pt-rival__model-note { flex: 1 1 180px; }
+  .pt-rival__model .theme-dropdown { flex-basis: 100%; width: 100%; margin-left: 0; }
   .pt-rival__column-head { flex-wrap: wrap; justify-content: center; white-space: normal; }
   .pt-rival__plan { flex-direction: column; gap: 5px; }
 }

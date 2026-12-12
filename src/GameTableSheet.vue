@@ -5,7 +5,7 @@ import RivalPortraitModal from "./RivalPortraitModal.vue";
 import TableRulebook from "./TableRulebook.vue";
 import { NOBLE_FAME_TEXT, NOBLE_TIP, TABLE_COPY, formatNobleRequirement, type TableNotice } from "./table-copy";
 import { nobleArtUrl } from "./table-art";
-import type { AiThought, Game, Goal, Player, Seat } from "./types";
+import type { AiThought, Game, Goal, ModelChoice, Player, Room, Seat } from "./types";
 
 export type TableSheet = { kind: "compare"; seat: number } | { kind: "noble"; goal: Goal } |
   { kind: "log" | "rules" | "results" };
@@ -19,6 +19,7 @@ const props = defineProps<{
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
   roomSeats: readonly Seat[];
+  providers: Room["providers"];
   plans?: readonly string[];
   aiThoughts?: readonly AiThought[][];
   canInterrupt?: boolean;
@@ -29,7 +30,16 @@ const props = defineProps<{
   isHost: boolean;
   reducedMotion: boolean;
 }>();
-const emit = defineEmits<{ close: []; selectSeat: [seat: number]; claim: [goal: Goal]; exit: []; restart: []; interrupt: [seat: number]; notice: [notice: TableNotice] }>();
+const emit = defineEmits<{
+  close: [];
+  selectSeat: [seat: number];
+  claim: [goal: Goal];
+  exit: [];
+  restart: [];
+  interrupt: [seat: number];
+  changeModel: [seat: number, choice: ModelChoice];
+  notice: [notice: TableNotice];
+}>();
 const { overlays, buttons, results, rules } = TABLE_COPY;
 watch(() => props.sheet?.kind, (kind) => {
   if (kind === "results" && !props.isHost) emit("notice", TABLE_COPY.notices.waitHostRestart);
@@ -58,6 +68,10 @@ const rankings = computed(() => {
 const winner = computed(() => props.game.players[props.game.winners[0]]);
 function monogram(seat: number) {
   return Array.from(props.seatName(seat).trim())[0]?.toUpperCase() || String(seat + 1);
+}
+function changeModel(choice: ModelChoice) {
+  if (props.sheet?.kind !== "compare") return;
+  emit("changeModel", props.sheet.seat, choice);
 }
 </script>
 
@@ -88,13 +102,16 @@ function monogram(seat: number) {
         :seat-name="seatName"
         :seat-status="seatStatus"
         :seat="roomSeats[sheet.seat]"
+        :providers="providers"
         :thoughts="aiThoughts?.[sheet.seat]"
         :plan="plans?.[sheet.seat]"
         :can-interrupt="canInterrupt"
         :interrupting="interrupting"
+        :can-change-model="isHost && !game.done"
         :gem-images="gemImages"
         :reduced-motion="reducedMotion"
         @interrupt="emit('interrupt', sheet.seat)"
+        @change-model="changeModel"
       />
       <template v-else-if="sheet?.kind === 'noble'">
         <section class="brass-noble">

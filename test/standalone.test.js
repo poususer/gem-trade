@@ -108,6 +108,82 @@ test("兼容接口可拉取目录、消费 SSE 和打断托管，换地址时禁
   assert.equal(latest().aiFault, null);
 });
 
+test("单机局内可切换 AI 席模型，正在慢思考时取消旧请求并用新模型重试", { timeout: 12000 }, async context => {
+  const { send, latest } = setup(context);
+  let releaseSlow;
+  const slowGate = new Promise((resolve) => { releaseSlow = resolve; });
+  const server = createServer(async (request, response) => {
+    if (request.url === "/v1/models") {
+      response.end(JSON.stringify({ data: [{ id: "slow" }, { id: "fast" }] }));
+      return;
+    }
+    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+    const board = JSON.parse(body.messages.at(-1).content.slice(body.messages.at(-1).content.indexOf("{")));
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    if (body.model === "slow") {
+      response.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "慢慢比较宝石" } }] })}\n\n`);
+      await slowGate;
+      if (!response.destroyed) {
+        response.write(`data: ${JSON.stringify({
+          choices: [{ delta: { content: JSON.stringify({ action: board.actions[0][0] }) } }],
+        })}\n\n`);
+        response.end("data: [DONE]\n\n");
+      }
+      return;
+    }
+    response.write(`data: ${JSON.stringify({
+      choices: [{ delta: { content: JSON.stringify({ action: board.actions[0][0] }) } }],
+    })}\n\n`);
+    response.end("data: [DONE]\n\n");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  context.after(() => {
+    releaseSlow?.();
+    server.closeAllConnections();
+    server.close();
+    updateStandaloneApiConfig({ clearKey: true });
+  });
+  const base = `http://127.0.0.1:${server.address().port}/v1`;
+  updateStandaloneApiConfig({ url: `${base}/chat/completions`, apiKey: "fixture", models: ["slow", "fast"] });
+  assert.equal((await testStandaloneApiConnection()).status, "ok");
+
+  send({ type: "assign_seat_ai", seatIndex: 1, provider: "bailian", model: "slow" });
+  send({ type: "set_seat_strategy", seatIndex: 1, strategy: "抢分优先" });
+  send({ type: "assign_seat_ai", seatIndex: 2, provider: "builtin", model: "rule-bot" });
+  send({ type: "assign_seat_ai", seatIndex: 3, provider: "builtin", model: "rule-bot" });
+  const started = send({ type: "start_game" });
+  send({ type: "act", seq: started.game.seq, id: started.game.actions[0].id });
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const current = latest();
+    if (current.game?.turn === 1 && current.busy &&
+        current.aiThoughts[1]?.some((item) => item.model === "slow" && item.status === "streaming")) break;
+    await delay(15);
+  }
+  const thinking = latest();
+  assert.equal(thinking.game.turn, 1);
+  assert.equal(thinking.busy, true);
+
+  const switched = send({
+    type: "set_seat_model", seat: 1, seq: thinking.game.seq, provider: "bailian", model: "fast",
+  });
+  assert.equal(switched.seats[1].provider, "bailian");
+  assert.equal(switched.seats[1].model, "fast");
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const current = latest();
+    if (current.game?.seq > thinking.game.seq &&
+        current.aiThoughts[1]?.some((item) => item.model === "fast" && item.status === "done" && item.actionId)) break;
+    await delay(15);
+  }
+  const advanced = latest();
+  assert.ok(advanced.game.seq > thinking.game.seq);
+  assert.equal(advanced.seats[1].name, "fast");
+  assert.equal(advanced.seats[1].strategy, "抢分速攻");
+  assert.equal(advanced.aiFault, null);
+  assert.ok(advanced.aiThoughts[1].some((item) =>
+    item.model === "slow" && item.status === "error" && item.summary.includes("切换模型")));
+});
+
 test("单机 HTML 内联全部图片和 MP3，启动脚本无需远程资源或联机模块", async () => {
   const root = new URL("../dist-standalone/", import.meta.url);
   assert.deepEqual(await readdir(root), ["gem-trade.html"]);

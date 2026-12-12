@@ -685,12 +685,12 @@ function tick(r) {
   else runInference(r);
 }
 
-function cancelThought(r, field) {
+function cancelThought(r, field, summary = "本次请求已取消。") {
   const pending = r[field];
   if (!pending) return;
   r[field] = null;
   pending.controller.abort();
-  finishThought(r, pending.thought, null, "本次请求已取消。");
+  finishThought(r, pending.thought, null, summary);
 }
 
 function reclaimSeat(r, i) {
@@ -812,6 +812,38 @@ function lobbyModel(provider, model, useDefaults = false) {
   if (!choice.available || !choice.models.includes(model))
     throw Error("请选择可用的模型");
   return { provider, model };
+}
+
+function setSeatModel(r, i, m) {
+  if (i !== r.host) throw Error("仅房主可操作");
+  if (!r.game || r.game.done) throw Error("当前没有进行中的对局");
+  if (m.seq !== r.game.seq) throw Error("操作已过期");
+  const index = Number(m.seat);
+  const seat = lobbySeat(r, index);
+  if (seat.kind !== "ai") throw Error("仅 AI 席位可切换模型");
+  const model = lobbyModel(m.provider, m.model);
+  if (seat.profile?.provider === model.provider && seat.profile?.model === model.model) {
+    broadcast(r);
+    return;
+  }
+  setRescueModel(r.seats, index, model);
+  const active = r.game.turn === index;
+  if (active && r.inference?.seatIndex === index) {
+    clearTimeout(r.timer);
+    cancelThought(r, "inference", "已切换模型，正在用新模型重新思考。");
+    r.aiFault = null;
+    if (model.provider === ruleBot.provider) playRuleTurn(r);
+    else runInference(r);
+    return;
+  }
+  if (active && r.aiFault?.seatIndex === index) {
+    clearTimeout(r.timer);
+    r.aiFault = null;
+    if (model.provider === ruleBot.provider) playRuleTurn(r);
+    else runInference(r);
+    return;
+  }
+  broadcast(r);
 }
 
 function uniqueName(base, taken, maxLength = Infinity) {
@@ -1102,6 +1134,9 @@ sockets.on("connection", (ws, req) => {
       let humanActed = false;
       if (lobbyCommands.has(m.type)) {
         lobbyCommand(r, i, m);
+      } else if (m.type === "set_seat_model") {
+        setSeatModel(r, i, m);
+        return;
       } else if (
         m.type === "act" &&
         r.game &&

@@ -155,6 +155,14 @@ export type SeatStrategyMessage =
   | { type: "set_seat_strategy"; seatIndex: number; strategy: string; blockOpponents?: boolean }
   | { type: "set_seat_blocking"; seatIndex: number; blockOpponents: boolean };
 
+export type SeatModelMessage = {
+  type: "set_seat_model";
+  seat: number;
+  seq: number;
+  provider: ModelProvider;
+  model: string;
+};
+
 export type Seat =
   | { seatIndex: number; kind: "empty"; blockOpponents: false }
   | {

@@ -77,6 +77,28 @@ test("大厅和救援共用主题下拉，模型配置通过同组件勾选 API 
   assert.doesNotMatch(modal, /<textarea\b|modelchips|configMsg/);
 });
 
+test("席位详情复用可搜索主题下拉，房主可在局内切换 AI 模型", async () => {
+  const [rival, sheet, daylight, portrait, dropdownCss] = await Promise.all([
+    source("RivalPortraitModal.vue"),
+    source("GameTableSheet.vue"),
+    source("DaylightTable.vue"),
+    source("PortraitTable.vue"),
+    source("theme-dropdown.css"),
+  ]);
+  assert.match(rival, /<ThemeDropdown[\s\S]*?searchable[\s\S]*?@choose="chooseModel"/);
+  assert.match(rival, /pt-rival__model/);
+  assert.match(rival, /--dropdown-bg:\s*#2b2015;/);
+  assert.match(sheet, /:can-change-model="isHost && !game\.done"/);
+  assert.match(sheet, /@change-model="changeModel"/);
+  assert.match(sheet, /:providers="providers"/);
+  for (const view of [daylight, portrait]) {
+    assert.match(view, /type:\s*"set_seat_model"/);
+    assert.match(view, /@change-model="changeSeatModel"/);
+    assert.match(view, /:providers="room\.providers"/);
+  }
+  assert.match(dropdownCss, /--dropdown-input-bg/);
+});
+
 test("模型配置只提交生效目录，三个原生勾选框使用主题外观", async () => {
   const [modal, dropdown, theme] = await Promise.all(
     ["ModelConfigModal.vue", "ThemeDropdown.vue", "style.css"].map(source),

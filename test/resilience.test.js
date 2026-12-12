@@ -1268,3 +1268,52 @@ test("房主可强行打断慢思考大模型并立即改由规则 AI 行动，�
   assert.ok(host.since(turnMark).some((frame) => frame.event === "state" && !frame.busy));
   releaseSlow?.();
 });
+
+test("房主可在局内切换 AI 席模型，慢思考会取消旧请求并立即用新模型重试", async (t) => {
+  let releaseSlow;
+  handleSlow = () => new Promise((resolve) => { releaseSlow = resolve; });
+  t.after(() => {
+    releaseSlow?.();
+    handleSlow = null;
+  });
+
+  const host = await create(t);
+  const guest = await joinRoom(t, host, "访客");
+  await assign(host, 2, "ollama", "slow");
+  await host.command(
+    { type: "set_seat_strategy", seatIndex: 2, strategy: "抢分优先" },
+    (frame) => frame.seats[2].strategy === "抢分速攻",
+  );
+  await assign(host, 3);
+  const started = await start(host);
+  await host.command(
+    { type: "act", seq: started.game.seq, id: started.game.actions[0].id },
+    (frame) => frame.game.turn === 1,
+  );
+  const guestFrame = await guest.state((frame) => frame.game?.turn === 1);
+  act(guest, guestFrame);
+  const thinking = await host.state((frame) => frame.game?.turn === 2 && frame.busy);
+
+  const switchFrame = {
+    type: "set_seat_model", seat: 2, seq: thinking.game.seq, provider: "bailian", model: "cloud-backup",
+  };
+  const denied = await guest.command(switchFrame, error);
+  assert.match(denied.message, /仅房主/);
+  assert.equal((await host.command({ ...switchFrame, seat: 1 }, error)).message, "仅 AI 席位可切换模型");
+  assert.equal((await host.command({ ...switchFrame, seq: thinking.game.seq - 1 }, error)).message, "操作已过期");
+
+  const mark = host.mark();
+  host.send(switchFrame);
+  const replanned = await host.state((frame) =>
+    frame.seats[2].provider === "bailian" && frame.seats[2].model === "cloud-backup" &&
+    !frame.busy && frame.game.turn !== 2, mark);
+  assert.equal(replanned.seats[2].name, "cloud-backup");
+  assert.equal(replanned.seats[2].strategy, "抢分速攻");
+  assert.ok(replanned.game.seq > thinking.game.seq);
+  const history = replanned.aiThoughts[2];
+  assert.ok(history.some((item) =>
+    item.model === "slow" && item.status === "error" && item.summary.includes("切换模型")));
+  assert.ok(history.some((item) =>
+    item.model === "cloud-backup" && item.status === "done" && item.actionId));
+  releaseSlow?.();
+});

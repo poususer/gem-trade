@@ -84,7 +84,10 @@ function syncPosition() {
   const top = Math.max(margin, Math.min(desiredTop, viewportHeight - margin - height));
   const rootStyle = root.value ? getComputedStyle(root.value) : null;
   const colors: Record<string, string> = {};
-  for (const name of ["--dropdown-line", "--dropdown-focus", "--dropdown-fg", "--dropdown-bg", "--dropdown-hover"]) {
+  for (const name of [
+    "--dropdown-line", "--dropdown-focus", "--dropdown-fg", "--dropdown-bg", "--dropdown-hover",
+    "--dropdown-input-bg", "--dropdown-input-fg",
+  ]) {
     const value = rootStyle?.getPropertyValue(name).trim();
     if (value) colors[name] = value;
   }

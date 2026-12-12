@@ -250,13 +250,13 @@ export function createLocalRoomSession(
     pushThought(thought);
   }
 
-  function cancelThought(kind: "inference" | "advisor") {
+  function cancelThought(kind: "inference" | "advisor", summary = "本次请求已取消。") {
     const pending = kind === "inference" ? inference : advisor;
     if (!pending) return;
     if (kind === "inference") inference = null;
     else advisor = null;
     pending.controller.abort();
-    finishThought(pending.thought, null, "本次请求已取消。");
+    finishThought(pending.thought, null, summary);
   }
 
   function cancelPendingAi() {
@@ -461,6 +461,38 @@ export function createLocalRoomSession(
     if (aiFault?.seatIndex === seatIdx) aiFault = null;
   }
 
+  function setSeatModel(m: Record<string, unknown>) {
+    if (!game || game.done) throw Error("当前没有进行中的对局");
+    if (m.seq !== game.seq) throw Error("操作已过期");
+    const seatIdx = Number(m.seat);
+    const seat = seats[seatIdx];
+    if (!seat || seat.kind !== "ai") throw Error("仅 AI 席位可切换模型");
+    const model = resolveModel(m.provider, m.model);
+    if (seat.profile?.provider === model.provider && seat.profile?.model === model.model) {
+      broadcast();
+      return;
+    }
+    const active = game.turn === seatIdx;
+    seat.name = aiSeatName(seats, seatIdx, model);
+    seat.profile = model;
+    if (active && inference?.seatIndex === seatIdx) {
+      clearTimeout(timer);
+      cancelThought("inference", "已切换模型，正在用新模型重新思考。");
+      aiFault = null;
+      if (model.provider === ruleBot.provider) playRuleTurn();
+      else runInference();
+      return;
+    }
+    if (active && aiFault?.seatIndex === seatIdx) {
+      clearTimeout(timer);
+      aiFault = null;
+      if (model.provider === ruleBot.provider) playRuleTurn();
+      else runInference();
+      return;
+    }
+    broadcast();
+  }
+
   function handleMessage(m: Record<string, unknown>) {
     const type = String(m.type ?? "");
     const actor = game ? hostViewSeat : 0;
@@ -496,6 +528,11 @@ export function createLocalRoomSession(
       plans = [];
       seats.forEach((s, idx) => s.kind === "human" && reclaimSeat(idx));
       broadcast();
+      return;
+    }
+
+    if (type === "set_seat_model") {
+      setSeatModel(m);
       return;
     }
 

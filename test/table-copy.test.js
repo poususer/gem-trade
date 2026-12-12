@@ -157,6 +157,7 @@ test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省�
     "./table-art": tableArt,
     "./audio": { playCue() {} },
     "./CardBackArt.vue": { __esModule: true, ...cardBack },
+    "./ThemeDropdown.vue": { __esModule: true, default: { props: ["label"], template: "<span />" } },
     "./PortraitCardFace.vue": { __esModule: true, default: { props: ["card"], template: "<span>{{ card.name }}</span>" } },
   });
   const card = { id: "public-card", name: "公开蓝宝石牌", bonus: 1, cost: [1], points: 1, tier: 0 };
@@ -168,7 +169,7 @@ test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省�
   const html = await renderToString(createSSRApp(RivalDetail, {
     rivals: [{ seat: 1, player }, { seat: 2, player }],
     activeSeat: 1, meScore: 2, seatName: (seat) => "对手" + seat,
-    seatStatus: () => "AI", gemImages: ["/gem.png"],
+    seatStatus: () => "AI", providers: {}, gemImages: ["/gem.png"],
   }));
   assert.match(html, /pt-rival__identity[^>]*><strong>对手1<\/strong>/);
   for (const text of ["公开蓝宝石牌", "明留宝石牌", "盲留", "琉璃大公夫人"]) {
@@ -181,7 +182,7 @@ test("对手详情保留公开牌、预留与贵族，隐藏盲留牌面并省�
 
   const detail = (seat, meSeat, thoughts, plan) => renderToString(createSSRApp(RivalDetail, {
     rivals: [{ seat: 1, player }], activeSeat: 1, meScore: 2, seatName: () => "席位",
-    seatStatus: () => "", gemImages: ["/gem.png"], seat, meSeat, thoughts, plan,
+    seatStatus: () => "", providers: {}, gemImages: ["/gem.png"], seat, meSeat, thoughts, plan,
   }));
   const decision = { id: "advisor", round: 1, kind: "advisor", model: "rule-bot", status: "done",
     thinking: "先补红晶", summary: "补齐缺口", actionLabel: "取红晶", plan: "守住贵族路线" };

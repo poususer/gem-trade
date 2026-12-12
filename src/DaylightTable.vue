@@ -22,7 +22,7 @@ import {
   sumCounts as sum,
   triggerDishLandingEffect,
 } from "./table-shared";
-import { colors, labels, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat } from "./types";
+import { colors, labels, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat, type SeatModelMessage } from "./types";
 import { REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim/types";
 import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
 import { StagedMarketTracker } from "./anim/queue";
@@ -97,7 +97,7 @@ const props = withDefaults(defineProps<{
 }>(), { animatePicks: true });
 const emit = defineEmits<{
   act: [action: Action, adviceId?: string];
-  send: [frame: RescueFrame | InterruptAiFrame];
+  send: [frame: RescueFrame | InterruptAiFrame | SeatModelMessage];
   "open-config": [];
   "toggle-muted": [];
   restart: [];
@@ -268,6 +268,13 @@ function interruptSeat(seat: number) {
   if (interruptTimer) clearTimeout(interruptTimer);
   interruptTimer = setTimeout(clearInterruptPending, 3000);
   emit("send", { type: "interrupt_ai", seat, seq: current.seq });
+}
+function changeSeatModel(seat: number, choice: ModelChoice) {
+  const current = game.value;
+  if (!props.online || !isHost.value || !current || current.done) return;
+  emit("send", {
+    type: "set_seat_model", seat, seq: current.seq, provider: choice.provider, model: choice.model,
+  });
 }
 watch([() => game.value?.gameId, () => game.value?.seq, () => props.online], clearInterruptPending);
 watch(
@@ -1575,6 +1582,7 @@ defineExpose({
       :seat-name="seatName"
       :seat-status="(s) => seatStatus(room.seats[s])"
       :room-seats="room.seats"
+      :providers="room.providers"
       :plans="room.plans"
       :ai-thoughts="room.aiThoughts"
       :can-interrupt="sheet?.kind === 'compare' && canInterruptSeat(sheet.seat)"
@@ -1589,6 +1597,7 @@ defineExpose({
       @select-seat="(seat) => (sheet = { kind: 'compare', seat })"
       @claim="(goal) => act(actionFor('goal', goal.id))"
       @interrupt="interruptSeat"
+      @change-model="changeSeatModel"
       @exit="emit('exit')"
       @restart="emit('restart')"
     />

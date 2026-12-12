@@ -9,7 +9,7 @@ test("席位详情把战略便签与思考记录放在牌面信息之后，默�
   const honors = source.indexOf('<section class="pt-rival__honors"');
   const thoughts = source.indexOf('<section v-if="showThoughts" class="pt-rival__thoughts"');
   assert.ok(honors >= 0 && thoughts > honors, "思考记录应位于贵族印章之后");
-  assert.match(source, /grid-template-areas: "summary summary" "bought reserve" "bought honors" "thoughts thoughts";/);
+  assert.match(source, /grid-template-areas: "summary summary" "model model" "bought reserve" "bought honors" "thoughts thoughts";/);
   assert.doesNotMatch(source, /\.ai-thought-list \{[^}]*overflow:\s*auto/s);
   assert.doesNotMatch(source, /\.ai-thought-text \{[^}]*overflow:\s*auto/s);
   assert.doesNotMatch(source, /\.ai-thought-text \{[^}]*max-height/s);
