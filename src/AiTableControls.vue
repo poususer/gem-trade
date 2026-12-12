@@ -118,7 +118,7 @@ function execute() {
 <template>
   <section v-if="human && !room.game?.done" ref="root" class="ai-table-controls" aria-label="AI 参谋与托管">
     <div class="ai-table-selects">
-      <ThemeDropdown label="模型" :placeholder="ruleLabel" :groups="groups"
+      <ThemeDropdown label="模型" searchable :placeholder="ruleLabel" :groups="groups"
         :value="engine ? `${engine.provider}:${engine.model}` : 'builtin'"
         :disabled="!canControl || human.away" @choose="choose" />
       <ThemeDropdown label="策略" :placeholder="strategyValue" :groups="strategyGroups"

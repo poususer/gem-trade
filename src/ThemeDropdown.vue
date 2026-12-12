@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import "./theme-dropdown.css";
+import { filterModelGroups, type ModelGroup } from "./model-search";
 
 const props = defineProps<{
   label: string;
   placeholder: string;
-  groups: { label?: string; options: { value: string; label: string; disabled?: boolean }[] }[];
+  groups: ModelGroup[];
+  searchable?: boolean;
   value?: string;
   selected?: string[];
   badge?: string;
@@ -18,6 +20,9 @@ const id = useId();
 const root = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
 const panel = ref<HTMLElement>();
+const search = ref<HTMLInputElement>();
+const query = ref("");
+const visibleGroups = computed(() => filterModelGroups(props.groups, query.value));
 const open = ref(false);
 const panelStyle = ref<Record<string, string>>({});
 const panelTarget = ref<string | HTMLElement>("body");
@@ -41,6 +46,7 @@ function hidePanel() {
 function close(restoreFocus = false) {
   hidePanel();
   open.value = false;
+  query.value = "";
   if (restoreFocus) trigger.value?.focus();
 }
 
@@ -114,10 +120,20 @@ async function togglePanel() {
     // Older browsers keep the panel in normal flow; fixed positioning still applies.
   }
   syncPosition();
+  search.value?.focus({ preventScroll: true });
   schedulePosition();
 }
 
 async function navigate(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  if (event.target === search.value) {
+    if (event.key === "Home" || event.key === "End") return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      panel.value?.querySelector<HTMLElement>(".theme-dropdown-option:is(button:enabled), .theme-dropdown-option input:enabled")?.click();
+      return;
+    }
+  }
   if (event.key === "Tab" && open.value) {
     requestAnimationFrame(() => {
       const active = document.activeElement;
@@ -169,6 +185,10 @@ function handleScroll(event: Event) {
 }
 
 watch(() => props.disabled, (disabled) => { if (disabled) close(); });
+watch(query, () => {
+  if (panel.value) panel.value.scrollTop = 0;
+  schedulePosition();
+}, { flush: "post" });
 onMounted(() => {
   document.addEventListener("click", closeOutside);
   window.addEventListener("scroll", handleScroll, true);
@@ -215,7 +235,11 @@ onBeforeUnmount(() => {
         <div v-if="$slots.leading" class="theme-dropdown-leading">
           <slot name="leading" />
         </div>
-        <div v-for="(group, index) in groups" :key="index" class="theme-dropdown-group">
+        <div v-if="searchable" class="theme-dropdown-search">
+          <input ref="search" v-model="query" type="search" autocomplete="off" spellcheck="false"
+            aria-label="搜索模型" placeholder="搜索模型名称" />
+        </div>
+        <div v-for="(group, index) in visibleGroups" :key="index" class="theme-dropdown-group">
           <p v-if="group.label" class="theme-dropdown-heading">{{ group.label }}</p>
           <template v-for="option in group.options" :key="option.value">
             <label v-if="selected" class="theme-dropdown-option">
@@ -237,7 +261,8 @@ onBeforeUnmount(() => {
             </button>
           </template>
         </div>
-        <slot name="empty" />
+        <p v-if="query.trim() && !visibleGroups.length" class="theme-dropdown-heading" role="status">没有匹配的模型</p>
+        <slot v-else name="empty" />
       </div>
     </Teleport>
   </div>

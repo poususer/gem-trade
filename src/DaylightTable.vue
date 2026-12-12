@@ -1186,6 +1186,7 @@ defineExpose({
               <button type="button" class="dl-primary" :disabled="rescueLocked" @click="rescue('retry')">{{ TABLE_COPY.rescue.retryModel }}</button>
               <ThemeDropdown
                 v-if="rescueOptions.length"
+                searchable
                 :value="rescueChoice"
                 :label="TABLE_COPY.rescue.healthyModelsAria"
                 :placeholder="TABLE_COPY.rescue.selectModel"

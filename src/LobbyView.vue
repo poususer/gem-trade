@@ -428,6 +428,7 @@ function commitRename(seatIndex: number) {
                 </span>
                 <ThemeDropdown
                   v-else
+                  searchable
                   class="splendor-model-select"
                   label="选择大模型"
                   placeholder="选择大模型"

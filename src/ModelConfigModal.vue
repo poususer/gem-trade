@@ -193,6 +193,7 @@ watch(() => props.open, (isOpen) => { if (isOpen) void loadConfig(); }, { immedi
             <div class="providerField">
               <span>生效模型</span>
               <ThemeDropdown
+                searchable
                 :label="providerTitles[id] + ' 生效模型'" placeholder="勾选模型"
                 :groups="modelGroups(config.providers[id], entry)" :selected="entry.models"
                 :disabled="busy" @toggle="toggleModel(entry, $event)"

@@ -101,7 +101,7 @@ async function save(test = false) {
         </div>
         <div class="providerField">
           <span>生效模型</span>
-          <ThemeDropdown label="生效模型" placeholder="勾选模型" :groups="groups" :selected="models"
+          <ThemeDropdown label="生效模型" searchable placeholder="勾选模型" :groups="groups" :selected="models"
             :disabled="busy" @toggle="toggle" />
           <div class="active-models">
             <button v-for="model in models" :key="model" type="button" :disabled="busy"

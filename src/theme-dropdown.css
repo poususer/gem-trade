@@ -90,6 +90,29 @@
 }
 
 .theme-dropdown-panel:popover-open { inset: auto; margin: 0; }
+.theme-dropdown-search {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  padding: 4px 0 6px;
+  background: var(--dropdown-bg);
+}
+.theme-dropdown-panel .theme-dropdown-search input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--dropdown-line);
+  border-radius: 4px;
+  background: #fffdf6;
+  color: var(--dropdown-fg);
+  font: 13px/1.3 "Microsoft YaHei", sans-serif;
+}
+.theme-dropdown-panel .theme-dropdown-search input:focus {
+  outline: 2px solid var(--dropdown-focus);
+  outline-offset: -2px;
+}
+.theme-dropdown-panel:has(.theme-dropdown-search) { scroll-padding-top: 42px; }
 .theme-dropdown-leading {
   margin-bottom: 4px;
   padding-bottom: 4px;
