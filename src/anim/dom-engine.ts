@@ -1,4 +1,5 @@
 import type { Card } from "../types";
+import { assetUrl } from "../asset-url";
 import { cardArtUrl, cardBackUrl, nobleArtUrl } from "../table-art";
 import { daylightPreset } from "./presets/daylight";
 import { galaPreset } from "./presets/gala";
@@ -222,7 +223,7 @@ function gemColorOf(piece: TransitionPiece): number {
 }
 
 function gemImage(color: number): string {
-  return `/gems/${GEM_SLUGS[clamp(Math.trunc(color) || 0, 0, GEM_SLUGS.length - 1)]}.png`;
+  return assetUrl(`/gems/${GEM_SLUGS[clamp(Math.trunc(color) || 0, 0, GEM_SLUGS.length - 1)]}.png`);
 }
 
 function tintOf(piece: TransitionPiece): string {

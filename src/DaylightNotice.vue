@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
+import { assetUrl } from "./asset-url";
 import type { ActiveNotice } from "./table-notices";
 import "./daylight-notice.css";
 
@@ -51,7 +52,7 @@ const sparks = Array.from({ length: 12 }, (_, index) => ({
             <path pathLength="1" d="M168 0L178 16L164 26L186 40L176 52L190 64" />
             <path pathLength="1" d="M178 16L204 12L216 0M186 40L214 44L232 64" />
           </svg>
-          <span class="ic"><img src="/gems/ruby.png" alt="" /></span>
+          <span class="ic"><img :src="assetUrl('/gems/ruby.png')" alt="" /></span>
           <div class="tx"><b>{{ notice.title }}</b><small v-if="notice.detail">{{ notice.detail }}</small></div>
           <span class="dm">
             <u v-for="index in 3" :key="index" aria-hidden="true"></u>
@@ -61,8 +62,8 @@ const sparks = Array.from({ length: 12 }, (_, index) => ({
         <div v-else class="tc-iris">
           <div class="in">
             <div class="gm">
-              <img :src="notice.gem || '/gems/emerald.png'" alt="" />
-              <img :src="notice.gem || '/gems/emerald.png'" alt="" />
+              <img :src="assetUrl(notice.gem || '/gems/emerald.png')" alt="" />
+              <img :src="assetUrl(notice.gem || '/gems/emerald.png')" alt="" />
             </div>
             <div class="tx">
               <b>{{ notice.title }}</b>

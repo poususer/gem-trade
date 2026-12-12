@@ -35,11 +35,14 @@ jobs:
       - name: Type check
         run: npx vue-tsc --noEmit
 
-      - name: Test
-        run: npm test
-
       - name: Build
         run: npm run build
+
+      - name: Build standalone HTML
+        run: npm run build:standalone
+
+      - name: Test
+        run: npm test
 
   secret-scan:
     name: Secret scan

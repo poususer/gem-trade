@@ -1,3 +1,5 @@
+import { assetUrl } from "../asset-url.ts";
+
 export const GEM_SLUGS = [
   "ruby",
   "sapphire",
@@ -67,7 +69,7 @@ export function normalizeGemColor(color: GemColor | string): GemColorIndex {
 }
 
 export function gemImagePath(color: GemColor | string): string {
-  return "/gems/" + GEM_SLUGS[normalizeGemColor(color)] + ".png";
+  return assetUrl("/gems/" + GEM_SLUGS[normalizeGemColor(color)] + ".png");
 }
 
 export type GemColor = (typeof GEM_SLUGS)[number] | number;

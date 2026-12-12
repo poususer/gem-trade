@@ -1,3 +1,4 @@
+import { assetUrl } from "./asset-url";
 import { gemCue, playCue, unlock } from "./audio";
 import { CARD_GLIDE_EASING } from "./motion";
 import type { Card, Player } from "./types";
@@ -5,7 +6,7 @@ import type { Card, Player } from "./types";
 export const GOLD = 5;
 export const GEM_TINTS = ["#e04b63", "#4a88e0", "#3fb98c", "#cfe0f4", "#b07ae0", "#f0c451"] as const;
 export const GEM_IMAGES = ["ruby", "sapphire", "emerald", "moonstone", "amethyst", "gold"].map(
-  (name) => `/gems/${name}.png`,
+  (name) => assetUrl(`/gems/${name}.png`),
 );
 
 export function sumCounts(counts: readonly number[]): number {

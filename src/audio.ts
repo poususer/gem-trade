@@ -408,8 +408,21 @@ function yieldIdle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 120));
 }
 
+function inlineSfxBase64(file: string): string | undefined {
+  const inline = (globalThis as { __INLINE_SFX__?: Record<string, string> }).__INLINE_SFX__;
+  return inline?.[file];
+}
+
+function decodeBase64ToBuffer(base64: string): ArrayBuffer {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+
 function startPreload(): void {
-  if (typeof fetch !== "function" || !ctx || preloadStarted) return;
+  const hasInline = Boolean((globalThis as { __INLINE_SFX__?: Record<string, string> }).__INLINE_SFX__);
+  if ((!hasInline && typeof fetch !== "function") || !ctx || preloadStarted) return;
   preloadStarted = true;
   const prioritySet = new Set(PRIORITY_FILES);
   const tier1 = [...PRIORITY_FILES];
@@ -441,11 +454,17 @@ function loadFile(file: string): Promise<AudioBuffer | undefined> {
   if (existing) return existing;
   const context = ctx;
   const task = (async (): Promise<AudioBuffer | undefined> => {
-    if (!context || typeof fetch !== "function") return undefined;
+    const inlineData = inlineSfxBase64(file);
+    if (!context || (!inlineData && typeof fetch !== "function")) return undefined;
     try {
-      const response = await fetch(soundFileUrl("final", file));
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.arrayBuffer();
+      let data: ArrayBuffer;
+      if (inlineData) {
+        data = decodeBase64ToBuffer(inlineData);
+      } else {
+        const response = await fetch(soundFileUrl("final", file));
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        data = await response.arrayBuffer();
+      }
       const decoded = await context.decodeAudioData(data);
       buffers.set(file, decoded);
       return decoded;

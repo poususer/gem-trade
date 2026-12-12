@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assetUrl } from "./asset-url";
 import { TABLE_COPY } from "./table-copy";
 const { guideGoal, guideTurnActions, guideTurnTitle } = TABLE_COPY.overlays;
 </script>
@@ -20,7 +21,7 @@ const { guideGoal, guideTurnActions, guideTurnTitle } = TABLE_COPY.overlays;
             <p>{{ body }}</p>
           </div>
           <div class="brass-guide-gems" aria-hidden="true">
-            <img v-for="(gem, index) in gems" :key="index" :src="'/gems/' + gem + '.png'" alt="" />
+            <img v-for="(gem, index) in gems" :key="index" :src="assetUrl('/gems/' + gem + '.png')" alt="" />
           </div>
         </article>
       </div>
