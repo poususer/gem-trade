@@ -21,13 +21,15 @@ const props = defineProps<{
   roomSeats: readonly Seat[];
   plans?: readonly string[];
   aiThoughts?: readonly AiThought[][];
+  canInterrupt?: boolean;
+  interrupting?: boolean;
   gemImages: readonly string[];
   canClaim: boolean;
   canRestart: boolean;
   isHost: boolean;
   reducedMotion: boolean;
 }>();
-const emit = defineEmits<{ close: []; selectSeat: [seat: number]; claim: [goal: Goal]; exit: []; restart: []; notice: [notice: TableNotice] }>();
+const emit = defineEmits<{ close: []; selectSeat: [seat: number]; claim: [goal: Goal]; exit: []; restart: []; interrupt: [seat: number]; notice: [notice: TableNotice] }>();
 const { overlays, buttons, results, rules } = TABLE_COPY;
 watch(() => props.sheet?.kind, (kind) => {
   if (kind === "results" && !props.isHost) emit("notice", TABLE_COPY.notices.waitHostRestart);
@@ -88,8 +90,11 @@ function monogram(seat: number) {
         :seat="roomSeats[sheet.seat]"
         :thoughts="aiThoughts?.[sheet.seat]"
         :plan="plans?.[sheet.seat]"
+        :can-interrupt="canInterrupt"
+        :interrupting="interrupting"
         :gem-images="gemImages"
         :reduced-motion="reducedMotion"
+        @interrupt="emit('interrupt', sheet.seat)"
       />
       <template v-else-if="sheet?.kind === 'noble'">
         <section class="brass-noble">

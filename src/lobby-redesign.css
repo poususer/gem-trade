@@ -1163,7 +1163,7 @@ body:has(.splendor-lobby) {
   color: #69466b;
 }
 
-.splendor-seat-type.provider-ollama {
+.splendor-seat-type.provider-local {
   border-color: #8ba497;
   background: #e3eee6;
   color: #315e4c;
@@ -1236,6 +1236,57 @@ body:has(.splendor-lobby) {
   border-color: #8ba998;
   background: #e1ede4;
   color: #315e4a;
+}
+
+.splendor-honor-badge.is-local {
+  border-color: #9e8ec0;
+  background: #ece6f6;
+  color: #4f3a75;
+}
+
+.splendor-seat-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.splendor-rename-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #8b775b;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.splendor-rename-btn:hover {
+  border-color: #c9b28a;
+  background: #f5ebd8;
+  color: #4d3a22;
+}
+
+.splendor-rename-form {
+  display: flex;
+  min-width: 0;
+}
+
+.splendor-rename-input {
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 7px;
+  border: 1px solid #8a9e8b;
+  border-radius: 5px;
+  background: #fffdf7;
+  color: #362a1d;
+  font: 700 0.86rem/1.2 inherit;
 }
 
 .splendor-presence-badge.is-online {
@@ -1635,6 +1686,18 @@ body:has(.splendor-lobby) {
   border-color: #9d997a;
   background:
     linear-gradient(135deg, #fffdf5, #e7e7d4);
+}
+
+.splendor-seat-ai-button.is-local-human {
+  grid-column: 1 / -1;
+  min-height: 40px;
+  border-color: #a698bf;
+  background: linear-gradient(135deg, #fbf9ff, #ebe4f5);
+}
+
+.splendor-seat-ai-button.is-local-human:hover:enabled {
+  border-color: #705b99;
+  background: linear-gradient(135deg, #ffffff, #efe8fa);
 }
 
 .splendor-seat-ai-button:hover:enabled {

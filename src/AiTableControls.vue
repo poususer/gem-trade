@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import { TABLE_COPY } from "./table-copy";
-import type { AiThought, ExternalProvider, ModelChoice, Room } from "./types";
+import { standaloneBuild, type AiThought, type ExternalProvider, type ModelChoice, type Room } from "./types";
 
 const props = withDefaults(defineProps<{
   room: Room;
@@ -10,7 +10,8 @@ const props = withDefaults(defineProps<{
   pending: boolean;
   requestingAdvice: boolean;
   layout?: "rail" | "menu";
-}>(), { layout: "rail" });
+  standalone?: boolean;
+}>(), { layout: "rail", standalone: false });
 const selected = defineModel<ModelChoice>();
 const strategy = defineModel<string>("strategy", { default: "均衡自适应" });
 const blockOpponents = defineModel<boolean>("blockOpponents", { default: false });
@@ -21,13 +22,16 @@ const emit = defineEmits<{
 }>();
 
 const ruleLabel = "规则 AI";
-const providers: { id: ExternalProvider; label: string }[] = [
+const providers: { id: ExternalProvider; label: string }[] = standaloneBuild ? [] : [
   { id: "bailian", label: "阿里云百炼" },
   { id: "ollama", label: "Docker Ollama" },
 ];
 const groups = computed(() => [
   { options: [{ value: "builtin", label: ruleLabel }] },
-  ...providers.flatMap(({ id, label }) => {
+  ...(props.standalone
+    ? [{ id: "bailian" as ExternalProvider, label: "自定义 API 模型" }]
+    : providers
+  ).flatMap(({ id, label }) => {
     const info = props.room.providers[id];
     if (!info?.available || !info.models.length) return [];
     return [{ label, options: info.models.map((model) => ({ value: `${id}:${model}`, label: model })) }];

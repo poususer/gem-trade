@@ -100,8 +100,9 @@ export function noticesForRoom(previous: Room | null, next: Room, resumed: boole
     if (before.players.every(({ score }) => score < 15) &&
         game.players.some(({ score }) => score >= 15)) messages.push(notices.finalRound);
   }
-  if (!game.done && !away && game.turn === next.me && (!sameGame || before.turn !== next.me)) {
-    messages.push(notices.turn(game.round));
+  const isHotseat = (next.localSeats?.length ?? 0) > 1;
+  if (!game.done && !away && game.turn === next.me && (!sameGame || before.turn !== next.me || previous?.me !== next.me)) {
+    messages.push(isHotseat ? notices.hotseatTurn(formatSeatName(currentSeat), game.round) : notices.turn(game.round));
   }
   if (!game.done && !away && game.turn === next.me && game.phase === "return" &&
       (!sameGame || before.phase !== "return" || before.turn !== next.me)) {

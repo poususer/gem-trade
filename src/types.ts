@@ -163,6 +163,7 @@ export type Seat =
       name: string;
       online: boolean;
       isHost: boolean;
+      local?: boolean;
       offlinePolicy: OfflinePolicy;
       strategy: string;
       blockOpponents: boolean;
@@ -190,13 +191,14 @@ export interface Room {
   code: string;
   host: number;
   me: number;
+  localSeats?: number[];
   busy: boolean;
   hostTransfer: { pending: boolean; deadlineAt: number; fromSeat: number } | null;
   hostNotice: string;
   aiFault: AiFault | null;
   waitingSeat: number | null;
   rescueModels: ModelChoice[];
-  providers: Record<ModelProvider, SeatProviderInfo>;
+  providers: Partial<Record<ModelProvider, SeatProviderInfo>>;
   strategies: string[];
   seats: Seat[];
   game: Game | null;
@@ -213,7 +215,13 @@ export const arts = [
   "amber",
 ];
 export const tiers = ["工坊", "工艺", "珍品"];
-export const labels: Record<string, string> = {
+declare const __STANDALONE__: boolean;
+export const standaloneBuild = typeof __STANDALONE__ !== "undefined" && __STANDALONE__;
+export const labels: Record<string, string> = standaloneBuild ? {
+  bailian: "自定义 API",
+  builtin: "内置规则 AI",
+  "": "等待真人",
+} : {
   ollama: "Docker Ollama",
   bailian: "百炼 API",
   builtin: "内置规则 AI",

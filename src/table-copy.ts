@@ -1,4 +1,4 @@
-import { colors, type Card, type Seat } from "./types";
+import { colors, standaloneBuild, type Card, type ReserveCard, type Seat } from "./types";
 
 /**
  * 横竖双模牌桌共用的文案表与格式化函数。
@@ -70,7 +70,7 @@ export const TABLE_COPY = {
     menuAria: "牌桌菜单",
   },
   host: {
-    controlsTitle: "房主控制",
+    controlsTitle: standaloneBuild ? "对局控制" : "房主控制",
     restartTitle: "保留当前四席配置，立刻重开一局",
     endTitle: "按当前声望提前结束并结算",
     confirmRestart: "确认重开新局？",
@@ -120,6 +120,7 @@ export const TABLE_COPY = {
   },
   notices: {
     turn: (round: number) => turnNotice("轮到你了", `ROUND ${String(round).padStart(2, "0")} · 第 ${round} 轮`, "YOUR TURN"),
+    hotseatTurn: (name: string, round: number) => turnNotice(`轮到 ${name} 了`, `ROUND ${String(round).padStart(2, "0")} · 同屏热座`, "PASS & PLAY"),
     noble: (seat: string, noble: string) => turnNotice("贵族来访 +3 声望", `${noble} · ${seat}`, "NOBLE VISIT"),
     finalRound: turnNotice("最后一轮", "已有席位达到 15 声望 · 完成本轮后结算", "FINAL ROUND"),
     back: turnNotice("已收回席位", "由你继续操作", "SEAT RECLAIMED"),
@@ -154,7 +155,7 @@ export const TABLE_COPY = {
     mute: (muted: boolean) => hintNotice(muted ? "已开启静音" : "已关闭静音"),
     away: hintNotice("已交给 AI 托管"),
     restarted: hintNotice("已重开新局"),
-    reopenedLobby: hintNotice("已回到候场", "房主可开始新局"),
+    reopenedLobby: standaloneBuild ? hintNotice("已返回单机工坊") : hintNotice("已回到候场", "房主可开始新局"),
     hostHandoff: (notice: string) => hintNotice(notice, "房主交接"),
     hostTransfer: (seconds: number) => warning("房主暂时离线", `${Math.max(0, seconds)} 秒后自动移交房主`),
   },
@@ -233,6 +234,9 @@ export const TABLE_COPY = {
     mobileTopBonus: (color: number, count: number) => `最强折扣：${colors[color]} ${count}`,
     mobileNoBonus: "暂无折扣",
     mobileReserve: (count: number) => `预留 ${count}/3`,
+    interruptAria: "打断思考并改由规则 AI 行动",
+    interruptTitle: "打断当前模型思考，立即改由规则 AI 替代行动",
+    interruptModalLabel: "打断并改由规则 AI",
   },
   rivalModal: {
     tabsAria: "切换席位",
@@ -444,7 +448,10 @@ export function formatMarketCardTitle(card: Card, affordable: boolean): string {
   return affordable ? "绿光牌：现在就能买" : `${formatCardShortName(card)} · 点击检视`;
 }
 
-export function formatReserveCardTitle(card: Card, affordable: boolean): string {
+export function formatReserveCardTitle(card: ReserveCard, affordable: boolean): string {
+  if (card.blind) {
+    return affordable ? "绿光盲留牌：悬停翻看，现在就能买" : "盲留发展牌 · 悬停翻看 / 点击检视";
+  }
   return affordable ? "绿光预留牌：现在就能买" : formatCardShortName(card);
 }
 

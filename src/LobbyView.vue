@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
-import type { ExternalProvider, ModelProvider, Room, Seat, SeatStrategyMessage } from "./types";
+import { standaloneBuild, type ExternalProvider, type ModelProvider, type Room, type Seat, type SeatStrategyMessage } from "./types";
 import "./lobby-redesign.css";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   room: Room;
   isHost: boolean;
   canConfigure: boolean;
   online: boolean;
   starting: boolean;
   copyHint: string;
-}>();
+  standalone?: boolean;
+}>(), { standalone: false });
 
 const emit = defineEmits<{
   copy: [];
@@ -22,13 +23,17 @@ const emit = defineEmits<{
   start: [expectedEmptySeats: number[]];
 }>();
 
-const providerLabels: Record<ModelProvider, string> = {
-  bailian: "百炼",
-  ollama: "Ollama",
+const providerLabels = computed<Partial<Record<ModelProvider, string>>>(() => ({
+  bailian: props.standalone ? "自定义 API" : "百炼",
+  ...(standaloneBuild ? {} : { ollama: "Ollama" }),
   builtin: "规则 AI",
-};
-const externalProviders: ExternalProvider[] = ["bailian", "ollama"];
+}));
+const externalProviders = computed<ExternalProvider[]>(() =>
+  standaloneBuild || props.standalone ? ["bailian"] : ["bailian", "ollama"],
+);
 const seatMenu = ref<number | null>(null);
+const editingSeat = ref<number | null>(null);
+const editingName = ref("");
 
 const canEdit = computed(
   () => props.isHost && props.online && !props.starting,
@@ -51,8 +56,9 @@ const copyLabel = computed(() =>
 const emptyModelHint = computed(() => {
   const choice = defaultModelChoice();
   if (choice) {
-    return `默认 ${providerLabels[choice.provider]} · ${choice.model}`;
+    return `默认 ${providerLabels.value[choice.provider]} · ${choice.model}`;
   }
+  if (standaloneBuild || props.standalone) return "填写 API Key 启用大模型（规则 AI 随时可用）";
   return props.canConfigure
     ? "点击配置百炼 / Ollama（规则 AI 随时可用）"
     : "需宿主机配置 · 规则 AI 随时可用";
@@ -79,7 +85,7 @@ onUnmounted(() =>
 );
 
 function defaultModelChoice() {
-  for (const provider of externalProviders) {
+  for (const provider of externalProviders.value) {
     const info = props.room.providers[provider];
     const model = info?.model || info?.models.find(Boolean);
     if (info?.available && model) return { provider, model };
@@ -87,14 +93,14 @@ function defaultModelChoice() {
   return null;
 }
 
-const modelGroups = computed(() => externalProviders.map((provider) => {
+const modelGroups = computed(() => externalProviders.value.map((provider) => {
   const info = props.room.providers[provider];
   const models = new Set(info?.models ?? []);
   for (const seat of props.room.seats) {
     if (seat.kind === "ai" && seat.provider === provider) models.add(seat.model);
   }
   return {
-    label: `${providerLabels[provider]}${info?.available ? "" : " · 未连接"}`,
+    label: `${providerLabels.value[provider]}${info?.available ? "" : " · 未连接"}`,
     options: [...models].map((model) => ({
       value: `${provider}::${model}`,
       label: model,
@@ -149,7 +155,7 @@ function addModelAi(seatIndex: number) {
 
 function changeSeatModel(seat: Seat, value: string) {
   if (!canEdit.value || seat.kind !== "ai" || modelValue(seat) === value) return;
-  for (const provider of externalProviders) {
+  for (const provider of externalProviders.value) {
     const prefix = `${provider}::`;
     if (!value.startsWith(prefix)) continue;
     const model = value.slice(prefix.length);
@@ -168,7 +174,9 @@ function switchSeatEngine(seat: Extract<Seat, { kind: "ai" }>, mode: "builtin" |
     if (seat.provider !== "builtin") assignAi(seat.seatIndex, "builtin", "rule-bot");
     return;
   }
-  const choice = seatModelMemory.get(seat.seatIndex) ?? defaultModelChoice();
+  const saved = seatModelMemory.get(seat.seatIndex);
+  const info = saved && props.room.providers[saved.provider];
+  const choice = saved && info?.available && info.models.includes(saved.model) ? saved : defaultModelChoice();
   if (!choice) {
     emit("open-config", "need-model");
     return;
@@ -192,6 +200,9 @@ function toggleSeatMenu(seatIndex: number) {
 }
 
 function offlineSummary(seat: Extract<Seat, { kind: "human" }>): string {
+  if (props.standalone || seat.local) {
+    return "同屏本地真人 · 轮到自己时在当前屏幕操作";
+  }
   if (seat.offlinePolicy.mode === "wait") {
     return seat.online ? "断线后保留席位，等待重连" : "等待玩家重新连接";
   }
@@ -199,45 +210,77 @@ function offlineSummary(seat: Extract<Seat, { kind: "human" }>): string {
 }
 
 function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
+  if (props.standalone || seat.local) return "已就绪";
   if (!seat.online) return "离线";
   return seat.away ? "暂离" : "在线";
+}
+
+function canRenameHuman(seat: Extract<Seat, { kind: "human" }>): boolean {
+  return canEdit.value && (seat.local === true || (props.standalone && seat.isHost));
+}
+
+function startRename(seat: Extract<Seat, { kind: "human" }>) {
+  if (!canRenameHuman(seat)) return;
+  editingSeat.value = seat.seatIndex;
+  editingName.value = seat.name;
+}
+
+function commitRename(seatIndex: number) {
+  if (editingSeat.value !== seatIndex) return;
+  const trimmed = editingName.value.trim();
+  editingSeat.value = null;
+  if (!trimmed) return;
+  emit("send", { type: "rename_local_human", seatIndex, name: trimmed });
 }
 </script>
 
 <template>
   <main class="lobbyStage splendor-lobby">
-    <section class="splendor-room-bar" aria-label="候场厅房间信息">
+    <section class="splendor-room-bar" :aria-label="standalone ? '本地开局信息' : '候场厅房间信息'">
       <div class="splendor-room-heading">
         <span class="splendor-room-kicker">
           <i aria-hidden="true"></i>
-          候场雅厅
+          {{ standalone ? "单机工坊" : "候场雅厅" }}
         </span>
-        <div class="splendor-room-code">
+        <div v-if="!standalone" class="splendor-room-code">
           <span>房间号</span>
           <code>{{ room.code }}</code>
         </div>
         <span class="splendor-room-note">
-          {{ isHost ? "房主 · 可直接安排四席" : "已入席 · 等待房主开局" }}
+          {{ standalone
+            ? "离线可玩规则 AI · 支持同屏热座与自填模型 API Key"
+            : isHost ? "房主 · 可直接安排四席" : "已入席 · 等待房主开局" }}
         </span>
       </div>
 
       <div class="splendor-room-actions">
         <button
+          v-if="standalone"
           type="button"
           class="splendor-copy-action"
-          :class="{ copied: copyHint.includes('已复制') }"
-          @click="emit('copy')"
+          @click="emit('open-config')"
         >
-          <span aria-hidden="true">{{ copyHint.includes("已复制") ? "✓" : "◇" }}</span>
-          {{ copyLabel }}
+          <span aria-hidden="true">◈</span>
+          配置模型 API Key
         </button>
-        <button
-          type="button"
-          class="splendor-exit-action"
-          @click="emit('exit')"
-        >
-          离开房间
-        </button>
+        <template v-else>
+          <button
+            type="button"
+            class="splendor-copy-action"
+            :class="{ copied: copyHint.includes('已复制') }"
+            @click="emit('copy')"
+          >
+            <span aria-hidden="true">{{ copyHint.includes("已复制") ? "✓" : "◇" }}</span>
+            {{ copyLabel }}
+          </button>
+          <button
+            type="button"
+            class="splendor-exit-action"
+            @click="emit('exit')"
+          >
+            离开房间
+          </button>
+        </template>
       </div>
 
     </section>
@@ -265,7 +308,7 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
             <span class="splendor-empty-sigil" aria-hidden="true">◇</span>
             <div class="splendor-empty-title">
               <h2>虚位以待</h2>
-              <p>让一位 AI 即刻入座，或邀请好友同桌。</p>
+              <p>{{ standalone ? "添加 AI 对手，或加入同屏本地真人一起玩。" : "让一位 AI 即刻入座，添加同屏真人，或邀请好友同桌。" }}</p>
             </div>
 
             <div v-if="isHost" class="splendor-empty-actions">
@@ -294,12 +337,25 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
                   <small>{{ emptyModelHint }}</small>
                 </span>
               </button>
+              <button
+                type="button"
+                class="splendor-seat-ai-button is-local-human"
+                :disabled="!canEdit"
+                title="在同一屏幕上轮流操作的本地真人玩家"
+                @click="emit('send', { type: 'add_local_human', seatIndex: seat.seatIndex })"
+              >
+                <span class="splendor-action-glyph" aria-hidden="true">♟</span>
+                <span>
+                  <strong>+ 同屏真人</strong>
+                  <small>本地轮流操作</small>
+                </span>
+              </button>
             </div>
             <p v-else class="splendor-empty-wait">
               等待玩家或房主安排席位
             </p>
 
-            <p v-if="isHost" class="splendor-empty-invite">
+            <p v-if="isHost && !standalone" class="splendor-empty-invite">
               <span aria-hidden="true">↗</span>
               或复制链接邀真人入座
             </p>
@@ -318,7 +374,7 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
                 <span
                   v-if="seat.provider !== 'builtin'"
                   class="splendor-seat-type"
-                  :class="`provider-${seat.provider}`"
+                  :class="seat.provider === 'bailian' ? 'provider-bailian' : 'provider-local'"
                 >
                   {{ seat.model }}
                 </span>
@@ -426,10 +482,37 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
               {{ firstCharacter(seat.name) }}
             </span>
             <div class="splendor-seat-identity">
-              <h2 :title="seat.name">{{ seat.name }}</h2>
+              <form
+                v-if="editingSeat === seat.seatIndex"
+                class="splendor-rename-form"
+                @submit.prevent="commitRename(seat.seatIndex)"
+              >
+                <input
+                  v-model="editingName"
+                  class="splendor-rename-input"
+                  maxlength="16"
+                  aria-label="修改玩家昵称"
+                  @blur="commitRename(seat.seatIndex)"
+                  @keydown.esc.stop.prevent="editingSeat = null"
+                />
+              </form>
+              <div v-else class="splendor-seat-name-row">
+                <h2 :title="seat.name">{{ seat.name }}</h2>
+                <button
+                  v-if="canRenameHuman(seat)"
+                  type="button"
+                  class="splendor-rename-btn"
+                  title="修改昵称"
+                  aria-label="修改昵称"
+                  @click="startRename(seat)"
+                >✎</button>
+              </div>
               <div class="splendor-seat-badges">
-                <span v-if="seat.isHost" class="splendor-honor-badge is-host">
+                <span v-if="seat.isHost && !standalone" class="splendor-honor-badge is-host">
                   房主
+                </span>
+                <span v-if="seat.local" class="splendor-honor-badge is-local">
+                  同屏
                 </span>
                 <span
                   v-if="seat.seatIndex === room.me"
@@ -447,7 +530,18 @@ function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
               </div>
             </div>
 
-            <div v-if="isHost" class="splendor-seat-menu-wrap">
+            <button
+              v-if="isHost && seat.local"
+              type="button"
+              class="splendor-remove-ai"
+              :disabled="!canEdit"
+              :aria-label="`移出第 ${seat.seatIndex + 1} 席同屏真人`"
+              title="移出同屏真人"
+              @click="emit('send', { type: 'clear_local_human', seatIndex: seat.seatIndex })"
+            >
+              ×
+            </button>
+            <div v-else-if="isHost && !standalone" class="splendor-seat-menu-wrap">
               <button
                 type="button"
                 class="splendor-seat-menu-trigger"

@@ -12,7 +12,7 @@ import {
   formatPrestigeGap,
   formatVisibleReserveTitle,
 } from "./table-copy";
-import { colors, type AiThought, type Card, type Player, type Seat } from "./types";
+import { colors, type AiThought, type Card, type Player, type ReserveCard, type Seat } from "./types";
 
 type MatPlayer = Player & { boughtCards?: Card[] };
 type ReserveView = Partial<Card> & {
@@ -24,7 +24,7 @@ type ReserveView = Partial<Card> & {
 type ShownReserve = Card | ReserveView | null;
 type ReserveSlotView = {
   slot: number;
-  visible: Card | null;
+  visible: ReserveCard | null;
   hidden: ReserveView | null;
   tier: number;
 };
@@ -39,9 +39,20 @@ const props = defineProps<{
   seat?: Seat;
   thoughts?: readonly AiThought[];
   plan?: string;
+  canInterrupt?: boolean;
+  interrupting?: boolean;
   gemImages: readonly string[];
   reducedMotion?: boolean;
 }>();
+
+const emit = defineEmits<{
+  interrupt: [];
+}>();
+
+function handleInterrupt() {
+  if (!props.canInterrupt || props.interrupting) return;
+  emit("interrupt");
+}
 
 const GOLD = 5;
 const COLOR_ORDER = [0, 1, 2, 3, 4] as const;
@@ -106,6 +117,7 @@ function toggleThought(thought: AiThought) {
 
 function thoughtResult(thought: AiThought) {
   if (thought.status === "streaming") return "思考中…";
+  if (thought.status === "error" && thought.summary.includes("打断")) return "已打断";
   return thought.actionLabel || (thought.status === "error" ? "决策失败" : "已记录");
 }
 
@@ -283,6 +295,27 @@ function boughtCardTitle(card: Card) {
             >
               <template v-if="slotView.visible">
                 <div
+                  v-if="slotView.visible.blind"
+                  class="pt-rival__reserve-face is-blind-peek"
+                  :class="{ 'is-reduced': reducedMotion }"
+                  tabindex="0"
+                  title="盲留发展牌 · 悬停翻看"
+                >
+                  <span class="pt-rival__blind-flip">
+                    <span class="pt-rival__blind-flip-front">
+                      <CardBackArt :tier="slotView.tier" />
+                      <span class="pt-rival__blind-tier">{{ GRADES[slotView.tier] }}</span>
+                    </span>
+                    <span class="pt-rival__blind-flip-back">
+                      <PortraitCardFace
+                        :card="slotView.visible"
+                        :gem-images="gemImages"
+                      />
+                    </span>
+                  </span>
+                </div>
+                <div
+                  v-else
                   class="pt-rival__reserve-face"
                   :title="visibleReserveTitle(slotView.visible)"
                 >
@@ -291,7 +324,9 @@ function boughtCardTitle(card: Card) {
                     :gem-images="gemImages"
                   />
                 </div>
-                <span class="pt-rival__reserve-tag">{{ TABLE_COPY.rivalModal.visibleTag }}</span>
+                <span class="pt-rival__reserve-tag" :class="{ 'is-blind': slotView.visible.blind }">
+                  {{ slotView.visible.blind ? TABLE_COPY.rivalModal.blindTag : TABLE_COPY.rivalModal.visibleTag }}
+                </span>
               </template>
               <template v-else-if="slotView.hidden">
                 <span class="pt-rival__blind-card">
@@ -355,6 +390,19 @@ function boughtCardTitle(card: Card) {
                 </span>
                 <span class="ai-thought-result">{{ thoughtResult(thought) }}</span>
                 <span v-if="thought.status === 'streaming'" class="ai-thought-badge" role="status">思考中</span>
+                <span
+                  v-if="thought.status === 'streaming' && canInterrupt"
+                  role="button"
+                  tabindex="0"
+                  class="ai-thought-interrupt"
+                  :class="{ 'is-busy': interrupting }"
+                  :aria-disabled="interrupting || undefined"
+                  :aria-label="TABLE_COPY.seatTray.interruptAria"
+                  :title="TABLE_COPY.seatTray.interruptTitle"
+                  @click.stop="handleInterrupt"
+                  @keydown.enter.stop.prevent="handleInterrupt"
+                  @keydown.space.stop.prevent="handleInterrupt"
+                ><i class="ai-thought-interrupt-sq" aria-hidden="true"></i>{{ TABLE_COPY.seatTray.interruptModalLabel }}</span>
                 <span v-if="thought.plan" class="ai-thought-plan-preview">便签：{{ thought.plan }}</span>
                 <span class="ai-thought-chevron" aria-hidden="true"></span>
               </button>
@@ -475,6 +523,36 @@ function boughtCardTitle(card: Card) {
 }
 .ai-thought-entry.is-open .ai-thought-chevron { transform: rotate(225deg) translateY(-1px); }
 .ai-thought-badge { color: #79541a; white-space: nowrap; }
+.ai-thought-interrupt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 7px;
+  border-radius: 999px;
+  background: #8f2d27;
+  color: #fff6ed;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: inset 0 1px #ffffff33, 0 1px 3px #00000033;
+  cursor: pointer;
+  transition: background .14s ease, transform .12s ease;
+}
+.ai-thought-interrupt:hover,
+.ai-thought-interrupt:focus-visible {
+  background: #b9362f;
+  outline: none;
+}
+.ai-thought-interrupt:active { transform: scale(.96); }
+.ai-thought-interrupt.is-busy { opacity: .55; pointer-events: none; }
+.ai-thought-interrupt-sq {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: currentColor;
+}
 .ai-thought-body { padding: 0 12px 10px; border-top: 1px solid #ac853e66; }
 .ai-thought-meta {
   display: flex;
@@ -664,6 +742,49 @@ function boughtCardTitle(card: Card) {
   background: #2f251c;
   box-shadow: 0 6px 10px #0008;
   overflow: hidden;
+}
+.pt-rival__reserve-face.is-blind-peek {
+  overflow: visible;
+  perspective: 720px;
+  cursor: pointer;
+}
+.pt-rival__blind-flip {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  transform-style: preserve-3d;
+  transition: transform .34s cubic-bezier(0.22, 0.78, 0.25, 1);
+}
+.pt-rival__reserve-face.is-blind-peek:hover .pt-rival__blind-flip,
+.pt-rival__reserve-face.is-blind-peek:focus-visible .pt-rival__blind-flip {
+  transform: rotateY(180deg);
+}
+.pt-rival__blind-flip-front,
+.pt-rival__blind-flip-back {
+  position: absolute;
+  inset: 0;
+  display: block;
+  border-radius: inherit;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.pt-rival__blind-flip-back {
+  transform: rotateY(180deg);
+}
+.pt-rival__reserve-face.is-blind-peek.is-reduced .pt-rival__blind-flip,
+.pt-rival__reserve-face.is-reduced .pt-rival__blind-flip-back {
+  transform: none;
+  transition: none;
+}
+.pt-rival__reserve-face.is-reduced .pt-rival__blind-flip-back {
+  opacity: 0;
+  transition: opacity .16s ease;
+}
+.pt-rival__reserve-face.is-reduced:is(:hover, :focus-visible) .pt-rival__blind-flip-back {
+  opacity: 1;
 }
 .pt-rival__reserve-tag {
   padding: 0 6px;

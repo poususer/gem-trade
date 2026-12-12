@@ -222,9 +222,11 @@ function visibleThought({ privateThinking, ...thought }, me) {
 }
 
 function pushThought(r, thought, delta = "") {
-  r.seats.forEach(({ ws }, me) => {
-    const visible = visibleThought(thought, me);
-    if (!ws || !visible || (delta && !visible.thinking)) return;
+  r.seats.forEach(({ ws }, seatIdx) => {
+    if (!ws) return;
+    const viewMe = viewSeat(r, seatIdx);
+    const visible = visibleThought(thought, viewMe);
+    if (!visible || (delta && !visible.thinking)) return;
     const { thinking, ...fields } = visible;
     send(ws, { event: "ai_thought_delta", gameId: r.game.gameId, ...fields, delta });
   });
@@ -321,28 +323,76 @@ const ruleReasons = {
   pass: "当前没有可用的拿取、购买或预留动作。",
 };
 
+function localOwner(r) {
+  return r.game ? r.localOwner : r.host;
+}
+
+function viewSeat(r, seatIndex) {
+  return r.game && seatIndex === localOwner(r) ? r.hostViewSeat : seatIndex;
+}
+
+function isLocalSeat(r, seatIndex) {
+  return seatIndex === localOwner(r) || r.seats[seatIndex]?.local === true;
+}
+
+function localHumanSeats(r) {
+  return r.seats.flatMap((seat, index) =>
+    seat.kind === "human" && isLocalSeat(r, index) ? [index] : [],
+  );
+}
+
+function seatOnline(r, seat) {
+  return Boolean(seat.local ? r.seats[localOwner(r)]?.ws : seat.ws);
+}
+
+function syncHostViewSeat(r) {
+  if (!r.game) {
+    r.hostViewSeat = localOwner(r);
+    return;
+  }
+  const turn = r.game.turn;
+  if (r.seats[turn]?.kind === "human" && isLocalSeat(r, turn)) {
+    r.hostViewSeat = turn;
+  } else if (
+    !Number.isInteger(r.hostViewSeat) ||
+    !isLocalSeat(r, r.hostViewSeat) ||
+    r.seats[r.hostViewSeat]?.kind !== "human"
+  ) {
+    r.hostViewSeat = localOwner(r);
+  }
+}
+
 function openGame(r) {
+  r.localOwner = localOwner(r);
   r.game = createGame();
   r.aiThoughts = r.seats.map(() => []);
   r.plans = r.seats.map(() => ({ plan: "", private: false }));
+  r.hostViewSeat = r.localOwner;
+  syncHostViewSeat(r);
 }
 
 function broadcast(r, onlySeat) {
+  syncHostViewSeat(r);
   const providers = getProvidersView();
   const providersJson = JSON.stringify(providers);
   const rescueModels = r.aiFault ? getRescueModels() : [];
   const seats = r.seats.map((seat, seatIndex) => seatView(r, seat, seatIndex));
+  const localSeats = localHumanSeats(r);
+  const targetWsSeat = onlySeat !== undefined && isLocalSeat(r, onlySeat) ? localOwner(r) : onlySeat;
   const inviteOrigin = resolveInviteOrigin({
     port: server.listening ? server.address()?.port : port,
   });
-  r.seats.forEach((s, me) => {
-    if (onlySeat !== undefined && onlySeat !== me) return;
+  r.seats.forEach((s, seatIdx) => {
+    if (targetWsSeat !== undefined && targetWsSeat !== seatIdx) return;
     const ws = s.ws;
     if (!ws || ws.readyState !== 1) return;
+    const me = viewSeat(r, seatIdx);
+    const myLocalSeats = seatIdx === localOwner(r) ? localSeats : [seatIdx];
 
     if (ws.compact) {
-      const sync = (ws.sync ??= { gameId: null, providersJson: "", lastSeq: -1, lastLogSeq: 0 });
+      const sync = (ws.sync ??= { gameId: null, providersJson: "", lastSeq: -1, lastLogSeq: 0, lastMe: -1 });
       const sameGame = Boolean(r.game && sync.gameId === r.game.gameId);
+      const samePerspective = sameGame && sync.lastMe === me;
       const sendProviders = sync.providersJson !== providersJson;
       const gameView = r.game ? view(r.game, me, sameGame ? sync.lastSeq : -1) : null;
       let logDelta;
@@ -358,6 +408,7 @@ function broadcast(r, onlySeat) {
         code: r.code,
         inviteOrigin,
         me,
+        localSeats: myLocalSeats,
         host: r.host,
         busy: Boolean(r.inference),
         hostTransfer: r.hostTransfer,
@@ -372,13 +423,14 @@ function broadcast(r, onlySeat) {
         plans: r.game && r.plans
           ? r.plans.map((entry, seat) => entry && (seat === me || !entry.private) ? entry.plan : "")
           : [],
-        ...(!sameGame ? {
+        ...(!samePerspective ? {
           aiThoughts: r.game ? r.aiThoughts.map((history) =>
             history.map((thought) => visibleThought(thought, me)).filter(Boolean)) : [],
         } : {}),
       };
       send(ws, frame);
       sync.providersJson = providersJson;
+      sync.lastMe = me;
       if (r.game) {
         sync.gameId = r.game.gameId;
         sync.lastSeq = r.game.seq;
@@ -396,6 +448,7 @@ function broadcast(r, onlySeat) {
       code: r.code,
       inviteOrigin,
       me,
+      localSeats: myLocalSeats,
       host: r.host,
       busy: Boolean(r.inference),
       hostTransfer: r.hostTransfer,
@@ -422,7 +475,10 @@ function seatView(r, seat, seatIndex) {
     return { seatIndex, kind, ready: true, ...profile, name: seat.name || profile.model, ...seatStrategy(seat) };
   if (kind === "human")
     return {
-      seatIndex, kind, name: seat.name, online: Boolean(seat.ws), isHost: r.host === seatIndex,
+      seatIndex, kind, name: seat.name,
+      online: seatOnline(r, seat),
+      isHost: r.host === seatIndex,
+      ...(seat.local ? { local: true } : {}),
       offlinePolicy: profile ? { mode: "ai", ...ruleBot } : { mode: "wait" },
       ...seatStrategy(seat),
       ...(r.game ? { away: seat.away, ...(seat.away ? { awayModel: seat.awayProfile ?? ruleBot } : {}) } : {}),
@@ -440,7 +496,7 @@ function clearHostTransfer(r) {
 
 function handOffHost(r) {
   clearHostTransfer(r);
-  const next = r.seats.findIndex((s) => s.kind === "human" && s.ws?.readyState === 1);
+  const next = r.seats.findIndex((s) => s.kind === "human" && !s.local && s.ws?.readyState === 1);
   r.hostGraceExpired = next < 0;
   if (next >= 0) {
     r.host = next;
@@ -461,7 +517,8 @@ function scheduleHostTransfer(r) {
 function waitingSeat(r) {
   if (!r.game || r.game.done || r.aiFault || r.inference) return null;
   const s = r.seats[r.game.turn];
-  return s.kind === "human" && !s.ws && !s.profile ? r.game.turn : null;
+  const connected = seatOnline(r, s);
+  return s.kind === "human" && !connected && !s.profile ? r.game.turn : null;
 }
 
 function playRuleTurn(r) {
@@ -556,7 +613,12 @@ function adviseTurn(r, seat, m) {
   };
   const availableActions = actions(game);
   const thought = beginThought(r, "advisor", model.model);
-  const advisor = { seatIndex: seat, thought, controller: new AbortController() };
+  const advisor = {
+    seatIndex: seat,
+    thought,
+    options: { strategy: profile.strategy, blockOpponents: profile.blockOpponents },
+    controller: new AbortController(),
+  };
   r.advisor = advisor;
   decide(
     game, seat, { ...profile, myPlan: r.plans?.[seat]?.plan ?? "" },
@@ -606,7 +668,8 @@ function tick(r) {
   const s = r.seats[r.game.turn];
   if (s.kind === "human") {
     if (!s.away) {
-      if (s.ws || !s.profile) return;
+      const connected = seatOnline(r, s);
+      if (connected || !s.profile) return;
       const wait = s.deadline - Date.now();
       if (wait > 0) {
         r.timer = setTimeout(() => tick(r), wait);
@@ -647,6 +710,42 @@ function cancelPendingAi(r) {
   cancelThought(r, "inference");
   cancelThought(r, "advisor");
   r.aiFault = null;
+}
+
+function interruptAi(r, i, m) {
+  if (!r.game || r.game.done || m.seq !== r.game.seq || !Number.isInteger(m.seat))
+    throw Error("当前席位未在思考，或操作已过期");
+
+  if (r.inference && r.inference.seatIndex === m.seat && r.game.turn === m.seat) {
+    const seat = r.seats[m.seat];
+    if (i !== r.host && !(seat?.kind === "human" && viewSeat(r, i) === m.seat))
+      throw Error("仅房主或本人可打断当前思考");
+    const pending = r.inference;
+    clearTimeout(r.timer);
+    r.inference = null;
+    pending.controller.abort();
+    finishThought(r, pending.thought, null, "已手动打断，改由规则 AI 行动。");
+    r.aiFault = null;
+    playRuleTurn(r);
+    return;
+  }
+
+  const actorSeat = viewSeat(r, i);
+  if (r.advisor && r.advisor.seatIndex === m.seat && r.advisor.seatIndex === actorSeat && r.game.turn === actorSeat) {
+    const pending = r.advisor;
+    r.advisor = null;
+    pending.controller.abort();
+    finishThought(r, pending.thought, null, "已手动打断，改由规则 AI 给出建议。");
+    const availableActions = actions(r.game);
+    const thought = beginThought(r, "advisor", ruleBot.model);
+    const id = decideByRules(r.game, pending.options);
+    const action = availableActions.find((option) => option.id === id);
+    finishThought(r, thought, action, ruleReasons[action.type]);
+    broadcast(r, actorSeat);
+    return;
+  }
+
+  throw Error("当前席位未在思考，或操作已过期");
 }
 
 function rescue(r, i, m) {
@@ -756,6 +855,7 @@ function refreshAiNames(seats) {
 
 const lobbyCommands = new Set([
   "assign_seat_ai", "add_rule_ai", "add_model_ai", "clear_seat_ai", "fill_empty_seats_ai",
+  "add_local_human", "clear_local_human", "rename_local_human",
   "set_human_offline_policy", "set_seat_strategy", "set_seat_blocking", "start_game", "restart_game",
   "end_game", "quick_start_rule_ai",
 ]);
@@ -779,8 +879,10 @@ function lobbyCommand(r, i, m) {
         if (seat.kind !== "human") return;
         seat.away = false;
         seat.awayProfile = null;
+        seat.awayStrategy = null;
         seat.awayBlockOpponents = false;
-        seat.deadline = seat.ws ? null : Date.now() + awayGraceMs;
+        const connected = seatOnline(r, seat);
+        seat.deadline = connected ? null : Date.now() + awayGraceMs;
       });
       return;
     }
@@ -816,6 +918,33 @@ function lobbyCommand(r, i, m) {
       if (lobbySeat(r, m.seatIndex).kind !== "ai") throw Error("该席位没有 AI");
       r.seats[m.seatIndex] = emptySeat();
       break;
+    case "add_local_human": {
+      const seat = lobbySeat(r, m.seatIndex);
+      if (seat.kind !== "empty") throw Error("该席位已被占用");
+      r.seats[m.seatIndex] = {
+        kind: "human",
+        local: true,
+        name: humanSeatName(m.name || `玩家 ${m.seatIndex + 1}`, r.seats),
+        ...seatStrategy(seat),
+        profile: ruleBot,
+      };
+      refreshAiNames(r.seats);
+      break;
+    }
+    case "clear_local_human": {
+      const seat = lobbySeat(r, m.seatIndex);
+      if (seat.kind !== "human" || !seat.local) throw Error("该席位不是同屏真人席位");
+      r.seats[m.seatIndex] = emptySeat();
+      break;
+    }
+    case "rename_local_human": {
+      const seat = lobbySeat(r, m.seatIndex);
+      if (seat.kind !== "human" || (!seat.local && m.seatIndex !== r.host))
+        throw Error("该席位不可在此修改名称");
+      seat.name = humanSeatName(m.name, r.seats.filter((_, idx) => idx !== m.seatIndex));
+      refreshAiNames(r.seats);
+      break;
+    }
     case "fill_empty_seats_ai": {
       const profile = lobbyModel(m.provider, m.model, true);
       r.seats = fillEmptySeats(r.seats, profile);
@@ -870,6 +999,11 @@ function bind(ws, r, i) {
     old.close();
   }
   reclaimSeat(r, i);
+  if (i === localOwner(r)) {
+    r.seats.forEach((seat, index) => {
+      if (seat.local) reclaimSeat(r, index);
+    });
+  }
   if (r.host === i) {
     clearHostTransfer(r);
     r.hostGraceExpired = false;
@@ -948,16 +1082,23 @@ sockets.on("connection", (ws, req) => {
       if (s.ws !== ws) throw Error("席位已重连");
       if (m.type === "leave" && !r.game) {
         r.seats[i] = emptySeat();
+        if (r.host === i) {
+          r.seats.forEach((seat, idx) => {
+            if (seat.kind === "human" && seat.local) r.seats[idx] = emptySeat();
+          });
+        }
         ws.room = null;
         if (r.host === i) {
           handOffHost(r);
-          if (r.hostGraceExpired) r.host = r.seats.findIndex((seat) => seat.kind === "human");
+          if (r.hostGraceExpired) r.host = r.seats.findIndex((seat) => seat.kind === "human" && !seat.local);
         }
         broadcast(r);
         if (r.host < 0) rooms.delete(r.code);
         ws.close();
         return;
       }
+      const actor = viewSeat(r, i);
+      const actorSeat = r.seats[actor];
       let humanActed = false;
       if (lobbyCommands.has(m.type)) {
         lobbyCommand(r, i, m);
@@ -966,32 +1107,35 @@ sockets.on("connection", (ws, req) => {
         r.game &&
         !r.inference &&
         !r.aiFault &&
-        r.game.turn === i &&
-        !s.away &&
+        r.game.turn === actor &&
+        !actorSeat?.away &&
         m.seq === r.game.seq
       ) {
-        checkAdviceExecution(r, i, m);
+        checkAdviceExecution(r, actor, m);
         play(r.game, m.id);
         cancelThought(r, "advisor");
         humanActed = true;
       } else if (m.type === "advise_turn") {
-        adviseTurn(r, i, m);
+        adviseTurn(r, actor, m);
         return;
       } else if (m.type === "away" && r.game && !r.game.done) {
         const profile = m.provider === undefined && m.model === undefined
           ? ruleBot : lobbyModel(m.provider, m.model);
         const strategy = normalizeStrategy(m.strategy);
         const blockOpponents = m.blockOpponents === true;
-        if (!s.away || s.awayProfile?.provider !== profile.provider ||
-            s.awayProfile?.model !== profile.model || normalizeStrategy(s.awayStrategy) !== strategy ||
-            s.awayBlockOpponents !== blockOpponents)
-          reclaimSeat(r, i);
-        s.awayProfile = profile;
-        s.awayStrategy = strategy;
-        s.awayBlockOpponents = blockOpponents;
-        s.away = true;
+        if (!actorSeat.away || actorSeat.awayProfile?.provider !== profile.provider ||
+            actorSeat.awayProfile?.model !== profile.model || normalizeStrategy(actorSeat.awayStrategy) !== strategy ||
+            actorSeat.awayBlockOpponents !== blockOpponents)
+          reclaimSeat(r, actor);
+        actorSeat.awayProfile = profile;
+        actorSeat.awayStrategy = strategy;
+        actorSeat.awayBlockOpponents = blockOpponents;
+        actorSeat.away = true;
       } else if (m.type === "back" && r.game && !r.game.done) {
-        reclaimSeat(r, i);
+        reclaimSeat(r, actor);
+      } else if (m.type === "interrupt_ai") {
+        interruptAi(r, i, m);
+        return;
       } else if (m.type === "rescue") {
         rescue(r, i, m);
         return;
@@ -1013,8 +1157,14 @@ sockets.on("connection", (ws, req) => {
       s = r?.seats[ws.seat];
     if (s?.ws !== ws) return;
     s.ws = null;
-    if (r.advisor?.seatIndex === ws.seat) cancelThought(r, "advisor");
+    if (r.advisor?.seatIndex === viewSeat(r, ws.seat))
+      cancelThought(r, "advisor");
     s.deadline = Date.now() + awayGraceMs;
+    if (localOwner(r) === ws.seat) {
+      r.seats.forEach((seat) => {
+        if (seat.kind === "human" && seat.local) seat.deadline = Date.now() + awayGraceMs;
+      });
+    }
     if (r.host === ws.seat) scheduleHostTransfer(r);
     r.emptySince = Date.now();
     broadcast(r);

@@ -23,6 +23,22 @@ function evaluateTypeScript(source, imports = {}) {
 const types = evaluateTypeScript(await fromSource("types.ts"));
 const copy = evaluateTypeScript(await fromSource("table-copy.ts"), { "./types": types });
 
+test("双版与席位详情的盲留默认展示牌背，悬停或键盘聚焦才翻面", async () => {
+  for (const file of ["DaylightTable.vue", "PortraitTable.vue"]) {
+    const source = await fromSource(file);
+    assert.match(source, /reserved\[slot\]!\.blind \? '盲留发展牌，悬停翻看或点击检视'/);
+    assert.match(source, /class="dl-blind-flip-front">\s*<CardBackArt[^>]+\/>\s*<\/span>\s*<span class="dl-blind-flip-back">\s*<(Daylight|Portrait)CardFace/);
+  }
+  const css = await fromSource("daylight-table.css");
+  const detail = await fromSource("RivalPortraitModal.vue");
+  for (const source of [css, detail]) {
+    assert.match(source, /blind-peek:hover [^{]*blind-flip,[^{]*blind-peek:focus-visible [^{]*blind-flip \{\s*transform: rotateY\(180deg\)/);
+    assert.match(source, /reduced[^{]*blind-flip-back \{[^}]*opacity: 0/);
+  }
+  assert.match(detail, /v-if="slotView\.visible\.blind"[\s\S]*?tabindex="0"[\s\S]*?blind-flip-front">\s*<CardBackArt[\s\S]*?blind-flip-back">\s*<PortraitCardFace/);
+  assert.doesNotMatch(copy.formatReserveCardTitle({ blind: true, name: "秘密牌" }, false), /秘密牌/);
+});
+
 test("牌桌文案区分有金、无金、预留满、空牌堆和阶段限制", () => {
   const deck = { tier: 0, canBlind: true, goldBankCount: 5, reserveFull: false, deckCount: 6, mainActionBlock: "" };
   assert.equal(copy.formatDeckTitle(deck), "点击将 Ⅰ 级顶牌移入称量盘确认盲留 · 得 1 枚黄金");
@@ -321,6 +337,10 @@ test("seat tray shows deep-thinking badge and turn halo", async () => {
   const html = await renderToString(createSSRApp(SeatTray, props));
   assert.match(html, /dl-seat-avatar[^"]*dl-avatar-turn/);
   assert.match(html, /class="dl-seat-thinking"[^>]*><span class="dl-seat-thinking-spark">\u2726<\/span>\u6df1\u5ea6\u601d\u8003\u4e2d\u2026/);
+  assert.doesNotMatch(html, /dl-seat-interrupt/);
+
+  const interruptible = await renderToString(createSSRApp(SeatTray, { ...props, canInterrupt: true }));
+  assert.match(interruptible, /class="dl-seat-interrupt"[^>]*><i class="dl-seat-interrupt-sq"/);
 
   const idle = await renderToString(createSSRApp(SeatTray, { ...props, active: false, thinking: false }));
   assert.doesNotMatch(idle, /dl-seat-thinking|dl-avatar-turn/);

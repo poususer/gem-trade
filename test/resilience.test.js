@@ -188,6 +188,85 @@ const rescue = (frame, mode, extra = {}) => ({
 });
 const error = (frame) => frame.event === "error";
 
+test("同屏换手刷新精简房态中的私密牌面和参谋记录，房主仍能打断与重开", async (context) => {
+  const host = await connect(context, { type: "create", name: "甲", compact: true });
+  const add = { type: "add_local_human", seatIndex: 1 };
+  const joined = await host.command(add, frame => frame.seats?.[1].local);
+  assert.deepEqual(joined.localSeats, [0, 1]);
+  await host.command({ type: "rename_local_human", seatIndex: 1, name: "乙" }, frame => frame.seats?.[1].name === "乙");
+  await host.command({ type: "clear_local_human", seatIndex: 1 }, frame => frame.seats?.[1].kind === "empty");
+  await host.command(add, frame => frame.seats?.[1].local);
+  await assign(host, 2, "ollama", "slow");
+  await assign(host, 3);
+  let release;
+  handleSlow = () => new Promise(resolve => { release = resolve; });
+  context.after(() => { release?.(); handleSlow = null; });
+  const initial = await start(host);
+  await host.command({ type: "advise_turn", seq: 0 }, frame => frame.kind === "advisor" && frame.status === "done");
+  const blind = initial.game.actions.find(action => action.type === "blind");
+  const second = await host.command({ type: "act", seq: 0, id: blind.id }, frame => frame.game?.turn === 1);
+  assert.equal(second.me, 1);
+  assert.deepEqual(second.localSeats, [0, 1]);
+  assert.deepEqual(second.aiThoughts[0], []);
+  assert.deepEqual(second.game.players[0].reserve[0], { tier: blind.t, blind: true, hidden: true });
+  assert.equal(second.game.transitions[0].moves[0].piece.kind, "cardBack");
+  const advice = await host.command({ type: "advise_turn", seq: 1 },
+    frame => frame.kind === "advisor" && frame.seat === 1 && frame.status === "done");
+  assert.ok(second.game.actions.some(action => action.id === advice.actionId));
+  const pending = await host.command({ type: "act", id: advice.actionId, adviceId: advice.id, seq: 1 },
+    frame => frame.busy && frame.game?.turn === 2);
+  assert.equal(pending.me, 1);
+  const next = await host.command({ type: "interrupt_ai", seat: 2, seq: pending.game.seq },
+    frame => frame.game?.turn === 0);
+  release?.();
+  assert.equal(next.me, 0);
+  assert.ok(next.game.players[0].reserve[0].id);
+  assert.equal(next.aiThoughts[0][0].kind, "advisor");
+  assert.deepEqual(next.aiThoughts[1], []);
+  assert.equal(next.seats[2].model, "slow");
+  assert.equal(next.aiFault, null);
+  await host.command({ type: "act", seq: next.game.seq, id: next.game.actions[0].id }, frame => frame.me === 1);
+  act(host, await host.state(frame => frame.game?.round === 2 && frame.me === 1));
+  await host.state(frame => frame.busy && frame.game?.round === 2);
+  const restart = await host.command({ type: "restart_game", immediate: true },
+    frame => frame.game && frame.game.gameId !== initial.game.gameId);
+  assert.equal(restart.me, 0);
+  assert.equal(restart.game.seq, 0);
+  assert.deepEqual(restart.aiThoughts, [[], [], [], []]);
+});
+
+test("房主交接不转移同屏席的盲留牌或控制权，原设备重连可继续操作", async (context) => {
+  const host = await create(context);
+  const add = { type: "add_local_human", seatIndex: 1 };
+  await host.command(add, frame => frame.seats?.[1].local);
+  const guest = await joinRoom(context, host);
+  assert.match((await guest.command({ ...add, seatIndex: 3 }, error)).message, /房主/);
+  await assign(host, 3);
+  const initial = await start(host);
+  act(host, initial);
+  const second = await host.state(frame => frame.game?.turn === 1);
+  const blind = second.game.actions.find(action => action.type === "blind");
+  await host.command({ type: "act", id: blind.id, seq: second.game.seq }, frame => frame.game?.turn === 2);
+  await host.disconnect();
+  const inherited = await guest.state(frame => frame.host === 2);
+  assert.equal(inherited.me, 2);
+  assert.deepEqual(inherited.localSeats, [2]);
+  assert.equal(inherited.seats[1].online, false);
+  assert.deepEqual(inherited.game.players[1].reserve[0], { tier: blind.t, blind: true, hidden: true });
+  const restored = await resume(context, host);
+  const state = await restored.state(frame => frame.game?.turn === 2);
+  assert.deepEqual(state.localSeats, [0, 1]);
+  assert.equal(state.me, 1);
+  assert.ok(state.game.players[1].reserve[0].id);
+  assert.equal(state.seats[1].online, true);
+  act(guest, inherited);
+  act(restored, await restored.state(frame => frame.game?.turn === 0));
+  const ownTurn = await restored.state(frame => frame.game?.turn === 1);
+  assert.equal(ownTurn.me, 1);
+  assert.ok(ownTurn.game.actions.length);
+  assert.deepEqual((await guest.state(frame => frame.game?.turn === 1 && frame.host === 2)).game.actions, []);
+});
+
 test("房主发送旧订单开关会收到错误，候场与开局状态均无订单字段", async (t) => {
   const host = await create(t);
   const initial = await host.state(() => true);
@@ -1123,4 +1202,69 @@ test("单条思考触及 24000 字符上限时仅追加一次明确提示并继�
   assert.ok(thought.thinking.endsWith(notice));
   assert.equal(thought.thinking.length, 24000 + notice.length);
   assert.ok(!thought.thinking.slice(0, 24000).includes("思考过长已截断"));
+});
+
+test("房主可强行打断慢思考大模型并立即改由规则 AI 行动，参谋思考亦可打断切换", async (t) => {
+  let releaseSlow;
+  handleSlow = () => new Promise((resolve) => { releaseSlow = resolve; });
+  t.after(() => {
+    releaseSlow?.();
+    handleSlow = null;
+  });
+
+  const host = await create(t);
+  const guest = await joinRoom(t, host, "访客");
+  await assign(host, 2, "ollama", "slow");
+  await assign(host, 3);
+  const started = await start(host);
+  assert.equal(started.game.turn, 0);
+
+  // 1) 玩家可打断自己的慢思考 AI 参谋并立刻获得规则 AI 建议
+  const advisorStreaming = await host.command(
+    { type: "advise_turn", seq: started.game.seq, provider: "ollama", model: "slow" },
+    (frame) => frame.event === "ai_thought_delta" && frame.kind === "advisor" && frame.status === "streaming",
+  );
+  const advisorMark = host.mark();
+  const advisorReplaced = await host.command(
+    { type: "interrupt_ai", seat: 0, seq: started.game.seq },
+    (frame) => frame.event === "ai_thought_delta" && frame.kind === "advisor" &&
+      frame.model === "rule-bot" && frame.status === "done",
+  );
+  assert.ok(advisorReplaced.actionId);
+  const advisorCancelled = host.since(advisorMark).find((frame) =>
+    frame.event === "ai_thought_delta" && frame.id === advisorStreaming.id && frame.status === "error");
+  assert.ok(advisorCancelled?.summary.includes("打断"));
+  releaseSlow?.();
+
+  // 2) 推进到慢思考 AI 席位（seat 2）
+  const afterHost = await host.command(
+    { type: "act", seq: started.game.seq, id: started.game.actions[0].id },
+    (frame) => frame.event === "state" && frame.game.turn === 1,
+  );
+  const guestFrame = await guest.state((frame) => frame.game?.turn === 1);
+  handleSlow = () => new Promise((resolve) => { releaseSlow = resolve; });
+  act(guest, guestFrame);
+  const thinking = await host.state((frame) => frame.game?.turn === 2 && frame.busy);
+
+  // 非房主访客无权打断 AI 对手
+  const denied = await guest.command(
+    { type: "interrupt_ai", seat: 2, seq: thinking.game.seq },
+    error,
+  );
+  assert.match(denied.message, /仅房主/);
+
+  // 房主打断后，原思考标记为已打断，规则 AI 立刻代打本回合且席位保留原模型配置
+  const turnMark = host.mark();
+  const advanced = await host.command(
+    { type: "interrupt_ai", seat: 2, seq: thinking.game.seq },
+    (frame) => frame.event === "state" && !frame.busy && frame.game.seq > thinking.game.seq,
+  );
+  assert.equal(advanced.aiFault, null);
+  assert.equal(advanced.seats[2].provider, "ollama");
+  assert.equal(advanced.seats[2].model, "slow");
+  const seat2History = advanced.aiThoughts[2];
+  assert.ok(seat2History.some((item) => item.model === "slow" && item.status === "error" && item.summary.includes("打断")));
+  assert.ok(seat2History.some((item) => item.model === "rule-bot" && item.status === "done" && item.actionId));
+  assert.ok(host.since(turnMark).some((frame) => frame.event === "state" && !frame.busy));
+  releaseSlow?.();
 });

@@ -9,6 +9,8 @@ const props = defineProps<{
   statusText?: string;
   active: boolean;
   thinking?: boolean;
+  canInterrupt?: boolean;
+  interrupting?: boolean;
   player: Player;
   gemImages: readonly string[];
   isSelf?: boolean;
@@ -16,7 +18,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   inspect: [seat: number];
+  interrupt: [seat: number];
 }>();
+
+function handleInterrupt() {
+  if (!props.canInterrupt || props.interrupting) return;
+  emit("interrupt", props.seat);
+}
 
 const GOLD = 5;
 const reserveSlots = [0, 1, 2] as const;
@@ -104,7 +112,19 @@ const ariaSummary = computed(() =>
       </span>
     </span>
 
-    <span v-if="thinking" class="dl-seat-thinking" aria-hidden="true"><span class="dl-seat-thinking-spark">✦</span>深度思考中…</span>
+    <span v-if="thinking" class="dl-seat-thinking" :aria-hidden="!canInterrupt || undefined"><span class="dl-seat-thinking-spark">✦</span>深度思考中…<span
+      v-if="canInterrupt"
+      role="button"
+      tabindex="0"
+      class="dl-seat-interrupt"
+      :class="{ 'is-busy': interrupting }"
+      :aria-disabled="interrupting || undefined"
+      :aria-label="TABLE_COPY.seatTray.interruptAria"
+      :title="TABLE_COPY.seatTray.interruptTitle"
+      @click.stop="handleInterrupt"
+      @keydown.enter.stop.prevent="handleInterrupt"
+      @keydown.space.stop.prevent="handleInterrupt"
+    ><i class="dl-seat-interrupt-sq" aria-hidden="true"></i></span></span>
 
     <span class="dl-rival-rack" aria-hidden="true">
       <span

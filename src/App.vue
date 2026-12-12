@@ -47,7 +47,10 @@ import type { AnchorBox, PlaybackContext } from "./anim/types";
 const room = ref<Room | null>(null),
   g = computed(() => room.value?.game),
   me = computed(() => room.value?.me ?? -1);
-const isHost = computed(() => room.value?.host === me.value),
+const isHost = computed(() =>
+  room.value != null &&
+  (room.value.host === me.value || (room.value.localSeats?.includes(room.value.host) ?? false)),
+),
   isLocalClient = computed(() =>
     ["127.0.0.1", "localhost", "::1", "[::1]"].includes(
       location.hostname.toLowerCase(),

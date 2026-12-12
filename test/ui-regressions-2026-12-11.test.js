@@ -40,7 +40,7 @@ test("seat ribbon zero-shift regression: 深度思考提示为席位左侧头像
     read("daylight-table.css"),
     read("portrait-table.css"),
   ]);
-  assert.match(seat, /<\/span>\s*<\/span>\s*<span v-if="thinking" class="dl-seat-thinking" aria-hidden="true"><span class="dl-seat-thinking-spark">✦<\/span>深度思考中…<\/span>\s*<span class="dl-rival-rack"/s);
+  assert.match(seat, /<\/span>\s*<\/span>\s*<span v-if="thinking" class="dl-seat-thinking" :aria-hidden="!canInterrupt \|\| undefined"><span class="dl-seat-thinking-spark">✦<\/span>深度思考中…<span\s+v-if="canInterrupt"[^>]*class="dl-seat-interrupt"[^>]*><i class="dl-seat-interrupt-sq" aria-hidden="true"><\/i><\/span><\/span>\s*<span class="dl-rival-rack"/s);
   assert.doesNotMatch(seat, /dl-seat-info[\s\S]*dl-seat-thinking[\s\S]*dl-seat-badges/);
   assert.match(css, /\.dl-seat-thinking \{[^}]*position:\s*absolute;[^}]*top:\s*0;[^}]*left:\s*8px;[^}]*z-index:\s*6;[^}]*transform:\s*translateY\(-30%\);/s);
   assert.match(css, /\.dl-seat-thinking-spark \{[^}]*animation:\s*dl-think-glow/s);

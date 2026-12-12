@@ -67,6 +67,7 @@ type RescueFrame = { type: "rescue"; seat: number; seq: number } & (
   | { mode: "retry" | "ruleTurn" | "ruleGame" }
   | ({ mode: "switch" } & ModelChoice)
 );
+type InterruptAiFrame = { type: "interrupt_ai"; seat: number; seq: number };
 type PickFlight = {
   color: number;
   index: number;
@@ -96,7 +97,7 @@ const props = withDefaults(defineProps<{
 }>(), { animatePicks: true });
 const emit = defineEmits<{
   act: [action: Action, adviceId?: string];
-  send: [frame: RescueFrame];
+  send: [frame: RescueFrame | InterruptAiFrame];
   "open-config": [];
   "toggle-muted": [];
   restart: [];
@@ -238,6 +239,41 @@ function rescue(mode: "retry" | "switch" | "ruleTurn" | "ruleGame") {
     emit("send", { type: "rescue", seat, seq, mode });
   }
 }
+
+const interruptingSeat = ref<number | null>(null);
+let interruptTimer: ReturnType<typeof setTimeout> | null = null;
+function clearInterruptPending() {
+  interruptingSeat.value = null;
+  if (interruptTimer) {
+    clearTimeout(interruptTimer);
+    interruptTimer = null;
+  }
+}
+function seatStreamingThought(seat: number) {
+  return props.room.aiThoughts?.[seat]?.find(({ status }) => status === "streaming");
+}
+function canInterruptSeat(seat: number) {
+  const current = game.value;
+  if (!props.online || !current || current.done || current.turn !== seat) return false;
+  const thought = seatStreamingThought(seat);
+  if (!thought) return false;
+  if (thought.kind === "advisor") return seat === props.room.me;
+  const seatInfo = props.room.seats[seat];
+  return isHost.value || (seatInfo?.kind === "human" && seat === props.room.me);
+}
+function interruptSeat(seat: number) {
+  const current = game.value;
+  if (!current || interruptingSeat.value != null || !canInterruptSeat(seat)) return;
+  interruptingSeat.value = seat;
+  if (interruptTimer) clearTimeout(interruptTimer);
+  interruptTimer = setTimeout(clearInterruptPending, 3000);
+  emit("send", { type: "interrupt_ai", seat, seq: current.seq });
+}
+watch([() => game.value?.gameId, () => game.value?.seq, () => props.online], clearInterruptPending);
+watch(
+  () => interruptingSeat.value != null ? seatStreamingThought(interruptingSeat.value)?.id ?? null : null,
+  (id) => { if (!id) clearInterruptPending(); },
+);
 
 const inspection = ref<Inspection | null>(null);
 const reserveMode = ref(false);
@@ -916,11 +952,25 @@ function clearDraft() {
 }
 
 watch(
-  [() => props.room.code, () => props.room.me, () => game.value?.gameId],
+  [() => props.room.code, () => game.value?.gameId],
   () => {
     clearStagedTransitions();
     cancelFlights();
     draftItems.value = [];
+    reserveMode.value = false;
+    hint.value = "";
+    if (inspection.value) takeMode(false, true);
+    else cancelCardGlide();
+  },
+  { flush: "pre" },
+);
+watch(
+  () => props.room.me,
+  () => {
+    cancelFlights();
+    draftItems.value = [];
+    reserveMode.value = false;
+    hint.value = "";
     if (inspection.value) takeMode(false, true);
     else cancelCardGlide();
   },
@@ -978,6 +1028,7 @@ onBeforeUnmount(() => {
   cancelFlights();
   cancelCardGlide();
   clearStagedTransitions();
+  clearInterruptPending();
 });
 
 const menu = ref<InstanceType<typeof TableMenu> | null>(null);
@@ -1117,10 +1168,13 @@ defineExpose({
           :status-text="seatStatus(room.seats[entry.seat])"
           :active="!game.done && game.turn === entry.seat"
           :thinking="seatThinking(entry.seat)"
+          :can-interrupt="canInterruptSeat(entry.seat)"
+          :interrupting="interruptingSeat === entry.seat"
           :player="entry.player"
           :gem-images="gemImages"
           :is-self="entry.seat === room.me"
           @inspect="(seat) => openSheet({ kind: 'compare', seat })"
+          @interrupt="interruptSeat"
         />
       </section>
 
@@ -1460,13 +1514,24 @@ defineExpose({
                 :class="{
                   'dl-affordable': canAfford(reserved[slot]!),
                   'dl-inspected-slot': isSlotCarved('reserve:' + reserved[slot]!.id),
+                  'dl-blind-peek': reserved[slot]!.blind,
                 }"
                 :aria-pressed="selectedCard?.id === reserved[slot]!.id"
-                :aria-label="formatCardAriaLabel(reserved[slot]!, canAfford(reserved[slot]!))"
+                :aria-label="reserved[slot]!.blind ? '盲留发展牌，悬停翻看或点击检视' : formatCardAriaLabel(reserved[slot]!, canAfford(reserved[slot]!))"
                 :title="formatReserveCardTitle(reserved[slot]!, canAfford(reserved[slot]!))"
                 @click="inspect({ kind: 'reserve', id: reserved[slot]!.id }, $event)"
               >
-                <CardBackArt v-if="reserved[slot]!.blind" :tier="reserved[slot]!.tier" horizontal />
+                <span v-if="reserved[slot]!.blind" class="dl-blind-flip">
+                  <span class="dl-blind-flip-front">
+                    <CardBackArt :tier="reserved[slot]!.tier" horizontal />
+                  </span>
+                  <span class="dl-blind-flip-back">
+                    <DaylightCardFace
+                      :card="reserved[slot]!"
+                      :gem-images="gemImages"
+                    />
+                  </span>
+                </span>
                 <DaylightCardFace
                   v-else
                   :card="reserved[slot]!"
@@ -1510,6 +1575,8 @@ defineExpose({
       :room-seats="room.seats"
       :plans="room.plans"
       :ai-thoughts="room.aiThoughts"
+      :can-interrupt="sheet?.kind === 'compare' && canInterruptSeat(sheet.seat)"
+      :interrupting="sheet?.kind === 'compare' && interruptingSeat === sheet.seat"
       :gem-images="gemImages"
       :can-claim="sheet?.kind === 'noble' && noblePhase && !actionBlock && !!actionFor('goal', sheet.goal.id)"
       :can-restart="online && !pending && isHost"
@@ -1519,6 +1586,7 @@ defineExpose({
       @close="sheet = null"
       @select-seat="(seat) => (sheet = { kind: 'compare', seat })"
       @claim="(goal) => act(actionFor('goal', goal.id))"
+      @interrupt="interruptSeat"
       @exit="emit('exit')"
       @restart="emit('restart')"
     />
