@@ -125,25 +125,58 @@
 }
 
 .a3-trail--daylight {
-  background: linear-gradient(
-    90deg,
-    rgba(255, 240, 196, 0) 0%,
-    rgba(255, 218, 140, 0.2) 34%,
-    rgba(255, 231, 170, 0.65) 72%,
-    rgba(255, 253, 235, 0.92) 100%
-  );
+  background:
+    radial-gradient(
+      ellipse 16% 38% at 84% 50%,
+      rgba(255, 254, 240, 0.96) 0%,
+      rgba(255, 236, 178, 0.62) 48%,
+      rgba(255, 220, 142, 0) 100%
+    ),
+    radial-gradient(
+      ellipse 30% 30% at 66% 50%,
+      rgba(255, 230, 162, 0.68) 0%,
+      rgba(255, 214, 132, 0.28) 56%,
+      rgba(255, 214, 132, 0) 100%
+    ),
+    radial-gradient(
+      ellipse 42% 18% at 44% 50%,
+      rgba(255, 216, 138, 0.36) 0%,
+      rgba(255, 210, 128, 0.12) 60%,
+      rgba(255, 210, 128, 0) 100%
+    ),
+    radial-gradient(
+      ellipse 26% 10% at 26% 50%,
+      rgba(255, 224, 158, 0.2) 0%,
+      rgba(255, 224, 158, 0) 100%
+    );
   mix-blend-mode: screen;
 }
 
 .a3-trail--gala {
-  background: linear-gradient(
-    90deg,
-    rgba(244, 122, 194, 0) 0%,
-    rgba(182, 141, 249, 0.34) 24%,
-    rgba(117, 196, 250, 0.56) 49%,
-    rgba(139, 232, 212, 0.66) 71%,
-    rgba(255, 243, 196, 0.96) 100%
-  );
+  background:
+    radial-gradient(
+      ellipse 16% 42% at 84% 50%,
+      rgba(255, 250, 220, 0.98) 0%,
+      rgba(155, 238, 220, 0.62) 48%,
+      rgba(155, 238, 220, 0) 100%
+    ),
+    radial-gradient(
+      ellipse 28% 34% at 68% 50%,
+      rgba(139, 232, 212, 0.68) 0%,
+      rgba(117, 196, 250, 0.48) 54%,
+      rgba(117, 196, 250, 0) 100%
+    ),
+    radial-gradient(
+      ellipse 42% 24% at 46% 50%,
+      rgba(128, 178, 252, 0.44) 0%,
+      rgba(182, 141, 249, 0.32) 56%,
+      rgba(182, 141, 249, 0) 100%
+    ),
+    radial-gradient(
+      ellipse 28% 12% at 28% 50%,
+      rgba(244, 122, 194, 0.3) 0%,
+      rgba(244, 122, 194, 0) 100%
+    );
   mix-blend-mode: screen;
 }
 

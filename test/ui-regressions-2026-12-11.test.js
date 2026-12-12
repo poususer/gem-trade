@@ -4,6 +4,24 @@ import { readFile } from "node:fs/promises";
 
 const read = (path) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
 
+test("日光和盛典拖尾的椭圆渐变在边界内淡出，华彩引擎沿轨迹绘制连续丝带", async () => {
+  const css = await read("anim/stage.css");
+  for (const style of ["daylight", "gala"]) {
+    const rule = css.split(`.a3-trail--${style} {`)[1].split("}")[0];
+    assert.doesNotMatch(rule, /blur\(|linear-gradient/);
+    const layers = [...rule.matchAll(/ellipse (\d+)% (\d+)% at (\d+)% (\d+)%[^;]*?, 0\) 100%/g)];
+    assert.ok(layers.length >= 3);
+    for (const layer of layers) {
+      const [width, height, left, top] = layer.slice(1).map(Number);
+      assert.ok(left >= width && left + width <= 100 && top >= height && top + height <= 100);
+    }
+  }
+  const engine = await read("anim/gpu-engine.ts");
+  assert.match(engine, /TRAIL_SAMPLES = 16/);
+  assert.match(engine, /ctx\.lineTo\(trailX\[i\] \+ trailNX/);
+  assert.match(engine, /ctx\.lineTo\(trailX\[i\] - trailNX/);
+});
+
 test("竖版席位在低高度视口收紧宝石行高，底部留白不再贴边", async () => {
   const css = await read("portrait-table.css");
   const start = css.indexOf("@media (max-height: 800px) and (min-width: 821px)");

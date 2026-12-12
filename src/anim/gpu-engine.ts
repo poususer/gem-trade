@@ -120,7 +120,7 @@ const DEFAULT_PRESET: GpuTransitionPreset = {
 
 const MAX_PARTICLES = 256;
 const RIPPLE_COUNT = 8;
-const TRAIL_SAMPLES = 10;
+const TRAIL_SAMPLES = 16;
 const TAU = Math.PI * 2;
 const GEM_HEX = ["#eb425f", "#3f82f4", "#28c27d", "#d4e4f7", "#a55ae0", "#f5be49"] as const;
 const GEM_RGB: readonly [number, number, number][] = GEM_PALETTE.map(([r, g, b]) => [
@@ -128,6 +128,84 @@ const GEM_RGB: readonly [number, number, number][] = GEM_PALETTE.map(([r, g, b])
   Math.round(g * 255),
   Math.round(b * 255),
 ]);
+
+// Reusable zero-GC trail geometry buffers (16 segments = 17 vertices).
+const trailX = new Float32Array(TRAIL_SAMPLES + 1);
+const trailY = new Float32Array(TRAIL_SAMPLES + 1);
+const trailNX = new Float32Array(TRAIL_SAMPLES + 1);
+const trailNY = new Float32Array(TRAIL_SAMPLES + 1);
+
+// Lazy pre-baked soft glow particle & diffraction-star sprites (zero per-frame blur).
+const glowSprites: (HTMLCanvasElement | null)[] = Array(6).fill(null);
+let starSprite: HTMLCanvasElement | null = null;
+
+function getGlowSprite(color: number): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const idx = clamp(color, 0, 5);
+  let sprite = glowSprites[idx];
+  if (sprite) return sprite;
+  const size = 32;
+  const half = size * 0.5;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext("2d");
+  if (!g) return null;
+  const [cr, cg, cb] = GEM_RGB[idx] ?? GEM_RGB[5];
+  const r = Math.min(255, cr + 48);
+  const gr = Math.min(255, cg + 44);
+  const b = Math.min(255, cb + 34);
+  const grad = g.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0, "rgba(255,253,242,1)");
+  grad.addColorStop(0.24, `rgba(${r},${gr},${b},0.88)`);
+  grad.addColorStop(0.55, `rgba(${r},${gr},${b},0.28)`);
+  grad.addColorStop(1, `rgba(${r},${gr},${b},0)`);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, size);
+  glowSprites[idx] = canvas;
+  return canvas;
+}
+
+function getStarSprite(): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  if (starSprite) return starSprite;
+  const size = 48;
+  const half = size * 0.5;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext("2d");
+  if (!g) return null;
+  // Soft warm core halo
+  const halo = g.createRadialGradient(half, half, 0, half, half, half * 0.72);
+  halo.addColorStop(0, "rgba(255,253,242,1)");
+  halo.addColorStop(0.22, "rgba(255,244,205,0.72)");
+  halo.addColorStop(0.55, "rgba(255,222,150,0.18)");
+  halo.addColorStop(1, "rgba(255,222,150,0)");
+  g.fillStyle = halo;
+  g.fillRect(0, 0, size, size);
+  // 4-point tapered diffraction rays
+  for (const angle of [0, Math.PI * 0.5]) {
+    g.save();
+    g.translate(half, half);
+    g.rotate(angle);
+    const ray = g.createLinearGradient(-half, 0, half, 0);
+    ray.addColorStop(0, "rgba(255,248,220,0)");
+    ray.addColorStop(0.35, "rgba(255,248,224,0.45)");
+    ray.addColorStop(0.5, "rgba(255,255,248,1)");
+    ray.addColorStop(0.65, "rgba(255,248,224,0.45)");
+    ray.addColorStop(1, "rgba(255,248,220,0)");
+    g.fillStyle = ray;
+    g.beginPath();
+    g.moveTo(-half, 0);
+    g.quadraticCurveTo(0, -3.2, half, 0);
+    g.quadraticCurveTo(0, 3.2, -half, 0);
+    g.fill();
+    g.restore();
+  }
+  starSprite = canvas;
+  return canvas;
+}
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -555,7 +633,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // 1. Expanding landing ripples (additive)
+    // 1. Expanding landing ripples (additive dual-ring bloom + crisp core)
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     for (const r of this.ripples) {
@@ -563,53 +641,104 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       const p = r.age / r.life;
       const radius = 12 + (1 - (1 - p) * (1 - p)) * 38;
       const alpha = (1 - p) * (1 - p) * 0.78;
+      ctx.strokeStyle = this.preset.rippleColor;
       ctx.beginPath();
       ctx.ellipse(r.x, r.y, radius, radius * 0.72, 0, 0, TAU);
-      ctx.strokeStyle = this.preset.rippleColor;
-      ctx.lineWidth = 2.2 * (1 - p * 0.5);
-      ctx.globalAlpha = alpha;
+      ctx.lineWidth = 6.5 * (1 - p * 0.4);
+      ctx.globalAlpha = alpha * 0.22;
+      ctx.stroke();
+      ctx.lineWidth = 1.9 * (1 - p * 0.45);
+      ctx.globalAlpha = alpha * 0.88;
       ctx.stroke();
     }
 
-    // 2. Luminous tapered silk ribbons behind flying gems
+    // 2. Continuous smoothly-tapered silk comet ribbons along the Bezier arc
     const gala = this.preset.trailStyle === "prismatic-spark";
-    ctx.lineCap = "round";
     for (const flight of this.flights) {
-      if (flight.raw <= 0.02) continue;
-      const tail = Math.min(flight.raw, flight.compressed ? 0.2 : 0.34);
-      const samples = flight.compressed ? 6 : TRAIL_SAMPLES;
-      const [cr, cg, cb] = GEM_RGB[flight.color] ?? GEM_RGB[0];
-      const baseAlpha = Math.sin(Math.PI * Math.min(1, flight.raw)) * (flight.compressed ? 0.65 : 0.52);
-      let prevX = 0, prevY = 0;
+      if (flight.raw <= 0.015) continue;
+      const tail = Math.min(flight.raw, flight.compressed ? 0.22 : 0.38);
+      const samples = flight.compressed ? 8 : TRAIL_SAMPLES;
       for (let i = 0; i <= samples; i++) {
         const u = i / samples;
         const eased = this.gemEase(Math.max(0, flight.raw - tail * (1 - u)));
-        const x = this.pathX(flight, eased);
-        const y = this.pathY(flight, eased);
-        if (i > 0) {
-          ctx.beginPath();
-          ctx.moveTo(prevX, prevY);
-          ctx.lineTo(x, y);
-          ctx.lineWidth = (1.5 + u * (gala ? 7.5 : 5.5)) * (flight.color === 5 ? 1.15 : 1);
-          ctx.globalAlpha = u * u * baseAlpha;
-          ctx.strokeStyle = gala && i > samples * 0.5
-            ? `rgb(${Math.min(255, cr + 75)},${Math.min(255, cg + 65)},${Math.min(255, cb + 70)})`
-            : `rgb(${Math.min(255, cr + 55)},${Math.min(255, cg + 48)},${Math.min(255, cb + 25)})`;
-          ctx.stroke();
+        trailX[i] = this.pathX(flight, eased);
+        trailY[i] = this.pathY(flight, eased);
+      }
+      // Skip degenerate zero-length trails
+      const span = Math.hypot(trailX[samples] - trailX[0], trailY[samples] - trailY[0]);
+      if (span < 1.5) continue;
+
+      // Smooth unit normals per sample (central differences for silky curve continuity)
+      for (let i = 0; i <= samples; i++) {
+        const prev = i > 0 ? i - 1 : 0;
+        const next = i < samples ? i + 1 : samples;
+        const dx = trailX[next] - trailX[prev];
+        const dy = trailY[next] - trailY[prev];
+        const len = Math.hypot(dx, dy) || 1;
+        trailNX[i] = -dy / len;
+        trailNY[i] = dx / len;
+      }
+
+      const [cr, cg, cb] = GEM_RGB[flight.color] ?? GEM_RGB[0];
+      const baseAlpha = Math.sin(Math.PI * Math.min(1, flight.raw)) * (flight.compressed ? 0.72 : 0.58);
+      const baseHalfW =
+        (flight.compressed ? (this.width <= 760 ? 3.2 : 4.2) : (this.width <= 760 ? 4.4 : 6.0)) +
+        (flight.color === 5 ? 1.2 : 0);
+
+      const grad = ctx.createLinearGradient(trailX[0], trailY[0], trailX[samples], trailY[samples]);
+      if (gala) {
+        grad.addColorStop(0, `rgba(${cr},${cg},${cb},0)`);
+        grad.addColorStop(0.28, "rgba(182,141,249,0.38)");
+        grad.addColorStop(0.56, "rgba(117,196,250,0.68)");
+        grad.addColorStop(0.82, "rgba(150,236,216,0.88)");
+        grad.addColorStop(1, "rgba(255,248,218,0.96)");
+      } else {
+        const wr = Math.min(255, cr + 65);
+        const wg = Math.min(255, cg + 56);
+        const wb = Math.min(255, cb + 36);
+        grad.addColorStop(0, `rgba(${cr},${cg},${cb},0)`);
+        grad.addColorStop(0.32, `rgba(${cr},${cg},${cb},0.28)`);
+        grad.addColorStop(0.74, `rgba(${wr},${wg},${wb},0.74)`);
+        grad.addColorStop(1, "rgba(255,250,230,0.94)");
+      }
+      ctx.fillStyle = grad;
+
+      // Two concentric tapered passes: soft feathered outer aura + luminous silk core
+      const passes: readonly [number, number][] = [
+        [1.95, baseAlpha * 0.28],
+        [1.0, baseAlpha * 0.85],
+      ];
+      for (const [widthScale, alpha] of passes) {
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.moveTo(trailX[0], trailY[0]);
+        for (let i = 1; i <= samples; i++) {
+          const u = i / samples;
+          // Taper from sharp needle point at tail to rounded teardrop taper right behind gem
+          const envelope = Math.pow(u, 1.18) * (1 - 0.12 * Math.pow(u, 6));
+          const hw = baseHalfW * widthScale * envelope;
+          ctx.lineTo(trailX[i] + trailNX[i] * hw, trailY[i] + trailNY[i] * hw);
         }
-        prevX = x;
-        prevY = y;
+        for (let i = samples; i >= 1; i--) {
+          const u = i / samples;
+          const envelope = Math.pow(u, 1.18) * (1 - 0.12 * Math.pow(u, 6));
+          const hw = baseHalfW * widthScale * envelope;
+          ctx.lineTo(trailX[i] - trailNX[i] * hw, trailY[i] - trailNY[i] * hw);
+        }
+        ctx.closePath();
+        ctx.fill();
       }
     }
     ctx.restore();
 
-    // 3. Flying gem sprites with 3D-like tumble & specular gleam
+    // 3. Flying gem sprites with soft halo, 3D-like tumble & specular gleam
     for (const flight of this.flights) {
       if (flight.raw <= 0) continue;
       const eased = this.gemEase(flight.raw);
       const lift = Math.sin(Math.PI * eased);
       const size = flight.currentSize;
       const img = getGemSprite(flight.color);
+      const halo = getGlowSprite(flight.color);
       ctx.save();
       ctx.translate(flight.currentX, flight.currentY);
       // Soft ground shadow offset
@@ -618,6 +747,16 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       ctx.beginPath();
       ctx.ellipse(0, size * 0.34 + lift * 12, size * 0.34, size * 0.14, 0, 0, TAU);
       ctx.fill();
+
+      // Luminous jewel aura behind flying gem
+      if (halo) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = (gala ? 0.56 : 0.42) * (0.65 + lift * 0.35);
+        const haloR = size * 0.92;
+        ctx.drawImage(halo, -haloR, -haloR, haloR * 2, haloR * 2);
+        ctx.restore();
+      }
 
       ctx.globalAlpha = 1;
       const spin = eased * 1.45 + lift * 0.35;
@@ -644,39 +783,32 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       ctx.restore();
     }
 
-    // 4. Pooled sparkle & dust particles (additive, zero allocations)
+    // 4. Pooled soft-glow sparkle & dust particles (pre-baked sprites, zero allocations)
     if (this.pCount > 0) {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
+      const star = getStarSprite();
       for (let i = 0; i < this.pCount; i++) {
         const fade = Math.max(0, 1 - this.pAge[i] / this.pLife[i]);
         const r = this.pSize[i] * (0.55 + fade * 0.45);
         const x = this.px[i];
         const y = this.py[i];
-        const [cr, cg, cb] = GEM_RGB[this.pColor[i]] ?? GEM_RGB[5];
-        ctx.globalAlpha = fade * 0.88;
-        ctx.fillStyle = this.pStar[i]
-          ? "#fff7d6"
-          : `rgb(${Math.min(255, cr + 40)},${Math.min(255, cg + 38)},${Math.min(255, cb + 28)})`;
-        if (this.pStar[i]) {
-          // Crisp 4-point star sparkle
-          const arm = r * 1.45;
-          const mid = r * 0.28;
-          ctx.beginPath();
-          ctx.moveTo(x, y - arm);
-          ctx.lineTo(x + mid, y - mid);
-          ctx.lineTo(x + arm, y);
-          ctx.lineTo(x + mid, y + mid);
-          ctx.lineTo(x, y + arm);
-          ctx.lineTo(x - mid, y + mid);
-          ctx.lineTo(x - arm, y);
-          ctx.lineTo(x - mid, y - mid);
-          ctx.closePath();
-          ctx.fill();
+        ctx.globalAlpha = fade * 0.92;
+        if (this.pStar[i] && star) {
+          const half = r * 2.2;
+          ctx.drawImage(star, x - half, y - half, half * 2, half * 2);
         } else {
-          ctx.beginPath();
-          ctx.arc(x, y, r * 0.55, 0, TAU);
-          ctx.fill();
+          const orb = getGlowSprite(this.pColor[i]);
+          if (orb) {
+            const half = r * 1.45;
+            ctx.drawImage(orb, x - half, y - half, half * 2, half * 2);
+          } else {
+            const [cr, cg, cb] = GEM_RGB[this.pColor[i]] ?? GEM_RGB[5];
+            ctx.fillStyle = `rgb(${Math.min(255, cr + 40)},${Math.min(255, cg + 38)},${Math.min(255, cb + 28)})`;
+            ctx.beginPath();
+            ctx.arc(x, y, r * 0.55, 0, TAU);
+            ctx.fill();
+          }
         }
       }
       ctx.restore();
