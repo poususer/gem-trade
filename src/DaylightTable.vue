@@ -1121,6 +1121,7 @@ defineExpose({
     <header class="dl-head">
       <div class="dl-brand">
         <h1>{{ TABLE_COPY.brand.title }}</h1>
+        <small class="dl-credit">开发 · <strong>{{ TABLE_COPY.brand.developer }}</strong></small>
       </div>
       <span class="dl-round">{{ TABLE_COPY.brand.roundLabel(game.round) }}</span>
       <div class="dl-head-tools">

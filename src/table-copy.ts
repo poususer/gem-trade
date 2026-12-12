@@ -26,6 +26,7 @@ const hintNotice = (title: string, detail?: string): TableNotice => ({ kind: "hi
 export const TABLE_COPY = {
   brand: {
     title: "璀璨宝石",
+    developer: "保修仔",
     roundLabel: (round: number) => `第 ${round} 轮`,
   },
   sections: {

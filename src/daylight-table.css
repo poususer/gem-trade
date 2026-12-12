@@ -86,11 +86,31 @@
 }
 .dl-brand {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 1px;
   flex: none;
 }
-.dl-brand h1 { font-size: 27px; letter-spacing: 3px; white-space: nowrap; }
+.dl-brand h1 { font-size: 27px; line-height: 1.1; letter-spacing: 3px; white-space: nowrap; }
+.dl-credit {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 4px;
+  color: #725632;
+  font-size: 12px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+.dl-credit strong { color: #275f51; letter-spacing: 1px; }
+.dl-credit::before,
+.dl-credit::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #b68b49);
+}
+.dl-credit::after { transform: scaleX(-1); }
 .dl-round { margin-left: auto; color: #594a38; white-space: nowrap; }
 .dl-head-tools {
   display: flex;
