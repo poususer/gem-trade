@@ -28,7 +28,7 @@
   --pt-market-pad: 8px;
   /* 三层市场牌与一层称量盘共用竖卡尺寸。 */
   --pt-card-h: min(
-    calc((100dvh - 88px) / 4),
+    calc((100dvh - 96px) / 4),
     calc((100vw - var(--pt-rail-w) - 140px) / 25 * 7)
   );
   --pt-card-w: calc(var(--pt-card-h) * 5 / 7);
@@ -84,18 +84,35 @@
 .pt-left {
   position: relative;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: var(--pt-gap);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 5px;
   width: var(--pt-stage-w);
   min-width: 0;
   min-height: 0;
 }
 .pt-left > .dl-brand {
-  position: fixed;
-  inset-block-start: 8px;
-  inset-inline-start: calc((100vw - min(96vw, 1520px)) / 2 + 14px);
-  z-index: 35;
+  position: static;
+  flex-direction: row;
+  align-items: baseline;
+  justify-self: center;
+  gap: 8px;
+  min-height: 23px;
+  padding: 0 4px;
 }
+.pt-left > .dl-brand h1 {
+  font-size: 21px;
+  line-height: 1.1;
+  letter-spacing: 3px;
+}
+.pt-left > .dl-brand .dl-credit {
+  align-self: center;
+  width: auto;
+  gap: 0;
+  font-size: 11px;
+  line-height: 1;
+}
+.pt-left > .dl-brand .dl-credit::before,
+.pt-left > .dl-brand .dl-credit::after { display: none; }
 .pt-mid {
   display: flex;
   align-items: end;
@@ -461,7 +478,7 @@
 
 @media (min-width: 821px) and (max-width: calc(75vh + 800px)), (min-height: 1040px) and (min-width: 821px) {
   .pt-table {
-    --pt-card-h: min(calc((100dvh - 128px) / 4), calc((100vw - var(--pt-rail-w) - 140px) / 25 * 7));
+    --pt-card-h: min(calc((100dvh - 136px) / 4), calc((100vw - var(--pt-rail-w) - 140px) / 25 * 7));
   }
 }
 
@@ -486,7 +503,7 @@
     width: 100%;
     gap: 8px;
   }
-  .pt-left > .dl-brand { position: static; justify-self: center; }
+  .pt-left > .dl-brand { justify-self: center; }
   .pt-mid {
     flex-direction: column;
     align-items: stretch;

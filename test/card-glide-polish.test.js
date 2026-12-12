@@ -118,7 +118,10 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(tableSrc, /class="pt-right-rail"[^>]+>\s*<div class="pt-menu-bar">[\s\S]*?<slot name="ai-controls"[\s\S]*?<section class="dl-rivals pt-players"[\s\S]*?<section class="dl-cameos"[\s\S]*?class="dl-nobles"[\s\S]*?<section class="dl-reserves"/);
   assert.match(tableSrc, /class="pt-left">\s*<div class="dl-brand">\s*<h1>\{\{ TABLE_COPY\.brand\.title \}\}<\/h1>\s*<small class="dl-credit">开发 · <strong>\{\{ TABLE_COPY\.brand\.developer \}\}<\/strong><\/small>\s*<\/div>/);
   assert.doesNotMatch(tableSrc, /brand\.collection|dl-collection|日光橱窗/);
-  assert.match(css, /\.pt-left > \.dl-brand \{[^}]*position: fixed;[^}]*inset-block-start: 8px;[^}]*inset-inline-start: calc\(\(100vw - min\(96vw, 1520px\)\) \/ 2 \+ 14px\);/);
+  assert.match(css, /\.pt-left \{[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\) auto;/);
+  assert.match(css, /\.pt-left > \.dl-brand \{[^}]*position:\s*static;[^}]*justify-self:\s*center;/);
+  assert.match(css, /--pt-card-h:\s*min\(\s*calc\(\(100dvh - 96px\) \/ 4\)/);
+  assert.doesNotMatch(css, /\.pt-left > \.dl-brand \{[^}]*position:\s*fixed/);
   assert.doesNotMatch(css, /\.pt-left \.dl-brand h1/);
   assert.doesNotMatch(sharedCss, /--dl-menu-w/);
   assert.match(sharedCss, /@media \(min-width: 761px\) \{\s*\.dl-table \.dl-head \{ padding-right: 14px; \}/);
