@@ -115,15 +115,6 @@ export function createLocalRoomSession(
     emptySeat(),
     emptySeat(),
   ];
-  for (let i = 1; i < 4; i++) {
-    seats[i] = {
-      kind: "ai",
-      profile: ruleBot as ModelChoice,
-      name: aiSeatName(seats, i, ruleBot as ModelChoice),
-      strategy: defaultStrategy,
-      blockOpponents: false,
-    };
-  }
 
   let disposed = false;
   let game: ReturnType<typeof createGame> | null = null;

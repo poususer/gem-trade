@@ -25,10 +25,9 @@ function setup(context) {
 test("单机四位真人依次盲留，上一席的牌面与参谋记录只在本人回合恢复", async context => {
   const { send, latest } = setup(context);
   await Promise.resolve();
-  assert.deepEqual(latest().seats.map(seat => seat.kind), ["human", "ai", "ai", "ai"]);
+  assert.deepEqual(latest().seats.map(seat => seat.kind), ["human", "empty", "empty", "empty"]);
   assert.deepEqual(Object.keys(latest().providers).sort(), ["bailian", "builtin"]);
   for (const seatIndex of [1, 2, 3]) {
-    send({ type: "clear_seat_ai", seatIndex });
     send({ type: "add_local_human", seatIndex, name: `同桌 ${seatIndex}` });
   }
   const start = send({ type: "start_game" });
@@ -86,7 +85,8 @@ test("兼容接口可拉取目录、消费 SSE 和打断托管，换地址时禁
   assert.ok(checked.catalog.includes("remote-chat"));
   assert.throws(() => updateStandaloneApiConfig({ url: `${base}/other` }), /重新输入/);
   assert.equal(getStandaloneProviderInfo().url, base);
-  const initial = send({ type: "start_game" });
+  const initial = send({ type: "quick_start_rule_ai" });
+  assert.deepEqual(initial.seats.map(seat => seat.kind), ["human", "ai", "ai", "ai"]);
   send({ type: "advise_turn", provider: "bailian", model: "fast", seq: 0 });
   for (let attempt = 0; attempt < 100 && !latest().aiThoughts[0].length; attempt++) await delay(15);
   const advice = latest().aiThoughts[0][0];
