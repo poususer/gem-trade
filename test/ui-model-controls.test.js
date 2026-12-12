@@ -162,6 +162,17 @@ test("下拉外层不再套第二层边框，hover 只保留自身一层描边",
   }
 });
 
+test("横竖版救援浮层固定在顶部，三个操作复用确认拿取的主按钮", async () => {
+  const css = await source("daylight-table.css");
+  assert.match(css, /\.dl-notices,\s*\.pt-notices\s*\{[^}]*position: fixed;[^}]*top: 6px;/);
+  for (const component of ["DaylightTable.vue", "PortraitTable.vue"]) {
+    const view = await source(component);
+    for (const mode of ["retry", "ruleTurn", "ruleGame"]) {
+      assert.match(view, new RegExp(`<button[^>]*class="dl-primary"[^>]*@click="rescue\\('${mode}'\\)"`));
+    }
+  }
+});
+
 test("横竖贵族徽章共用左肖像右窄列布局，声望与竖排迷你宝石不压肖像", async () => {
   const [css, portraitCss, brassCss, rival, daySrc, portraitSrc] = await Promise.all([
     source("daylight-table.css"),

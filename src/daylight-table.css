@@ -322,14 +322,10 @@
 .dl-table .dl-layout {
   --dl-bench-height: max(156px, calc((100dvh - 168px) / 4));
   display: grid;
-  grid-template: "rivals" 66px "notice" auto "board" minmax(0, 1fr) "bench" var(--dl-bench-height) "activity" 22px / minmax(0, 1fr);
+  grid-template: "rivals" 66px "board" minmax(0, 1fr) "bench" var(--dl-bench-height) "activity" 22px / minmax(0, 1fr);
   row-gap: 7px;
   padding: 8px 0 5px;
   min-height: 0;
-}
-.dl-table .dl-layout:not(:has(.dl-notices)) {
-  grid-template-areas: "rivals" "board" "bench" "activity";
-  grid-template-rows: 66px minmax(0, 1fr) var(--dl-bench-height) 22px;
 }
 .dl-rivals { grid-area: rivals; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 :is(.dl-table, .pt-table) .dl-seat {
@@ -749,15 +745,26 @@
   box-shadow: inset 0 1px 2px #6b523666;
 }
 
-.dl-notices { grid-area: notice; min-width: 0; display: grid; gap: 5px; font-size: 12px; }
-.dl-rescue {
-  padding: 4px 8px;
-  border: 1px solid #be9b62;
-  border-radius: 4px;
-  background: #fff5dc;
+.dl-notices,
+.pt-notices {
+  position: fixed;
+  top: 6px;
+  left: 50%;
+  z-index: 40;
+  width: max-content;
+  max-width: min(760px, calc(100% - 24px));
+  transform: translateX(-50%);
+  font-size: 12px;
 }
-.dl-rescue { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; }
-.dl-rescue-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 4px; }
+.dl-rescue,
+.pt-rescue {
+  padding: 6px 10px;
+  border: 1px solid #be9b62;
+  border-radius: 6px;
+  background: #fff5dcf5;
+  box-shadow: 0 6px 16px #3a261240;
+}
+.dl-rescue-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
 .dl-rescue-actions button { white-space: nowrap; }
 .dl-board {
   grid-area: board;
@@ -1707,8 +1714,7 @@
   .dl-head .dl-brand h1 { font-size: 20px; letter-spacing: 1px; }
   .dl-table .dl-host-confirm button { height: 21px; padding: 0 6px; font-size: 9px; }
   .dl-round { font-size: 11px; }
-  .dl-table .dl-layout,
-  .dl-table .dl-layout:not(:has(.dl-notices)) { display: flex; flex-direction: column; gap: 5px; padding: 5px; }
+  .dl-table .dl-layout { display: flex; flex-direction: column; gap: 5px; padding: 5px; }
   .dl-table .dl-rivals { gap: 4px; }
   .dl-table .dl-seat {
     display: flex;
@@ -1745,7 +1751,6 @@
   .dl-mob-chip { flex: 0 1 36px; border: 1.5px solid var(--gem-ring); }
   .dl-mob-clasp { flex: 0 1 28px; }
   .dl-mob-reserve { flex: 0 1 30px; }
-  .dl-rescue { flex-wrap: wrap; }
   .dl-board { display: flex; flex-direction: column; gap: 5px; }
   .dl-display { padding: 0 3px 3px; grid-template-rows: 23px auto; }
   .dl-cap { padding: 0 7px; margin: 0 -3px; }

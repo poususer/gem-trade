@@ -282,31 +282,7 @@
   white-space: nowrap;
 }
 .pt-stone__label--gold { color: #694d1e; font-size: 10px; }
-.pt-notices {
-  position: absolute;
-  top: 6px;
-  left: 50%;
-  z-index: 30;
-  display: grid;
-  gap: 5px;
-  width: min(760px, calc(100% - 24px));
-  transform: translateX(-50%);
-  font-size: 12px;
-}
-.pt-rescue {
-  padding: 6px 10px;
-  border: 1px solid #be9b62;
-  border-radius: 6px;
-  background: #fff5dcf5;
-  box-shadow: 0 6px 16px #3a261240;
-}
-.pt-rescue {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-}
-.pt-rescue__actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 4px; }
+.pt-rescue__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
 .pt-rescue__actions button { white-space: nowrap; }
 .pt-right-rail {
   display: flex;

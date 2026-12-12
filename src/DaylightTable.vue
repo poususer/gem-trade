@@ -1182,7 +1182,7 @@ defineExpose({
         <section class="dl-rescue" :aria-label="TABLE_COPY.rescue.ariaLabel">
           <div class="dl-rescue-actions">
             <template v-if="fault">
-              <button type="button" :disabled="rescueLocked" @click="rescue('retry')">{{ TABLE_COPY.rescue.retryModel }}</button>
+              <button type="button" class="dl-primary" :disabled="rescueLocked" @click="rescue('retry')">{{ TABLE_COPY.rescue.retryModel }}</button>
               <ThemeDropdown
                 v-if="rescueOptions.length"
                 :value="rescueChoice"
@@ -1196,8 +1196,8 @@ defineExpose({
                 {{ TABLE_COPY.rescue.switchModel }}
               </button>
             </template>
-            <button type="button" :disabled="rescueLocked" @click="rescue('ruleTurn')">{{ TABLE_COPY.rescue.ruleTurn }}</button>
-            <button v-if="fault" type="button" :disabled="rescueLocked" @click="rescue('ruleGame')">{{ TABLE_COPY.rescue.ruleGame }}</button>
+            <button type="button" class="dl-primary" :disabled="rescueLocked" @click="rescue('ruleTurn')">{{ TABLE_COPY.rescue.ruleTurn }}</button>
+            <button v-if="fault" type="button" class="dl-primary" :disabled="rescueLocked" @click="rescue('ruleGame')">{{ TABLE_COPY.rescue.ruleGame }}</button>
           </div>
         </section>
       </div>
