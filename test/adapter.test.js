@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createGame, actions, play } from "../server/game.js";
+import {
+  actions,
+  aiActions,
+  createGame,
+  play,
+  playAiAction,
+} from "../server/game.js";
 import { decide, updateModelConfig } from "../server/models.js";
 
 const fixtureKey = "fixture-bailian-key";
@@ -72,6 +78,36 @@ test("弱模型只返回 action 时照常决策且不产生战略便签", async 
   assert.equal(await decide(g, 0, { provider: "bailian", model: "qwen4-max" },
     undefined, undefined, (plan) => plans.push(plan)), id);
   assert.deepEqual(plans, []);
+});
+test("归还阶段模型只请求一次并选择完整归还组合", async (t) => {
+  const g = createGame();
+  g.players[0].chips = [3, 3, 3, 1, 0, 0];
+  play(g, "take:012");
+  assert.equal(g.phase, "return");
+  const legal = aiActions(g);
+  const chosen = legal.find(({ counts }) =>
+    counts[0] === 1 && counts[1] === 1 && counts[2] === 1,
+  );
+  assert.ok(chosen);
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, params) => {
+    calls++;
+    const request = JSON.parse(params.body);
+    const board = JSON.parse(
+      request.messages[1].content.slice(request.messages[1].content.indexOf("{")),
+    );
+    assert.deepEqual(board.actions, legal.map(({ id, label }) => [id, label]));
+    assert.ok(board.actions.every(([id]) => /^return:\d{6}$/.test(id)));
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify({ action: chosen.id }) } }],
+    });
+  });
+
+  assert.equal(await decide(g, 0, { provider: "bailian", model: "qwen4-max" }), chosen.id);
+  assert.equal(calls, 1);
+  playAiAction(g, chosen.id);
+  assert.equal(g.turn, 1);
+  assert.deepEqual(g.players[0].chips, [3, 3, 3, 1, 0, 0]);
 });
 
 function streamResponse(type, body) {

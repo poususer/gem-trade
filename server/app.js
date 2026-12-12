@@ -7,7 +7,7 @@ import { resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import { WebSocketServer } from "ws";
-import { actions, createGame, endGameEarly, play, view } from "./game.js";
+import { actions, aiActions, createGame, endGameEarly, play, playAiAction, view } from "./game.js";
 import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
 import {
   applyModelConfig,
@@ -529,9 +529,10 @@ function playRuleTurn(r) {
     : seatStrategy(player);
   do {
     const thought = beginThought(r, "turn", ruleBot.model);
-    const id = decideByRules(r.game, options);
-    const action = actions(r.game).find((option) => option.id === id);
-    play(r.game, action.id);
+    const legal = aiActions(r.game);
+    const id = decideByRules(r.game, options, legal);
+    const action = legal.find((option) => option.id === id);
+    playAiAction(r.game, action.id);
     finishThought(r, thought, action, ruleReasons[action.type]);
   } while (!r.game.done && r.game.turn === seat);
   r.aiFault = null;
@@ -549,7 +550,7 @@ function runInference(r, attempts = 0) {
         blockOpponents: seat.awayBlockOpponents === true,
       }
     : { ...seat.profile, ...seatStrategy(seat) };
-  const availableActions = actions(r.game);
+  const availableActions = aiActions(r.game);
   const thought = beginThought(r, "turn", profile.model);
   const inference = { seatIndex, thought, controller: new AbortController() };
   const active = () =>
@@ -575,7 +576,7 @@ function runInference(r, attempts = 0) {
   )
     .then((id) => {
       if (!active()) return;
-      play(r.game, id);
+      playAiAction(r.game, id);
       r.aiFault = null;
       const action = availableActions.find((action) => action.id === id);
       finishThought(r, thought, action, "已从合法动作中选定并执行。");
@@ -621,7 +622,7 @@ function adviseTurn(r, seat, m) {
   };
   r.advisor = advisor;
   decide(
-    game, seat, { ...profile, myPlan: r.plans?.[seat]?.plan ?? "" },
+    game, seat, { ...profile, batchReturns: false, myPlan: r.plans?.[seat]?.plan ?? "" },
     advisor.controller.signal,
     ({ thinking }) => {
       if (r.advisor === advisor) appendThought(r, thought, thinking);

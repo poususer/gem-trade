@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { actions, createGame, endGameEarly, play, view } from "../server/game.js";
+import {
+  actions,
+  aiActions,
+  createGame,
+  endGameEarly,
+  play,
+  playAiAction,
+  view,
+} from "../server/game.js";
 test("盲留信息只对持有人可见，金池耗尽仍然可预留", () => {
   const g = createGame();
   g.bank[5] = 0;
@@ -27,6 +35,27 @@ test("超限依次归还，回合只前进一次", () => {
   }
   assert.equal(g.turn, 1);
   assert.deepEqual(g.players[0].chips, [2, 2, 2, 2, 2, 0]);
+});
+test("AI 归还阶段用一个组合动作归还全部超额筹码", () => {
+  const g = createGame();
+  g.players[0].chips = [3, 3, 3, 1, 0, 0];
+  play(g, "take:012");
+  assert.equal(g.phase, "return");
+  assert.equal(g.turn, 0);
+
+  const batches = aiActions(g);
+  assert.ok(batches.length > 1);
+  const action = batches.find(({ counts }) =>
+    counts[0] === 1 && counts[1] === 1 && counts[2] === 1,
+  );
+  assert.ok(action);
+  assert.equal(action.label, "归还 红×1、蓝×1、绿×1");
+  const beforeSeq = g.seq;
+  playAiAction(g, action.id);
+
+  assert.equal(g.seq - beforeSeq, 3);
+  assert.equal(g.turn, 1);
+  assert.deepEqual(g.players[0].chips, [3, 3, 3, 1, 0, 0]);
 });
 test("库存四枚才可拿双枚，颜色不足时拿所有可用色", () => {
   const g = createGame();

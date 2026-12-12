@@ -99,8 +99,8 @@ function opponentThreats(game, market, buyable, reservable) {
   return { cards, colors };
 }
 
-export function decideByRules(game, options = {}) {
-  const legal = actions(game);
+export function decideByRules(game, options = {}, legalActions = actions(game)) {
+  const legal = legalActions;
   if (legal.length <= 1) return legal[0]?.id;
 
   const settings = typeof options === "string" ? { strategy: options } : options;
@@ -181,6 +181,17 @@ export function decideByRules(game, options = {}) {
       }
       case "return": {
         const chips = [...player.chips];
+        if (action.counts) {
+          action.counts.forEach((count, color) => {
+            chips[color] -= count;
+          });
+          const returnedGold = action.counts[5];
+          const keptValue = action.counts.reduce(
+            (value, count, color) => value + (color === 5 ? 0 : player.chips[color] * count),
+            0,
+          ) / 100;
+          return chipProgress(chips) - returnedGold + keptValue;
+        }
         chips[action.c]--;
         return chipProgress(chips) + (action.c === 5 ? -1 : player.chips[action.c] / 100);
       }

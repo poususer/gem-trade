@@ -251,6 +251,68 @@ export function actions(g) {
   if (!options.length) add("pass", 0, "跳过回合");
   return options;
 }
+
+function chooseWithReplacement(items, count, start = 0, prefix = [], out = []) {
+  if (count === 0) {
+    out.push([...prefix]);
+    return out;
+  }
+  for (let index = start; index < items.length; index++) {
+    prefix.push(items[index]);
+    chooseWithReplacement(items, count - 1, index, prefix, out);
+    prefix.pop();
+  }
+  return out;
+}
+
+/**
+ * AI 归还阶段把同一回合需要归还的全部筹码合并成一个动作，
+ * 避免每归还一枚就重新请求一次模型。
+ */
+export function returnBatches(g) {
+  if (g.done || g.phase !== "return") return [];
+  const player = g.players[g.turn];
+  const need = total(player.chips) - 10;
+  // 正常规则下单回合最多超出 3 枚；异常局面回退到逐枚动作，避免组合爆炸。
+  if (need <= 0 || need > 4) return [];
+  const available = player.chips.flatMap((count, color) => count > 0 ? [color] : []);
+  return chooseWithReplacement(available, need).map((combo) => {
+    const counts = zero();
+    combo.forEach((color) => counts[color]++);
+    return {
+      type: "return",
+      id: "return:" + counts.join(""),
+      label: "归还 " + counts
+        .map((count, color) => count ? `${colors[color]}×${count}` : "")
+        .filter(Boolean)
+        .join("、"),
+      counts,
+    };
+  });
+}
+
+export function aiActions(g) {
+  if (g.phase === "return") {
+    const batches = returnBatches(g);
+    if (batches.length) return batches;
+  }
+  return actions(g);
+}
+
+export function playAiAction(g, actionId) {
+  const batch = g.phase === "return"
+    ? returnBatches(g).find((action) => action.id === actionId)
+    : null;
+  if (!batch) return play(g, actionId);
+  batch.counts.forEach((count, color) => {
+    for (let index = 0; index < count; index++) {
+      if (g.phase !== "return") throw Error("归还动作已失效");
+      play(g, "return:" + color);
+    }
+  });
+  return batch;
+}
+
 function advance(g) {
   const playerCount = g.players.length;
   if (

@@ -1,4 +1,4 @@
-import { view } from "./game.js";
+import { actions, aiActions, view } from "./game.js";
 import { readModelOutput } from "./model-stream.js";
 import { decideByRules, ruleBot } from "./rule-bot.js";
 import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
@@ -465,7 +465,8 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
   if (profile.provider === ruleBot.provider) return decideByRules(game, profile);
   if (!Object.hasOwn(configs, profile.provider)) throw Error("未知模型供应商");
   const config = configs[profile.provider];
-  const { players, bank, market, decks, goals, turn, round, phase, actions: options, log } = view(game, seat);
+  const { players, bank, market, decks, goals, turn, round, phase, log } = view(game, seat);
+  const options = profile.batchReturns === false ? actions(game) : aiActions(game);
   const model = profile.model || preferredModel(config);
   const myPlan = normalizePlan(profile.myPlan);
   const state = {
@@ -496,6 +497,7 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
         `本局有 ${players.length} 人，有玩家达到 15 声望后打完当前轮，players[turn] 是你的席位。` +
         "cost、玩家的 bonus、chips、bank、goals.cost 都是六元数组 [红,蓝,绿,白,紫,金]，bonus 是永久折扣，逐色实付为 max(0,cost-bonus)，第 6 位的黄金可补任意颜色的筹码缺口。" +
         "贵族按永久折扣达标自动触发领取（有领取动作时从 actions 选择），必须原样照抄 actions 中的动作 id。" +
+        "若处于归还阶段，actions 中每个归还动作已包含本回合应归还的全部筹码组合，请一次选定一个完整组合，不要拆成多回合。" +
         '请全程使用简体中文进行思考分析，最后返回 JSON 对象 {"action":"动作id","plan":"30-60字下步战略计划（说明目标发展牌/贵族路线与防对手要点）"}。' +
         "myPlan 是你上一回合留给自己的战略便签，可沿用或根据最新局面修订；plan 为可选字段，但请尽量填写。" +
         buildStrategyDirective(profile.strategy, profile.blockOpponents),

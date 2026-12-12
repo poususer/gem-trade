@@ -1,4 +1,12 @@
-import { actions, createGame, endGameEarly, play, view } from "../../server/game.js";
+import {
+  actions,
+  aiActions,
+  createGame,
+  endGameEarly,
+  play,
+  playAiAction,
+  view,
+} from "../../server/game.js";
 import { decideByRules, ruleBot } from "../../server/rule-bot.js";
 import { STRATEGIES, normalizeStrategy } from "../../server/ai-strategy.js";
 import { randomUUID } from "./crypto-shim.ts";
@@ -347,9 +355,10 @@ export function createLocalRoomSession(
       : { strategy: normalizeStrategy(player.strategy), blockOpponents: player.blockOpponents === true };
     do {
       const thought = beginThought("turn", ruleBot.model);
-      const id = decideByRules(game, options);
-      const action = actions(game).find((option: { id: string }) => option.id === id);
-      play(game, action.id);
+      const legal = aiActions(game);
+      const id = decideByRules(game, options, legal);
+      const action = legal.find((option: { id: string }) => option.id === id);
+      playAiAction(game, action.id);
       finishThought(thought, action, ruleReasons[action.type] ?? "");
     } while (!game.done && game.turn === seatIdx);
     aiFault = null;
@@ -372,7 +381,7 @@ export function createLocalRoomSession(
           strategy: normalizeStrategy(seat.strategy),
           blockOpponents: seat.blockOpponents === true,
         };
-    const availableActions = actions(game);
+    const availableActions = aiActions(game);
     const thought = beginThought("turn", profile.model);
     const current = { seatIndex, thought, controller: new AbortController() };
     const active = () =>
@@ -395,7 +404,7 @@ export function createLocalRoomSession(
     )
       .then((id) => {
         if (!active() || !game) return;
-        play(game, id);
+        playAiAction(game, id);
         aiFault = null;
         const action = availableActions.find((item: { id: string }) => item.id === id) ?? null;
         finishThought(thought, action, "已从合法动作中选定并执行。");
@@ -684,7 +693,7 @@ export function createLocalRoomSession(
       decideStandalone(
         game,
         actor,
-        { ...profile, myPlan: plans[actor]?.plan ?? "" },
+        { ...profile, batchReturns: false, myPlan: plans[actor]?.plan ?? "" },
         current.controller.signal,
         ({ thinking }) => { if (advisor === current) appendThought(thought, thinking); },
         (plan) => {

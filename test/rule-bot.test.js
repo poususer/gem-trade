@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actions, createGame, play } from "../server/game.js";
+import { actions, aiActions, createGame, play, playAiAction } from "../server/game.js";
 import { decideByRules } from "../server/rule-bot.js";
 
 function pick(game, type, strategy) {
@@ -34,6 +34,22 @@ test("规则 AI 取石靠近目标并在超限时保留所需筹码", () => {
   assert.equal(returned.c, 2);
   play(game, returned.id);
   assert.equal(game.turn, 1);
+});
+test("规则 AI 归还阶段一次选完整组合并执行", () => {
+  const game = createGame();
+  game.players[0].chips = [3, 3, 3, 1, 0, 0];
+  play(game, "take:012");
+  const legal = aiActions(game);
+  const id = decideByRules(game, {}, legal);
+  assert.equal(decideByRules(game, {}, legal), id);
+  const action = legal.find((item) => item.id === id);
+  assert.ok(action);
+  assert.equal(action.type, "return");
+  assert.equal(action.counts.reduce((sum, count) => sum + count, 0), 3);
+
+  playAiAction(game, id);
+  assert.equal(game.turn, 1);
+  assert.equal(game.phase, "act");
 });
 
 test("规则 AI 在多副牌局的每一步都确定性选择合法动作", () => {
