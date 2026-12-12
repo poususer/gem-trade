@@ -941,6 +941,7 @@ body:has(.splendor-lobby) {
   position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: clamp(11px, 1.5vw, 16px);
   padding: clamp(12px, 1.7vw, 18px);
   border: 1px solid #9e78434d;
@@ -992,6 +993,7 @@ body:has(.splendor-lobby) {
   position: relative;
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-width: 0;
   min-height: 210px;
   overflow: visible;
@@ -1345,8 +1347,54 @@ body:has(.splendor-lobby) {
 .splendor-ai-controls {
   display: grid;
   gap: 9px;
-  margin-top: auto;
-  padding-top: 12px;
+  margin-top: 10px;
+  padding-top: 0;
+}
+
+.splendor-seat-ready-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 9px;
+  min-height: 0;
+  margin-top: 11px;
+  padding: 9px 10px;
+  border: 1px dashed #c9ad7c85;
+  border-radius: 8px;
+  background: linear-gradient(145deg, #fffaf0a8, #efe2c98a);
+}
+
+.splendor-seat-ready-sigil {
+  display: grid;
+  width: 27px;
+  height: 27px;
+  flex: none;
+  place-items: center;
+  border: 1px dashed #b28b50b8;
+  border-radius: 50%;
+  background: #eed9b54f;
+  color: #a2783c;
+  font: 0.72rem Georgia, var(--splendor-serif);
+  box-shadow: inset 0 0 0 3px #fff7e35e;
+}
+
+.splendor-seat-ready-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.splendor-seat-ready-copy strong {
+  color: #4a3e2f;
+  font: 700 0.78rem var(--splendor-serif);
+}
+
+.splendor-seat-ready-copy p {
+  margin: 0;
+  color: #85745d;
+  font-size: 0.62rem;
+  line-height: 1.4;
 }
 
 .splendor-control-row {
@@ -1510,13 +1558,17 @@ body:has(.splendor-lobby) {
 
 .splendor-human-seat-body {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-top: auto;
-  padding-top: 13px;
-  border-top: 1px solid #d8c5a2;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  min-height: 0;
+  margin-top: 11px;
+  padding-top: 0;
+}
+
+.splendor-human-seat-body .splendor-seat-ready-note {
+  margin-top: 0;
 }
 
 .splendor-human-policy {
@@ -2195,7 +2247,7 @@ body:has(.splendor-lobby) {
 
   .splendor-ai-controls {
     gap: 8px;
-    padding-top: 10px;
+    margin-top: 8px;
   }
 
   .splendor-control-row {

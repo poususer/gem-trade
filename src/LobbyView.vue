@@ -417,6 +417,14 @@ function commitRename(seatIndex: number) {
             </button>
           </div>
 
+          <div class="splendor-seat-ready-note">
+            <span class="splendor-seat-ready-sigil" aria-hidden="true">✦</span>
+            <div class="splendor-seat-ready-copy">
+              <strong>{{ seat.provider === "builtin" ? "规则引擎待命" : "大模型待命" }}</strong>
+              <p>{{ seat.provider === "builtin" ? "开局后轮到自己时自动决策。" : "开局后按选定模型与风格策略自动推理。" }}</p>
+            </div>
+          </div>
+
           <div class="splendor-ai-controls">
             <div class="splendor-control-row">
               <span class="splendor-control-label">决策引擎</span>
@@ -585,6 +593,13 @@ function commitRename(seatIndex: number) {
           </div>
 
           <div class="splendor-human-seat-body">
+            <div class="splendor-seat-ready-note">
+              <span class="splendor-seat-ready-sigil" aria-hidden="true">✦</span>
+              <div class="splendor-seat-ready-copy">
+                <strong>{{ seat.local ? "同屏真人待命" : "真人玩家待命" }}</strong>
+                <p>{{ seat.local ? "轮到你时，牌桌会自动切到你的视角。" : "房主开局后，轮到你时自动切到你的视角。" }}</p>
+              </div>
+            </div>
             <p class="splendor-human-policy">
               <span aria-hidden="true">◇</span>
               {{ offlineSummary(seat) }}
