@@ -490,6 +490,55 @@ function toWinRate(qVal) {
   return Math.max(0, Math.min(1, (qVal + 1) / 2));
 }
 
+function findImmediateSoloWinBuy(rootState, rootLegal) {
+  if (rootState.phase !== "act" || rootState.turn !== rootState.players.length - 1) {
+    return null;
+  }
+  const seat = rootState.turn;
+  const player = rootState.players[seat];
+  let bestAction = null;
+  let bestMargin = -Infinity;
+
+  for (const action of rootLegal) {
+    if (action.type !== "buy") continue;
+    let card = null;
+    for (let t = 0; t < 3 && !card; t++) {
+      card = rootState.market[t]?.find((c) => c?.id === action.target) ?? null;
+    }
+    if (!card) {
+      card = player.reserve.find((c) => c?.id === action.target) ?? null;
+    }
+    if (!card) continue;
+
+    const nextBonus = [...player.bonus];
+    if (card.bonus >= 0 && card.bonus < 5) nextBonus[card.bonus]++;
+    const triggersNoble = rootState.goals.some((goal) =>
+      goal.cost.every((need, color) => nextBonus[color] >= need),
+    );
+    const nextScore = player.score + card.points + (triggersNoble ? 3 : 0);
+    if (nextScore < 15) continue;
+
+    const nextBought = player.bought + 1;
+    let soloWin = true;
+    for (let i = 0; i < rootState.players.length; i++) {
+      if (i === seat) continue;
+      const opp = rootState.players[i];
+      if (opp.score > nextScore || (opp.score === nextScore && opp.bought <= nextBought)) {
+        soloWin = false;
+        break;
+      }
+    }
+    if (!soloWin) continue;
+
+    const margin = nextScore * 100 - nextBought;
+    if (margin > bestMargin) {
+      bestMargin = margin;
+      bestAction = action;
+    }
+  }
+  return bestAction;
+}
+
 /**
  * Run time-sliced asynchronous PUCT MCTS from view(game, seat).
  * Strictly reads only sanitized view state and yields every 8 sims or 10ms.
@@ -502,11 +551,11 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
     throw new RangeError(`AlphaZero MCTS requires 4 players, got ${sanitized.players?.length}`);
   }
 
-  const sims = Math.max(1, Math.trunc(options.sims ?? 160));
+  const sims = Math.max(1, Math.trunc(options.sims ?? 280));
   const universes = Math.max(1, Math.trunc(options.universes ?? 1));
-  const cpuct = options.cpuct ?? 1.25;
+  const cpuct = options.cpuct ?? 0.85;
   const fpu = options.fpu ?? 0.1;
-  const fpuRoot = options.fpuRoot ?? 0.0;
+  const fpuRoot = options.fpuRoot ?? 0.1;
   const temp = options.temp ?? 0;
   const batchReturns = options.batchReturns !== false;
   const timeoutMs = options.timeoutMs ?? 5000;
@@ -607,11 +656,17 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
       })),
     };
 
-    // Single legal action fast path: 1 root evaluation suffices.
-    if (rootLegal.length === 1) {
-      root.edges[0].n = 1;
-      root.edges[0].w = rootVal[0];
-      root.edges[0].q = rootVal[0];
+    // Single legal action or guaranteed final-turn solo-win fast path after root eval.
+    const lethalWinAction = rootLegal.length > 1
+      ? findImmediateSoloWinBuy(rootState, rootLegal)
+      : null;
+    if (rootLegal.length === 1 || lethalWinAction) {
+      const targetEdge = lethalWinAction
+        ? root.edges.find((e) => e.action.id === lethalWinAction.id) ?? root.edges[0]
+        : root.edges[0];
+      targetEdge.n = 1;
+      targetEdge.w = lethalWinAction ? 1.0 : rootVal[0];
+      targetEdge.q = targetEdge.w;
       totalCompletedSims += 1;
       recordRootTree(root);
       break;

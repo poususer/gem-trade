@@ -138,6 +138,8 @@ test("5 档本地 AI 完整对局与 8 局梯度评测：AlphaZero 专家/大师
   }
 
   const noviceAvgScore = stats["rule-novice"].scoreSum / stats["rule-novice"].games;
+  const botAvgScore = stats["rule-bot"].scoreSum / stats["rule-bot"].games;
+  const liteAvgScore = stats["alphazero-lite"].scoreSum / stats["alphazero-lite"].games;
   const masterAvgScore = stats["alphazero-master"].scoreSum / stats["alphazero-master"].games;
   const proAvgScore = stats["alphazero-pro"].scoreSum / stats["alphazero-pro"].games;
   const azStrongGames = stats["alphazero-master"].games + stats["alphazero-pro"].games;
@@ -146,11 +148,18 @@ test("5 档本地 AI 完整对局与 8 局梯度评测：AlphaZero 专家/大师
     (stats["alphazero-master"].scoreSum + stats["alphazero-pro"].scoreSum) / azStrongGames;
 
   assert.ok(
-    azStrongWins > stats["rule-novice"].wins,
-    `Expected AlphaZero pro/master wins (${azStrongWins}) > rule-novice wins (${stats["rule-novice"].wins})`,
+    azStrongWins > stats["rule-novice"].wins && azStrongWins > stats["rule-bot"].wins,
+    `Expected AlphaZero pro/master wins (${azStrongWins}) > novice (${stats["rule-novice"].wins}) & rule-bot (${stats["rule-bot"].wins})`,
   );
   assert.ok(
-    azStrongAvgScore > noviceAvgScore && masterAvgScore > noviceAvgScore,
-    `Expected AlphaZero avgScore (pro+master=${azStrongAvgScore.toFixed(2)}, pro=${proAvgScore.toFixed(2)}, master=${masterAvgScore.toFixed(2)}) > rule-novice (${noviceAvgScore.toFixed(2)})`,
+    noviceAvgScore < botAvgScore &&
+      botAvgScore < liteAvgScore &&
+      liteAvgScore <= proAvgScore &&
+      liteAvgScore <= masterAvgScore,
+    `Expected monotonic gradient: novice=${noviceAvgScore.toFixed(2)}, bot=${botAvgScore.toFixed(2)}, lite=${liteAvgScore.toFixed(2)}, pro=${proAvgScore.toFixed(2)}, master=${masterAvgScore.toFixed(2)}`,
+  );
+  assert.ok(
+    azStrongAvgScore > botAvgScore && masterAvgScore > botAvgScore,
+    `Expected AlphaZero strong avgScore (pro+master=${azStrongAvgScore.toFixed(2)}, master=${masterAvgScore.toFixed(2)}) > rule-bot (${botAvgScore.toFixed(2)})`,
   );
 });

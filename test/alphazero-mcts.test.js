@@ -376,7 +376,7 @@ test("AbortController 立即中断搜索抛 AbortError，超时/异常/非4人�
   });
   assert.equal(softRes.engine, "alphazero");
   assert.equal(softRes.degraded, true);
-  assert.ok(softRes.stats.sims >= 16 && softRes.stats.sims < 400);
+  assert.ok(softRes.stats.sims >= 16 && softRes.stats.sims < 800);
   assert.ok(actions(g4).some((a) => a.id === softRes.actionId));
 
   // 4. Hard timeout (< 16 sims) silently degrades to rule-bot
@@ -435,7 +435,7 @@ test("AbortController 立即中断搜索抛 AbortError，超时/异常/非4人�
   }
 });
 
-test("400 sims 大师档时间片让出事件循环（单次阻塞 < 30 ms，总耗时 < 2500 ms）", async () => {
+test("800 sims 大师档时间片让出事件循环（单次阻塞 < 30 ms，总耗时 < 3000 ms）", async () => {
   const game = createGame(makeRng(2026), 4);
   // Warm up V80 evaluator first
   await getV80Evaluator();
@@ -463,12 +463,34 @@ test("400 sims 大师档时间片让出事件循环（单次阻塞 < 30 ms，总
   active = false;
 
   console.log(
-    `[alphazero-mcts] master 400 sims wall=${wallMs.toFixed(1)}ms, maxSlice=${maxSliceMs.toFixed(1)}ms, yields=${yieldTicks}`,
+    `[alphazero-mcts] master 800 sims wall=${wallMs.toFixed(1)}ms, maxSlice=${maxSliceMs.toFixed(1)}ms, yields=${yieldTicks}`,
   );
   assert.equal(decision.engine, "alphazero");
-  assert.equal(decision.stats.sims, 400);
+  assert.equal(decision.stats.sims, 800);
   assert.equal(decision.stats.universes, 2);
-  assert.ok(wallMs < 2500, `400 sims 耗时超限: ${wallMs.toFixed(1)} ms`);
-  assert.ok(yieldTicks >= 40, `事件循环让出次数过少: ${yieldTicks}`);
+  assert.ok(wallMs < 3000, `800 sims 耗时超限: ${wallMs.toFixed(1)} ms`);
+  assert.ok(yieldTicks >= 70, `事件循环让出次数过少: ${yieldTicks}`);
   assert.ok(maxSliceMs < 30, `单次同步事件循环阻塞超标: ${maxSliceMs.toFixed(1)} ms`);
+});
+
+test("末位回合一步必胜购买在轻量/专家档均被立即锁定", async () => {
+  const game = createGame(makeRng(77), 4);
+  game.turn = 3;
+  game.players[3].score = 13;
+  game.players[3].chips = [7, 7, 7, 7, 7, 0];
+  game.players[0].score = 14;
+  game.players[1].score = 12;
+  game.players[2].score = 10;
+
+  // Ensure market[2][0] has a 3-pt+ card affordable with chips
+  const winCard = game.market[2][0];
+  assert.ok(winCard.points >= 3);
+
+  for (const model of ["alphazero-lite", "alphazero-pro"]) {
+    const res = await decideLocalAi(game, 3, { model }, undefined, { rng: makeRng(1) });
+    assert.equal(res.engine, "alphazero");
+    const chosenCard = game.market.flat().find((c) => `buy:${c?.id}` === res.actionId);
+    assert.ok(chosenCard && game.players[3].score + chosenCard.points >= 15);
+    assert.ok(res.stats.winRate >= 0.99);
+  }
 });
