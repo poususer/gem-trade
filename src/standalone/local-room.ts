@@ -8,6 +8,7 @@ import {
   view,
 } from "../../server/game.js";
 import { decideByRules, ruleBot } from "../../server/rule-bot.js";
+import { isAsyncLocalAi, localAiLabel, normalizeBuiltinModel } from "../../server/local-ai-catalog.js";
 import { STRATEGIES, normalizeStrategy } from "../../server/ai-strategy.js";
 import { randomUUID } from "./crypto-shim.ts";
 import {
@@ -99,9 +100,11 @@ function ruleBotSeatName(seats: InternalSeat[], index: number, keepExisting = fa
 function aiSeatName(seats: InternalSeat[], index: number, profile: ModelChoice): string {
   const seat = seats[index];
   const sameModel = seat?.profile?.provider === profile.provider && seat?.profile?.model === profile.model;
-  if (profile.provider === ruleBot.provider) return ruleBotSeatName(seats, index, sameModel);
+  const builtin = profile.provider === ruleBot.provider;
+  if (builtin && !isAsyncLocalAi(profile.model)) return ruleBotSeatName(seats, index, sameModel);
   const taken = new Set(seats.filter((_, i) => i !== index).map((other) => other.name || ""));
-  return sameModel && seat.name && !taken.has(seat.name) ? seat.name : uniqueName(profile.model, taken);
+  return sameModel && seat.name && !taken.has(seat.name)
+    ? seat.name : uniqueName(builtin ? localAiLabel(profile.model) : profile.model, taken);
 }
 
 function refreshAiNames(seats: InternalSeat[]) {
@@ -163,6 +166,7 @@ export function createLocalRoomSession(
     if (privateThinking && thought.seat !== me) {
       thought.thinking = "";
       thought.plan = "";
+      if (isAsyncLocalAi(thought.model) && thought.status !== "error") thought.summary = "";
     }
     return thought;
   }
@@ -346,7 +350,15 @@ export function createLocalRoomSession(
     syncViewSeat();
   }
 
-  function playRuleTurn() {
+  function playTurn(profile: ModelChoice) {
+    if (profile.provider === ruleBot.provider && !isAsyncLocalAi(profile.model)) {
+      playRuleTurn(profile.model);
+    } else {
+      runInference();
+    }
+  }
+
+  function playRuleTurn(model = ruleBot.model) {
     if (!game) return;
     const seatIdx = game.turn;
     const player = seats[seatIdx];
@@ -354,9 +366,9 @@ export function createLocalRoomSession(
       ? { strategy: normalizeStrategy(player.awayStrategy), blockOpponents: player.awayBlockOpponents === true }
       : { strategy: normalizeStrategy(player.strategy), blockOpponents: player.blockOpponents === true };
     do {
-      const thought = beginThought("turn", ruleBot.model);
+      const thought = beginThought("turn", model);
       const legal = aiActions(game);
-      const id = decideByRules(game, options, legal);
+      const id = decideByRules(game, { ...options, model }, legal);
       const action = legal.find((option: { id: string }) => option.id === id);
       playAiAction(game, action.id);
       finishThought(thought, action, ruleReasons[action.type] ?? "");
@@ -393,7 +405,11 @@ export function createLocalRoomSession(
       seatIndex,
       { ...profile, myPlan: plans[seatIndex]?.plan ?? "" },
       current.controller.signal,
-      ({ thinking }) => { if (active()) appendThought(thought, thinking); },
+      ({ thinking, summary }) => {
+        if (!active()) return;
+        if (summary) thought.summary = summary;
+        appendThought(thought, thinking);
+      },
       (plan) => {
         if (!active()) return;
         flushThoughtDelta(thought);
@@ -407,7 +423,7 @@ export function createLocalRoomSession(
         playAiAction(game, id);
         aiFault = null;
         const action = availableActions.find((item: { id: string }) => item.id === id) ?? null;
-        finishThought(thought, action, "已从合法动作中选定并执行。");
+        finishThought(thought, action, thought.summary || "已从合法动作中选定并执行。");
       })
       .catch((error) => {
         if (!active()) return;
@@ -438,18 +454,13 @@ export function createLocalRoomSession(
     clearTimeout(timer);
     if (disposed || !game || game.done || inference || aiFault) return;
     const s = seats[game.turn];
-    if (s.kind === "human") {
-      if (!s.away) return;
-      if (s.awayProfile && s.awayProfile.provider !== ruleBot.provider) runInference();
-      else playRuleTurn();
-      return;
-    }
-    if (!s.profile || s.profile.provider === ruleBot.provider) playRuleTurn();
-    else runInference();
+    if (s.kind === "human" && !s.away) return;
+    playTurn((s.kind === "human" ? s.awayProfile : s.profile) ?? (ruleBot as ModelChoice));
   }
 
   function resolveModel(provider?: unknown, model?: unknown, useDefaults = false): ModelChoice {
     if (useDefaults && provider === undefined && model === undefined) return defaultStandaloneModel();
+    if (provider === "builtin") return { provider, model: normalizeBuiltinModel(model) };
     const providers = getStandaloneProvidersView();
     if (typeof provider !== "string" || !Object.hasOwn(providers, provider)) throw Error("未知模型供应商");
     const info = providers[provider as keyof typeof providers];
@@ -484,19 +495,11 @@ export function createLocalRoomSession(
     const active = game.turn === seatIdx;
     seat.name = aiSeatName(seats, seatIdx, model);
     seat.profile = model;
-    if (active && inference?.seatIndex === seatIdx) {
+    if (active && (inference?.seatIndex === seatIdx || aiFault?.seatIndex === seatIdx)) {
       clearTimeout(timer);
       cancelThought("inference", "已切换模型，正在用新模型重新思考。");
       aiFault = null;
-      if (model.provider === ruleBot.provider) playRuleTurn();
-      else runInference();
-      return;
-    }
-    if (active && aiFault?.seatIndex === seatIdx) {
-      clearTimeout(timer);
-      aiFault = null;
-      if (model.provider === ruleBot.provider) playRuleTurn();
-      else runInference();
+      playTurn(model);
       return;
     }
     broadcast();
@@ -556,7 +559,7 @@ export function createLocalRoomSession(
           if (seat.kind === "human") throw Error("真人席位不能被 AI 覆盖");
           if (type !== "assign_seat_ai" && seat.kind !== "empty") throw Error("该席位已被占用");
           const profile = type === "add_rule_ai"
-            ? (ruleBot as ModelChoice)
+            ? resolveModel(ruleBot.provider, m.model)
             : resolveModel(m.provider, m.model, type === "add_model_ai");
           if (type === "add_model_ai" && profile.provider === ruleBot.provider) throw Error("请先配置可用的大模型");
           seats[idx] = {
@@ -673,9 +676,10 @@ export function createLocalRoomSession(
           (m.seq !== undefined && m.seq !== game.seq)) {
         throw Error("当前无法请求 AI 参谋");
       }
-      const model = m.provider === undefined && m.model === undefined
-        ? (ruleBot as ModelChoice)
-        : resolveModel(m.provider, m.model);
+      const model = m.provider === undefined ? (ruleBot as ModelChoice) : resolveModel(m.provider, m.model);
+      if (model.provider === ruleBot.provider && isAsyncLocalAi(model.model) && m.seq !== game.seq) {
+        throw Error("当前无法请求 AI 参谋");
+      }
       const profile = {
         ...model,
         strategy: normalizeStrategy(String(m.strategy ?? "")),
@@ -695,7 +699,11 @@ export function createLocalRoomSession(
         actor,
         { ...profile, batchReturns: false, myPlan: plans[actor]?.plan ?? "" },
         current.controller.signal,
-        ({ thinking }) => { if (advisor === current) appendThought(thought, thinking); },
+        ({ thinking, summary }) => {
+          if (advisor !== current) return;
+          if (summary) thought.summary = summary;
+          appendThought(thought, thinking);
+        },
         (plan) => {
           if (advisor !== current) return;
           flushThoughtDelta(thought);
@@ -710,9 +718,9 @@ export function createLocalRoomSession(
           finishThought(
             thought,
             action,
-            model.provider === ruleBot.provider
+            thought.summary || (model.provider === ruleBot.provider
               ? (action ? ruleReasons[action.type] ?? "" : "")
-              : "已从合法动作中选出建议。",
+              : "已从合法动作中选出建议。"),
           );
         })
         .catch((err) => {
@@ -732,9 +740,7 @@ export function createLocalRoomSession(
     }
 
     if (type === "away" && !game.done) {
-      const profile = m.provider === undefined && m.model === undefined
-        ? (ruleBot as ModelChoice)
-        : resolveModel(m.provider, m.model);
+      const profile = m.provider === undefined ? (ruleBot as ModelChoice) : resolveModel(m.provider, m.model);
       const strategy = normalizeStrategy(String(m.strategy ?? ""));
       const blockOpponents = m.blockOpponents === true;
       reclaimSeat(actor);
@@ -798,8 +804,11 @@ export function createLocalRoomSession(
         return;
       }
       if (mode === "switch") {
+        const modelId = m.provider === ruleBot.provider ? normalizeBuiltinModel(m.model) : m.model;
+        const fault = aiFault;
         const model = getStandaloneRescueModels().find(
-          (option) => option.provider === m.provider && option.model === m.model,
+          (option) => option.provider === m.provider && option.model === modelId &&
+            (option.provider !== fault.provider || option.model !== fault.model),
         );
         if (!model) throw Error("请选择可用的其他模型");
         const target = seats[seatIdx];
@@ -809,8 +818,7 @@ export function createLocalRoomSession(
           target.profile = model;
         }
         aiFault = null;
-        if (model.provider === ruleBot.provider) playRuleTurn();
-        else runInference();
+        playTurn(model);
         return;
       }
       if (mode === "ruleGame") {

@@ -114,7 +114,8 @@ test("百炼目录失败时仍保留已保存模型，默认补席可使用内�
   assert.deepEqual(defaultModel(), { provider: "builtin", model: "rule-bot" });
   assert.deepEqual(getRescueModels(), [
     ...models.map((model) => ({ provider: "bailian", model })),
-    { provider: "builtin", model: "rule-bot" },
+    ...["rule-novice", "rule-bot", "alphazero-lite", "alphazero-pro", "alphazero-master"]
+      .map((model) => ({ provider: "builtin", model })),
   ]);
 });
 

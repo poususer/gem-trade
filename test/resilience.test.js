@@ -340,7 +340,10 @@ test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序�
     assert.equal((await guest.command(command, error)).message, "仅房主可操作");
   for (const provider of ["gpt", "deepseek", "constructor"])
     assert.equal((await host.command({ ...assignment, provider }, error)).message, "未知模型供应商");
-  assert.equal((await host.command({ ...assignment, model: "not-in-list" }, error)).message, "请选择可用的模型");
+  await assign(host, 1, "builtin", "rule-novice");
+  const normalized = await host.command({ ...assignment, model: "not-in-list" },
+    (frame) => frame.seats?.[1].model === "rule-bot");
+  assert.equal(normalized.seats[1].provider, "builtin");
   assert.equal((await host.command({ ...assignment, seatIndex: "1" }, error)).message, "无效席位");
   assert.equal((await host.command({ ...assignment, seatIndex: 2 }, error)).message, "真人席位不能被 AI 覆盖");
   assert.equal((await host.command({ ...policy, seatIndex: 1 }, error)).message, "只有真人席位可以设置掉线策略");
@@ -1316,4 +1319,135 @@ test("房主可在局内切换 AI 席模型，慢思考会取消旧请求并立�
   assert.ok(history.some((item) =>
     item.model === "cloud-backup" && item.status === "done" && item.actionId));
   releaseSlow?.();
+});
+
+const builtinTiers = ["rule-novice", "rule-bot", "alphazero-lite", "alphazero-pro", "alphazero-master"];
+
+test("联机发布五档目录，兼容旧选座，三种难度分别走完实际回合", async (t) => {
+  const host = await create(t);
+  const initial = await host.state(() => true);
+  assert.deepEqual(Object.keys(initial.providers).sort(), ["bailian", "builtin", "ollama"]);
+  assert.deepEqual(initial.providers.builtin, {
+    available: true, model: "rule-bot", models: builtinTiers, status: "ok",
+  });
+
+  const add = (seatIndex, model, expected = model ?? "rule-bot") => host.command(
+    { type: "add_rule_ai", seatIndex, model },
+    (frame) => frame.seats?.[seatIndex].model === expected,
+  );
+  await add(1);
+  const legacy = await host.command(
+    { type: "assign_seat_ai", seatIndex: 1, provider: "builtin", model: "default" },
+    (frame) => frame.seats?.[1].model === "rule-bot",
+  );
+  assert.equal(legacy.seats[1].provider, "builtin");
+  await assign(host, 1, "builtin", "rule-novice");
+  await add(2, "alphazero-master");
+  const duplicate = await add(3, "alphazero-master");
+  assert.equal(duplicate.seats[2].name, "AlphaZero · 大师");
+  assert.equal(duplicate.seats[3].name, "AlphaZero · 大师 · 2");
+  await assign(host, 3, "builtin", "alphazero-pro");
+
+  const started = await start(host);
+  const advice = await host.command(
+    { type: "advise_turn", seq: started.game.seq, provider: "builtin", model: "alphazero-lite" },
+    (frame) => frame.aiThoughts?.[0].some((thought) => thought.status === "done"),
+  );
+  const advised = advice.aiThoughts[0].at(-1);
+  assert.match(advised.summary, /AlphaZero · 轻量.*预估胜率/);
+  assert.match(advised.thinking, /访问 .*胜率/);
+  assert.ok(started.game.actions.some(({ id }) => id === advised.actionId));
+
+  const next = await host.command({
+    type: "act", seq: started.game.seq, id: advised.actionId, adviceId: advised.id,
+  }, (frame) => frame.game?.turn === 1);
+  const afterMaster = await host.state((frame) => frame.game?.turn === 3);
+  const round = await host.state((frame) => frame.game?.turn === 0 && frame.game.round === 2);
+  assert.ok(round.game.seq > afterMaster.game.seq && afterMaster.game.seq > next.game.seq);
+  assert.deepEqual(round.game.log.slice(-4).map(({ seat }) => seat), [0, 1, 2, 3]);
+  const played = round.aiThoughts.map((history) => history.at(-1));
+  assert.deepEqual(played.map(({ model, status }) => [model, status]), [
+    ["alphazero-lite", "done"], ["rule-novice", "done"], ["alphazero-master", "done"], ["alphazero-pro", "done"],
+  ]);
+  assert.match(played[2].summary, /AlphaZero · 大师.*预估胜率/);
+  assert.match(played[3].thinking, /推演.*胜率/);
+  assert.equal(round.aiFault, null);
+});
+
+test("联机慢外部模型切到大师档，打断时只由标准规则走一步并保留大师档", async (t) => {
+  let releaseSlow;
+  handleSlow = () => new Promise((resolve) => { releaseSlow = resolve; });
+  t.after(() => {
+    releaseSlow?.();
+    handleSlow = null;
+  });
+  const host = await create(t);
+  await assign(host, 1, "ollama", "slow");
+  await assign(host, 2);
+  const guest = await joinRoom(t, host);
+  const started = await start(host);
+  act(host, started);
+  const slow = await host.state((frame) => frame.busy && frame.game?.turn === 1);
+  const switched = await host.command({
+    type: "set_seat_model", seat: 1, seq: slow.game.seq, provider: "builtin", model: "alphazero-master",
+  }, (frame) => frame.busy && frame.seats[1].model === "alphazero-master");
+  assert.equal(switched.game.seq, slow.game.seq);
+  const interrupted = await host.command({
+    type: "interrupt_ai", seat: 1, seq: switched.game.seq,
+  }, (frame) => frame.game?.turn === 2 && frame.game.seq > switched.game.seq);
+  assert.equal(interrupted.game.seq, switched.game.seq + 1);
+  assert.equal(interrupted.seats[1].model, "alphazero-master");
+  assert.equal(interrupted.aiFault, null);
+  assert.deepEqual(interrupted.aiThoughts[1].map(({ model, status }) => [model, status]), [
+    ["slow", "error"], ["alphazero-master", "error"], ["rule-bot", "done"],
+  ]);
+  releaseSlow?.();
+  const waiting = await guest.state((frame) => frame.game?.turn === 3);
+  assert.equal(waiting.game.seq, 3);
+  assert.equal(waiting.game.log.filter(({ seat }) => seat === 1).length, 1);
+});
+
+test("联机故障救援可切轻量档，盲留席的 AlphaZero 托管与参谋仅向本人提供推演细节", async (t) => {
+  const host = await create(t);
+  const guest = await joinRoom(t, host);
+  await assign(host, 2, "ollama", "failing");
+  await assign(host, 3);
+  const started = await start(host);
+  const blind = started.game.actions.find(({ type }) => type === "blind");
+  host.send({ type: "act", seq: started.game.seq, id: blind.id });
+  const guestTurn = await guest.state((frame) => frame.game?.turn === 1);
+  assert.equal(guestTurn.game.players[0].reserve[0].hidden, true);
+  act(guest, guestTurn);
+  const paused = await host.state(faultState(2));
+  assert.deepEqual(paused.rescueModels.filter(({ provider }) => provider === "builtin").map(({ model }) => model),
+    builtinTiers);
+  assert.ok(paused.rescueModels.some(({ provider, model }) => provider === "ollama" && model === "healthy"));
+  const recovered = await host.command(rescue(paused, "switch", { provider: "builtin", model: "alphazero-lite" }),
+    (frame) => frame.game?.turn === 0 && frame.game.round === 2);
+  assert.equal(recovered.seats[2].name, "AlphaZero · 轻量");
+  assert.match(recovered.aiThoughts[2].at(-1).summary, /预估胜率/);
+  assert.equal(recovered.aiFault, null);
+
+  const guestMark = guest.mark();
+  const legacy = await host.command({
+    type: "advise_turn", provider: "builtin", model: "retired",
+  }, (frame) => frame.aiThoughts?.[0].at(-1)?.status === "done");
+  assert.equal(legacy.aiThoughts[0].at(-1).model, "rule-bot");
+  const advisor = { type: "advise_turn", provider: "builtin", model: "alphazero-lite" };
+  assert.match((await host.command(advisor, error)).message, /当前无法请求 AI 参谋/);
+  const advised = await host.command({ ...advisor, seq: recovered.game.seq },
+    (frame) => frame.aiThoughts?.[0].at(-1)?.model === "alphazero-lite" &&
+      frame.aiThoughts[0].at(-1).status === "done");
+  assert.equal(advised.game.seq, recovered.game.seq);
+  assert.match(advised.aiThoughts[0].at(-1).thinking, /推演.*胜率/);
+  const managed = await host.command({
+    type: "away", provider: "builtin", model: "alphazero-lite",
+  }, (frame) => frame.game?.turn === 1 && frame.game.round === 2);
+  const observed = await guest.state((frame) => frame.game?.turn === 1 && frame.game.round === 2, guestMark);
+  assert.equal(managed.seats[0].awayModel.model, "alphazero-lite");
+  assert.match(managed.aiThoughts[0].at(-1).thinking, /推演.*胜率/);
+  assert.deepEqual(observed.aiThoughts[0].map(({ kind, thinking, summary }) => [kind, thinking, summary]),
+    [["turn", "", ""]]);
+  assert.ok(guest.since(guestMark).every((frame) => frame.event !== "ai_thought_delta" ||
+    frame.seat !== 0 || (frame.delta === "" && frame.summary === "" && frame.kind === "turn")));
 });
