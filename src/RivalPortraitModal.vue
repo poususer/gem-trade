@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
+import { getLocalAiTier, isAlphaZeroModel, normalizeBuiltinModel } from "../server/local-ai-catalog.js";
 import { playCue } from "./audio";
 import CardBackArt from "./CardBackArt.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
@@ -8,10 +9,12 @@ import { honorArtUrl } from "./table-art";
 import PortraitCardFace from "./PortraitCardFace.vue";
 import {
   GRADES,
+  LOCAL_AI_GROUP,
   NOBLE_FAME_TEXT,
   TABLE_COPY,
   formatBoughtCardTitle,
   formatPrestigeGap,
+  formatThoughtModel,
   formatVisibleReserveTitle,
 } from "./table-copy";
 import {
@@ -113,15 +116,14 @@ const providerLabels = computed<Partial<Record<ModelProvider, string>>>(() => {
   return result;
 });
 const currentModelValue = computed(() =>
-  aiSeat.value ? `${aiSeat.value.provider}:${aiSeat.value.model}` : "",
+  aiSeat.value ? `${aiSeat.value.provider}:${aiSeat.value.provider === "builtin"
+    ? normalizeBuiltinModel(aiSeat.value.model) : aiSeat.value.model}` : "",
 );
-const currentModelLabel = computed(() =>
-  aiSeat.value?.provider === "builtin" ? "规则 AI" : aiSeat.value?.model ?? "",
+const currentTier = computed(() =>
+  aiSeat.value?.provider === "builtin" ? getLocalAiTier(aiSeat.value.model) : null,
 );
 const modelGroups = computed<ModelGroup[]>(() => {
-  const groups: ModelGroup[] = [{
-    options: [{ value: "builtin:rule-bot", label: "规则 AI" }],
-  }];
+  const groups: ModelGroup[] = [LOCAL_AI_GROUP];
   for (const provider of externalProviders.value) {
     const info = props.providers[provider];
     const models = new Set(info?.models ?? []);
@@ -140,14 +142,13 @@ const modelGroups = computed<ModelGroup[]>(() => {
 });
 
 function chooseModel(value: string) {
-  if (!props.canChangeModel || !aiSeat.value) return;
+  if (!props.canChangeModel || !aiSeat.value || value === currentModelValue.value) return;
   const option = modelGroups.value.flatMap(({ options }) => options).find((item) => item.value === value);
   if (!option || option.disabled) return;
   const separator = value.indexOf(":");
   if (separator < 0) return;
   const provider = value.slice(0, separator) as ModelProvider;
   const model = value.slice(separator + 1);
-  if (provider === aiSeat.value.provider && model === aiSeat.value.model) return;
   emit("changeModel", { provider, model });
 }
 
@@ -158,7 +159,9 @@ const thoughtHistory = computed(() => {
   return props.thoughts?.slice().reverse() ?? [];
 });
 const currentPlan = computed(() => props.plan?.trim() || "");
-const showThoughts = computed(() => (props.seat?.kind === "ai" && props.seat.provider !== "builtin") ||
+const showThoughts = computed(() => (aiSeat.value && (aiSeat.value.provider !== "builtin" ||
+  isAlphaZeroModel(aiSeat.value.model))) ||
+  thoughtHistory.value.some(({ model }) => isAlphaZeroModel(model)) ||
   (isSelf.value && !!props.thoughts?.length) || !!currentPlan.value);
 const showEarlier = ref(false);
 const expandedThoughts = ref<Record<string, boolean>>({});
@@ -293,12 +296,12 @@ function boughtCardTitle(card: Card) {
 
         <section v-if="aiSeat && canChangeModel" class="pt-rival__model" aria-label="对局模型">
           <span class="pt-rival__model-label">对局模型</span>
-          <small class="pt-rival__model-note">慢模型可直接切换，并重试当前思考</small>
+          <small class="pt-rival__model-note">{{ currentTier?.hint ?? "切换模型后会重新开始当前思考" }}</small>
           <ThemeDropdown
             class="pt-rival__model-select"
             label="对局模型"
             searchable
-            :placeholder="currentModelLabel"
+            :placeholder="currentTier?.label ?? aiSeat.model"
             :value="currentModelValue"
             :groups="modelGroups"
             @choose="chooseModel"
@@ -485,7 +488,7 @@ function boughtCardTitle(card: Card) {
               </button>
               <div v-if="isThoughtOpen(thought)" class="ai-thought-body">
                 <div class="ai-thought-meta">
-                  <span>{{ thought.model === 'rule-bot' ? '规则 AI' : thought.model }}</span>
+                  <span>{{ formatThoughtModel(thought.model) }}</span>
                   <span v-if="thought.plan" class="ai-thought-plan">战略便签：{{ thought.plan }}</span>
                 </div>
                 <p v-if="thought.thinking || thought.status === 'streaming'" class="ai-thought-text"

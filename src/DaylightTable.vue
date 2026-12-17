@@ -22,7 +22,7 @@ import {
   sumCounts as sum,
   triggerDishLandingEffect,
 } from "./table-shared";
-import { colors, labels, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat, type SeatModelMessage } from "./types";
+import { colors, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat, type SeatModelMessage } from "./types";
 import { REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim/types";
 import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
 import { StagedMarketTracker } from "./anim/queue";
@@ -59,7 +59,9 @@ import {
   formatSelectedReserveBlock,
   formatShortage,
   formatTakeGuide,
+  formatThoughtModel,
   formatTurnStatus,
+  rescueModelGroups,
 } from "./table-copy";
 import "./daylight-table.css";
 
@@ -153,8 +155,9 @@ function seatThinking(seat: number) {
   return props.room.aiThoughts?.[seat]?.some(({ status }) => status === "streaming") ?? false;
 }
 
-const turnStatus = computed(() =>
-  formatTurnStatus({
+const turnStatus = computed(() => {
+  const thought = game.value ? seatStreamingThought(game.value.turn) : undefined;
+  return formatTurnStatus({
     online: props.online,
     connectionStatus: props.connectionStatus,
     done: game.value?.done,
@@ -164,11 +167,12 @@ const turnStatus = computed(() =>
     hasGame: !!game.value,
     busy: props.room.busy,
     turnSeatName: game.value ? seatName(game.value.turn) : "",
+    thinkingModel: thought ? formatThoughtModel(thought.model) : undefined,
     isMyTurn: isMyTurn.value,
     isAway: isAway.value,
     phase: game.value?.phase,
-  }),
-);
+  });
+});
 const actionBusy = ref(false);
 watch([() => game.value?.gameId, () => game.value?.seq], () => { actionBusy.value = false; });
 watch([() => props.pending, () => props.online], ([pending, online]) => {
@@ -217,14 +221,11 @@ function executeAdvice(thought: AiThought) {
 }
 
 const rescueChoice = ref("");
-const modelKey = ({ provider, model }: ModelChoice) => JSON.stringify([provider, model]);
-const rescueOptions = computed(() => props.room.rescueModels.filter(({ provider, model }) =>
-  provider !== "builtin" && (provider !== fault.value?.provider || model !== fault.value.model)));
-const rescueGroups = computed(() => [{ options: rescueOptions.value.map((choice) => ({
-  value: modelKey(choice),
-  label: labels[choice.provider] + " · " + choice.model,
-})) }]);
-const selectedModel = computed(() => rescueOptions.value.find((model) => modelKey(model) === rescueChoice.value));
+const rescueGroups = computed(() => rescueModelGroups(props.room.rescueModels, fault.value));
+const selectedModel = computed(() => {
+  if (!rescueGroups.value.some(({ options }) => options.some(({ value }) => value === rescueChoice.value))) return;
+  return props.room.rescueModels.find(({ provider, model }) => `${provider}:${model}` === rescueChoice.value);
+});
 const rescueLocked = computed(() => !props.online || props.pending || props.room.busy || fault.value?.retrying);
 watch(() => [fault.value?.seq, fault.value?.provider, fault.value?.model].join("|"),
   () => { rescueChoice.value = ""; });
@@ -1192,7 +1193,7 @@ defineExpose({
             <template v-if="fault">
               <button type="button" class="dl-primary" :disabled="rescueLocked" @click="rescue('retry')">{{ TABLE_COPY.rescue.retryModel }}</button>
               <ThemeDropdown
-                v-if="rescueOptions.length"
+              v-if="rescueGroups.length"
                 searchable
                 :value="rescueChoice"
                 :label="TABLE_COPY.rescue.healthyModelsAria"
@@ -1201,7 +1202,7 @@ defineExpose({
                 :groups="rescueGroups"
                 @choose="rescueChoice = $event"
               />
-              <button v-if="rescueOptions.length" type="button" :disabled="rescueLocked || !selectedModel" @click="rescue('switch')">
+            <button v-if="rescueGroups.length" type="button" :disabled="rescueLocked || !selectedModel" @click="rescue('switch')">
                 {{ TABLE_COPY.rescue.switchModel }}
               </button>
             </template>

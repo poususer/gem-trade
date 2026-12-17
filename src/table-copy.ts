@@ -1,4 +1,6 @@
-import { colors, standaloneBuild, type Card, type ReserveCard, type Seat } from "./types";
+import { LOCAL_AI_TIERS, localAiLabel } from "../server/local-ai-catalog.js";
+import type { ModelGroup } from "./model-search";
+import { colors, labels, standaloneBuild, type AiFault, type Card, type ModelChoice, type ReserveCard, type Seat } from "./types";
 
 /**
  * 横竖双模牌桌共用的文案表与格式化函数。
@@ -9,6 +11,32 @@ import { colors, standaloneBuild, type Card, type ReserveCard, type Seat } from 
 export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 export const NOBLE_FAME_TEXT = "声望 3";
 export const NOBLE_TIP = "集齐以下已购发展牌提供的永久折扣（不消耗宝石筹码），回合结束时该贵族自动来访并赠予 3 点声望。";
+
+export const ALPHAZERO_LICENSE_NOTE = "内置 AlphaZero 预训练模型遵循 PolyForm Noncommercial 1.0.0，仅限非商业用途。";
+export const LOCAL_AI_GROUP: ModelGroup = {
+  label: "本地 AI（难度梯度）",
+  options: LOCAL_AI_TIERS.map(({ id, label }) => ({ value: `builtin:${id}`, label })),
+};
+export const LOCAL_AI_LADDER = LOCAL_AI_TIERS.map(({ label }) => label).join(" → ");
+
+export function formatThoughtModel(model: string): string {
+  return LOCAL_AI_TIERS.find(({ id }) => id === model)?.label ?? model;
+}
+
+export function rescueModelGroups(choices: readonly ModelChoice[], fault: AiFault | null): ModelGroup[] {
+  const external: ModelGroup = { options: [] };
+  const local: ModelGroup = { label: LOCAL_AI_GROUP.label, options: [] };
+  for (const { provider, model } of choices) {
+    if (provider === fault?.provider && model === fault.model) continue;
+    const value = `${provider}:${model}`;
+    if (provider === "builtin") {
+      local.options.push({ value, label: localAiLabel(model) });
+    } else {
+      external.options.push({ value, label: `${labels[provider]} · ${model}` });
+    }
+  }
+  return [external, local].filter(({ options }) => options.length > 0);
+}
 
 export type TableNotice = {
   kind: "turn" | "warn" | "hint";
@@ -264,12 +292,18 @@ export const TABLE_COPY = {
 } as const;
 
 export function formatSeatName(seatData?: Seat): string {
-  return seatData && seatData.kind !== "empty" ? seatData.name : TABLE_COPY.empty.emptySeat;
+  if (!seatData || seatData.kind === "empty") return TABLE_COPY.empty.emptySeat;
+  if (seatData.kind === "ai" && seatData.provider === "builtin") {
+    const tier = localAiLabel(seatData.model);
+    if (seatData.name !== tier && !seatData.name.startsWith(`${tier} `)) return `${seatData.name}（${tier}）`;
+  }
+  return seatData.name;
 }
 
 export function formatSeatStatus(seatData?: Seat): string {
   if (seatData?.kind === "human") {
-    if (seatData.away) return "AI 托管";
+    if (seatData.away) return seatData.awayModel?.provider === "builtin"
+      ? `${localAiLabel(seatData.awayModel.model)}托管` : "AI 托管";
     if (!seatData.online) return "离线";
   }
   return "";
@@ -285,6 +319,7 @@ export function formatTurnStatus(params: {
   hasGame: boolean;
   busy?: boolean;
   turnSeatName?: string;
+  thinkingModel?: string;
   isMyTurn: boolean;
   isAway: boolean;
   phase?: string;
@@ -294,7 +329,11 @@ export function formatTurnStatus(params: {
   if (params.hasFault) return params.retrying ? TABLE_COPY.rescue.retrying : "AI 行动暂停";
   if (params.waitingSeatName) return `等待 ${params.waitingSeatName} 重连`;
   if (!params.hasGame) return "";
-  if (params.busy) return `${params.turnSeatName ?? ""} 正在思考…`;
+  if (params.busy) {
+    const name = params.turnSeatName ?? "";
+    const model = params.thinkingModel;
+    return `${name}${model && !name.includes(model) ? `（${model}）` : ""} 正在思考…`;
+  }
   if (!params.isMyTurn) return `等待 ${params.turnSeatName ?? ""} 行动`;
   if (params.isAway) return "当前席位由 AI 托管";
   if (params.phase === "return") return TABLE_COPY.phases.returnTitle;

@@ -24,7 +24,7 @@
 |---|---|
 |Docker Ollama|`OLLAMA_URL` 指向 Ollama 服务，本地默认 `http://127.0.0.1:11435`；`OLLAMA_MODEL` 填已下载的对话模型。服务端从 `/api/tags` 自动读取可用对话模型。|
 |百炼 API|`BAILIAN_BASE_URL`、`BAILIAN_API_KEY`、`BAILIAN_MODEL` 和 `BAILIAN_MODELS`。默认使用 `https://dashscope.aliyuncs.com/compatible-mode/v1` 和 `qwen4-max`，也兼容 `DASHSCOPE_*` 变量名。目录暂时不可用时仍可选择已保存的模型。|
-|内置规则 AI|无需配置、密钥或网络，可直接入座或用来救援暂停的回合。|
+|本地 AI|无需配置、密钥或外部服务，可直接入座或用来救援暂停的回合。|
 
 页面右上角提供「模型配置」：可查看各供应商的连接状态和脱敏 Key，修改地址、默认模型、可选模型和 API Key（留空保留原 Key），并立即保存、检测连接。Ollama 模型列表会在刷新后写入席位选择；保存时可选择同时写回本机 `.env`。API Key 只在服务端使用，浏览器只会看到 `sk-ws-***` 这类脱敏提示。
 
@@ -50,6 +50,8 @@ curl http://127.0.0.1:11435/api/tags
 生产服务从同一端口提供静态网页和 /room WebSocket。迁移云端时由 HTTPS 反向代理同时转发普通请求和 WebSocket 升级请求。当前交付面向受信任局域网，发布公网前应在入口配置访问控制及模型额度。
 
 ## 内置 AlphaZero 模型声明
+
+联机与单机均提供五档本地 AI，由易到难为规则 AI · 入门、规则 AI · 标准、AlphaZero · 轻量、AlphaZero · 专家、AlphaZero · 大师。可在候场选档，对局中可换档、参谋或托管。
 
 本项目内置的 4 人局 AlphaZero V80 预训练权重与网络结构衍生自开源项目 [cestpasphoto/alpha-zero-general](https://github.com/cestpasphoto/alpha-zero-general)（`splendor/pretrained_4players.pt`），遵循 **PolyForm Noncommercial License 1.0.0**（**仅限非商业用途**；如需商业分发或商业服务请另行联系原作者授权）；其上游 [suragnair/alpha-zero-general](https://github.com/suragnair/alpha-zero-general) 框架部分遵循 **MIT License**。完整许可条款、归属信息与源权重 SHA-256 校验值见仓库根目录 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 

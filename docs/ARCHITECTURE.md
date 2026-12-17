@@ -8,7 +8,7 @@
 | 单机 | `src/main-standalone.ts`、`src/standalone/StandaloneApp.vue` | `src/standalone/local-room.ts` 直接派发本地事件 | `dist-standalone/gem-trade.html`，支持 `file://` |
 
 联机房间驻留在服务进程内存，浏览器标签页用 `sessionStorage` 中的凭据恢复席位。服务重启会丢失对局。
-单机房间仅在当前页面存活。刷新后回到开局配置。真人和规则 AI 全程无需联网。
+单机房间仅在当前页面存活。刷新后回到开局配置。真人和五档本地 AI 全程无需联网。
 
 ## 共享规则与房态
 
@@ -23,6 +23,7 @@
 ## 模型与控制
 
 - `server/ai-strategy.js` 与 `server/rule-bot.js` 在两端共用。托管、参谋和 AI 回合均从合法动作中选择。参谋执行前复核记录、席位、轮次、序号和动作。
+- `server/local-ai-catalog.js` 提供五档难度目录，联机前端只加载元数据。`server/local-ai.js` 在联机服务端和单机引擎中调度规则 AI 与四人局 AlphaZero，推演仅使用席位投影。预训练权重只随服务端及单机 HTML 分发。
 - 联机 `server/models.js` 管理供应商、请求和错误脱敏。`server/config-api.js` 的 `/api/model-config` 和刷新接口只接受本机回环请求，写入须为 JSON 且所带 Origin 与本地端口匹配。`server/env.js` 管理服务端配置。房态不携带凭据。
 - `/room` 升级请求所带 Origin 必须同源。`inviteOrigin` 优先使用显式配置，否则按私有地址优先级推断局域网 IPv4。多网卡或反向代理下应核对邀请地址。
 - 单机 `src/standalone/llm-client.ts` 直接请求 OpenAI 兼容服务。地址、密钥、模型目录和选择存入当前浏览器的 `localStorage`。密钥明文存储，切换地址须重新输入或清除旧密钥。服务需允许浏览器跨域访问。
