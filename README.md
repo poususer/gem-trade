@@ -54,4 +54,3 @@ curl http://127.0.0.1:11435/api/tags
 联机与单机均提供五档本地 AI，由易到难为规则 AI · 入门、规则 AI · 标准、AlphaZero · 轻量、AlphaZero · 专家、AlphaZero · 大师。可在候场选档，对局中可换档、参谋或托管。
 
 本项目内置的 4 人局 AlphaZero V80 预训练权重与网络结构衍生自开源项目 [cestpasphoto/alpha-zero-general](https://github.com/cestpasphoto/alpha-zero-general)（`splendor/pretrained_4players.pt`），遵循 **PolyForm Noncommercial License 1.0.0**（**仅限非商业用途**；如需商业分发或商业服务请另行联系原作者授权）；其上游 [suragnair/alpha-zero-general](https://github.com/suragnair/alpha-zero-general) 框架部分遵循 **MIT License**。完整许可条款、归属信息与源权重 SHA-256 校验值见仓库根目录 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-

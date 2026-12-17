@@ -25,6 +25,8 @@ import { handleModelConfigApi } from "./config-api.js";
 const root = resolve("dist"),
   rooms = new Map(),
   port = Number(process.env.PORT || process.env.GAME_PORT || 8080);
+const noticesPath = "/THIRD_PARTY_NOTICES.md";
+const noticesFile = fileURLToPath(new URL(".." + noticesPath, import.meta.url));
 
 export function detectLanIpv4(interfaces = networkInterfaces()) {
   const candidates = [];
@@ -140,17 +142,23 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
+    const isNotices = path === noticesPath;
+    if (isNotices && req.method !== "GET" && req.method !== "HEAD") {
+      res.writeHead(405, { Allow: "GET, HEAD" });
+      res.end();
+      return;
+    }
     const relPath = path === "/" ? "/index.html" : path;
-    const file = resolve(root, "." + relPath);
-    if (!file.startsWith(root + sep)) throw Error();
+    const file = isNotices ? noticesFile : resolve(root, "." + relPath);
+    if (!isNotices && !file.startsWith(root + sep)) throw Error();
     const fileStat = await stat(file);
     if (!fileStat.isFile()) throw Error();
 
     const ext = extname(file);
-    const contentType = MIME[ext] || "application/octet-stream";
+    const contentType = isNotices ? "text/plain; charset=utf-8" : MIME[ext] || "application/octet-stream";
     const cacheControl = relPath.startsWith("/assets/")
       ? "public, max-age=31536000, immutable"
-      : ext === ".html"
+      : isNotices || ext === ".html"
         ? "no-cache"
         : "public, max-age=86400";
 

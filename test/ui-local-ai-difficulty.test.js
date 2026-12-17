@@ -28,7 +28,6 @@ test("主题选项由入门排到大师，协议值与显示名分别对应同�
     value: `builtin:${id}`, label: tierLabels[index],
   })));
   assert.equal(copy.LOCAL_AI_LADDER, tierLabels.join(" → "));
-  assert.match(copy.ALPHAZERO_LICENSE_NOTE, /PolyForm Noncommercial 1\.0\.0/);
   for (const [index, id] of LOCAL_AI_MODELS.entries()) {
     assert.equal(copy.formatThoughtModel(id), tierLabels[index]);
     assert.equal(isAlphaZeroModel(id), index >= 2);
@@ -87,7 +86,6 @@ test("候场、参谋、席位详情、单机配置及横竖牌桌连接同一�
   assert.match(rival, /const showThoughts = computed\([\s\S]*?isAlphaZeroModel\(aiSeat\.value\.model\)/);
   assert.match(rival, /\{\{ formatThoughtModel\(thought\.model\) \}\}/);
   assert.match(config, /本地 AI 无需联网或 API Key[^<]*\{\{ LOCAL_AI_LADDER \}\}/);
-  assert.match(config, /\{\{ ALPHAZERO_LICENSE_NOTE \}\}/);
   for (const view of [horizontal, portrait]) {
     assert.match(view, /rescueModelGroups\(props\.room\.rescueModels, fault\.value\)/);
     assert.match(view, /mode, \.\.\.selectedModel\.value/);
@@ -98,4 +96,19 @@ test("候场、参谋、席位详情、单机配置及横竖牌桌连接同一�
   for (const view of [lobby, controls, rival, config, horizontal, portrait]) {
     assert.doesNotMatch(view, /<select\b|server\/(?:alphazero\/|local-ai\.js)/);
   }
+});
+
+test("候场和双端配置读取同一份可见的 AlphaZero 许可声明", async () => {
+  const [notice, lobby, online, standalone] = await Promise.all([
+    "AlphaZeroNotice.vue", "LobbyView.vue", "ModelConfigModal.vue", "standalone/StandaloneConfigModal.vue",
+  ].map(source));
+  const reference = await readFile(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
+  const [attribution, license, required] = copy.ALPHAZERO_LICENSE_NOTE.split("\n");
+  assert.match(attribution, /cestpasphoto\/alpha-zero-general/);
+  assert.match(license, /^PolyForm Noncommercial 1\.0\.0 .*https:\/\/polyformproject\.org\/licenses\/noncommercial\/1\.0\.0$/);
+  assert.match(required, /^Required Notice: Copyright \(c\) 2026 cestpasphoto$/);
+  assert.ok(reference.includes(license.split(" — ")[1]));
+  assert.ok(reference.includes(required));
+  assert.match(notice, /<p[^>]*>\{\{ ALPHAZERO_LICENSE_NOTE \}\}<\/p>/);
+  for (const view of [lobby, online, standalone]) assert.match(view, /<AlphaZeroNotice\b/);
 });

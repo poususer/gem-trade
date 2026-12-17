@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import AlphaZeroNotice from "../AlphaZeroNotice.vue";
 import BrassDialog from "../BrassDialog.vue";
 import ThemeDropdown from "../ThemeDropdown.vue";
-import { ALPHAZERO_LICENSE_NOTE, LOCAL_AI_LADDER } from "../table-copy";
+import { LOCAL_AI_LADDER } from "../table-copy";
 import { getStandaloneProviderInfo, testStandaloneApiConnection, updateStandaloneApiConfig } from "./llm-client";
 
 const props = defineProps<{ open: boolean }>();
@@ -112,7 +113,7 @@ async function save(test = false) {
       </article>
       <p class="configHint">保存和测试都会将密钥明文保存在此浏览器。请只在私人设备上使用可信服务。直接打开文件时，接口需允许来自 file:// 的跨域请求（CORS）。</p>
       <p class="configHint">本地 AI 无需联网或 API Key。可在候场席位和局内选择难度，由易到难为 {{ LOCAL_AI_LADDER }}。</p>
-      <p class="configHint"><small>{{ ALPHAZERO_LICENSE_NOTE }}</small></p>
+      <AlphaZeroNotice class="configHint" />
       <div class="configbar">
         <div class="configActions">
           <button type="button" :disabled="busy" @click="save(true)">测试连通性并拉取模型</button>

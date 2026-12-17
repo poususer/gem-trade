@@ -12,7 +12,13 @@ export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 export const NOBLE_FAME_TEXT = "声望 3";
 export const NOBLE_TIP = "集齐以下已购发展牌提供的永久折扣（不消耗宝石筹码），回合结束时该贵族自动来访并赠予 3 点声望。";
 
-export const ALPHAZERO_LICENSE_NOTE = "内置 AlphaZero 预训练模型遵循 PolyForm Noncommercial 1.0.0，仅限非商业用途。";
+const ALPHAZERO_LICENSE_URL = "https://polyformproject.org/licenses/noncommercial/1.0.0/";
+export const ALPHAZERO_LICENSE_NOTE = [
+  "内置 AlphaZero 预训练模型源自 cestpasphoto/alpha-zero-general，仅限非商业用途。",
+  // 官方站点使用无尾斜杠的正文地址。
+  `PolyForm Noncommercial 1.0.0 — ${ALPHAZERO_LICENSE_URL.replace(/\/$/, "")}`,
+  "Required Notice: Copyright (c) 2026 cestpasphoto",
+].join("\n");
 export const LOCAL_AI_GROUP: ModelGroup = {
   label: "本地 AI（难度梯度）",
   options: LOCAL_AI_TIERS.map(({ id, label }) => ({ value: `builtin:${id}`, label })),

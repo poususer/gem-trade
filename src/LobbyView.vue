@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { DEFAULT_LOCAL_AI_MODEL, getLocalAiTier, isAlphaZeroModel, normalizeBuiltinModel } from "../server/local-ai-catalog.js";
+import AlphaZeroNotice from "./AlphaZeroNotice.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
-import { ALPHAZERO_LICENSE_NOTE, LOCAL_AI_GROUP } from "./table-copy";
+import { LOCAL_AI_GROUP } from "./table-copy";
 import { standaloneBuild, type ExternalProvider, type ModelProvider, type Room, type Seat, type SeatStrategyMessage } from "./types";
 import "./lobby-redesign.css";
 
@@ -667,6 +668,6 @@ function commitRename(seatIndex: number) {
 
       </div>
     </section>
-    <p class="splendor-ai-license">{{ ALPHAZERO_LICENSE_NOTE }}</p>
+    <AlphaZeroNotice class="splendor-ai-license" />
   </main>
 </template>

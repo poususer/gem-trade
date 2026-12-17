@@ -189,6 +189,10 @@ test("单机 HTML 内联全部图片和 MP3，启动脚本无需远程资源或�
   assert.deepEqual(await readdir(root), ["gem-trade.html"]);
   const html = await readFile(new URL("gem-trade.html", root), "utf8");
   assert.equal(/ollama|WebSocket|\/assets\/|<script\b[^>]*(src=|type=)|<(?:img|link)\b[^>]*(src|href)=["']\//i.test(html), false);
+  assert.doesNotMatch(html, /\bwss?:\/\/|<(?:img|link)\b[^>]*\b(?:src|href)\s*=\s*["'](?!data:)/i);
+  assert.ok(html.includes("cestpasphoto/alpha-zero-general"));
+  assert.ok(html.includes("https://polyformproject.org/licenses/noncommercial/1.0.0/"));
+  assert.ok(html.includes("Required Notice: Copyright (c) 2026 cestpasphoto"));
   const styles = html.match(/<style>([\s\S]*?)<\/style>/)[1];
   for (const match of styles.matchAll(/url\(\s*["']?([^"')]+)["']?\)/g)) assert.ok(match[1].startsWith("data:"));
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
