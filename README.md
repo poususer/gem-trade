@@ -48,3 +48,8 @@ curl http://127.0.0.1:11435/api/tags
 使用 Node.js 22 的维护版本或更高版本，先运行 `npm ci`。联机版运行 `npm run build` 和 `npm start`。单机版运行 `npm run build:standalone`，构建时优先使用系统 FFmpeg，找不到时使用开发依赖中的平台二进制。两版均构建后再运行 `npm test`，集成测试会读取两份产物。
 
 生产服务从同一端口提供静态网页和 /room WebSocket。迁移云端时由 HTTPS 反向代理同时转发普通请求和 WebSocket 升级请求。当前交付面向受信任局域网，发布公网前应在入口配置访问控制及模型额度。
+
+## 内置 AlphaZero 模型声明
+
+本项目内置的 4 人局 AlphaZero V80 预训练权重与网络结构衍生自开源项目 [cestpasphoto/alpha-zero-general](https://github.com/cestpasphoto/alpha-zero-general)（`splendor/pretrained_4players.pt`），遵循 **PolyForm Noncommercial License 1.0.0**（**仅限非商业用途**；如需商业分发或商业服务请另行联系原作者授权）；其上游 [suragnair/alpha-zero-general](https://github.com/suragnair/alpha-zero-general) 框架部分遵循 **MIT License**。完整许可条款、归属信息与源权重 SHA-256 校验值见仓库根目录 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
