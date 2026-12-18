@@ -7,6 +7,8 @@ import RivalSeatTray from "./RivalSeatTray.vue";
 import TableMenu from "./TableMenu.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import WinRateBar from "./WinRateBar.vue";
+import WinRatePreviewSwitch from "./WinRatePreviewSwitch.vue";
+import { winratePreview } from "./winrate-preview";
 import GameTableSheet, { type TableSheet } from "./GameTableSheet.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import {
@@ -1066,6 +1068,8 @@ onBeforeUnmount(() => {
 
 const showWinRateAccess = computed(() => props.room.allowWinRateAnalysis === true);
 const showWinRateBar = computed(() => showWinRateAccess.value && props.winrateEnabled && !props.winrateCollapsed);
+// 临时：切版演示态下，即使真实评估未开启也展示横版评估区，便于对比三套方案。
+const showWinRatePreview = computed(() => props.standalone && winratePreview.demo !== "live");
 const viewerWinRateText = computed(() => {
   const analysis = props.winrateAnalysis;
   const rate = analysis && analysis.viewerSeat === props.room.me
@@ -1184,7 +1188,7 @@ defineExpose({
         <small class="dl-credit">开发 · <strong>{{ TABLE_COPY.brand.developer }}</strong></small>
       </div>
       <WinRateBar
-        v-if="showWinRateBar"
+        v-if="showWinRateBar || showWinRatePreview"
         class="dl-head-winrate"
         layout="horizontal"
         :seats="tableSeats"
@@ -1202,6 +1206,7 @@ defineExpose({
         @toggle-collapse="emit('toggle-winrate-collapse')"
         @toggle-enabled="emit('toggle-winrate')"
       />
+      <WinRatePreviewSwitch v-if="standalone" />
       <span class="dl-round">{{ TABLE_COPY.brand.roundLabel(game.round) }}</span>
       <div class="dl-head-tools">
         <button

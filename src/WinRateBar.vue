@@ -1,10 +1,17 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
+import WinRateGaugeC from "./WinRateGaugeC.vue";
+import WinRateMedalsB from "./WinRateMedalsB.vue";
+import WinRateRailA from "./WinRateRailA.vue";
+import WinRateRest from "./WinRateRest.vue";
 import {
   ALPHAZERO_ANALYSIS_LABEL,
   formatWinRatePercent,
 } from "./table-copy";
 import type { Player, WinRateAnalysis } from "./types";
+import { makeHorizontalView, type HEntry } from "./winrate-horizon";
+import { DEMO_NAMES, demoKey, toggleDemoEnabled, winratePreview as preview } from "./winrate-preview";
+import "./winrate-bar-redesign.css";
 
 const props = withDefaults(defineProps<{
   seats: readonly { seat: number; player: Player }[];
@@ -62,6 +69,82 @@ const seatItems = computed(() =>
   }),
 );
 
+// ---- 横版：三套视觉方案共用的展示模型（实况或临时演示数据） ----
+const isHorizontal = computed(() => props.layout === "horizontal");
+const demoOn = computed(() => isHorizontal.value && props.standalone && preview.demo !== "live");
+const pulse = ref(0);
+
+const horizontalView = computed(() => {
+  const base = {
+    label: ALPHAZERO_ANALYSIS_LABEL,
+    standalone: props.standalone,
+    pulse: pulse.value,
+  };
+  if (demoOn.value) {
+    const rates = preview.rates[demoKey()];
+    const entries: HEntry[] = rates.map((rate, seat) => ({
+      seat,
+      name: DEMO_NAMES[seat],
+      isMe: seat === 0,
+      isTurn: seat === preview.turn,
+      rate,
+    }));
+    const thinking = preview.demo === "think" || preview.refreshing;
+    return makeHorizontalView({
+      ...base,
+      entries,
+      enabled: preview.demo !== "off",
+      collapsed: preview.barCollapsed,
+      thinking,
+      degraded: preview.demo === "fast" && !thinking,
+      hasData: true,
+      demo: true,
+    });
+  }
+  const entries: HEntry[] = props.seats.map((entry) => ({
+    seat: entry.seat,
+    name: props.seatName(entry.seat),
+    isMe: entry.seat === props.me,
+    isTurn: !props.done && entry.seat === props.turn,
+    rate: hasData.value && props.analysis ? (props.analysis.winRates[entry.seat] ?? null) : null,
+  }));
+  const thinking = props.loading || (props.enabled && !props.exact);
+  return makeHorizontalView({
+    ...base,
+    entries,
+    enabled: props.enabled,
+    collapsed: props.collapsed,
+    thinking,
+    degraded: !thinking && hasData.value && Boolean(props.analysis?.meta.degraded),
+    hasData: hasData.value,
+    demo: false,
+  });
+});
+
+watch(
+  () => horizontalView.value.seats.map((seat) => seat.rate ?? "-").join("|"),
+  (next, prev) => {
+    if (next !== prev && horizontalView.value.hasData) pulse.value += 1;
+  },
+);
+
+const horizontalBody = computed(() => ({ a: WinRateRailA, b: WinRateMedalsB, c: WinRateGaugeC })[preview.variant]);
+const restMode = computed<"off" | "mini" | null>(() => {
+  const view = horizontalView.value;
+  if (!view.enabled) return "off";
+  return view.collapsed ? "mini" : null;
+});
+
+function onToggleCollapse() {
+  if (demoOn.value) preview.barCollapsed = !preview.barCollapsed;
+  else emit("toggle-collapse");
+}
+
+function onToggleEnabled() {
+  if (demoOn.value) toggleDemoEnabled();
+  else emit("toggle-enabled");
+}
+
 const summaryAria = computed(() => {
   if (!props.enabled) return `${ALPHAZERO_ANALYSIS_LABEL}已关闭`;
   if (!hasData.value) return `${ALPHAZERO_ANALYSIS_LABEL}推演中`;
@@ -72,7 +155,26 @@ const summaryAria = computed(() => {
 </script>
 
 <template>
+  <WinRateRest
+    v-if="isHorizontal && restMode"
+    :view="horizontalView"
+    :variant="preview.variant"
+    :mode="restMode"
+    @open-sheet="emit('open-sheet')"
+    @toggle-collapse="onToggleCollapse"
+    @toggle-enabled="onToggleEnabled"
+  />
+  <component
+    :is="horizontalBody"
+    v-else-if="isHorizontal"
+    :view="horizontalView"
+    @open-sheet="emit('open-sheet')"
+    @toggle-collapse="onToggleCollapse"
+    @toggle-enabled="onToggleEnabled"
+  />
+
   <section
+    v-else
     class="az-winrate-bar"
     :class="[
       `is-${layout}`,
@@ -187,33 +289,6 @@ const summaryAria = computed(() => {
   color: #3b2d1d;
   font-size: 11px;
   line-height: 1.2;
-}
-
-.az-winrate-bar.is-horizontal {
-  padding: 3px 8px;
-  border-radius: 999px;
-}
-
-.az-winrate-bar.is-horizontal .az-wr-main {
-  flex-wrap: nowrap;
-  gap: 6px;
-}
-
-.az-winrate-bar.is-horizontal .az-wr-track {
-  flex: 1 1 76px;
-  min-width: 44px;
-  max-width: 136px;
-  height: 7px;
-}
-
-.az-winrate-bar.is-horizontal .az-wr-seats {
-  flex-wrap: nowrap;
-  gap: 3px 5px;
-  overflow: hidden;
-}
-
-.az-winrate-bar.is-horizontal .az-wr-name {
-  max-width: 52px;
 }
 
 .az-winrate-bar.is-portrait {
@@ -398,41 +473,5 @@ const summaryAria = computed(() => {
 
 .az-winrate-bar .az-wr-btn-primary:hover:enabled {
   background: #1d4c40;
-}
-
-@media (max-width: 1240px) {
-  .az-winrate-bar.is-horizontal .az-wr-track {
-    display: none;
-  }
-}
-
-@media (max-width: 1040px) {
-  .az-winrate-bar.is-horizontal .az-wr-seat:not(.is-me) .az-wr-name {
-    display: none;
-  }
-}
-
-@media (max-width: 760px) {
-  .az-winrate-bar.is-horizontal {
-    border-radius: 6px;
-  }
-  .az-winrate-bar.is-horizontal .az-wr-main {
-    flex-wrap: wrap;
-    gap: 4px 6px;
-  }
-  .az-winrate-bar.is-horizontal .az-wr-track {
-    display: flex;
-    flex: 1 0 100%;
-    max-width: none;
-    order: 2;
-  }
-  .az-winrate-bar.is-horizontal .az-wr-seats {
-    flex: 1 0 100%;
-    flex-wrap: wrap;
-    order: 3;
-  }
-  .az-winrate-bar.is-horizontal .az-wr-seat:not(.is-me) .az-wr-name {
-    display: inline;
-  }
 }
 </style>
