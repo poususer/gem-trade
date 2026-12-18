@@ -9,7 +9,7 @@ const cardLabel = (card) =>
 import { getV80Evaluator } from "./vnet80.js";
 import {
   ACTION_SIZE,
-  BOARD_SIZE,
+  boardSizeForPlayers,
   determinizeViewState,
   evaluateNodePriors,
   sanitizeViewState,
@@ -399,22 +399,23 @@ export function simPlay(sim, actionOrId) {
   advanceSim(sim);
 }
 
-function terminalValuesForTurn(sim) {
-  const out = new Float32Array(4);
+export function terminalValuesForTurn(sim) {
+  const playerCount = sim.players.length;
+  const out = new Float32Array(playerCount);
   const winVal = sim.winners.length > 1 ? 0.01 : 1.0;
   const winSet = new Set(sim.winners);
-  for (let off = 0; off < 4; off++) {
-    const playerIdx = (sim.turn + off) % 4;
+  for (let off = 0; off < playerCount; off++) {
+    const playerIdx = (sim.turn + off) % playerCount;
     out[off] = winSet.has(playerIdx) ? winVal : -1.0;
   }
   return out;
 }
 
-function rotateValueVector(childVal, childTurn, parentTurn) {
+export function rotateValueVector(childVal, childTurn, parentTurn, playerCount = childVal.length) {
   if (childTurn === parentTurn) return childVal;
-  const out = new Float32Array(4);
-  for (let off = 0; off < 4; off++) {
-    const srcIdx = (parentTurn + off - childTurn + 4) % 4;
+  const out = new Float32Array(playerCount);
+  for (let off = 0; off < playerCount; off++) {
+    const srcIdx = (parentTurn + off - childTurn + playerCount) % playerCount;
     out[off] = childVal[srcIdx];
   }
   return out;
@@ -540,15 +541,16 @@ function findImmediateSoloWinBuy(rootState, rootLegal) {
 }
 
 /**
- * Run time-sliced asynchronous PUCT MCTS from view(game, seat).
- * Strictly reads only sanitized view state and yields every 8 sims or 10ms.
+ * Shared time-sliced asynchronous PUCT MCTS root search kernel.
+ * Returns aggregated root/edge statistics ready for move selection or win-rate analysis.
  */
-export async function searchMcts(gameOrView, seat, options = {}, signal) {
+export async function runRootMcts(gameOrView, seat, options = {}, signal) {
   if (signal?.aborted) throw createAbortError();
 
   const sanitized = sanitizeViewState(gameOrView, seat);
-  if (sanitized.players?.length !== 4) {
-    throw new RangeError(`AlphaZero MCTS requires 4 players, got ${sanitized.players?.length}`);
+  const playerCount = sanitized.players?.length;
+  if (playerCount !== 2 && playerCount !== 3 && playerCount !== 4) {
+    throw new RangeError(`AlphaZero MCTS requires 2, 3, or 4 players, got ${playerCount}`);
   }
 
   const sims = Math.max(1, Math.trunc(options.sims ?? 280));
@@ -556,22 +558,20 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
   const cpuct = options.cpuct ?? 0.85;
   const fpu = options.fpu ?? 0.1;
   const fpuRoot = options.fpuRoot ?? 0.1;
-  const temp = options.temp ?? 0;
   const batchReturns = options.batchReturns !== false;
   const timeoutMs = options.timeoutMs ?? 5000;
   const yieldEverySims = Math.max(1, options.yieldEverySims ?? 8);
   const yieldSliceMs = Math.max(1, options.yieldSliceMs ?? 10);
   const rng = typeof options.rng === "function" ? options.rng : Math.random;
-  const tierLabel = options.tierLabel ?? "AlphaZero";
 
-  const evaluator = options.evaluator ?? (await getV80Evaluator());
+  const evaluator = options.evaluator ?? (await getV80Evaluator(playerCount));
   if (signal?.aborted) throw createAbortError();
 
   const scratch = {
-    board: new Float32Array(BOARD_SIZE),
+    board: new Float32Array(boardSizeForPlayers(playerCount)),
     validMask: new Uint8Array(ACTION_SIZE),
     policy: new Float32Array(ACTION_SIZE),
-    value: new Float32Array(4),
+    value: new Float32Array(playerCount),
   };
 
   const searchStart = performance.now();
@@ -757,7 +757,7 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
       let childVal = leafValue;
       for (let k = path.length - 1; k >= 0; k--) {
         const { node, edge } = path[k];
-        const parentVal = rotateValueVector(childVal, childTurn, node.turn);
+        const parentVal = rotateValueVector(childVal, childTurn, node.turn, playerCount);
         edge.n += 1;
         edge.w += parentVal[0];
         edge.q = edge.w / edge.n;
@@ -782,13 +782,41 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
     entry.prior /= rootTrees;
   }
 
+  return {
+    playerCount,
+    aggregated,
+    rootTrees,
+    rootQSum,
+    totalCompletedSims,
+    softTimeout,
+    elapsedMs: Math.round(performance.now() - searchStart),
+  };
+}
+
+/**
+ * Run time-sliced asynchronous PUCT MCTS from view(game, seat).
+ * Strictly reads only sanitized view state and yields every 8 sims or 10ms.
+ */
+export async function searchMcts(gameOrView, seat, options = {}, signal) {
+  const temp = options.temp ?? 0;
+  const rng = typeof options.rng === "function" ? options.rng : Math.random;
+  const tierLabel = options.tierLabel ?? "AlphaZero";
+
+  const {
+    aggregated,
+    rootTrees,
+    rootQSum,
+    totalCompletedSims,
+    softTimeout,
+    elapsedMs,
+  } = await runRootMcts(gameOrView, seat, options, signal);
+
   const chosenEntry = pickActionByTemperature(aggregated, temp, rng);
   const totalVisits = aggregated.reduce((acc, item) => acc + item.visits, 0);
   const avgRootQ = rootTrees > 0 ? rootQSum / rootTrees : 0;
   const winRate = toWinRate(
     chosenEntry.visits > 0 ? chosenEntry.wSum / chosenEntry.visits : avgRootQ,
   );
-  const elapsedMs = Math.round(performance.now() - searchStart);
 
   const ranked = [...aggregated]
     .sort((a, b) => b.visits - a.visits || b.prior - a.prior)

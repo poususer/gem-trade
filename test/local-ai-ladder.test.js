@@ -15,10 +15,11 @@ function makeRng(seed) {
   };
 }
 
-async function runSeeded4pGame(seed, seatModels) {
+async function runSeededGame(seed, seatModels) {
+  const playerCount = seatModels.length;
   const deckRng = makeRng(seed);
-  const seatRngs = [0, 1, 2, 3].map((s) => makeRng(seed * 97 + s * 13 + 7));
-  const game = createGame(deckRng, 4);
+  const seatRngs = Array.from({ length: playerCount }, (_, s) => makeRng(seed * 97 + s * 13 + 7));
+  const game = createGame(deckRng, playerCount);
 
   const turns = Object.fromEntries(LOCAL_AI_MODELS.map((m) => [m, { count: 0, totalMs: 0 }]));
 
@@ -38,15 +39,15 @@ async function runSeeded4pGame(seed, seatModels) {
     turns[model].count += 1;
     turns[model].totalMs += dt;
 
-    assert.equal(res.degraded, false, `Unexpected fallback for ${model}: ${res.summary}`);
+    assert.equal(res.degraded, false, `Unexpected fallback for ${model} (${playerCount}p): ${res.summary}`);
     assert.ok(
       legal.some((a) => a.id === res.actionId),
-      `Illegal action ${res.actionId} from ${model} at seq=${game.seq}`,
+      `Illegal action ${res.actionId} from ${model} (${playerCount}p) at seq=${game.seq}`,
     );
     playAiAction(game, res.actionId);
   }
 
-  assert.equal(game.done, true, `Game did not finish within 260 steps (seed=${seed})`);
+  assert.equal(game.done, true, `${playerCount}p game did not finish within 260 steps (seed=${seed})`);
   assert.ok(game.winners.length >= 1);
   return { game, turns };
 }
@@ -69,7 +70,7 @@ test("规则 AI 标准档在 4 人局中稳定强于入门档", async () => {
 
   for (let i = 0; i < pairs.length; i++) {
     const lineups = pairs[i];
-    const { game } = await runSeeded4pGame(3001 + i, lineups);
+    const { game } = await runSeededGame(3001 + i, lineups);
     const winShare = 1 / game.winners.length;
     for (let seat = 0; seat < 4; seat++) {
       const m = lineups[seat];
@@ -112,7 +113,7 @@ test("5 档本地 AI 完整对局与 8 局梯度评测：AlphaZero 专家/大师
   ];
 
   for (const { seed, lineups } of schedules) {
-    const { game, turns } = await runSeeded4pGame(seed, lineups);
+    const { game, turns } = await runSeededGame(seed, lineups);
     assert.ok(game.players.some((p) => p.score >= 15));
     const winShare = 1 / game.winners.length;
     for (let seat = 0; seat < 4; seat++) {
@@ -162,4 +163,72 @@ test("5 档本地 AI 完整对局与 8 局梯度评测：AlphaZero 专家/大师
     azStrongAvgScore > botAvgScore && masterAvgScore > botAvgScore,
     `Expected AlphaZero strong avgScore (pro+master=${azStrongAvgScore.toFixed(2)}, master=${masterAvgScore.toFixed(2)}) > rule-bot (${botAvgScore.toFixed(2)})`,
   );
+});
+
+test("2 人与 3 人局 AlphaZero 完整自弈到终局且稳定领先规则 AI", async () => {
+  await Promise.all([getV80Evaluator(2), getV80Evaluator(3)]);
+
+  // 2-player evaluation: 4 seeded games (AlphaZero pro/master vs rule novice/bot)
+  let azWins2p = 0;
+  let ruleWins2p = 0;
+  let azScore2p = 0;
+  let ruleScore2p = 0;
+  const schedules2p = [
+    { seed: 4101, lineups: ["alphazero-pro", "rule-novice"] },
+    { seed: 4102, lineups: ["rule-novice", "alphazero-pro"] },
+    { seed: 4103, lineups: ["alphazero-master", "rule-bot"] },
+    { seed: 4104, lineups: ["rule-bot", "alphazero-master"] },
+  ];
+  for (const { seed, lineups } of schedules2p) {
+    const { game } = await runSeededGame(seed, lineups);
+    assert.ok(game.players.some((p) => p.score >= 15));
+    const winShare = 1 / game.winners.length;
+    for (let seat = 0; seat < 2; seat++) {
+      const isAz = lineups[seat].startsWith("alphazero-");
+      if (isAz) {
+        azScore2p += game.players[seat].score;
+        if (game.winners.includes(seat)) azWins2p += winShare;
+      } else {
+        ruleScore2p += game.players[seat].score;
+        if (game.winners.includes(seat)) ruleWins2p += winShare;
+      }
+    }
+  }
+  console.log(
+    `[ladder-2p] alphazero wins=${azWins2p.toFixed(2)} avgScore=${(azScore2p / 4).toFixed(2)} | rule wins=${ruleWins2p.toFixed(2)} avgScore=${(ruleScore2p / 4).toFixed(2)}`,
+  );
+  assert.ok(azWins2p > ruleWins2p, `Expected 2p AlphaZero wins (${azWins2p}) > rule (${ruleWins2p})`);
+  assert.ok(azScore2p > ruleScore2p, `Expected 2p AlphaZero score (${azScore2p}) > rule (${ruleScore2p})`);
+
+  // 3-player evaluation: 3 rotated seeded games across pro, lite, rule-novice
+  const stats3p = {
+    "alphazero-pro": { wins: 0, score: 0 },
+    "alphazero-lite": { wins: 0, score: 0 },
+    "rule-novice": { wins: 0, score: 0 },
+  };
+  const schedules3p = [
+    { seed: 5101, lineups: ["alphazero-pro", "alphazero-lite", "rule-novice"] },
+    { seed: 5102, lineups: ["rule-novice", "alphazero-pro", "alphazero-lite"] },
+    { seed: 5103, lineups: ["alphazero-lite", "rule-novice", "alphazero-pro"] },
+  ];
+  for (const { seed, lineups } of schedules3p) {
+    const { game } = await runSeededGame(seed, lineups);
+    assert.ok(game.players.some((p) => p.score >= 15));
+    const winShare = 1 / game.winners.length;
+    for (let seat = 0; seat < 3; seat++) {
+      const m = lineups[seat];
+      stats3p[m].score += game.players[seat].score;
+      if (game.winners.includes(seat)) stats3p[m].wins += winShare;
+    }
+  }
+  const azAvg3p = (stats3p["alphazero-pro"].score + stats3p["alphazero-lite"].score) / 6;
+  const noviceAvg3p = stats3p["rule-novice"].score / 3;
+  const azWins3p = stats3p["alphazero-pro"].wins + stats3p["alphazero-lite"].wins;
+  console.log(
+    `[ladder-3p] pro wins=${stats3p["alphazero-pro"].wins.toFixed(2)} avg=${(stats3p["alphazero-pro"].score / 3).toFixed(2)} | ` +
+      `lite wins=${stats3p["alphazero-lite"].wins.toFixed(2)} avg=${(stats3p["alphazero-lite"].score / 3).toFixed(2)} | ` +
+      `novice wins=${stats3p["rule-novice"].wins.toFixed(2)} avg=${noviceAvg3p.toFixed(2)}`,
+  );
+  assert.ok(azWins3p > stats3p["rule-novice"].wins, `Expected 3p AlphaZero wins (${azWins3p}) > novice (${stats3p["rule-novice"].wins})`);
+  assert.ok(azAvg3p > noviceAvg3p, `Expected 3p AlphaZero avgScore (${azAvg3p.toFixed(2)}) > novice (${noviceAvg3p.toFixed(2)})`);
 });

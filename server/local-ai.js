@@ -118,8 +118,9 @@ export async function decideLocalAi(game, seat, profile = {}, signal, testOption
     };
   };
 
-  if (game?.players?.length !== 4) {
-    return fallback("非 4 人对局");
+  const playerCount = game?.players?.length;
+  if (playerCount !== 2 && playerCount !== 3 && playerCount !== 4) {
+    return fallback("仅支持 2 至 4 人对局");
   }
 
   try {

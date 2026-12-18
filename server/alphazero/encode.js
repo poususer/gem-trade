@@ -1,13 +1,26 @@
-// Perspective-sanitized state encoder, determinizer, and 81-action mapper for Splendor V80 (4p).
+// Perspective-sanitized state encoder, determinizer, and 81-action mapper for Splendor V80 (2/3/4p).
 // Strictly reads only view(game, seat) and public 90-card / 10-noble catalog knowledge.
 
 import { view } from "../game.js";
 
 export const BOARD_ROWS = 88;
 export const BOARD_COLS = 7;
-export const BOARD_SIZE = BOARD_ROWS * BOARD_COLS; // 616
+export const BOARD_SIZE = BOARD_ROWS * BOARD_COLS; // 616 (legacy 4p export)
 export const ACTION_SIZE = 81;
 export const OVER_TEN_PRIOR_FLOOR = 0.015;
+
+/** Return canonical board row count for 2, 3, or 4 players (`32 + 10n + n²`). */
+export function boardRowsForPlayers(playerCount) {
+  if (playerCount !== 2 && playerCount !== 3 && playerCount !== 4) {
+    throw new RangeError(`AlphaZero V80 only supports 2, 3, or 4 players, got ${playerCount}`);
+  }
+  return 32 + 10 * playerCount + playerCount * playerCount;
+}
+
+/** Return canonical flat Float32Array length (`boardRowsForPlayers(n) * 7`). */
+export function boardSizeForPlayers(playerCount) {
+  return boardRowsForPlayers(playerCount) * BOARD_COLS;
+}
 
 const PATTERNS = [
   [
@@ -165,6 +178,7 @@ export function sanitizeViewState(gameOrView, seat) {
 }
 
 function buildCanonicalNobleSlots(goals, players) {
+  const maxNobles = (players?.length ?? 4) + 1;
   const entries = [];
   for (const goal of goals ?? []) {
     const meta = NOBLE_BY_NAME.get(goal.name);
@@ -190,7 +204,7 @@ function buildCanonicalNobleSlots(goals, players) {
     }
   }
   entries.sort((a, b) => a.sortKey - b.sortKey);
-  return entries.slice(0, 5).map(({ noble, ownerSeat }) => ({ noble, ownerSeat }));
+  return entries.slice(0, maxNobles).map(({ noble, ownerSeat }) => ({ noble, ownerSeat }));
 }
 
 /**
@@ -343,28 +357,36 @@ function writeCardToBoard(board, rowIdx, card) {
 }
 
 /**
- * Encode a 4-player game state into the canonical (88, 7) Float32Array tensor
+ * Encode a 2/3/4-player game state into the canonical `(nv, 7)` Float32Array tensor
  * from the perspective of `state.turn` (Player 0 in the canonical view).
  */
-export function encodeCanonicalBoard(state, outBoard = new Float32Array(BOARD_SIZE)) {
+export function encodeCanonicalBoard(state, outBoard) {
   const playerCount = state.players.length;
-  if (playerCount !== 4) {
-    throw new RangeError(`AlphaZero V80 only supports 4 players, got ${playerCount}`);
+  const rows = boardRowsForPlayers(playerCount);
+  const neededSize = rows * BOARD_COLS;
+  const board = outBoard ?? new Float32Array(neededSize);
+  if (board.length !== neededSize) {
+    throw new RangeError(`Expected canonical board of length ${neededSize} for ${playerCount} players, got ${board.length}`);
   }
-  outBoard.fill(0);
+  board.fill(0);
   const seat = state.turn;
+  const numNobles = playerCount + 1;
+  const gemsRowStart = 32 + playerCount;
+  const playerNoblesStart = 32 + 2 * playerCount;
+  const cardsRowStart = 32 + 3 * playerCount + playerCount * playerCount;
+  const reserveRowStart = 32 + 4 * playerCount + playerCount * playerCount;
 
   // Row 0: bank[0..5], half-turn ply count
   for (let c = 0; c < 6; c++) {
-    outBoard[c] = state.bank[c] || 0;
+    board[c] = state.bank[c] || 0;
   }
-  outBoard[6] = state.ply ?? ((Math.max(1, state.round || 1) - 1) * 4 + seat);
+  board[6] = state.ply ?? ((Math.max(1, state.round || 1) - 1) * playerCount + seat);
 
   // Rows 1..24: 12 market slots (2 rows per card)
   for (let t = 0; t < 3; t++) {
     const rowCards = state.market[t] ?? [];
     for (let s = 0; s < 4; s++) {
-      writeCardToBoard(outBoard, 1 + (t * 4 + s) * 2, rowCards[s]);
+      writeCardToBoard(board, 1 + (t * 4 + s) * 2, rowCards[s]);
     }
   }
 
@@ -395,51 +417,51 @@ export function encodeCanonicalBoard(state, outBoard = new Float32Array(BOARD_SI
     const rCnt = (25 + t * 2) * BOARD_COLS;
     const rBit = (26 + t * 2) * BOARD_COLS;
     for (let c = 0; c < 5; c++) {
-      outBoard[rCnt + c] = counts[c];
+      board[rCnt + c] = counts[c];
       // Signed int8 conversion matching numpy int8 packbits
-      outBoard[rBit + c] = (bits[c] << 24) >> 24;
+      board[rBit + c] = (bits[c] << 24) >> 24;
     }
   }
 
-  // Rows 31..35 (unclaimed nobles) and 40..59 (players' claimed nobles)
+  // Unclaimed nobles (31..31+n) and players' claimed nobles (playerNoblesStart..cardsRowStart-1)
   const nobleSlots = state.nobleSlots ?? buildCanonicalNobleSlots(state.goals, state.players);
-  for (let ni = 0; ni < nobleSlots.length; ni++) {
+  for (let ni = 0; ni < Math.min(numNobles, nobleSlots.length); ni++) {
     const { noble, ownerSeat } = nobleSlots[ni];
     const cost = noble.cost;
     if (ownerSeat < 0) {
       const base = (31 + ni) * BOARD_COLS;
-      for (let c = 0; c < 5; c++) outBoard[base + c] = cost[c] || 0;
-      outBoard[base + 6] = 3;
+      for (let c = 0; c < 5; c++) board[base + c] = cost[c] || 0;
+      board[base + 6] = 3;
     } else {
-      const off = (ownerSeat - seat + 4) % 4;
-      const base = (40 + off * 5 + ni) * BOARD_COLS;
-      for (let c = 0; c < 5; c++) outBoard[base + c] = cost[c] || 0;
-      outBoard[base + 6] = 3;
+      const off = (ownerSeat - seat + playerCount) % playerCount;
+      const base = (playerNoblesStart + off * numNobles + ni) * BOARD_COLS;
+      for (let c = 0; c < 5; c++) board[base + c] = cost[c] || 0;
+      board[base + 6] = 3;
     }
   }
 
-  // Rows 36..39 (chips), 60..63 (bonuses + card points), 64..87 (reserves)
-  for (let off = 0; off < 4; off++) {
-    const pl = state.players[(seat + off) % 4];
-    const gemBase = (36 + off) * BOARD_COLS;
+  // Player chips, bonuses + card points, reserves (rotated from current player)
+  for (let off = 0; off < playerCount; off++) {
+    const pl = state.players[(seat + off) % playerCount];
+    const gemBase = (gemsRowStart + off) * BOARD_COLS;
     for (let c = 0; c < 6; c++) {
-      outBoard[gemBase + c] = pl.chips[c] || 0;
+      board[gemBase + c] = pl.chips[c] || 0;
     }
 
-    const cardBase = (60 + off) * BOARD_COLS;
+    const cardBase = (cardsRowStart + off) * BOARD_COLS;
     for (let c = 0; c < 5; c++) {
-      outBoard[cardBase + c] = pl.bonus[c] || 0;
+      board[cardBase + c] = pl.bonus[c] || 0;
     }
     const honorPts = (pl.honors?.length ?? 0) * 3;
-    outBoard[cardBase + 6] = Math.max(0, (pl.score || 0) - honorPts);
+    board[cardBase + 6] = Math.max(0, (pl.score || 0) - honorPts);
 
     const res = pl.reserve ?? [];
     for (let ri = 0; ri < Math.min(3, res.length); ri++) {
-      writeCardToBoard(outBoard, 64 + off * 6 + ri * 2, res[ri]);
+      writeCardToBoard(board, reserveRowStart + off * 6 + ri * 2, res[ri]);
     }
   }
 
-  return outBoard;
+  return board;
 }
 
 /** Map a gem-trade action object to its 81-dim AlphaZero action index, or -1 if unmapped. */
@@ -516,10 +538,12 @@ export function mapActionToAzIndex(state, action) {
  * (over-10 take prior floor, gold/multi-chip returns, multi-noble goal selection).
  */
 export function evaluateNodePriors(state, legalActions, evaluator, scratch) {
-  const board = scratch?.board ?? new Float32Array(BOARD_SIZE);
+  const playerCount = state.players.length;
+  const boardLen = boardSizeForPlayers(playerCount);
+  const board = scratch?.board?.length === boardLen ? scratch.board : new Float32Array(boardLen);
   const validMask = scratch?.validMask ?? new Uint8Array(ACTION_SIZE);
   const outPolicy = scratch?.policy ?? new Float32Array(ACTION_SIZE);
-  const outValue = scratch?.value ?? new Float32Array(4);
+  const outValue = scratch?.value?.length === playerCount ? scratch.value : new Float32Array(playerCount);
 
   encodeCanonicalBoard(state, board);
   validMask.fill(0);
@@ -541,7 +565,7 @@ export function evaluateNodePriors(state, legalActions, evaluator, scratch) {
 
   evaluator.evaluateInto(board, validMask, outPolicy, outValue);
 
-  for (let p = 0; p < 4; p++) {
+  for (let p = 0; p < playerCount; p++) {
     if (!Number.isFinite(outValue[p])) {
       throw new Error(`Non-finite value output at player ${p}`);
     }
