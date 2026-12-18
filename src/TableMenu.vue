@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { ANIMATION_STYLES } from "./anim/styles";
 import type { AnimationStyleId } from "./anim/types";
 import { getVolume, setVolume } from "./audio";
-import { TABLE_COPY } from "./table-copy";
+import { ALPHAZERO_ANALYSIS_LABEL, TABLE_COPY } from "./table-copy";
 
 const props = defineProps<{
   online: boolean;
@@ -120,7 +120,7 @@ defineExpose({ close });
         :aria-pressed="Boolean(winrateEnabled)"
         @click="emit('toggle-winrate')"
       >
-        ✦ AlphaZero 胜率分析 · {{ winrateEnabled ? "开" : "关" }}
+        ✦ {{ ALPHAZERO_ANALYSIS_LABEL }} · {{ winrateEnabled ? "开" : "关" }}
       </button>
       <slot name="ai-controls" />
 

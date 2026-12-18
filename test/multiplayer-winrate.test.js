@@ -267,7 +267,7 @@ test("联机胜率分析权限门禁、单播隐私隔离、指定动作浅评�
     seq: lockedGame.game.seq,
     requestId: "req-denied",
   }, isErr);
-  assert.equal(denied.message, "本房间未开启 AlphaZero 胜率分析");
+  assert.equal(denied.message, "本房间未开启 AlphaZero 局势评估");
 
   // End game and return to lobby, then enable allowWinRateAnalysis=true
   await host.command({ type: "end_game" }, (f) => f.game?.done === true);

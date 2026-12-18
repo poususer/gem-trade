@@ -21,6 +21,7 @@ import {
   determinizeViewState,
   encodeCanonicalBoard,
   evaluateNodePriors,
+  mapActionToAzIndex,
 } from "../server/alphazero/encode.js";
 import {
   cloneSimState,
@@ -78,6 +79,18 @@ test("local-ai-catalog 保持极薄零权重并正确规范化 5 档本地 AI", 
 
   assert.equal(localAiLabel("alphazero-master"), "AlphaZero · 大师");
   assert.equal(getLocalAiTier("unknown").id, "rule-bot");
+  const lite = getLocalAiTier("alphazero-lite");
+  const pro = getLocalAiTier("alphazero-pro");
+  const master = getLocalAiTier("alphazero-master");
+  assert.ok(lite.sims < pro.sims && pro.sims < master.sims);
+  assert.ok(lite.cpuct <= pro.cpuct && pro.cpuct < master.cpuct);
+  assert.ok(lite.fpuRoot >= pro.fpuRoot && pro.fpuRoot >= master.fpuRoot);
+  assert.equal(pro.sims, 320);
+  assert.equal(pro.cpuct, 0.9);
+  assert.equal(master.sims, 1400);
+  assert.equal(master.cpuct, 1.25);
+  assert.equal(master.fpuRoot, 0);
+  assert.equal(master.universes, 2);
 });
 
 test("SimGame 状态转移与 server/game.js 在 2/3/4 人随机 500+ 步动作序列上逐字段完全等价", () => {
@@ -228,10 +241,134 @@ test("2/3/4 人编码器行布局、贵族槽与轮转视角的精确对齐", ()
 
     // Seat 0's cards & card points (7 - 3 = 4) at 32 + 3n + n^2 + opp0Off
     const cardsRow = 32 + 3 * playerCount + playerCount * playerCount + opp0Off;
-    assert.equal(board[cardsRow * 7 + 0], 3);
+    assert.equal(board[cardsRow * 7 + 3], 3);
     assert.equal(board[cardsRow * 7 + 2], 1);
     assert.equal(board[cardsRow * 7 + 6], 4);
   }
+});
+
+test("模型边界把本地五色映射到上游白蓝绿红黑列序并同步映射拿还动作", () => {
+  const g = createGame(makeRng(401), 2);
+  g.bank = [1, 2, 3, 4, 5, 6];
+  g.players[0].chips = [11, 12, 13, 14, 15, 16];
+  g.players[0].bonus = [21, 22, 23, 24, 25, 0];
+  const board = encodeCanonicalBoard(g);
+
+  assert.deepEqual(Array.from(board.slice(0, 6)), [4, 2, 3, 1, 5, 6]);
+  const gemsRow = (32 + 2) * 7;
+  assert.deepEqual(Array.from(board.slice(gemsRow, gemsRow + 6)), [14, 12, 13, 11, 15, 16]);
+  const cardsRow = (32 + 3 * 2 + 2 * 2) * 7;
+  assert.deepEqual(Array.from(board.slice(cardsRow, cardsRow + 5)), [24, 22, 23, 21, 25]);
+
+  const state = { market: [[], [], []], players: [{ reserve: [] }], turn: 0 };
+  assert.equal(mapActionToAzIndex(state, { type: "take", cs: [0] }), 33);
+  assert.equal(mapActionToAzIndex(state, { type: "take", cs: [4] }), 34);
+  assert.equal(mapActionToAzIndex(state, { type: "take", cs: [0, 0] }), 58);
+  assert.equal(mapActionToAzIndex(state, { type: "take", cs: [3, 4] }), 38);
+  assert.equal(mapActionToAzIndex(state, { type: "take", cs: [0, 1, 3] }), 46);
+  assert.equal(mapActionToAzIndex(state, { type: "return", c: 3 }), 60);
+  assert.equal(mapActionToAzIndex(state, { type: "return", c: 0 }), 63);
+  assert.equal(
+    mapActionToAzIndex(state, { type: "return", counts: [0, 0, 0, 1, 1, 0] }),
+    68,
+  );
+  assert.equal(
+    mapActionToAzIndex(state, { type: "return", counts: [2, 0, 0, 0, 0, 0] }),
+    78,
+  );
+  assert.equal(
+    mapActionToAzIndex(state, { type: "return", counts: [0, 0, 0, 0, 0, 1] }),
+    -1,
+  );
+});
+
+test("81 维动作索引精确覆盖三级买牌、明留/盲留预留与预留牌购买", () => {
+  const market = [0, 1, 2].map((tier) =>
+    [0, 1, 2, 3].map((slot) => ({ id: `m${tier}${slot}`, tier, bonus: slot, cost: [0, 0, 0, 0, 0], points: 0 })),
+  );
+  const state = {
+    market,
+    players: [{
+      reserve: [0, 1, 2].map((slot) => ({ id: `r${slot}`, tier: 0, bonus: slot, cost: [0, 0, 0, 0, 0], points: 0 })),
+    }],
+    turn: 0,
+  };
+
+  for (let tier = 0; tier < 3; tier++) {
+    for (let slot = 0; slot < 4; slot++) {
+      assert.equal(
+        mapActionToAzIndex(state, { type: "buy", target: `m${tier}${slot}` }),
+        tier * 4 + slot,
+      );
+      assert.equal(
+        mapActionToAzIndex(state, { type: "reserve", target: `m${tier}${slot}` }),
+        12 + tier * 4 + slot,
+      );
+    }
+  }
+  for (let tier = 0; tier < 3; tier++) {
+    assert.equal(mapActionToAzIndex(state, { type: "blind", t: tier }), 24 + tier);
+  }
+  assert.deepEqual(
+    [0, 1, 2].map((slot) =>
+      mapActionToAzIndex(state, { type: "buy", target: `r${slot}` }),
+    ),
+    [27, 28, 29],
+  );
+});
+
+test("明留与盲留全部进入 V80 合法掩码并保留非零先验", async () => {
+  const evaluator = await getV80Evaluator(4);
+  const game = createGame(makeRng(403), 4);
+  const state = determinizeViewState(view(game, 0), 0, makeRng(404));
+  const legal = simActions(state, true);
+  const scratch = {
+    board: new Float32Array(boardSizeForPlayers(4)),
+    validMask: new Uint8Array(81),
+    policy: new Float32Array(81),
+    value: new Float32Array(4),
+  };
+  const { priors } = evaluateNodePriors(state, legal, evaluator, scratch);
+  const reserves = legal
+    .map((action, index) => ({ action, index, azIndex: mapActionToAzIndex(state, action) }))
+    .filter(({ action }) => action.type === "reserve" || action.type === "blind");
+
+  assert.equal(reserves.filter(({ action }) => action.type === "reserve").length, 12);
+  assert.deepEqual(
+    reserves.filter(({ action }) => action.type === "blind").map(({ azIndex }) => azIndex),
+    [24, 25, 26],
+  );
+  for (const { action, index, azIndex } of reserves) {
+    const inRange = action.type === "reserve"
+      ? azIndex >= 12 && azIndex <= 23
+      : azIndex >= 24 && azIndex <= 26;
+    assert.ok(inRange, `Unexpected reserve action index ${azIndex} for ${action.id}`);
+    assert.equal(scratch.validMask[azIndex], 1, `${action.id} 必须进入合法掩码`);
+    assert.ok(priors[index] > 0, `${action.id} 不应被零先验压制`);
+  }
+});
+
+test("牌堆计数与位图按上游 all_cards 外层组序编码，位图高位优先并按 int8 回绕", () => {
+  const g = createGame(makeRng(402), 2);
+  g.decks = [[], [], []];
+  g.decks[0] = [
+    { tier: 0, patternIdx: 0, bonus: 3 },
+    { tier: 0, patternIdx: 1, bonus: 3 },
+    { tier: 0, patternIdx: 7, bonus: 3 },
+  ];
+  const board = encodeCanonicalBoard(g);
+  const countRow = 25 * 7;
+  const bitRow = 26 * 7;
+  // 本地白(3)属于上游 all_cards 第 3 组；pattern 0/1/7 对应 128/64/1 = 193 -> int8 -63
+  assert.equal(board[countRow + 3], 3);
+  assert.equal(board[bitRow + 3], -63);
+
+  // 本地红(0)属于上游 all_cards 第 1 组；单张 pattern 6 对应 mask 2。
+  g.decks[0] = [{ tier: 0, patternIdx: 6, bonus: 0 }];
+  const redBoard = encodeCanonicalBoard(g);
+  assert.equal(redBoard[countRow + 1], 1);
+  assert.equal(redBoard[bitRow + 1], 2);
+  assert.equal(redBoard[bitRow + 3], 0);
 });
 
 test("特殊规则边界：超 10 筹码先验底噪、满 10 盲留拿金、含金多枚归还、多贵族选 1 与仅 pass", async () => {
@@ -444,7 +581,7 @@ test("AbortController 立即中断搜索抛 AbortError，2/3人原生支持 Alph
   });
   assert.equal(softRes.engine, "alphazero");
   assert.equal(softRes.degraded, true);
-  assert.ok(softRes.stats.sims >= 16 && softRes.stats.sims < 800);
+  assert.ok(softRes.stats.sims >= 16 && softRes.stats.sims < 1400);
   assert.ok(actions(g4).some((a) => a.id === softRes.actionId));
 
   // 4. Hard timeout (< 16 sims) silently degrades to rule-bot
@@ -500,7 +637,7 @@ test("AbortController 立即中断搜索抛 AbortError，2/3人原生支持 Alph
     });
     assert.equal(res.engine, "alphazero");
     assert.equal(res.degraded, false);
-    assert.equal(res.stats.sims, 800);
+    assert.equal(res.stats.sims, 1400);
     assert.ok(actions(gMulti).some((a) => a.id === res.actionId));
   }
 
@@ -518,10 +655,13 @@ test("AbortController 立即中断搜索抛 AbortError，2/3人原生支持 Alph
   }
 });
 
-test("800 sims 大师档时间片让出事件循环（单次阻塞 < 30 ms，总耗时 < 3000 ms）", async () => {
+test("1400 sims 大师档时间片让出事件循环（单次阻塞 <= 15 ms，总耗时 < 3000 ms）", async () => {
   const game = createGame(makeRng(2026), 4);
-  // Warm up V80 evaluator first
   await getV80Evaluator();
+  await decideLocalAi(game, 0, { model: "alphazero-master" }, undefined, {
+    sims: 8,
+    rng: makeRng(87),
+  });
 
   let active = true;
   let yieldTicks = 0;
@@ -546,14 +686,14 @@ test("800 sims 大师档时间片让出事件循环（单次阻塞 < 30 ms，总
   active = false;
 
   console.log(
-    `[alphazero-mcts] master 800 sims wall=${wallMs.toFixed(1)}ms, maxSlice=${maxSliceMs.toFixed(1)}ms, yields=${yieldTicks}`,
+    `[alphazero-mcts] master 1400 sims wall=${wallMs.toFixed(1)}ms, maxSlice=${maxSliceMs.toFixed(1)}ms, yields=${yieldTicks}`,
   );
   assert.equal(decision.engine, "alphazero");
-  assert.equal(decision.stats.sims, 800);
+  assert.equal(decision.stats.sims, 1400);
   assert.equal(decision.stats.universes, 2);
-  assert.ok(wallMs < 3000, `800 sims 耗时超限: ${wallMs.toFixed(1)} ms`);
-  assert.ok(yieldTicks >= 70, `事件循环让出次数过少: ${yieldTicks}`);
-  assert.ok(maxSliceMs < 30, `单次同步事件循环阻塞超标: ${maxSliceMs.toFixed(1)} ms`);
+  assert.ok(wallMs < 3000, `1400 sims 耗时超限: ${wallMs.toFixed(1)} ms`);
+  assert.ok(yieldTicks >= 100, `事件循环让出次数过少: ${yieldTicks}`);
+  assert.ok(maxSliceMs <= 15, `单次同步事件循环阻塞超标: ${maxSliceMs.toFixed(1)} ms`);
 });
 
 test("2/3/4 人末位回合一步必胜购买在轻量/专家档均被立即锁定", async () => {

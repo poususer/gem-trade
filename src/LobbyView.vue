@@ -3,7 +3,12 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { DEFAULT_LOCAL_AI_MODEL, getLocalAiTier, isAlphaZeroModel, normalizeBuiltinModel } from "../server/local-ai-catalog.js";
 import AlphaZeroNotice from "./AlphaZeroNotice.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
-import { LOCAL_AI_GROUP, PLAYER_COUNT_OPTIONS, formatPlayerCountRuleHint } from "./table-copy";
+import {
+  ALPHAZERO_ANALYSIS_LABEL,
+  LOCAL_AI_GROUP,
+  PLAYER_COUNT_OPTIONS,
+  formatPlayerCountRuleHint,
+} from "./table-copy";
 import { standaloneBuild, type ExternalProvider, type ModelProvider, type PlayerCount, type Room, type Seat, type SeatStrategyMessage } from "./types";
 import "./lobby-redesign.css";
 
@@ -321,7 +326,7 @@ function commitRename(seatIndex: number) {
         </template>
       </div>
 
-      <div class="splendor-room-config" role="group" aria-label="对局人数与胜率分析设置">
+      <div class="splendor-room-config" role="group" aria-label="对局人数与局势评估设置">
         <div class="splendor-room-config-group">
           <span class="splendor-control-label">对局人数</span>
           <div class="splendor-engine-toggle splendor-player-count" role="group" aria-label="选择对局人数">
@@ -348,13 +353,13 @@ function commitRename(seatIndex: number) {
             :aria-pressed="winrateActive"
             :disabled="!canEdit"
             :title="standalone
-              ? '开启后牌桌内实时展示 AlphaZero 胜率与候选招法分析（局内也可随时开关）'
+              ? '开启后牌桌内实时展示 AlphaZero 局势评估与候选招法分析（局内也可随时开关）'
               : isHost
-                ? '房主候场开关：开启后全员局内可使用 AlphaZero 胜率分析，开局后锁定'
-                : '由房主在候场控制是否允许胜率分析'"
+                ? '房主候场开关：开启后全员局内可使用 AlphaZero 局势评估，开局后锁定'
+                : '由房主在候场控制是否允许局势评估'"
             @click="toggleWinrateAnalysis"
           >
-            ✦ AlphaZero 胜率分析 · {{ winrateActive ? (standalone || isHost ? "已开启" : "房主已开启") : "已关闭" }}
+            ✦ {{ ALPHAZERO_ANALYSIS_LABEL }} · {{ winrateActive ? (standalone || isHost ? "已开启" : "房主已开启") : "已关闭" }}
           </button>
         </div>
       </div>

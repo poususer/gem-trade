@@ -34,6 +34,11 @@ test("2/3/4 人规则提示与胜率/涨跌/来源格式化口径正确", () => 
   assert.equal(copy.formatPlayerCountRuleHint(2), "每色 4 宝石 · 3 位贵族");
   assert.equal(copy.formatPlayerCountRuleHint(3), "每色 5 宝石 · 4 位贵族");
   assert.equal(copy.formatPlayerCountRuleHint(4), "每色 7 宝石 · 5 位贵族");
+  assert.equal(copy.ALPHAZERO_ANALYSIS_LABEL, "AlphaZero 局势评估");
+  assert.match(
+    copy.ALPHAZERO_ASSESSMENT_NOTE,
+    /神经网络与 MCTS.*不等同于校准后的统计胜率/,
+  );
 
   assert.equal(copy.formatWinRatePercent(54.24), "54.2%");
   assert.equal(copy.formatWinRatePercent(-0), "0.0%");
@@ -96,11 +101,11 @@ test("胜率回包匹配校验严格拦截过期 seq、异局 gameId 与异席 v
       { prefix: "买", actionId: "buy:c1" },
       { prefix: "留", actionId: "missing" },
     ]),
-    "AZ 预估：买 51.2% (+6.7%)",
+    "AZ 评估：买 51.2% (+6.7%)",
   );
   assert.equal(
     copy.formatHoveredWinRateHint(valid, [{ actionId: "take:012" }]),
-    "AZ 预估：42.0% (-2.5%)",
+    "AZ 评估：42.0% (-2.5%)",
   );
 
   const grouped = copy.groupLegalActionsForDropdown([
@@ -251,11 +256,32 @@ test("UI 控件一致性与隐私/零权重边界扫描", async () => {
   // WinRateBar & WinRateSheet enforce viewerSeat === me isolation
   assert.match(byName["WinRateBar.vue"], /props\.analysis\.viewerSeat === props\.me/);
   assert.match(byName["WinRateSheet.vue"], /props\.analysis\.viewerSeat === props\.me/);
+  assert.match(byName["WinRateBar.vue"], /hasData && analysis\?\.meta\.degraded/);
+  assert.match(byName["WinRateBar.vue"], /ALPHAZERO_ANALYSIS_LABEL/);
+  assert.match(byName["WinRateSheet.vue"], /ALPHAZERO_ASSESSMENT_NOTE/);
+  assert.match(byName["WinRateSheet.vue"], /常规 \(200\)/);
+  assert.match(byName["WinRateSheet.vue"], /深度 \(400\)/);
+  for (const name of [
+    "WinRateBar.vue",
+    "WinRateSheet.vue",
+    "LobbyView.vue",
+    "TableMenu.vue",
+    "DaylightTable.vue",
+    "GameTableSheet.vue",
+    "standalone/StandaloneApp.vue",
+  ]) {
+    assert.doesNotMatch(
+      byName[name] ?? await source(name),
+      /实时胜率|AlphaZero 胜率|胜率分析/,
+      `${name} 不应再把参考评估表述为统计胜率`,
+    );
+  }
 
   // WinRateSheet uses ThemeDropdown and sits inside GameTableSheet's BrassDialog
   assert.match(byName["WinRateSheet.vue"], /<ThemeDropdown\b/);
   assert.match(byName["GameTableSheet.vue"], /<WinRateSheet\b/);
   assert.match(byName["GameTableSheet.vue"], /<BrassDialog\b/);
+  assert.match(byName["GameTableSheet.vue"], /AlphaZero 局势评估/);
 
   // Online App & views never import weights or alphazero inference code
   for (const [name, text] of Object.entries(byName)) {

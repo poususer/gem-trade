@@ -555,16 +555,18 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
 
   const sims = Math.max(1, Math.trunc(options.sims ?? 280));
   const universes = Math.max(1, Math.trunc(options.universes ?? 1));
-  const cpuct = options.cpuct ?? 0.85;
+  const cpuct = options.cpuct ?? 1.25;
   const fpu = options.fpu ?? 0.1;
-  const fpuRoot = options.fpuRoot ?? 0.1;
+  const fpuRoot = options.fpuRoot ?? 0;
   const batchReturns = options.batchReturns !== false;
   const timeoutMs = options.timeoutMs ?? 5000;
-  const yieldEverySims = Math.max(1, options.yieldEverySims ?? 8);
-  const yieldSliceMs = Math.max(1, options.yieldSliceMs ?? 10);
+  const yieldEverySims = Math.max(1, options.yieldEverySims ?? 3);
+  const yieldSliceMs = Math.max(1, options.yieldSliceMs ?? 5);
   const rng = typeof options.rng === "function" ? options.rng : Math.random;
 
   const evaluator = options.evaluator ?? (await getV80Evaluator(playerCount));
+  if (signal?.aborted) throw createAbortError();
+  await yieldToEventLoop();
   if (signal?.aborted) throw createAbortError();
 
   const scratch = {
@@ -841,7 +843,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
 
 /**
  * Run time-sliced asynchronous PUCT MCTS from view(game, seat).
- * Strictly reads only sanitized view state and yields every 8 sims or 10ms.
+ * Strictly reads only sanitized view state and yields every 3 sims or 5ms.
  */
 export async function searchMcts(gameOrView, seat, options = {}, signal) {
   const temp = options.temp ?? 0;
@@ -869,19 +871,19 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
     .slice(0, 3);
 
   const thinkingLines = [
-    `推演 ${totalCompletedSims} 步（${rootTrees} 组盲牌采样，耗时 ${elapsedMs} ms，当前胜率 ${(toWinRate(avgRootQ) * 100).toFixed(1)}%）：`,
+    `推演 ${totalCompletedSims} 步（${rootTrees} 组盲牌采样，耗时 ${elapsedMs} ms，当前局势评估 ${(toWinRate(avgRootQ) * 100).toFixed(1)}%）：`,
   ];
   ranked.forEach((entry, idx) => {
     const share = totalVisits > 0 ? (entry.visits / totalVisits) * 100 : entry.prior * 100;
     const candWin = toWinRate(entry.visits > 0 ? entry.wSum / entry.visits : avgRootQ) * 100;
     thinkingLines.push(
-      `${idx + 1}. ${entry.action.label} — 访问 ${share.toFixed(1)}%（${entry.visits} 次），胜率 ${candWin.toFixed(1)}%`,
+      `${idx + 1}. ${entry.action.label} — 访问 ${share.toFixed(1)}%（${entry.visits} 次），评估 ${candWin.toFixed(1)}%`,
     );
   });
 
   const summaryPrefix = softTimeout
-    ? `${tierLabel}（超时提前截断于 ${totalCompletedSims} 步，预估胜率 ${(winRate * 100).toFixed(0)}%）`
-    : `${tierLabel}（${totalCompletedSims} 步推演，预估胜率 ${(winRate * 100).toFixed(0)}%）`;
+    ? `${tierLabel}（超时提前截断于 ${totalCompletedSims} 步，局势评估 ${(winRate * 100).toFixed(0)}%）`
+    : `${tierLabel}（${totalCompletedSims} 步推演，局势评估 ${(winRate * 100).toFixed(0)}%）`;
 
   return {
     actionId: chosenEntry.action.id,

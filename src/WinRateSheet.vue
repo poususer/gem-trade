@@ -2,6 +2,8 @@
 import { computed, ref, watch } from "vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import {
+  ALPHAZERO_ANALYSIS_LABEL,
+  ALPHAZERO_ASSESSMENT_NOTE,
   formatActionTypeLabel,
   formatCandidateSource,
   formatWinRateDelta,
@@ -81,7 +83,7 @@ const queried = computed<WinRateCandidate | null>(() =>
 );
 
 const metaLine = computed(() => {
-  if (props.loading || !props.isExactCurrent || !visibleAnalysis.value) return "正在基于当前视角推演胜率…";
+  if (props.loading || !props.isExactCurrent || !visibleAnalysis.value) return "正在基于当前视角推演局势…";
   return formatWinRateMeta(visibleAnalysis.value.meta);
 });
 
@@ -110,11 +112,12 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
 
 <template>
   <div class="wr-sheet">
-    <section class="wr-card" aria-label="全席实时胜率对照">
+    <section class="wr-card" :aria-label="`${ALPHAZERO_ANALYSIS_LABEL}（参考）全席对照`">
       <div class="wr-card-head">
         <div>
-          <h3>全席实时胜率</h3>
+          <h3>{{ ALPHAZERO_ANALYSIS_LABEL }}（全席参考）</h3>
           <p class="wr-meta" role="status">{{ metaLine }}</p>
+          <p class="wr-meta">{{ ALPHAZERO_ASSESSMENT_NOTE }}</p>
         </div>
         <div class="wr-controls">
           <div class="wr-depth-toggle" role="group" aria-label="推演深度">
@@ -124,7 +127,7 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
               :aria-pressed="depth === 'fast'"
               @click="emit('set-depth', 'fast')"
             >
-              常规 (80)
+              常规 (200)
             </button>
             <button
               type="button"
@@ -132,7 +135,7 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
               :aria-pressed="depth === 'deep'"
               @click="emit('set-depth', 'deep')"
             >
-              深度 (160)
+              深度 (400)
             </button>
           </div>
           <button type="button" :disabled="loading" @click="emit('refresh')">刷新</button>
@@ -166,11 +169,11 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
       </ul>
     </section>
 
-    <section v-if="!game.done" class="wr-card" aria-label="指定选择胜率查询">
+    <section v-if="!game.done" class="wr-card" aria-label="指定选择局势评估">
       <div class="wr-card-head">
         <div>
           <h3>查指定选择</h3>
-          <p class="wr-meta">任选当前合法动作，查看走完该步后的胜率与相对当前涨跌 Δ%</p>
+          <p class="wr-meta">任选当前合法动作，查看走完该步后的局势评估与相对当前 Δ%</p>
         </div>
       </div>
 
@@ -180,7 +183,7 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
           search-placeholder="搜索合法动作（如 购买 / 红晶 / 预留）"
           empty-text="没有匹配的合法动作"
           label="选择合法动作"
-          placeholder="选择任意合法动作查看预估胜率…"
+          placeholder="选择任意合法动作查看局势评估…"
           :groups="actionGroups"
           :value="selectedQueryId"
           :disabled="!game.actions.length"
@@ -189,7 +192,7 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
       </div>
 
       <div v-if="loading && selectedQueryId && !queried" class="wr-empty">
-        正在评估所选动作的胜率…
+        正在评估所选动作后的局势…
       </div>
       <div v-else-if="queried" class="wr-queried-box">
         <div class="wr-cand-main">
@@ -200,7 +203,7 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
           </span>
         </div>
         <div class="wr-cand-metrics">
-          <span class="wr-metric">走后胜率 <b>{{ formatWinRatePercent(queried.winRate) }}</b></span>
+          <span class="wr-metric">走后评估 <b>{{ formatWinRatePercent(queried.winRate) }}</b></span>
           <span class="wr-delta" :class="`is-${deltaTone(queried.delta)}`">
             {{ formatWinRateDelta(queried.delta) }}
           </span>
@@ -223,11 +226,11 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
       <div class="wr-card-head">
         <div>
           <h3>Top 候选选择</h3>
-          <p class="wr-meta">按 AlphaZero 根节点访问次数与胜率排序</p>
+          <p class="wr-meta">按 AlphaZero 根节点访问次数与局势评估排序</p>
         </div>
       </div>
 
-      <p v-if="game.done" class="wr-empty">对局已结束，展示终局精确胜率。</p>
+      <p v-if="game.done" class="wr-empty">对局已结束，展示终局精确结果。</p>
       <p v-else-if="!isMyTurn" class="wr-empty">
         当前为 {{ seatName(game.turn) }} 的回合；轮到你行动时将展示 Top-6 推荐走法与 Δ%。
       </p>

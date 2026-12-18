@@ -16,7 +16,7 @@ import { sanitizeViewState } from "./alphazero/encode.js";
 import { MctsTimeoutError, createAbortError, searchMcts } from "./alphazero/mcts.js";
 import { analyzePosition, normalizeWinRates } from "./alphazero/analyze.js";
 
-export const LOCAL_ALPHAZERO_TIMEOUT_MS = 5000;
+export const LOCAL_ALPHAZERO_TIMEOUT_MS = 10000;
 
 export {
   DEFAULT_LOCAL_AI_MODEL,

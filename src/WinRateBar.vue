@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { formatWinRatePercent } from "./table-copy";
+import {
+  ALPHAZERO_ANALYSIS_LABEL,
+  formatWinRatePercent,
+} from "./table-copy";
 import type { Player, WinRateAnalysis } from "./types";
 
 const props = withDefaults(defineProps<{
@@ -60,9 +63,9 @@ const seatItems = computed(() =>
 );
 
 const summaryAria = computed(() => {
-  if (!props.enabled) return "AlphaZero 胜率分析已关闭";
-  if (!hasData.value) return "AlphaZero 胜率推演中";
-  return "AlphaZero 实时胜率：" + seatItems.value
+  if (!props.enabled) return `${ALPHAZERO_ANALYSIS_LABEL}已关闭`;
+  if (!hasData.value) return `${ALPHAZERO_ANALYSIS_LABEL}推演中`;
+  return `${ALPHAZERO_ANALYSIS_LABEL}（参考）：` + seatItems.value
     .map((item) => `${item.name}${item.isMe ? "（你）" : ""} ${item.rateText}`)
     .join("，");
 });
@@ -83,7 +86,7 @@ const summaryAria = computed(() => {
   >
     <template v-if="!enabled">
       <div class="az-wr-row">
-        <span class="az-wr-title"><i>✦</i>AlphaZero 胜率</span>
+        <span class="az-wr-title"><i>✦</i>{{ ALPHAZERO_ANALYSIS_LABEL }}</span>
         <span class="az-wr-status">已关闭</span>
         <div class="az-wr-actions">
           <button type="button" class="az-wr-btn az-wr-btn-primary" @click="emit('toggle-enabled')">
@@ -95,7 +98,7 @@ const summaryAria = computed(() => {
 
     <template v-else-if="collapsed">
       <div class="az-wr-row">
-        <span class="az-wr-title"><i>✦</i>胜率 {{ viewerRate == null ? "--.-%" : formatWinRatePercent(viewerRate) }}</span>
+        <span class="az-wr-title"><i>✦</i>{{ ALPHAZERO_ANALYSIS_LABEL }} {{ viewerRate == null ? "--.-%" : formatWinRatePercent(viewerRate) }}</span>
         <span v-if="loading || !exact" class="az-wr-status">推演中…</span>
         <div class="az-wr-actions">
           <button type="button" class="az-wr-btn" @click="emit('toggle-collapse')">展开</button>
@@ -104,7 +107,7 @@ const summaryAria = computed(() => {
             v-if="standalone"
             type="button"
             class="az-wr-btn"
-            aria-label="关闭胜率分析"
+            aria-label="关闭局势评估"
             @click="emit('toggle-enabled')"
           >
             关闭
@@ -115,9 +118,9 @@ const summaryAria = computed(() => {
 
     <template v-else>
       <div class="az-wr-main">
-        <span class="az-wr-title" title="AlphaZero 实时视角胜率">
+        <span class="az-wr-title" title="AlphaZero 局势评估（参考）">
           <i>✦</i>
-          <span>胜率</span>
+          <span>{{ ALPHAZERO_ANALYSIS_LABEL }}</span>
         </span>
 
         <div class="az-wr-track" role="img" :aria-label="summaryAria">
@@ -144,7 +147,7 @@ const summaryAria = computed(() => {
         </ul>
 
         <span v-if="loading || !exact" class="az-wr-status" aria-live="polite">推演中…</span>
-        <span v-else-if="analysis?.meta.degraded" class="az-wr-status is-degraded" title="本次使用部分搜索或神经网络快评">快评</span>
+        <span v-else-if="hasData && analysis?.meta.degraded" class="az-wr-status is-degraded" title="本次使用部分搜索或神经网络快评">快评</span>
 
         <div class="az-wr-actions">
           <button type="button" class="az-wr-btn az-wr-btn-primary" @click="emit('open-sheet')">
@@ -157,7 +160,7 @@ const summaryAria = computed(() => {
             v-if="standalone"
             type="button"
             class="az-wr-btn"
-            aria-label="关闭胜率分析"
+            aria-label="关闭局势评估"
             @click="emit('toggle-enabled')"
           >
             关闭

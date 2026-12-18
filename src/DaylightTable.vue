@@ -1179,16 +1179,16 @@ defineExpose({
           v-if="showWinRateAccess && standalone && !winrateEnabled"
           type="button"
           class="dl-head-btn dl-winrate-pill"
-          title="开启 AlphaZero 实时胜率与候选招法分析"
+          title="开启 AlphaZero 局势评估与候选招法分析"
           @click="emit('toggle-winrate')"
-        >✦ 胜率分析</button>
+        >✦ 局势评估</button>
         <template v-else-if="showWinRateAccess && winrateEnabled && winrateCollapsed">
           <button
             type="button"
             class="dl-head-btn dl-winrate-pill is-active"
-            title="展开实时胜率条"
+            title="展开 AlphaZero 局势评估（参考）"
             @click="emit('toggle-winrate-collapse')"
-          >✦ 胜率 {{ viewerWinRateText }}</button>
+          >✦ 评估 {{ viewerWinRateText }}</button>
           <button
             type="button"
             class="dl-head-btn"

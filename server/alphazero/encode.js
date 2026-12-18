@@ -2,12 +2,15 @@
 // Strictly reads only view(game, seat) and public 90-card / 10-noble catalog knowledge.
 
 import { view } from "../game.js";
+import { STANDARD_CARD_GROUPS, STANDARD_NOBLE_COSTS } from "../standard-catalog.js";
 
 export const BOARD_ROWS = 88;
 export const BOARD_COLS = 7;
 export const BOARD_SIZE = BOARD_ROWS * BOARD_COLS; // 616 (legacy 4p export)
 export const ACTION_SIZE = 81;
 export const OVER_TEN_PRIOR_FLOOR = 0.015;
+export const LOCAL_TO_MODEL_COLOR = Object.freeze([3, 1, 2, 0, 4, 5]);
+export const LOCAL_TO_MODEL_DECK_GROUP = Object.freeze([1, 0, 4, 3, 2]);
 
 /** Return canonical board row count for 2, 3, or 4 players (`32 + 10n + n²`). */
 export function boardRowsForPlayers(playerCount) {
@@ -22,33 +25,6 @@ export function boardSizeForPlayers(playerCount) {
   return boardRowsForPlayers(playerCount) * BOARD_COLS;
 }
 
-const PATTERNS = [
-  [
-    [[0, 3, 0, 0, 0], 0],
-    [[0, 0, 0, 2, 1], 0],
-    [[0, 2, 0, 0, 2], 0],
-    [[0, 2, 1, 1, 0], 0],
-    [[1, 3, 0, 0, 1], 0],
-    [[0, 1, 1, 1, 1], 0],
-    [[0, 1, 2, 1, 1], 0],
-    [[0, 0, 4, 0, 0], 1],
-  ],
-  [
-    [[0, 0, 3, 2, 2], 1],
-    [[2, 3, 0, 3, 0], 1],
-    [[0, 0, 0, 5, 0], 2],
-    [[0, 0, 0, 5, 3], 2],
-    [[0, 0, 1, 4, 2], 2],
-    [[6, 0, 0, 0, 0], 3],
-  ],
-  [
-    [[0, 3, 3, 5, 3], 3],
-    [[0, 0, 0, 0, 7], 4],
-    [[3, 0, 0, 3, 6], 4],
-    [[3, 0, 0, 0, 7], 5],
-  ],
-];
-
 const NOBLE_NAMES = [
   "琉璃大公夫人",
   "红晶公爵",
@@ -62,35 +38,23 @@ const NOBLE_NAMES = [
   "金库执政官",
 ];
 
-function rotate5(vec, shift) {
-  return [
-    vec[(0 + 5 - shift) % 5],
-    vec[(1 + 5 - shift) % 5],
-    vec[(2 + 5 - shift) % 5],
-    vec[(3 + 5 - shift) % 5],
-    vec[(4 + 5 - shift) % 5],
-  ];
-}
-
 export const CATALOG_TIERS = Object.freeze(
-  [0, 1, 2].map((tier) => {
-    const cards = [];
-    PATTERNS[tier].forEach(([cost, points], k) => {
-      for (let c = 0; c < 5; c++) {
-        cards.push(
+  STANDARD_CARD_GROUPS.map((groups, tier) =>
+    Object.freeze(
+      groups.flatMap(({ cards }) =>
+        cards.map((card) =>
           Object.freeze({
-            id: "c" + tier + k + c,
+            id: card.id,
             tier,
-            patternIdx: k,
-            cost: Object.freeze(rotate5(cost, c)),
-            points,
-            bonus: c,
+            patternIdx: card.patternIdx,
+            cost: card.cost,
+            points: card.points,
+            bonus: card.bonus,
           }),
-        );
-      }
-    });
-    return Object.freeze(cards);
-  }),
+        ),
+      ),
+    ),
+  ),
 );
 
 export const CATALOG_BY_ID = new Map(
@@ -104,7 +68,7 @@ export const NOBLE_BY_NAME = new Map(
       id: "g" + i,
       index: i,
       name,
-      cost: Object.freeze(rotate5(i < 5 ? [4, 4, 0, 0, 0] : [3, 3, 3, 0, 0], i % 5)),
+      cost: STANDARD_NOBLE_COSTS[i],
     }),
   ]),
 );
@@ -345,13 +309,11 @@ function writeCardToBoard(board, rowIdx, card) {
   const r0 = rowIdx * BOARD_COLS;
   const r1 = (rowIdx + 1) * BOARD_COLS;
   const cost = card.cost ?? [0, 0, 0, 0, 0];
-  board[r0] = cost[0] || 0;
-  board[r0 + 1] = cost[1] || 0;
-  board[r0 + 2] = cost[2] || 0;
-  board[r0 + 3] = cost[3] || 0;
-  board[r0 + 4] = cost[4] || 0;
+  for (let c = 0; c < 5; c++) {
+    board[r0 + LOCAL_TO_MODEL_COLOR[c]] = cost[c] || 0;
+  }
   if (card.bonus >= 0 && card.bonus < 5) {
-    board[r1 + card.bonus] = 1;
+    board[r1 + LOCAL_TO_MODEL_COLOR[card.bonus]] = 1;
   }
   board[r1 + 6] = card.points || 0;
 }
@@ -378,7 +340,7 @@ export function encodeCanonicalBoard(state, outBoard) {
 
   // Row 0: bank[0..5], half-turn ply count
   for (let c = 0; c < 6; c++) {
-    board[c] = state.bank[c] || 0;
+    board[LOCAL_TO_MODEL_COLOR[c]] = state.bank[c] || 0;
   }
   board[6] = state.ply ?? ((Math.max(1, state.round || 1) - 1) * playerCount + seat);
 
@@ -400,14 +362,15 @@ export function encodeCanonicalBoard(state, outBoard) {
       const card = deck[i];
       const color = card?.bonus;
       if (color >= 0 && color < 5) {
-        counts[color]++;
+        const deckGroup = LOCAL_TO_MODEL_DECK_GROUP[color];
+        counts[deckGroup]++;
         const pat = card.patternIdx ?? CATALOG_BY_ID.get(card.id)?.patternIdx;
-        if (pat >= 0 && pat < 8 && (bits[color] & (1 << pat)) === 0) {
-          bits[color] |= 1 << pat;
+        if (pat >= 0 && pat < 8 && (bits[deckGroup] & (1 << (7 - pat))) === 0) {
+          bits[deckGroup] |= 1 << (7 - pat);
         } else {
           for (let b = 0; b < 8; b++) {
-            if ((bits[color] & (1 << b)) === 0) {
-              bits[color] |= 1 << b;
+            if ((bits[deckGroup] & (1 << b)) === 0) {
+              bits[deckGroup] |= 1 << b;
               break;
             }
           }
@@ -430,12 +393,12 @@ export function encodeCanonicalBoard(state, outBoard) {
     const cost = noble.cost;
     if (ownerSeat < 0) {
       const base = (31 + ni) * BOARD_COLS;
-      for (let c = 0; c < 5; c++) board[base + c] = cost[c] || 0;
+      for (let c = 0; c < 5; c++) board[base + LOCAL_TO_MODEL_COLOR[c]] = cost[c] || 0;
       board[base + 6] = 3;
     } else {
       const off = (ownerSeat - seat + playerCount) % playerCount;
       const base = (playerNoblesStart + off * numNobles + ni) * BOARD_COLS;
-      for (let c = 0; c < 5; c++) board[base + c] = cost[c] || 0;
+      for (let c = 0; c < 5; c++) board[base + LOCAL_TO_MODEL_COLOR[c]] = cost[c] || 0;
       board[base + 6] = 3;
     }
   }
@@ -445,12 +408,12 @@ export function encodeCanonicalBoard(state, outBoard) {
     const pl = state.players[(seat + off) % playerCount];
     const gemBase = (gemsRowStart + off) * BOARD_COLS;
     for (let c = 0; c < 6; c++) {
-      board[gemBase + c] = pl.chips[c] || 0;
+      board[gemBase + LOCAL_TO_MODEL_COLOR[c]] = pl.chips[c] || 0;
     }
 
     const cardBase = (cardsRowStart + off) * BOARD_COLS;
     for (let c = 0; c < 5; c++) {
-      board[cardBase + c] = pl.bonus[c] || 0;
+      board[cardBase + LOCAL_TO_MODEL_COLOR[c]] = pl.bonus[c] || 0;
     }
     const honorPts = (pl.honors?.length ?? 0) * 3;
     board[cardBase + 6] = Math.max(0, (pl.score || 0) - honorPts);
@@ -492,7 +455,10 @@ export function mapActionToAzIndex(state, action) {
     case "blind":
       return action.t >= 0 && action.t < 3 ? 24 + action.t : -1;
     case "take": {
-      const cs = action.cs ?? [];
+      const cs = (action.cs ?? []).map((color) =>
+        color >= 0 && color < 5 ? LOCAL_TO_MODEL_COLOR[color] : -1,
+      );
+      if (cs.some((color) => color < 0)) return -1;
       if (cs.length === 1) return 30 + cs[0];
       if (cs.length === 2) {
         if (cs[0] === cs[1]) return 55 + cs[0];
@@ -508,22 +474,26 @@ export function mapActionToAzIndex(state, action) {
     }
     case "return": {
       if (action.counts) {
-        if (action.counts[5] > 0) return -1;
-        const totalRet = sum(action.counts);
+        const counts = Array(6).fill(0);
+        for (let c = 0; c < 6; c++) {
+          counts[LOCAL_TO_MODEL_COLOR[c]] = Number(action.counts[c]) || 0;
+        }
+        if (counts[5] > 0) return -1;
+        const totalRet = sum(counts);
         if (totalRet === 1) {
-          const c = action.counts.findIndex((n) => n === 1);
+          const c = counts.findIndex((n) => n === 1);
           return c >= 0 && c < 5 ? 60 + c : -1;
         }
         if (totalRet === 2) {
-          const same = action.counts.findIndex((n) => n === 2);
+          const same = counts.findIndex((n) => n === 2);
           if (same >= 0 && same < 5) return 75 + same;
           const pair = [];
-          for (let c = 0; c < 5; c++) if (action.counts[c] === 1) pair.push(c);
+          for (let c = 0; c < 5; c++) if (counts[c] === 1) pair.push(c);
           if (pair.length === 2) return 65 + PAIR_INDEX[pair[0]][pair[1]];
         }
         return -1;
       }
-      return action.c >= 0 && action.c < 5 ? 60 + action.c : -1;
+      return action.c >= 0 && action.c < 5 ? 60 + LOCAL_TO_MODEL_COLOR[action.c] : -1;
     }
     case "pass":
       return 80;

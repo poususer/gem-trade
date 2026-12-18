@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { STANDARD_CARD_GROUPS, STANDARD_NOBLE_COSTS } from "./standard-catalog.js";
 
 export const colors = ["红", "蓝", "绿", "白", "紫", "金"];
 const cardColors = ["红晶", "蓝晶", "翡翠", "月白", "紫晶", "黄金"];
@@ -12,8 +13,6 @@ const choose = (items, n) =>
     : items.flatMap((item, i) =>
         choose(items.slice(i + 1), n - 1).map((rest) => [item, ...rest]),
       );
-const rotate = (v, n) =>
-  Array.from({ length: 5 }, (_, i) => v[(i + 5 - n) % 5]);
 const titles = ["露台工坊", "潮汐工坊", "玻璃花房", "晨星工坊", "暮光工坊"];
 const works = ["切面镜", "刻花杯", "星盘", "棱镜灯", "珐琅匣", "镶嵌环", "日晷仪", "万花筒"];
 const nobleNames = [
@@ -31,32 +30,6 @@ const nobleNames = [
 const cardLabel = (card) =>
   `${grades[card.tier] ?? grades[0]}级 ${card.points}分 ${cardColors[card.bonus] ?? "发展"}牌`;
 const bankGemsByPlayers = { 2: 4, 3: 5, 4: 7 };
-const patterns = [
-  [
-    [[0, 3, 0, 0, 0], 0],
-    [[0, 0, 0, 2, 1], 0],
-    [[0, 2, 0, 0, 2], 0],
-    [[0, 2, 1, 1, 0], 0],
-    [[1, 3, 0, 0, 1], 0],
-    [[0, 1, 1, 1, 1], 0],
-    [[0, 1, 2, 1, 1], 0],
-    [[0, 0, 4, 0, 0], 1],
-  ],
-  [
-    [[0, 0, 3, 2, 2], 1],
-    [[2, 3, 0, 3, 0], 1],
-    [[0, 0, 0, 5, 0], 2],
-    [[0, 0, 0, 5, 3], 2],
-    [[0, 0, 1, 4, 2], 2],
-    [[6, 0, 0, 0, 0], 3],
-  ],
-  [
-    [[0, 3, 3, 5, 3], 3],
-    [[0, 0, 0, 0, 7], 4],
-    [[3, 0, 0, 3, 6], 4],
-    [[3, 0, 0, 0, 7], 5],
-  ],
-];
 function shuffle(items, rng) {
   for (let i = items.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
@@ -65,16 +38,16 @@ function shuffle(items, rng) {
   return items;
 }
 function buildDecks(rng) {
-  const rawDecks = [0, 1, 2].map((tier) =>
+  const rawDecks = STANDARD_CARD_GROUPS.map((groups, tier) =>
     shuffle(
-      patterns[tier].flatMap(([cost, points], k) =>
-        colors.slice(0, 5).map((_, c) => ({
-          id: "c" + tier + k + c,
+      groups.flatMap(({ cards }) =>
+        cards.map((card) => ({
+          id: card.id,
           tier,
-          cost: rotate(cost, c),
-          points,
-          bonus: c,
-          name: titles[c].slice(0, 2) + " · " + works[k],
+          cost: [...card.cost],
+          points: card.points,
+          bonus: card.bonus,
+          name: titles[card.bonus].slice(0, 2) + " · " + works[card.patternIdx],
           art: 0,
         })),
       ),
@@ -174,7 +147,7 @@ export function createGame(rngOrOptions = Math.random, maybeOptions) {
     Array.from({ length: 10 }, (_, i) => ({
       id: "g" + i,
       name: nobleNames[i],
-      cost: rotate(i < 5 ? [4, 4, 0, 0, 0] : [3, 3, 3, 0, 0], i % 5),
+      cost: [...STANDARD_NOBLE_COSTS[i]],
     })),
     rng,
   ).slice(0, Math.min(10, playerCount + 1));

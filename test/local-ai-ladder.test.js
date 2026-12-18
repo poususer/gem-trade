@@ -155,8 +155,8 @@ test("5 档本地 AI 完整对局与 8 局梯度评测：AlphaZero 专家/大师
   assert.ok(
     noviceAvgScore < botAvgScore &&
       botAvgScore < liteAvgScore &&
-      liteAvgScore <= proAvgScore &&
-      liteAvgScore <= masterAvgScore,
+      liteAvgScore < proAvgScore &&
+      proAvgScore < masterAvgScore,
     `Expected monotonic gradient: novice=${noviceAvgScore.toFixed(2)}, bot=${botAvgScore.toFixed(2)}, lite=${liteAvgScore.toFixed(2)}, pro=${proAvgScore.toFixed(2)}, master=${masterAvgScore.toFixed(2)}`,
   );
   assert.ok(

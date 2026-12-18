@@ -48,7 +48,7 @@ test("normalizeWinRates 与最大余数法在边界与多人数下严格求和 1
   assertValidWinRates(normalizeProbabilitiesToPercent1([1, 1, 1]), 3);
 });
 
-test("2/3/4 人局实时胜率分析输出合法归一化胜率、Top-6 候选与回合内单枚归还对齐", async () => {
+test("2/3/4 人局势评估输出合法参考值、Top-6 候选与回合内单枚归还对齐", async () => {
   for (const playerCount of [2, 3, 4]) {
     await getV80Evaluator(playerCount);
     const game = createGame(makeRng(100 + playerCount), playerCount);
@@ -70,7 +70,7 @@ test("2/3/4 人局实时胜率分析输出合法归一化胜率、Top-6 候选�
     assert.equal(turnAnalysis.turnWinRate, turnAnalysis.winRates[1]);
     assert.equal(turnAnalysis.meta.source, "mcts");
     assert.equal(turnAnalysis.meta.degraded, false);
-    assert.equal(turnAnalysis.meta.sims, 80);
+    assert.equal(turnAnalysis.meta.sims, 200);
     assert.equal(turnAnalysis.meta.universes, 1);
     assert.ok(turnAnalysis.candidates.length >= 1 && turnAnalysis.candidates.length <= 6);
 
@@ -462,10 +462,11 @@ test("AbortController 立即中止分析抛 AbortError，超时/异常平滑降�
   }
 });
 
-test("2/3/4 人 80 sims 实时胜率分析基准耗时与事件循环让出验证", async () => {
+test("2/3/4 人默认 200 sims 局势评估基准耗时与 <=10ms 事件循环让出验证", async () => {
   for (const playerCount of [2, 3, 4]) {
     await getV80Evaluator(playerCount);
     const game = createGame(makeRng(900 + playerCount), playerCount);
+    await analyzePosition(game, 0, { sims: 8, rng: makeRng(76) });
 
     let active = true;
     let yieldTicks = 0;
@@ -483,18 +484,18 @@ test("2/3/4 人 80 sims 实时胜率分析基准耗时与事件循环让出验�
     setImmediate(pump);
 
     const t0 = performance.now();
-    const res = await analyzePosition(game, 0, { sims: 80, rng: makeRng(77) });
+    const res = await analyzePosition(game, 0, { rng: makeRng(77) });
     const wallMs = performance.now() - t0;
     active = false;
 
     console.log(
-      `[alphazero-analyze:${playerCount}p] 80 sims wall=${wallMs.toFixed(1)}ms, maxSlice=${maxSliceMs.toFixed(1)}ms, yields=${yieldTicks}`,
+      `[alphazero-analyze:${playerCount}p] 200 sims wall=${wallMs.toFixed(1)}ms, maxSlice=${maxSliceMs.toFixed(1)}ms, yields=${yieldTicks}`,
     );
-    assert.equal(res.meta.sims, 80);
+    assert.equal(res.meta.sims, 200);
     assert.equal(res.meta.degraded, false);
     assertValidWinRates(res.winRates, playerCount);
-    assert.ok(wallMs < 1500, `${playerCount}p 80 sims 耗时过长: ${wallMs.toFixed(1)}ms`);
-    assert.ok(yieldTicks >= 5, `事件循环让出过少: ${yieldTicks}`);
-    assert.ok(maxSliceMs < 35, `单次事件循环阻塞超标: ${maxSliceMs.toFixed(1)}ms`);
+    assert.ok(wallMs < 1500, `${playerCount}p 200 sims 耗时过长: ${wallMs.toFixed(1)}ms`);
+    assert.ok(yieldTicks >= 20, `事件循环让出过少: ${yieldTicks}`);
+    assert.ok(maxSliceMs <= 10, `单次事件循环阻塞超标: ${maxSliceMs.toFixed(1)}ms`);
   }
 });

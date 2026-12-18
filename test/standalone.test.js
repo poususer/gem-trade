@@ -257,8 +257,8 @@ test("单机五档候场目录与老值兼容，离线 AlphaZero 参谋可执行
   const advised = await waitForLocalState(latest, (state) => state.aiThoughts[0].at(-1)?.model === "alphazero-master");
   const advice = advised.aiThoughts[0].at(-1);
   assert.equal(advice.status, "done");
-  assert.match(advice.summary, /AlphaZero · 大师.*预估胜率/);
-  assert.match(advice.thinking, /访问 .*胜率/);
+  assert.match(advice.summary, /AlphaZero · 大师.*局势评估/);
+  assert.match(advice.thinking, /访问 .*评估/);
   assert.ok(initial.game.actions.some(({ id }) => id === advice.actionId));
   const acted = send({ type: "act", seq: initial.game.seq, id: advice.actionId, adviceId: advice.id });
   assert.equal(acted.game.log[0].label, advice.actionLabel);
@@ -275,8 +275,14 @@ test("单机五档候场目录与老值兼容，离线 AlphaZero 参谋可执行
   assert.equal(final.game.done, true);
   assert.ok(final.game.winners.length > 0);
   assert.ok(final.game.players.some(({ score }) => score >= 15));
-  assert.ok(final.aiThoughts[1].filter(({ model, status, thinking }) =>
-    model === "alphazero-lite" && status === "done" && /访问 /.test(thinking)).length > 3);
+  const liteThoughts = final.aiThoughts[1];
+  assert.ok(liteThoughts.length > 3);
+  assert.ok(liteThoughts.every(({ model, status }) =>
+    model === "alphazero-lite" && status === "done"));
+  assert.ok(liteThoughts.some(({ summary }) =>
+    /AlphaZero · 轻量.*局势评估/.test(summary)));
+  assert.ok(liteThoughts.every(({ summary, thinking }) =>
+    /AlphaZero · 轻量.*局势评估/.test(summary) || (!summary && !thinking)));
   assert.ok(final.aiThoughts[2].every(({ model, status }) => model === "rule-novice" && status === "done"));
 });
 

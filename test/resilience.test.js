@@ -1354,8 +1354,8 @@ test("联机发布五档目录，兼容旧选座，三种难度分别走完实�
     (frame) => frame.aiThoughts?.[0].some((thought) => thought.status === "done"),
   );
   const advised = advice.aiThoughts[0].at(-1);
-  assert.match(advised.summary, /AlphaZero · 轻量.*预估胜率/);
-  assert.match(advised.thinking, /访问 .*胜率/);
+  assert.match(advised.summary, /AlphaZero · 轻量.*局势评估/);
+  assert.match(advised.thinking, /访问 .*评估/);
   assert.ok(started.game.actions.some(({ id }) => id === advised.actionId));
 
   const next = await host.command({
@@ -1369,8 +1369,8 @@ test("联机发布五档目录，兼容旧选座，三种难度分别走完实�
   assert.deepEqual(played.map(({ model, status }) => [model, status]), [
     ["alphazero-lite", "done"], ["rule-novice", "done"], ["alphazero-master", "done"], ["alphazero-pro", "done"],
   ]);
-  assert.match(played[2].summary, /AlphaZero · 大师.*预估胜率/);
-  assert.match(played[3].thinking, /推演.*胜率/);
+  assert.match(played[2].summary, /AlphaZero · 大师.*局势评估/);
+  assert.match(played[3].thinking, /推演.*局势评估/);
   assert.equal(round.aiFault, null);
 });
 
@@ -1425,7 +1425,7 @@ test("联机故障救援可切轻量档，盲留席的 AlphaZero 托管与参谋
   const recovered = await host.command(rescue(paused, "switch", { provider: "builtin", model: "alphazero-lite" }),
     (frame) => frame.game?.turn === 0 && frame.game.round === 2);
   assert.equal(recovered.seats[2].name, "AlphaZero · 轻量");
-  assert.match(recovered.aiThoughts[2].at(-1).summary, /预估胜率/);
+  assert.match(recovered.aiThoughts[2].at(-1).summary, /局势评估/);
   assert.equal(recovered.aiFault, null);
 
   const guestMark = guest.mark();
@@ -1439,13 +1439,13 @@ test("联机故障救援可切轻量档，盲留席的 AlphaZero 托管与参谋
     (frame) => frame.aiThoughts?.[0].at(-1)?.model === "alphazero-lite" &&
       frame.aiThoughts[0].at(-1).status === "done");
   assert.equal(advised.game.seq, recovered.game.seq);
-  assert.match(advised.aiThoughts[0].at(-1).thinking, /推演.*胜率/);
+  assert.match(advised.aiThoughts[0].at(-1).thinking, /推演.*局势评估/);
   const managed = await host.command({
     type: "away", provider: "builtin", model: "alphazero-lite",
   }, (frame) => frame.game?.turn === 1 && frame.game.round === 2);
   const observed = await guest.state((frame) => frame.game?.turn === 1 && frame.game.round === 2, guestMark);
   assert.equal(managed.seats[0].awayModel.model, "alphazero-lite");
-  assert.match(managed.aiThoughts[0].at(-1).thinking, /推演.*胜率/);
+  assert.match(managed.aiThoughts[0].at(-1).thinking, /推演.*局势评估/);
   assert.deepEqual(observed.aiThoughts[0].map(({ kind, thinking, summary }) => [kind, thinking, summary]),
     [["turn", "", ""]]);
   assert.ok(guest.since(guestMark).every((frame) => frame.event !== "ai_thought_delta" ||

@@ -366,7 +366,7 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
     Number.isInteger(viewerSeat) && viewerSeat >= 0 && viewerSeat < playerCount ? viewerSeat : 0;
 
   const isDeep = options?.depth === "deep";
-  const sims = Math.max(1, Math.trunc(options?.sims ?? (isDeep ? 160 : 80)));
+  const sims = Math.max(1, Math.trunc(options?.sims ?? (isDeep ? 400 : 200)));
   const universes = Math.max(1, Math.trunc(options?.universes ?? (isDeep ? 2 : 1)));
   const topK = Math.max(0, Math.trunc(options?.topK ?? 6));
   const queryActionId = options?.queryActionId;
@@ -374,8 +374,8 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
   const includeCandidates = options?.includeCandidates ?? (seat === turn && !sanitized.done);
   const batchReturns = Boolean(options?.batchReturns);
   const timeoutMs = options?.timeoutMs ?? 2500;
-  const yieldEverySims = Math.max(1, Math.trunc(options?.yieldEverySims ?? 8));
-  const yieldSliceMs = Math.max(1, Math.trunc(options?.yieldSliceMs ?? 8));
+  const yieldEverySims = Math.max(1, Math.trunc(options?.yieldEverySims ?? 1));
+  const yieldSliceMs = Math.max(1, Math.trunc(options?.yieldSliceMs ?? 2));
   const rng = typeof options?.rng === "function" ? options.rng : Math.random;
 
   if (sanitized.done) {
@@ -408,6 +408,9 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
       {
         sims,
         universes,
+        cpuct: options?.cpuct,
+        fpu: options?.fpu,
+        fpuRoot: options?.fpuRoot,
         batchReturns,
         timeoutMs,
         yieldEverySims,

@@ -209,7 +209,7 @@ function pumpWinrateQueue(r) {
 
 function handleWinrateAnalyze(r, ws, i, m) {
   if (!r.allowWinRateAnalysis) {
-    throw Error("本房间未开启 AlphaZero 胜率分析");
+    throw Error("本房间未开启 AlphaZero 局势评估");
   }
   if (!r.game) {
     throw Error("当前没有进行中的对局");
