@@ -1420,70 +1420,14 @@ body:has(.splendor-lobby) {
 }
 
 .splendor-engine-switch {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: stretch;
   min-width: 0;
-}
-
-.splendor-engine-switch.is-rule {
-  padding: 2px;
-  border: 1px solid #cbb489;
-  border-radius: 8px;
-  background: #e8d9bf;
-  box-shadow: inset 0 1px 3px #59401f16;
-}
-
-.splendor-engine-switch.is-model {
   padding: 0;
   border: 0;
-  border-radius: 0;
   background: transparent;
   box-shadow: none;
 }
 
-.splendor-engine-current {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  min-height: 29px;
-  padding: 3px 8px;
-  color: #315344;
-  font-size: 0.69rem;
-  font-weight: 600;
-}
-
-.splendor-engine-current i {
-  display: grid;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  place-items: center;
-  border: 1px solid #b793596b;
-  border-radius: 50%;
-  background: #f0ddba7a;
-  color: #956b2e;
-  font-size: 0.62rem;
-  font-style: normal;
-}
-
-.splendor-engine-current strong {
-  flex: none;
-  font: 700 0.72rem var(--splendor-serif);
-}
-
-.splendor-engine-current small {
-  min-width: 0;
-  overflow: hidden;
-  color: #8b7b64;
-  font-size: 0.6rem;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.splendor-engine-switch.is-model .theme-dropdown-trigger {
+.splendor-engine-switch .theme-dropdown-trigger {
   min-height: 29px;
   padding-block: 3px;
   font: 600 0.69rem Consolas, "Microsoft YaHei", monospace;
@@ -1554,6 +1498,26 @@ body:has(.splendor-lobby) {
 
 .splendor-blocking-toggle:disabled {
   opacity: 1;
+}
+
+.splendor-strategy-row.is-autonomous .splendor-strategy-pills,
+.splendor-strategy-row.is-autonomous .splendor-strategy-current,
+.splendor-strategy-row .splendor-blocking-toggle:disabled:not(.active) {
+  opacity: 0.55;
+}
+
+.splendor-strategy-hint {
+  flex-basis: 100%;
+  color: #675942;
+  font-size: 0.66rem;
+}
+
+.splendor-ai-license {
+  justify-self: center;
+  margin: 0;
+  color: #fff6e1;
+  font-size: 0.7rem;
+  text-align: center;
 }
 
 .splendor-human-seat-body {

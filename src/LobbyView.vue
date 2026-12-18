@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { DEFAULT_LOCAL_AI_MODEL, getLocalAiTier, isAlphaZeroModel, normalizeBuiltinModel } from "../server/local-ai-catalog.js";
+import AlphaZeroNotice from "./AlphaZeroNotice.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
+import { LOCAL_AI_GROUP } from "./table-copy";
 import { standaloneBuild, type ExternalProvider, type ModelProvider, type Room, type Seat, type SeatStrategyMessage } from "./types";
 import "./lobby-redesign.css";
 
@@ -26,7 +29,6 @@ const emit = defineEmits<{
 const providerLabels = computed<Partial<Record<ModelProvider, string>>>(() => ({
   bailian: props.standalone ? "自定义 API" : "百炼",
   ...(standaloneBuild ? {} : { ollama: "Ollama" }),
-  builtin: "规则 AI",
 }));
 const externalProviders = computed<ExternalProvider[]>(() =>
   standaloneBuild || props.standalone ? ["bailian"] : ["bailian", "ollama"],
@@ -110,8 +112,20 @@ const modelGroups = computed(() => externalProviders.value.map((provider) => {
 }));
 
 function modelValue(seat: Seat): string {
-  if (seat.kind !== "ai" || seat.provider === "builtin") return "";
+  if (seat.kind !== "ai") return "";
+  if (seat.provider === "builtin") return `builtin:${normalizeBuiltinModel(seat.model)}`;
   return `${seat.provider}::${seat.model}`;
+}
+
+function strategyHint(seat: Extract<Seat, { kind: "ai" }>): string {
+  if (seat.provider !== "builtin") return "";
+  const tier = getLocalAiTier(seat.model);
+  if (tier?.engine === "alphazero") return "AlphaZero 自主决策攻防路线";
+  return tier?.id === "rule-novice" ? "入门采用温和策略，风格设置在标准档生效" : "";
+}
+
+function supportsBlocking(seat: Extract<Seat, { kind: "ai" }>): boolean {
+  return seat.provider !== "builtin" || getLocalAiTier(seat.model)?.supportsBlocking === true;
 }
 
 const seatModelMemory = new Map<number, { provider: ExternalProvider; model: string }>();
@@ -155,6 +169,12 @@ function addModelAi(seatIndex: number) {
 
 function changeSeatModel(seat: Seat, value: string) {
   if (!canEdit.value || seat.kind !== "ai" || modelValue(seat) === value) return;
+  if (seat.provider === "builtin") {
+    if (LOCAL_AI_GROUP.options.some((option) => option.value === value)) {
+      assignAi(seat.seatIndex, "builtin", value.slice("builtin:".length));
+    }
+    return;
+  }
   for (const provider of externalProviders.value) {
     const prefix = `${provider}::`;
     if (!value.startsWith(prefix)) continue;
@@ -171,7 +191,7 @@ function changeSeatModel(seat: Seat, value: string) {
 function switchSeatEngine(seat: Extract<Seat, { kind: "ai" }>, mode: "builtin" | "model") {
   if (!canEdit.value) return;
   if (mode === "builtin") {
-    if (seat.provider !== "builtin") assignAi(seat.seatIndex, "builtin", "rule-bot");
+    if (seat.provider !== "builtin") assignAi(seat.seatIndex, "builtin", DEFAULT_LOCAL_AI_MODEL);
     return;
   }
   const saved = seatModelMemory.get(seat.seatIndex);
@@ -248,7 +268,7 @@ function commitRename(seatIndex: number) {
         </div>
         <span class="splendor-room-note">
           {{ standalone
-            ? "离线可玩规则 AI · 支持同屏热座与自填模型 API Key"
+            ? "五档本地 AI 离线可玩 · 支持同屏热座"
             : isHost ? "房主 · 可直接安排四席" : "已入席 · 等待房主开局" }}
         </span>
       </div>
@@ -321,7 +341,7 @@ function commitRename(seatIndex: number) {
                 <span class="splendor-action-glyph" aria-hidden="true">✦</span>
                 <span>
                   <strong>+ 规则 AI</strong>
-                  <small>即开即玩</small>
+                  <small>入座后可选 5 档本地 AI</small>
                 </span>
               </button>
               <button
@@ -390,7 +410,7 @@ function commitRename(seatIndex: number) {
                     :disabled="!canEdit"
                     @click="switchSeatEngine(seat, 'builtin')"
                   >
-                    规则 AI
+                    本地 AI
                   </button>
                   <button
                     type="button"
@@ -420,35 +440,29 @@ function commitRename(seatIndex: number) {
           <div class="splendor-seat-ready-note">
             <span class="splendor-seat-ready-sigil" aria-hidden="true">✦</span>
             <div class="splendor-seat-ready-copy">
-              <strong>{{ seat.provider === "builtin" ? "规则引擎待命" : "大模型待命" }}</strong>
-              <p>{{ seat.provider === "builtin" ? "开局后轮到自己时自动决策。" : "开局后按选定模型与风格策略自动推理。" }}</p>
+              <strong>{{ seat.provider === "builtin" ? "本地引擎待命" : "大模型待命" }}</strong>
+              <p>{{ seat.provider === "builtin" ? getLocalAiTier(seat.model)?.hint : "开局后按选定模型与风格策略自动推理。" }}</p>
             </div>
           </div>
 
           <div class="splendor-ai-controls">
             <div class="splendor-control-row">
               <span class="splendor-control-label">决策引擎</span>
-              <div class="splendor-engine-switch" :class="seat.provider === 'builtin' ? 'is-rule' : 'is-model'">
-                <span v-if="seat.provider === 'builtin'" class="splendor-engine-current">
-                  <i aria-hidden="true">✦</i>
-                  <strong>规则 AI</strong>
-                  <small>内置策略 · 即开即用</small>
-                </span>
+              <div class="splendor-engine-switch">
                 <ThemeDropdown
-                  v-else
-                  searchable
+                  :searchable="seat.provider !== 'builtin'"
                   class="splendor-model-select"
-                  label="选择大模型"
-                  placeholder="选择大模型"
+                  :label="seat.provider === 'builtin' ? '选择本地 AI 难度' : '选择大模型'"
+                  :placeholder="seat.provider === 'builtin' ? '选择本地 AI 难度' : '选择大模型'"
                   :value="modelValue(seat)"
-                  :groups="modelGroups"
+                  :groups="seat.provider === 'builtin' ? [LOCAL_AI_GROUP] : modelGroups"
                   :disabled="!canEdit"
                   @choose="changeSeatModel(seat, $event)"
                 />
               </div>
             </div>
 
-            <div class="splendor-strategy-row">
+            <div class="splendor-strategy-row" :class="{ 'is-autonomous': seat.provider === 'builtin' && isAlphaZeroModel(seat.model) }">
               <span class="splendor-control-label">风格策略</span>
               <div
                 v-if="isHost"
@@ -462,7 +476,7 @@ function commitRename(seatIndex: number) {
                   type="button"
                   :class="{ active: seat.strategy === strategy }"
                   :aria-pressed="seat.strategy === strategy"
-                  :disabled="!canEdit"
+                  :disabled="!canEdit || (seat.provider === 'builtin' && isAlphaZeroModel(seat.model))"
                   @click="setStrategy(seat, strategy)"
                 >
                   {{ strategy }}
@@ -472,14 +486,15 @@ function commitRename(seatIndex: number) {
               <button
                 type="button"
                 class="splendor-blocking-toggle"
-                :class="{ active: seat.blockOpponents }"
-                :aria-pressed="seat.blockOpponents"
-                :disabled="!canEdit"
+                :class="{ active: seat.blockOpponents && supportsBlocking(seat) }"
+                :aria-pressed="seat.blockOpponents && supportsBlocking(seat)"
+                :disabled="!canEdit || !supportsBlocking(seat)"
                 title="开启后，AI 会主动拦截对手即将拿到的高分牌或贵族。关闭时专注自己的路线。"
                 @click="emit('set-seat-blocking', seat.seatIndex, !seat.blockOpponents)"
               >
                 🛡 防守卡人
               </button>
+              <small v-if="strategyHint(seat)" class="splendor-strategy-hint">{{ strategyHint(seat) }}</small>
             </div>
           </div>
         </template>
@@ -653,5 +668,6 @@ function commitRename(seatIndex: number) {
 
       </div>
     </section>
+    <AlphaZeroNotice class="splendor-ai-license" />
   </main>
 </template>

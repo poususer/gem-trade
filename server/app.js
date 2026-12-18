@@ -20,10 +20,13 @@ import {
   refreshModels,
 } from "./models.js";
 import { decideByRules, ruleBot, ruleBotSeatName } from "./rule-bot.js";
+import { isAsyncLocalAi, localAiLabel, normalizeBuiltinModel } from "./local-ai-catalog.js";
 import { handleModelConfigApi } from "./config-api.js";
 const root = resolve("dist"),
   rooms = new Map(),
   port = Number(process.env.PORT || process.env.GAME_PORT || 8080);
+const noticesPath = "/THIRD_PARTY_NOTICES.md";
+const noticesFile = fileURLToPath(new URL(".." + noticesPath, import.meta.url));
 
 export function detectLanIpv4(interfaces = networkInterfaces()) {
   const candidates = [];
@@ -139,17 +142,23 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
+    const isNotices = path === noticesPath;
+    if (isNotices && req.method !== "GET" && req.method !== "HEAD") {
+      res.writeHead(405, { Allow: "GET, HEAD" });
+      res.end();
+      return;
+    }
     const relPath = path === "/" ? "/index.html" : path;
-    const file = resolve(root, "." + relPath);
-    if (!file.startsWith(root + sep)) throw Error();
+    const file = isNotices ? noticesFile : resolve(root, "." + relPath);
+    if (!isNotices && !file.startsWith(root + sep)) throw Error();
     const fileStat = await stat(file);
     if (!fileStat.isFile()) throw Error();
 
     const ext = extname(file);
-    const contentType = MIME[ext] || "application/octet-stream";
+    const contentType = isNotices ? "text/plain; charset=utf-8" : MIME[ext] || "application/octet-stream";
     const cacheControl = relPath.startsWith("/assets/")
       ? "public, max-age=31536000, immutable"
-      : ext === ".html"
+      : isNotices || ext === ".html"
         ? "no-cache"
         : "public, max-age=86400";
 
@@ -217,6 +226,7 @@ function visibleThought({ privateThinking, ...thought }, me) {
   if (privateThinking && thought.seat !== me) {
     thought.thinking = "";
     thought.plan = "";
+    if (isAsyncLocalAi(thought.model) && thought.status !== "error") thought.summary = "";
   }
   return thought;
 }
@@ -521,16 +531,24 @@ function waitingSeat(r) {
   return s.kind === "human" && !connected && !s.profile ? r.game.turn : null;
 }
 
-function playRuleTurn(r) {
+function playTurn(r, profile = ruleBot) {
+  if (profile.provider === ruleBot.provider && !isAsyncLocalAi(profile.model)) {
+    playRuleTurn(r, profile.model);
+  } else {
+    runInference(r);
+  }
+}
+
+function playRuleTurn(r, model = ruleBot.model) {
   const seat = r.game.turn;
   const player = r.seats[seat];
   const options = player.kind === "human"
     ? { strategy: normalizeStrategy(player.awayStrategy), blockOpponents: player.awayBlockOpponents === true }
     : seatStrategy(player);
   do {
-    const thought = beginThought(r, "turn", ruleBot.model);
+    const thought = beginThought(r, "turn", model);
     const legal = aiActions(r.game);
-    const id = decideByRules(r.game, options, legal);
+    const id = decideByRules(r.game, { ...options, model }, legal);
     const action = legal.find((option) => option.id === id);
     playAiAction(r.game, action.id);
     finishThought(r, thought, action, ruleReasons[action.type]);
@@ -563,8 +581,10 @@ function runInference(r, attempts = 0) {
   decide(
     r.game, seatIndex, { ...profile, myPlan: r.plans?.[seatIndex]?.plan ?? "" },
     inference.controller.signal,
-    ({ thinking }) => {
-      if (active()) appendThought(r, thought, thinking);
+    ({ thinking, summary }) => {
+      if (!active()) return;
+      if (summary) thought.summary = summary;
+      appendThought(r, thought, thinking);
     },
     (plan) => {
       if (!active()) return;
@@ -579,7 +599,7 @@ function runInference(r, attempts = 0) {
       playAiAction(r.game, id);
       r.aiFault = null;
       const action = availableActions.find((action) => action.id === id);
-      finishThought(r, thought, action, "已从合法动作中选定并执行。");
+      finishThought(r, thought, action, thought.summary || "已从合法动作中选定并执行。");
     })
     .catch((error) => {
       if (!active()) return;
@@ -605,8 +625,9 @@ function adviseTurn(r, seat, m) {
   if (!game || game.done || game.turn !== seat || player.away || r.inference || r.aiFault ||
       r.advisor || (m.seq !== undefined && m.seq !== game.seq))
     throw Error("当前无法请求 AI 参谋");
-  const model = m.provider === undefined && m.model === undefined
-    ? ruleBot : lobbyModel(m.provider, m.model);
+  const model = m.provider === undefined ? ruleBot : lobbyModel(m.provider, m.model);
+  if (model.provider === ruleBot.provider && isAsyncLocalAi(model.model) && m.seq !== game.seq)
+    throw Error("当前无法请求 AI 参谋");
   const profile = {
     ...model,
     strategy: normalizeStrategy(m.strategy),
@@ -624,8 +645,10 @@ function adviseTurn(r, seat, m) {
   decide(
     game, seat, { ...profile, batchReturns: false, myPlan: r.plans?.[seat]?.plan ?? "" },
     advisor.controller.signal,
-    ({ thinking }) => {
-      if (r.advisor === advisor) appendThought(r, thought, thinking);
+    ({ thinking, summary }) => {
+      if (r.advisor !== advisor) return;
+      if (summary) thought.summary = summary;
+      appendThought(r, thought, thinking);
     },
     (plan) => {
       if (r.advisor !== advisor) return;
@@ -638,8 +661,8 @@ function adviseTurn(r, seat, m) {
     .then((id) => {
       if (r.advisor !== advisor) return;
       const action = availableActions.find((action) => action.id === id);
-      finishThought(r, thought, action, model.provider === ruleBot.provider
-        ? ruleReasons[action.type] : "已从合法动作中选出建议。");
+      finishThought(r, thought, action, thought.summary || (model.provider === ruleBot.provider
+        ? ruleReasons[action?.type] : "已从合法动作中选出建议。"));
     })
     .catch((error) => {
       if (r.advisor !== advisor) return;
@@ -678,12 +701,8 @@ function tick(r) {
       }
       s.away = true;
     }
-    if (s.awayProfile && s.awayProfile.provider !== ruleBot.provider) runInference(r);
-    else playRuleTurn(r);
-    return;
   }
-  if (!s.profile || s.profile.provider === ruleBot.provider) playRuleTurn(r);
-  else runInference(r);
+  playTurn(r, (s.kind === "human" ? s.awayProfile : s.profile) ?? ruleBot);
 }
 
 function cancelThought(r, field, summary = "本次请求已取消。") {
@@ -764,15 +783,15 @@ function rescue(r, i, m) {
       runInference(r, fault.attempts);
       break;
     case "switch": {
+      const modelId = m.provider === ruleBot.provider ? normalizeBuiltinModel(m.model) : m.model;
       const model = getRescueModels().find((option) =>
-        option.provider === m.provider && option.model === m.model &&
+        option.provider === m.provider && option.model === modelId &&
         (option.provider !== fault.provider || option.model !== fault.model),
       );
       if (!model) throw Error("请选择已检测可用的其他模型");
       setRescueModel(r.seats, m.seat, model);
       r.aiFault = null;
-      if (model.provider === ruleBot.provider) playRuleTurn(r);
-      else runInference(r);
+      playTurn(r, model);
       break;
     }
     case "ruleGame": {
@@ -805,6 +824,7 @@ function lobbySeat(r, seatIndex) {
 
 function lobbyModel(provider, model, useDefaults = false) {
   if (useDefaults && provider === undefined && model === undefined) return defaultModel();
+  if (provider === ruleBot.provider) return { provider, model: normalizeBuiltinModel(model) };
   const providers = getProvidersView();
   if (typeof provider !== "string" || !Object.hasOwn(providers, provider))
     throw Error("未知模型供应商");
@@ -829,19 +849,11 @@ function setSeatModel(r, i, m) {
   }
   setRescueModel(r.seats, index, model);
   const active = r.game.turn === index;
-  if (active && r.inference?.seatIndex === index) {
+  if (active && (r.inference?.seatIndex === index || r.aiFault?.seatIndex === index)) {
     clearTimeout(r.timer);
     cancelThought(r, "inference", "已切换模型，正在用新模型重新思考。");
     r.aiFault = null;
-    if (model.provider === ruleBot.provider) playRuleTurn(r);
-    else runInference(r);
-    return;
-  }
-  if (active && r.aiFault?.seatIndex === index) {
-    clearTimeout(r.timer);
-    r.aiFault = null;
-    if (model.provider === ruleBot.provider) playRuleTurn(r);
-    else runInference(r);
+    playTurn(r, model);
     return;
   }
   broadcast(r);
@@ -859,9 +871,11 @@ function uniqueName(base, taken, maxLength = Infinity) {
 function aiSeatName(seats, index, profile) {
   const seat = seats[index];
   const sameModel = seat.profile?.provider === profile.provider && seat.profile?.model === profile.model;
-  if (profile.provider === ruleBot.provider) return ruleBotSeatName(seats, index, sameModel);
+  const builtin = profile.provider === ruleBot.provider;
+  if (builtin && !isAsyncLocalAi(profile.model)) return ruleBotSeatName(seats, index, sameModel);
   const taken = new Set(seats.filter((_, i) => i !== index).map((other) => other.name));
-  return sameModel && seat.name && !taken.has(seat.name) ? seat.name : uniqueName(profile.model, taken);
+  return sameModel && seat.name && !taken.has(seat.name)
+    ? seat.name : uniqueName(builtin ? localAiLabel(profile.model) : profile.model, taken);
 }
 
 function fillEmptySeats(seats, profile) {
@@ -936,7 +950,7 @@ function lobbyCommand(r, i, m) {
       const seat = lobbySeat(r, m.seatIndex);
       if (seat.kind === "human") throw Error("真人席位不能被 AI 覆盖");
       if (m.type !== "assign_seat_ai" && seat.kind !== "empty") throw Error("该席位已被占用");
-      const profile = m.type === "add_rule_ai" ? ruleBot
+      const profile = m.type === "add_rule_ai" ? lobbyModel(ruleBot.provider, m.model)
         : lobbyModel(m.provider, m.model, m.type === "add_model_ai");
       if (m.type === "add_model_ai" && profile.provider === ruleBot.provider)
         throw Error("请选择可用的大模型");
@@ -1155,8 +1169,7 @@ sockets.on("connection", (ws, req) => {
         adviseTurn(r, actor, m);
         return;
       } else if (m.type === "away" && r.game && !r.game.done) {
-        const profile = m.provider === undefined && m.model === undefined
-          ? ruleBot : lobbyModel(m.provider, m.model);
+        const profile = m.provider === undefined ? ruleBot : lobbyModel(m.provider, m.model);
         const strategy = normalizeStrategy(m.strategy);
         const blockOpponents = m.blockOpponents === true;
         if (!actorSeat.away || actorSeat.awayProfile?.provider !== profile.provider ||

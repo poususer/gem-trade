@@ -51,6 +51,12 @@ const html = (await readFile("standalone.html", "utf8"))
   .replace("/* inline-js */", () => inline.replace(/<\/script/gi, "<\\/script"));
 if (/ollama|<script\b[^>]*\bsrc=|<link\b[^>]*href=["'](?!data:)/i.test(html))
   throw Error("单机包仍包含本机模型或外部资源");
+const notices = await readFile("THIRD_PARTY_NOTICES.md", "utf8");
+const requiredNotices = notices.match(/^Required Notice: .+$/gm) ?? [];
+const licenseUrl = notices.match(/^<(https:\/\/polyformproject\.org\/licenses\/noncommercial\/1\.0\.0)>$/m)?.[1];
+if (!licenseUrl || !html.includes(`${licenseUrl}/`) || !requiredNotices.length ||
+    requiredNotices.some(notice => !html.includes(notice)))
+  throw Error("单机包缺少 AlphaZero 许可 URL 或 Required Notice");
 
 const target = "dist-standalone/gem-trade.html";
 await mkdir("dist-standalone", { recursive: true });

@@ -189,6 +189,10 @@ test("单机 HTML 内联全部图片和 MP3，启动脚本无需远程资源或�
   assert.deepEqual(await readdir(root), ["gem-trade.html"]);
   const html = await readFile(new URL("gem-trade.html", root), "utf8");
   assert.equal(/ollama|WebSocket|\/assets\/|<script\b[^>]*(src=|type=)|<(?:img|link)\b[^>]*(src|href)=["']\//i.test(html), false);
+  assert.doesNotMatch(html, /\bwss?:\/\/|<(?:img|link)\b[^>]*\b(?:src|href)\s*=\s*["'](?!data:)/i);
+  assert.ok(html.includes("cestpasphoto/alpha-zero-general"));
+  assert.ok(html.includes("https://polyformproject.org/licenses/noncommercial/1.0.0/"));
+  assert.ok(html.includes("Required Notice: Copyright (c) 2026 cestpasphoto"));
   const styles = html.match(/<style>([\s\S]*?)<\/style>/)[1];
   for (const match of styles.matchAll(/url\(\s*["']?([^"')]+)["']?\)/g)) assert.ok(match[1].startsWith("data:"));
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -206,4 +210,127 @@ test("单机 HTML 内联全部图片和 MP3，启动脚本无需远程资源或�
     const buffer = Buffer.from(encoded, "base64");
     assert.ok(buffer.length > 100 && (buffer.toString("ascii", 0, 3) === "ID3" || buffer[0] === 255));
   }
+});
+
+const standaloneTiers = ["rule-novice", "rule-bot", "alphazero-lite", "alphazero-pro", "alphazero-master"];
+
+async function waitForLocalState(latest, matches) {
+  const deadline = Date.now() + 10000;
+  while (!matches(latest())) {
+    assert.ok(Date.now() < deadline, "等待单机房态推进超时");
+    await delay(10);
+  }
+  return latest();
+}
+
+test("单机五档候场目录与老值兼容，离线 AlphaZero 参谋可执行并完整对弈到终局", {
+  timeout: 120000,
+}, async (context) => {
+  const { send, latest } = setup(context);
+  await Promise.resolve();
+  assert.deepEqual(Object.keys(latest().providers).sort(), ["bailian", "builtin"]);
+  assert.deepEqual(latest().providers.builtin, {
+    available: true, model: "rule-bot", models: standaloneTiers, status: "ok",
+  });
+  assert.equal(send({ type: "add_rule_ai", seatIndex: 1 }).seats[1].model, "rule-bot");
+  assert.equal(send({
+    type: "assign_seat_ai", seatIndex: 1, provider: "builtin", model: "legacy-mode",
+  }).seats[1].model, "rule-bot");
+  send({ type: "assign_seat_ai", seatIndex: 1, provider: "builtin", model: "alphazero-lite" });
+  send({ type: "add_rule_ai", seatIndex: 2, model: "rule-novice" });
+  send({ type: "add_rule_ai", seatIndex: 3, model: "" });
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const initial = send({ type: "start_game" });
+
+  send({ type: "advise_turn", provider: "builtin", model: "" });
+  const legacy = await waitForLocalState(latest, (state) => state.aiThoughts[0].at(-1)?.status === "done");
+  assert.equal(legacy.aiThoughts[0].at(-1).model, "rule-bot");
+  send({ type: "advise_turn", provider: "builtin", model: "alphazero-master", seq: initial.game.seq });
+  const advised = await waitForLocalState(latest, (state) => state.aiThoughts[0].at(-1)?.model === "alphazero-master");
+  const advice = advised.aiThoughts[0].at(-1);
+  assert.equal(advice.status, "done");
+  assert.match(advice.summary, /AlphaZero · 大师.*预估胜率/);
+  assert.match(advice.thinking, /访问 .*胜率/);
+  assert.ok(initial.game.actions.some(({ id }) => id === advice.actionId));
+  const acted = send({ type: "act", seq: initial.game.seq, id: advice.actionId, adviceId: advice.id });
+  assert.equal(acted.game.log[0].label, advice.actionLabel);
+  assert.equal(acted.game.seq, initial.game.seq + 1);
+  send({ type: "away", provider: "builtin", model: "default" });
+  assert.equal(latest().seats[0].awayModel.model, "rule-bot");
+
+  for (let i = 0; i < 400 && !latest().game.done; i++) {
+    context.mock.timers.tick(1050);
+    if (latest().busy) await waitForLocalState(latest, (state) => !state.busy);
+    assert.equal(latest().aiFault, null);
+  }
+  const final = latest();
+  assert.equal(final.game.done, true);
+  assert.ok(final.game.winners.length > 0);
+  assert.ok(final.game.players.some(({ score }) => score >= 15));
+  assert.ok(final.aiThoughts[1].filter(({ model, status, thinking }) =>
+    model === "alphazero-lite" && status === "done" && /访问 /.test(thinking)).length > 3);
+  assert.ok(final.aiThoughts[2].every(({ model, status }) => model === "rule-novice" && status === "done"));
+});
+
+test("单机可从故障外部模型救援至大师，当场换专家并打断为标准规则", {
+  timeout: 15000,
+}, async (context) => {
+  const { send, latest } = setup(context);
+  const server = createServer((_request, response) => {
+    response.writeHead(503).end("fixture unavailable");
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  context.after(() => {
+    server.closeAllConnections();
+    server.close();
+    updateStandaloneApiConfig({ clearKey: true });
+  });
+  updateStandaloneApiConfig({
+    url: `http://127.0.0.1:${server.address().port}/v1`, apiKey: "fixture", models: ["unavailable"],
+  });
+  send({ type: "assign_seat_ai", seatIndex: 1, provider: "bailian", model: "unavailable" });
+  send({ type: "add_rule_ai", seatIndex: 2 });
+  send({ type: "add_local_human", seatIndex: 3 });
+  const started = send({ type: "start_game" });
+  send({ type: "act", seq: started.game.seq, id: started.game.actions[0].id });
+  const failed = await waitForLocalState(latest, (state) => state.aiFault?.seatIndex === 1);
+  assert.match(failed.aiFault.message, /503/);
+  assert.deepEqual(failed.rescueModels.filter(({ provider }) => provider === "builtin").map(({ model }) => model),
+    standaloneTiers);
+  const seq = failed.game.seq;
+  const rescued = send({ type: "rescue", mode: "switch", seat: 1, seq, provider: "builtin", model: "alphazero-master" });
+  assert.equal(rescued.busy, true);
+  assert.equal(rescued.aiFault, null);
+  assert.equal(rescued.seats[1].name, "AlphaZero · 大师");
+  const switched = send({ type: "set_seat_model", seat: 1, seq, provider: "builtin", model: "alphazero-pro" });
+  assert.equal(switched.busy, true);
+  assert.equal(switched.game.seq, seq);
+
+  const interrupted = send({ type: "interrupt_ai", seat: 1, seq });
+  assert.equal(interrupted.game.seq, seq + 1);
+  assert.equal(interrupted.seats[1].model, "alphazero-pro");
+  assert.equal(interrupted.aiFault, null);
+  assert.deepEqual(interrupted.aiThoughts[1].map(({ model, status }) => [model, status]), [
+    ["unavailable", "error"], ["alphazero-master", "error"], ["alphazero-pro", "error"], ["rule-bot", "done"],
+  ]);
+  const waiting = await waitForLocalState(latest, (state) => state.game?.turn === 3);
+  assert.equal(waiting.game.log.filter(({ seat }) => seat === 1).length, 1);
+});
+
+test("单机 AlphaZero 托管超时即走合法规则动作，档位不变也不会留下故障", async (context) => {
+  const { send, latest } = setup(context);
+  const started = send({ type: "quick_start_rule_ai" });
+  let time = 0;
+  context.mock.method(performance, "now", () => time += 5001);
+  const pending = send({ type: "away", provider: "builtin", model: "alphazero-master" });
+  assert.equal(pending.busy, true);
+  const recovered = await waitForLocalState(latest, (state) => !state.busy && state.game.seq > started.game.seq);
+  const move = recovered.aiThoughts[0].at(-1);
+  assert.equal(recovered.game.seq, started.game.seq + 1);
+  assert.equal(recovered.seats[0].awayModel.model, "alphazero-master");
+  assert.equal(recovered.aiFault, null);
+  assert.equal(move.status, "done");
+  assert.match(move.summary, /推演超时.*降级为规则 AI · 标准/);
+  assert.ok(started.game.actions.some(({ id }) => id === move.actionId));
+  assert.equal(recovered.game.log.at(-1).label, move.actionLabel);
 });

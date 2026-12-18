@@ -1,6 +1,8 @@
 import { actions, aiActions, view } from "../../server/game.js";
 import { readModelOutput } from "../../server/model-stream.js";
-import { decideByRules, ruleBot } from "../../server/rule-bot.js";
+import { ruleBot } from "../../server/rule-bot.js";
+import { LOCAL_AI_MODELS, isAsyncLocalAi } from "../../server/local-ai-catalog.js";
+import { decideLocalAi } from "../../server/local-ai.js";
 import { normalizeStrategy } from "../../server/ai-strategy.js";
 import type { ModelChoice, ModelProvider, ProviderInfo, SeatProviderInfo } from "../types";
 
@@ -152,7 +154,7 @@ export function getStandaloneProviderInfo(): ProviderInfo {
 export function getStandaloneProvidersView(): Record<"builtin" | "bailian", SeatProviderInfo> {
   const info = getStandaloneProviderInfo();
   return {
-    builtin: { available: true, model: ruleBot.model, models: [ruleBot.model], status: "ok" },
+    builtin: { available: true, model: ruleBot.model, models: [...LOCAL_AI_MODELS], status: "ok" },
     bailian: {
       available: info.available,
       status: info.status,
@@ -167,7 +169,7 @@ export function getStandaloneRescueModels(): ModelChoice[] {
   const list: ModelChoice[] = info.available
     ? info.models.map((model) => ({ provider: "bailian", model }))
     : [];
-  list.push(ruleBot as ModelChoice);
+  list.push(...LOCAL_AI_MODELS.map((model) => ({ provider: "builtin" as const, model })));
   return list;
 }
 
@@ -391,11 +393,15 @@ export async function decideStandalone(
     batchReturns?: boolean;
   },
   signal: AbortSignal,
-  onDelta?: (delta: { thinking?: string; content?: string }) => void,
+  onDelta?: (delta: { thinking?: string; content?: string; summary?: string }) => void,
   onPlan?: (plan: string) => void,
 ): Promise<string> {
   if (profile.provider === ruleBot.provider) {
-    return decideByRules(game, profile);
+    const decision = await decideLocalAi(game, seat, profile, signal);
+    if (isAsyncLocalAi(profile.model)) {
+      onDelta?.({ thinking: decision.thinking, summary: decision.summary });
+    }
+    return decision.actionId;
   }
   if (!state.url || !state.apiKey) {
     throw Error("尚未填写模型 API Key，请先在模型配置中填写或改用规则 AI");

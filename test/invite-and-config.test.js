@@ -111,6 +111,7 @@ async function startFixtureServer(envOverrides = {}) {
   await cp(new URL("../server", import.meta.url), join(fixture, "server"), {
     recursive: true,
   });
+  await cp(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), join(fixture, "THIRD_PARTY_NOTICES.md"));
   await writeFile(join(fixture, "package.json"), '{"type":"module"}');
   await symlink(
     fileURLToPath(new URL("../node_modules", import.meta.url)),
@@ -155,6 +156,26 @@ async function startFixtureServer(envOverrides = {}) {
   };
   return { port: Number(port), url: `ws://127.0.0.1:${port}/room`, stop };
 }
+
+test("联机服务从固定只读路由提供完整第三方声明", async (t) => {
+  const server = await startFixtureServer();
+  t.after(server.stop);
+  const url = `http://127.0.0.1:${server.port}/THIRD_PARTY_NOTICES.md`;
+  const notices = readFileSync(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
+  const response = await fetch(url);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8");
+  assert.equal(await response.text(), notices);
+
+  const head = await fetch(url, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-length"), String(Buffer.byteLength(notices)));
+  assert.equal(await head.text(), "");
+
+  const post = await fetch(url, { method: "POST" });
+  assert.equal(post.status, 405);
+  assert.equal(post.headers.get("allow"), "GET, HEAD");
+});
 
 test("服务端广播 state.inviteOrigin 自动使用局域网 IPv4 并支持 INVITE_ORIGIN 覆盖", async (t) => {
   const expectedLan = detectLanIpv4();

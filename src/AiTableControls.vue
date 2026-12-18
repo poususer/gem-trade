@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { DEFAULT_LOCAL_AI_MODEL, getLocalAiTier, normalizeBuiltinModel } from "../server/local-ai-catalog.js";
 import ThemeDropdown from "./ThemeDropdown.vue";
-import { TABLE_COPY } from "./table-copy";
-import { standaloneBuild, type AiThought, type ExternalProvider, type ModelChoice, type Room } from "./types";
+import { LOCAL_AI_GROUP, TABLE_COPY, formatThoughtModel } from "./table-copy";
+import { standaloneBuild, type AiThought, type ExternalProvider, type ModelChoice, type ModelProvider, type Room } from "./types";
 
 const props = withDefaults(defineProps<{
   room: Room;
@@ -21,13 +22,13 @@ const emit = defineEmits<{
   execute: [thought: AiThought];
 }>();
 
-const ruleLabel = "规则 AI";
+const defaultEngine: ModelChoice = { provider: "builtin", model: DEFAULT_LOCAL_AI_MODEL };
 const providers: { id: ExternalProvider; label: string }[] = standaloneBuild ? [] : [
   { id: "bailian", label: "阿里云百炼" },
   { id: "ollama", label: "Docker Ollama" },
 ];
 const groups = computed(() => [
-  { options: [{ value: "builtin", label: ruleLabel }] },
+  LOCAL_AI_GROUP,
   ...(props.standalone
     ? [{ id: "bailian" as ExternalProvider, label: "自定义 API 模型" }]
     : providers
@@ -39,26 +40,39 @@ const groups = computed(() => [
 ]);
 const engine = computed(() => {
   const choice = selected.value;
+  if (choice?.provider === "builtin") return { ...choice, model: normalizeBuiltinModel(choice.model) };
   if (choice && groups.value.some(({ options }) => options.some(({ value }) => value === `${choice.provider}:${choice.model}`))) return choice;
+  return defaultEngine;
 });
 function choose(value: string) {
   const separator = value.indexOf(":");
-  selected.value = separator < 0 ? undefined : {
-    provider: value.slice(0, separator) as ExternalProvider,
+  selected.value = {
+    provider: value.slice(0, separator) as ModelProvider,
     model: value.slice(separator + 1),
   };
 }
 
 const seat = computed(() => props.room.seats[props.room.me]);
 const human = computed(() => seat.value?.kind === "human" ? seat.value : undefined);
-const history = computed(() => props.room.aiThoughts?.[props.room.me] ?? []);
-const latestAdvice = computed(() => history.value.slice().reverse().find(({ kind }) => kind === "advisor"));
+const latestAdvice = computed(() => {
+  const history = props.room.aiThoughts?.[props.room.me];
+  const thought = history?.slice().reverse().find(({ kind }) => kind === "advisor");
+  // 联机结构变化会替换 room，思考对象仍可能是原地更新的 raw 数据。
+  return thought && { ...thought };
+});
 const strategyGroups = computed(() => [{
   options: props.room.strategies.map((value) => ({ value, label: value })),
 }]);
 const strategyValue = computed(() =>
   props.room.strategies.includes(strategy.value) ? strategy.value : props.room.strategies[0] ?? "均衡自适应",
 );
+const localTier = computed(() => engine.value.provider === "builtin" ? getLocalAiTier(engine.value.model) : null);
+const supportsStrategy = computed(() => localTier.value?.supportsStrategy ?? true);
+const supportsBlocking = computed(() => localTier.value?.supportsBlocking ?? true);
+const strategyCaption = computed(() => {
+  if (supportsStrategy.value) return strategyValue.value;
+  return localTier.value?.engine === "alphazero" ? "自主决策" : "温和策略";
+});
 const canControl = computed(() => props.online && !props.pending && !props.room.game?.done && !!human.value);
 const canAdvise = computed(() => canControl.value && !human.value?.away &&
   props.room.game?.turn === props.room.me && !props.room.busy && !props.room.aiFault &&
@@ -107,6 +121,11 @@ function chooseStrategy(value: string) {
   strategy.value = value;
 }
 
+function sendControl(type: "advise_turn" | "away") {
+  emit("send", type, engine.value, supportsStrategy.value ? strategyValue.value : undefined,
+    supportsBlocking.value && blockOpponents.value);
+}
+
 function execute() {
   const thought = advice.value;
   if (!thought || !executable.value) return;
@@ -118,17 +137,17 @@ function execute() {
 <template>
   <section v-if="human && !room.game?.done" ref="root" class="ai-table-controls" aria-label="AI 参谋与托管">
     <div class="ai-table-selects">
-      <ThemeDropdown label="模型" searchable :placeholder="ruleLabel" :groups="groups"
-        :value="engine ? `${engine.provider}:${engine.model}` : 'builtin'"
+      <ThemeDropdown label="模型" searchable :placeholder="formatThoughtModel(defaultEngine.model)" :groups="groups"
+        :value="`${engine.provider}:${engine.model}`"
         :disabled="!canControl || human.away" @choose="choose" />
-      <ThemeDropdown label="策略" :placeholder="strategyValue" :groups="strategyGroups"
-        :value="strategyValue" :disabled="!canControl || human.away" match-trigger-width
-        :badge="blockOpponents ? '守' : undefined" badge-title="防守卡人已开启"
+      <ThemeDropdown label="策略" :placeholder="strategyCaption" :groups="strategyGroups"
+        :value="supportsStrategy ? strategyValue : undefined" :disabled="!canControl || human.away || !supportsStrategy" match-trigger-width
+        :badge="supportsBlocking && blockOpponents ? '守' : undefined" badge-title="防守卡人已开启"
         @choose="chooseStrategy">
         <template #leading>
           <label class="theme-dropdown-option ai-strategy-block">
             <input v-model="blockOpponents" type="checkbox" class="theme-check"
-              :disabled="!canControl || human.away" />
+              :disabled="!canControl || human.away || !supportsBlocking" />
             <span>防守卡人</span>
           </label>
         </template>
@@ -136,15 +155,15 @@ function execute() {
     </div>
     <div class="ai-table-actions">
       <button type="button" :disabled="!canAdvise"
-        @click="emit('send', 'advise_turn', engine, strategyValue, blockOpponents)"
+        @click="sendControl('advise_turn')"
       >AI 参谋一回合</button>
       <button type="button" :disabled="!canControl"
-        @click="human.away ? emit('send', 'back') : emit('send', 'away', engine, strategyValue, blockOpponents)"
+        @click="human.away ? emit('send', 'back') : sendControl('away')"
       >{{ human.away ? TABLE_COPY.buttons.aiBack : TABLE_COPY.buttons.aiAway }}</button>
     </div>
     <Teleport v-if="advice && layout === 'rail'" :to="teleportTarget">
       <div class="ai-advice ai-advice-overlay" :style="overlayStyle" role="status">
-        <p>第 {{ advice.round }} 轮，建议：<b>{{ advice.actionLabel }}</b></p>
+        <p>{{ formatThoughtModel(advice.model) }} · 第 {{ advice.round }} 轮，建议：<b>{{ advice.actionLabel }}</b></p>
         <div class="ai-advice-actions">
           <button type="button" class="ai-advice-execute" :disabled="!executable" @click="execute">执行</button>
           <button type="button" @click="emit('inspect')">看思考</button>
@@ -155,7 +174,7 @@ function execute() {
       </div>
     </Teleport>
     <div v-if="advice && layout === 'menu'" class="ai-advice ai-advice-inline" role="status">
-      <p>第 {{ advice.round }} 轮，建议：<b>{{ advice.actionLabel }}</b></p>
+      <p>{{ formatThoughtModel(advice.model) }} · 第 {{ advice.round }} 轮，建议：<b>{{ advice.actionLabel }}</b></p>
       <div class="ai-advice-actions">
         <button type="button" class="ai-advice-execute" :disabled="!executable" @click="execute">执行</button>
         <button type="button" @click="emit('inspect')">看思考</button>

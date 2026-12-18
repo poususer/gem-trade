@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AlphaZeroNotice from "./AlphaZeroNotice.vue";
 import BrassDialog from "./BrassDialog.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import { TABLE_COPY, type TableNotice } from "./table-copy";
@@ -225,6 +226,7 @@ watch(() => props.open, (isOpen) => { if (isOpen) void loadConfig(); }, { immedi
           </div>
         </div>
       </template>
+      <AlphaZeroNotice class="configHint" />
     </form>
   </BrassDialog>
 </template>

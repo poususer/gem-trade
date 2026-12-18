@@ -103,18 +103,23 @@ export function decideByRules(game, options = {}, legalActions = actions(game)) 
   const legal = legalActions;
   if (legal.length <= 1) return legal[0]?.id;
 
-  const settings = typeof options === "string" ? { strategy: options } : options;
-  const strategy = normalizeStrategy(settings.strategy);
+  const settings = typeof options === "string" ? { strategy: options } : (options ?? {});
+  const isNovice = settings.model === "rule-novice";
+  const strategy = isNovice ? normalizeStrategy() : normalizeStrategy(settings.strategy);
   const player = game.players[game.turn];
-  const weights = strategyWeights(game, player, strategy);
+  const weights = isNovice
+    ? { points: 1, discount: 1, noble: 0, efficiency: 0, tierOne: 2 }
+    : strategyWeights(game, player, strategy);
   const market = game.market.flat().filter(Boolean);
   const nobles = nobleDistances(game.goals, player);
-  const nobleTargets = nobles.filter(({ distance }) => distance > 0)
-    .sort((a, b) => a.distance - b.distance)
-    .slice(0, 2);
+  const nobleTargets = isNovice
+    ? []
+    : nobles.filter(({ distance }) => distance > 0)
+        .sort((a, b) => a.distance - b.distance)
+        .slice(0, 2);
   const buyable = new Set(legal.filter(({ type }) => type === "buy").map(({ target }) => target));
   const reservable = new Set(legal.filter(({ type }) => type === "reserve").map(({ target }) => target));
-  const threats = settings.blockOpponents === true && game.phase === "act"
+  const threats = !isNovice && settings.blockOpponents === true && game.phase === "act"
     ? opponentThreats(game, market, buyable, reservable)
     : null;
 
@@ -122,12 +127,16 @@ export function decideByRules(game, options = {}, legalActions = actions(game)) 
     const cost = shortages(card.cost, player.bonus);
     const price = sum(cost);
     const noble = claimsNoble(nobles, card);
-    const nobleProgress = Math.max(0, ...nobleTargets.map(({ missing, distance }) =>
-      missing[card.bonus] > 0 ? 1 + 2 / distance : 0,
-    ));
-    const futureSavings = market.filter((other) =>
-      other !== card && other.tier > 0 && other.cost[card.bonus] > player.bonus[card.bonus],
-    ).length;
+    const nobleProgress = isNovice
+      ? 0
+      : Math.max(0, ...nobleTargets.map(({ missing, distance }) =>
+          missing[card.bonus] > 0 ? 1 + 2 / distance : 0,
+        ));
+    const futureSavings = isNovice
+      ? 0
+      : market.filter((other) =>
+          other !== card && other.tier > 0 && other.cost[card.bonus] > player.bonus[card.bonus],
+        ).length;
     const discountValue = card.bonus >= 0 ? weights.discount * (1 + futureSavings / 12) : 0;
     const value = weights.points * card.points
       + weights.efficiency * card.points / (price + 1)
@@ -169,8 +178,10 @@ export function decideByRules(game, options = {}, legalActions = actions(game)) 
         const { card, value, noble } = target;
         const gained = card.points + (noble ? 3 : 0);
         if (player.score + gained >= 15) return 1000 + 10 * gained + value / 100;
-        const purchasePriority = strategy === "抢分速攻" && gained === 0 && threat === 0 &&
-          !opensScoringRoute(card, action.pay) ? 8 : 30;
+        const purchasePriority = isNovice
+          ? 3
+          : strategy === "抢分速攻" && gained === 0 && threat === 0 &&
+              !opensScoringRoute(card, action.pay) ? 8 : 30;
         return purchasePriority + value + threat;
       }
       case "take": {
@@ -196,6 +207,7 @@ export function decideByRules(game, options = {}, legalActions = actions(game)) 
         return chipProgress(chips) + (action.c === 5 ? -1 : player.chips[action.c] / 100);
       }
       case "reserve": {
+        if (isNovice) return -5;
         if (buyable.has(action.target)) return -1;
         const canKeepGold = game.bank[5] > 0 && sum(player.chips) < 10;
         const scoringTarget = strategy === "抢分速攻" && target.card.points >= 3 &&
@@ -208,9 +220,31 @@ export function decideByRules(game, options = {}, legalActions = actions(game)) 
         if (!threat) return secureTarget;
         return Math.max(secureTarget, threat + (canKeepGold ? 2 : 0));
       }
+      case "blind":
+        return isNovice ? -6 : -2;
       default:
         return -2;
     }
+  }
+
+  if (isNovice) {
+    const scored = legal
+      .map((action, index) => ({ action, value: score(action), index }))
+      .sort((a, b) => (b.value - a.value) || (a.index - b.index));
+    const bestVal = scored[0].value;
+    if (bestVal >= 1000) return scored[0].action.id;
+    // Keep novice within top-3 reasonable moves using softmax sampling.
+    const topK = scored.slice(0, Math.min(3, scored.length));
+    const temp = 3.0;
+    const weights = topK.map((entry) => Math.exp(Math.max(-20, (entry.value - bestVal) / temp)));
+    const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+    const rng = typeof settings.rng === "function" ? settings.rng : Math.random;
+    let pick = rng() * totalWeight;
+    for (let i = 0; i < topK.length; i++) {
+      pick -= weights[i];
+      if (pick <= 0) return topK[i].action.id;
+    }
+    return topK[0].action.id;
   }
 
   let best = legal[0], bestScore = score(best);

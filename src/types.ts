@@ -98,6 +98,26 @@ export type GameView = Omit<Game, "players"> & { players: PlayerView[] };
 export type ExternalProvider = "bailian" | "ollama";
 export type ModelProvider = ExternalProvider | "builtin";
 
+export type LocalAiModelId =
+  | "rule-novice"
+  | "rule-bot"
+  | "alphazero-lite"
+  | "alphazero-pro"
+  | "alphazero-master";
+
+export interface LocalAiTierMeta {
+  readonly id: LocalAiModelId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly engine: "rule" | "alphazero";
+  readonly supportsStrategy: boolean;
+  readonly supportsBlocking: boolean;
+  readonly hint: string;
+  readonly sims?: number;
+  readonly temp?: number;
+  readonly universes?: number;
+}
+
 export interface SeatProviderInfo {
   model: string;
   models: string[];

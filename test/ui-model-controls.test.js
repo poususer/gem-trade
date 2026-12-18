@@ -131,17 +131,19 @@ test("自定义下拉浮层挂到 body 顶层并随视口翻转、同步滚动�
   assert.doesNotMatch(modal, /\binline\b/);
 });
 
-test("大厅决策引擎按当前模式只渲染规则芯片或模型下拉", async () => {
+test("大厅决策引擎按当前模式只渲染一个主题下拉", async () => {
   const lobby = await source("LobbyView.vue");
   assert.match(lobby, /class="splendor-engine-toggle"/);
   assert.match(lobby, /switchSeatEngine\(seat, 'builtin'\)/);
   assert.match(lobby, /switchSeatEngine\(seat, 'model'\)/);
   assert.match(
     lobby,
-    /v-if="seat\.provider === 'builtin'"[\s\S]*class="splendor-engine-current"[\s\S]*<ThemeDropdown\s+v-else/s,
+    /class="splendor-engine-switch">\s*<ThemeDropdown[\s\S]*?:groups="seat\.provider === 'builtin' \? \[LOCAL_AI_GROUP\] : modelGroups"/s,
   );
   const engine = lobby.slice(lobby.indexOf('class="splendor-engine-switch"'));
-  assert.doesNotMatch(engine.slice(0, engine.indexOf("</div>")), /<button\b/);
+  const row = engine.slice(0, engine.indexOf("</div>"));
+  assert.equal(row.match(/<ThemeDropdown\b/g)?.length, 1);
+  assert.doesNotMatch(row, /<button\b|splendor-engine-current/);
 });
 
 test("下拉外层不再套第二层边框，hover 只保留自身一层描边", async () => {
@@ -154,15 +156,11 @@ test("下拉外层不再套第二层边框，hover 只保留自身一层描边",
     source("AiTableControls.vue"),
   ]);
   assert.match(
-    rule(lobbyCss, ".splendor-engine-switch.is-model"),
+    rule(lobbyCss, ".splendor-engine-switch"),
     /padding:\s*0;[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;/s,
   );
-  assert.match(
-    rule(lobbyCss, ".splendor-engine-switch.is-rule"),
-    /padding:\s*2px;[^}]*border:\s*1px solid #cbb489;/s,
-  );
   assert.doesNotMatch(
-    rule(lobbyCss, ".splendor-engine-switch.is-model .theme-dropdown-trigger"),
+    rule(lobbyCss, ".splendor-engine-switch .theme-dropdown-trigger"),
     /border-color:\s*transparent|background:\s*transparent/,
   );
   assert.match(

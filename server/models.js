@@ -1,6 +1,8 @@
 import { actions, aiActions, view } from "./game.js";
 import { readModelOutput } from "./model-stream.js";
-import { decideByRules, ruleBot } from "./rule-bot.js";
+import { ruleBot } from "./rule-bot.js";
+import { LOCAL_AI_MODELS, isAsyncLocalAi } from "./local-ai-catalog.js";
+import { decideLocalAi } from "./local-ai.js";
 import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
 import {
   envFile,
@@ -194,7 +196,7 @@ export function getProvidersView() {
     })),
     builtin: {
       model: ruleBot.model,
-      models: [ruleBot.model],
+      models: [...LOCAL_AI_MODELS],
       available: true,
       status: "ok",
     },
@@ -386,7 +388,7 @@ export function getRescueModels() {
       if (!isAvailable(provider)) return [];
       return seatModels(config).map((model) => ({ provider, model }));
     }),
-    ruleBot,
+    ...LOCAL_AI_MODELS.map((model) => ({ provider: ruleBot.provider, model })),
   ];
 }
 
@@ -462,7 +464,13 @@ export function extractPlan(text) {
 const sixColorCost = (card) => ({ ...card, cost: [...card.cost.slice(0, 5), 0] });
 
 export async function decide(game, seat, profile, signal, onDelta, onPlan) {
-  if (profile.provider === ruleBot.provider) return decideByRules(game, profile);
+  if (profile.provider === ruleBot.provider) {
+    const decision = await decideLocalAi(game, seat, profile, signal);
+    if (isAsyncLocalAi(profile.model)) {
+      onDelta?.({ thinking: decision.thinking, summary: decision.summary });
+    }
+    return decision.actionId;
+  }
   if (!Object.hasOwn(configs, profile.provider)) throw Error("未知模型供应商");
   const config = configs[profile.provider];
   const { players, bank, market, decks, goals, turn, round, phase, log } = view(game, seat);
