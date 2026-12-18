@@ -1058,7 +1058,10 @@ onBeforeUnmount(() => {
 const showWinRateAccess = computed(() => props.room.allowWinRateAnalysis === true);
 const showWinRateBar = computed(() => showWinRateAccess.value && props.winrateEnabled && !props.winrateCollapsed);
 const viewerWinRateText = computed(() => {
-  const rate = props.winrateAnalysis?.winRates?.[props.room.me];
+  const analysis = props.winrateAnalysis;
+  const rate = analysis && analysis.viewerSeat === props.room.me
+    ? analysis.winRates?.[props.room.me]
+    : null;
   return rate == null ? "--.-%" : formatWinRatePercent(rate);
 });
 const hoveredWinRateHint = computed(() => {

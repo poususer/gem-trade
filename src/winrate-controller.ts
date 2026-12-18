@@ -21,6 +21,7 @@ export function useWinRateAnalysis(options: WinRateControllerOptions) {
   let activeRequestId = "";
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let lastGameId: string | null = null;
+  let lastViewerSeat = -1;
 
   function clearDebounce() {
     if (debounceTimer !== null) {
@@ -46,6 +47,7 @@ export function useWinRateAnalysis(options: WinRateControllerOptions) {
     analysis.value = null;
     queryActionId.value = "";
     lastGameId = null;
+    lastViewerSeat = -1;
   }
 
   function dispatchRequest() {
@@ -130,14 +132,14 @@ export function useWinRateAnalysis(options: WinRateControllerOptions) {
         reset();
         return;
       }
-      const prevGameId = prev?.[3] ?? "";
       const prevSeq = prev?.[4] ?? -1;
-      const prevMe = prev?.[5] ?? -1;
-      if (gameId !== lastGameId) {
+      if (gameId !== lastGameId || me !== lastViewerSeat) {
         lastGameId = gameId;
+        lastViewerSeat = me;
         analysis.value = null;
         queryActionId.value = "";
-      } else if (seq !== prevSeq || me !== prevMe) {
+        cancelInFlight();
+      } else if (seq !== prevSeq) {
         queryActionId.value = "";
         cancelInFlight();
       }
@@ -199,8 +201,8 @@ export function useWinRateAnalysis(options: WinRateControllerOptions) {
     const snap = analysis.value;
     if (!options.enabled.value || !current?.allowWinRateAnalysis || !current.game || !snap) return null;
     if (isWinRateAnalysisMatching(snap, current.game, current.me)) return snap;
-    // Keep same-game previous snapshot for smooth WinRateBar transitions while new seq computes.
-    if (snap.gameId === current.game.gameId) return snap;
+    // Keep same-game, same-seat previous snapshot for smooth WinRateBar transitions while new seq computes.
+    if (snap.gameId === current.game.gameId && snap.viewerSeat === current.me) return snap;
     return null;
   });
 

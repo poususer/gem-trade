@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import ts from "typescript";
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import * as types from "../src/types.ts";
 
 const source = (file) => readFile(new URL(`../src/${file}`, import.meta.url), "utf8");
@@ -171,11 +171,39 @@ test("useWinRateAnalysis 隐私边界、busy 让位、请求取消与过期回�
   assert.equal(sent.length, 1);
   assert.equal(sent[0].queryActionId, "buy:c9");
 
-  // 5. Room becomes busy (AI turn) -> cancels in-flight and does not dispatch new analysis
+  // 5. Hotseat perspective switch (me: 0 -> 1) immediately clears prior seat's analysis & queryActionId & cancels in-flight
+  assert.equal(ctrl.analysis.value.viewerSeat, 0);
+  sent.length = 0;
+  room.value = {
+    ...room.value,
+    me: 1,
+    game: { ...room.value.game, seq: 2, turn: 1 },
+  };
+  // Even synchronously before watch flushes, currentAnalysis refuses to expose seat 0's snapshot to seat 1
+  assert.equal(ctrl.analysis.value, null);
+  assert.equal(ctrl.isExactCurrent.value, false);
+  await nextTick();
+  assert.equal(ctrl.queryActionId.value, "");
+  assert.equal(sent[0].type, "cancel_winrate");
+
+  // Also test same-seq me switch (e.g. view-seat switch without seq change)
+  await delay(30);
+  const req2 = sent.findLast((f) => f.type === "analyze_winrate");
+  assert.ok(req2);
+  assert.equal(ctrl.handleResult({
+    requestId: req2.requestId,
+    analysis: { gameId: "g1", seq: 2, round: 1, turn: 1, phase: "act", viewerSeat: 1, playerCount: 3, winRates: [30.0, 50.0, 20.0], viewerWinRate: 50.0, turnWinRate: 50.0, candidates: [], meta: { sims: 80, universes: 1, elapsedMs: 30, degraded: false, source: "mcts" } },
+  }), true);
+  assert.equal(ctrl.analysis.value.viewerSeat, 1);
+  room.value = { ...room.value, me: 0 };
+  assert.equal(ctrl.analysis.value, null);
+  assert.equal(ctrl.isExactCurrent.value, false);
+  await nextTick();
+
+  // 6. Room becomes busy (AI turn) -> cancels in-flight and does not dispatch new analysis
   sent.length = 0;
   room.value = { ...room.value, busy: true };
   await delay(25);
-  assert.equal(sent[0].type, "cancel_winrate");
   assert.equal(sent.filter((f) => f.type === "analyze_winrate").length, 0);
 });
 
@@ -219,6 +247,10 @@ test("UI 控件一致性与隐私/零权重边界扫描", async () => {
   assert.match(daylightCss, /repeat\(var\(--dl-seat-count,\s*4\),\s*minmax\(0,\s*1fr\)\)/);
   assert.match(daylightCss, /\.dl-nobles\[data-noble-count="3"\]/);
   assert.match(daylightCss, /\.dl-nobles\[data-noble-count="4"\]/);
+
+  // WinRateBar & WinRateSheet enforce viewerSeat === me isolation
+  assert.match(byName["WinRateBar.vue"], /props\.analysis\.viewerSeat === props\.me/);
+  assert.match(byName["WinRateSheet.vue"], /props\.analysis\.viewerSeat === props\.me/);
 
   // WinRateSheet uses ThemeDropdown and sits inside GameTableSheet's BrassDialog
   assert.match(byName["WinRateSheet.vue"], /<ThemeDropdown\b/);

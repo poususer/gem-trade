@@ -46,10 +46,18 @@ const canExecute = computed(
   () => isMyTurn.value && !props.isAway && !props.actionBlock && props.isExactCurrent,
 );
 
+const visibleAnalysis = computed<WinRateAnalysis | null>(() =>
+  props.analysis &&
+  props.analysis.viewerSeat === props.me &&
+  props.analysis.gameId === props.game.gameId
+    ? props.analysis
+    : null,
+);
+
 const seatRows = computed(() =>
   props.seats.map((entry) => {
-    const rate = props.analysis && props.analysis.winRates.length > entry.seat
-      ? props.analysis.winRates[entry.seat]
+    const rate = visibleAnalysis.value && visibleAnalysis.value.winRates.length > entry.seat
+      ? visibleAnalysis.value.winRates[entry.seat]
       : null;
     return {
       seat: entry.seat,
@@ -65,17 +73,16 @@ const seatRows = computed(() =>
 );
 
 const candidates = computed<WinRateCandidate[]>(() =>
-  props.isExactCurrent && props.analysis ? props.analysis.candidates : [],
+  props.isExactCurrent && visibleAnalysis.value ? visibleAnalysis.value.candidates : [],
 );
 
 const queried = computed<WinRateCandidate | null>(() =>
-  props.isExactCurrent && props.analysis ? (props.analysis.queriedAction ?? null) : null,
+  props.isExactCurrent && visibleAnalysis.value ? (visibleAnalysis.value.queriedAction ?? null) : null,
 );
 
 const metaLine = computed(() => {
-  if (props.loading || !props.isExactCurrent) return "正在基于当前视角推演胜率…";
-  if (!props.analysis) return "等待分析结果…";
-  return formatWinRateMeta(props.analysis.meta);
+  if (props.loading || !props.isExactCurrent || !visibleAnalysis.value) return "正在基于当前视角推演胜率…";
+  return formatWinRateMeta(visibleAnalysis.value.meta);
 });
 
 function legalActionFor(actionId: string): Action | undefined {

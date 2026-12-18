@@ -193,6 +193,14 @@ test("单机 HTML 内联全部图片和 MP3，启动脚本无需远程资源或�
   assert.ok(html.includes("cestpasphoto/alpha-zero-general"));
   assert.ok(html.includes("https://polyformproject.org/licenses/noncommercial/1.0.0/"));
   assert.ok(html.includes("Required Notice: Copyright (c) 2026 cestpasphoto"));
+  const notices = await readFile(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
+  const weightPairs = [...notices.matchAll(/(pretrained_[234]players\.pt)`\s*—\s*SHA-256:\s*`([A-F0-9]{64})`/g)];
+  assert.equal(weightPairs.length, 3);
+  for (const [, file, sha256] of weightPairs) {
+    assert.ok(html.includes(file), `单机 HTML 缺少源权重文件名 ${file}`);
+    assert.ok(html.includes(sha256), `单机 HTML 缺少源权重校验和 ${sha256}`);
+  }
+  assert.ok(Buffer.byteLength(html) <= 4.5 * 1024 * 1024);
   const styles = html.match(/<style>([\s\S]*?)<\/style>/)[1];
   for (const match of styles.matchAll(/url\(\s*["']?([^"')]+)["']?\)/g)) assert.ok(match[1].startsWith("data:"));
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];

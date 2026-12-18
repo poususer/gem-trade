@@ -32,7 +32,11 @@ const emit = defineEmits<{
 }>();
 
 const hasData = computed(() =>
-  Boolean(props.analysis && props.analysis.winRates.length >= props.seats.length),
+  Boolean(
+    props.analysis &&
+    props.analysis.viewerSeat === props.me &&
+    props.analysis.winRates.length >= props.seats.length,
+  ),
 );
 
 const viewerRate = computed(() => {
