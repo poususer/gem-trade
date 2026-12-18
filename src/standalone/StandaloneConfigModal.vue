@@ -4,6 +4,12 @@ import AlphaZeroNotice from "../AlphaZeroNotice.vue";
 import BrassDialog from "../BrassDialog.vue";
 import ThemeDropdown from "../ThemeDropdown.vue";
 import { LOCAL_AI_LADDER } from "../table-copy";
+import {
+  DEFAULT_THINKING_LEVEL,
+  THINKING_LEVEL_OPTIONS,
+  normalizeThinkingLevel,
+} from "../../server/thinking-level.js";
+import type { ThinkingLevel } from "../types";
 import { getStandaloneProviderInfo, testStandaloneApiConnection, updateStandaloneApiConfig } from "./llm-client";
 
 const props = defineProps<{ open: boolean }>();
@@ -15,15 +21,21 @@ const clearKey = ref(false);
 const modelName = ref("");
 const models = ref<string[]>([]);
 const catalog = ref<string[]>([]);
+const thinkingLevel = ref<ThinkingLevel>(DEFAULT_THINKING_LEVEL);
 const busy = ref(false);
 const error = ref("");
 const groups = computed(() => [{ options: catalog.value.map(value => ({ value, label: value })) }]);
+const thinkingGroups = [{ options: THINKING_LEVEL_OPTIONS.map(({ value, label }) => ({ value, label })) }];
+const thinkingHint = computed(() =>
+  THINKING_LEVEL_OPTIONS.find((item) => item.value === thinkingLevel.value)?.hint ?? "",
+);
 
 function resetDraft() {
   info.value = getStandaloneProviderInfo();
   address.value = info.value.url;
   models.value = [...info.value.models];
   catalog.value = [...info.value.catalog];
+  thinkingLevel.value = normalizeThinkingLevel(info.value.thinkingLevel);
   clearKey.value = false;
   modelName.value = apiKey.value = error.value = "";
 }
@@ -54,7 +66,7 @@ async function save(test = false) {
     add();
     updateStandaloneApiConfig({
       url: address.value, apiKey: apiKey.value, clearKey: clearKey.value,
-      models: models.value, catalog: catalog.value,
+      models: models.value, catalog: catalog.value, thinkingLevel: thinkingLevel.value,
     });
     resetDraft();
     if (test) {
@@ -110,6 +122,19 @@ async function save(test = false) {
               :aria-label="`删除模型 ${model}`" @click="remove(model)">{{ model }} ×</button>
           </div>
         </div>
+        <div class="providerField">
+          <span>思考强度</span>
+          <ThemeDropdown
+            label="思考强度"
+            placeholder="极简思考 · 默认"
+            :groups="thinkingGroups"
+            :value="thinkingLevel"
+            match-trigger-width
+            :disabled="busy"
+            @choose="thinkingLevel = normalizeThinkingLevel($event)"
+          />
+          <p class="providerMeta thinking-hint">{{ thinkingHint }}</p>
+        </div>
       </article>
       <p class="configHint">保存和测试都会将密钥明文保存在此浏览器。请只在私人设备上使用可信服务。直接打开文件时，接口需允许来自 file:// 的跨域请求（CORS）。</p>
       <p class="configHint">本地 AI 无需联网或 API Key。可在候场席位和局内选择难度，由易到难为 {{ LOCAL_AI_LADDER }}。</p>
@@ -129,5 +154,6 @@ async function save(test = false) {
 .active-models { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .active-models button { min-height: 28px; padding: 3px 9px; overflow-wrap: anywhere; font-size: 13px; }
 .configHint { margin-top: 12px; }
+.thinking-hint { margin: 2px 0 0; font-size: 12px; }
 .configbar { justify-content: flex-end; }
 </style>

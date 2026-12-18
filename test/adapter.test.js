@@ -30,8 +30,9 @@ test("百炼请求流式思考并兼容非流式 JSON 回包", async (t) => {
     assert.ok(!Object.hasOwn(board, "transitions"));
     assert.equal(request.stream, true);
     assert.equal(request.enable_thinking, true);
+    assert.equal(request.thinking_budget, 512);
+    assert.equal(request.reasoning_effort, "low");
     assert.ok(!Object.hasOwn(request, "max_tokens"));
-    assert.ok(!Object.hasOwn(request, "thinking_budget"));
     assert.equal(params.headers.Authorization, "Bearer " + fixtureKey);
     if (request.model === "glm-5.4") {
       return Response.json({

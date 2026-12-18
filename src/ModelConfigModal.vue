@@ -3,8 +3,13 @@ import AlphaZeroNotice from "./AlphaZeroNotice.vue";
 import BrassDialog from "./BrassDialog.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import { TABLE_COPY, type TableNotice } from "./table-copy";
-import { ref, watch } from "vue";
-import type { ExternalProvider, ModelConfig, ProviderInfo } from "./types";
+import { computed, ref, watch } from "vue";
+import {
+  DEFAULT_THINKING_LEVEL,
+  THINKING_LEVEL_OPTIONS,
+  normalizeThinkingLevel,
+} from "../server/thinking-level.js";
+import type { ExternalProvider, ModelConfig, ProviderInfo, ThinkingLevel } from "./types";
 
 const props = defineProps<{ open: boolean; notice?: string }>();
 const emit = defineEmits<{ close: []; denied: [message: string]; notice: [notice: TableNotice] }>();
@@ -25,6 +30,13 @@ function emptyDraft(): ProviderDraft {
 
 const draft = ref({ bailian: emptyDraft(), ollama: emptyDraft() });
 const config = ref<ModelConfig | null>(null);
+const thinkingLevel = ref<ThinkingLevel>(DEFAULT_THINKING_LEVEL);
+const thinkingGroups = [{
+  options: THINKING_LEVEL_OPTIONS.map(({ value, label }) => ({ value, label })),
+}];
+const thinkingHint = computed(() =>
+  THINKING_LEVEL_OPTIONS.find((item) => item.value === thinkingLevel.value)?.hint ?? "",
+);
 const persist = ref(true);
 const loading = ref(false);
 const busy = ref(false);
@@ -32,6 +44,7 @@ const refreshing = ref(false);
 
 function applyConfig(data: ModelConfig) {
   config.value = data;
+  thinkingLevel.value = normalizeThinkingLevel(data.thinkingLevel);
   for (const id of providerIds) {
     const p = data.providers[id];
     draft.value[id] = {
@@ -131,7 +144,11 @@ async function saveAndRefresh() {
         ...(entry.clearKey ? { clearKey: true } : entry.apiKey.trim() ? { apiKey: entry.apiKey.trim() } : {}),
       };
     }
-    const saved = await request("", "保存模型配置失败", "PUT", { providers, persist: persist.value });
+    const saved = await request("", "保存模型配置失败", "PUT", {
+      providers,
+      thinkingLevel: thinkingLevel.value,
+      persist: persist.value,
+    });
     if (!saved) return;
     applyConfig(saved);
     const refreshed = await request("/refresh", "连接检测失败", "POST", {});
@@ -211,6 +228,25 @@ watch(() => props.open, (isOpen) => { if (isOpen) void loadConfig(); }, { immedi
             </div>
           </article>
         </div>
+        <article class="providerCard thinkingCard">
+          <div class="providerHead">
+            <h3>思考强度</h3>
+            <span class="providerMeta thinkingBadge">全局生效</span>
+          </div>
+          <p class="providerMeta">{{ thinkingHint }}</p>
+          <div class="providerField">
+            <span>思考强度</span>
+            <ThemeDropdown
+              label="思考强度"
+              placeholder="极简思考 · 默认"
+              :groups="thinkingGroups"
+              :value="thinkingLevel"
+              match-trigger-width
+              :disabled="busy"
+              @choose="thinkingLevel = normalizeThinkingLevel($event)"
+            />
+          </div>
+        </article>
         <div class="configbar">
           <label class="check">
             <input v-model="persist" type="checkbox" class="theme-check" :disabled="busy" />
@@ -230,3 +266,8 @@ watch(() => props.open, (isOpen) => { if (isOpen) void loadConfig(); }, { immedi
     </form>
   </BrassDialog>
 </template>
+
+<style scoped>
+.thinkingCard { margin-top: 12px; }
+.thinkingBadge { margin-block: 0; font-size: 12px; }
+</style>

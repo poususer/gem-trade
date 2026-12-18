@@ -205,7 +205,7 @@ test("Ollama 思考轮不叠加 format 与 num_predict，读到 done:true 才返
   assert.ok(closed, "done:true 后应关闭 NDJSON 流");
 });
 
-test("百炼思考请求不传 max_tokens/thinking_budget，读完后凭提示词收口", async (t) => {
+test("百炼默认最低思考强度请求附带 thinking_budget=512 与 reasoning_effort=low，不设 max_tokens", async (t) => {
   const game = createGame();
   const id = actions(game)[0].id;
   let request;
@@ -219,7 +219,8 @@ test("百炼思考请求不传 max_tokens/thinking_budget，读完后凭提示�
   updateModelConfig({ bailian: { url: fixture.url, apiKey: "fixture-key", models: ["m"] } });
   assert.equal(await decide(game, 0, { provider: "bailian", model: "m" }), id);
   assert.equal(request.enable_thinking, true);
-  assert.ok(!Object.hasOwn(request, "thinking_budget"));
+  assert.equal(request.thinking_budget, 512);
+  assert.equal(request.reasoning_effort, "low");
   assert.ok(!Object.hasOwn(request, "max_tokens"));
   assert.equal(request.stream, true);
 });
