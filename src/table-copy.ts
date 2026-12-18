@@ -1,6 +1,6 @@
 import { LOCAL_AI_TIERS, localAiLabel } from "../server/local-ai-catalog.js";
 import type { ModelGroup } from "./model-search";
-import { colors, labels, standaloneBuild, type Action, type AiFault, type Card, type FirstPlayerMode, type Game, type ModelChoice, type PlayerCount, type ReserveCard, type Seat, type WinRateAnalysis, type WinRateCandidate } from "./types";
+import { colors, labels, standaloneBuild, type Action, type AiFault, type Card, type FirstPlayerMode, type Game, type GoalSlot, type ModelChoice, type PlayerCount, type ReserveCard, type Seat, type WinRateAnalysis, type WinRateCandidate } from "./types";
 
 /**
  * 横竖双模牌桌共用的文案表与格式化函数。
@@ -555,6 +555,45 @@ export function formatNobleRequirement(color: number, owned: number, required: n
 
 export function formatNobleAriaLabel(name: string): string {
   return `${name}，${NOBLE_FAME_TEXT}，查看领取门槛`;
+}
+
+export function formatClaimedNobleLabel(ownerName: string): string {
+  return `已归 ${ownerName}`;
+}
+
+export function formatClaimedNobleAriaLabel(nobleName: string, ownerName: string): string {
+  return `${nobleName}，已由 ${ownerName} 招揽`;
+}
+
+export function formatClaimedNobleTitle(nobleName: string, ownerName: string): string {
+  return `${nobleName} · 已归 ${ownerName}`;
+}
+
+export function resolveNobleSlots(
+  game: Pick<Game, "goals" | "goalSlots" | "players">,
+): GoalSlot[] {
+  if (Array.isArray(game.goalSlots) && game.goalSlots.length > 0) {
+    return game.goalSlots;
+  }
+  const active: GoalSlot[] = (game.goals ?? []).map((goal) => ({
+    ...goal,
+    claimedBy: null,
+  }));
+  const targetCount = Math.min(10, Math.max(active.length, (game.players?.length ?? 0) + 1));
+  if (active.length >= targetCount) return active;
+  const claimed: GoalSlot[] = [];
+  (game.players ?? []).forEach((player, seat) => {
+    for (const honor of player.honors ?? []) {
+      if (active.length + claimed.length >= targetCount) break;
+      claimed.push({
+        id: `claimed-${seat}-${claimed.length}`,
+        name: honor,
+        cost: [0, 0, 0, 0, 0],
+        claimedBy: seat,
+      });
+    }
+  });
+  return [...active, ...claimed];
 }
 
 export function formatRecentAction(seatName: string, label: string): string {

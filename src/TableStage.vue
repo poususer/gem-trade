@@ -137,7 +137,7 @@ defineExpose({
 .a3-global-stage {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: var(--z-stage, 40);
   overflow: hidden;
   pointer-events: none;
 }

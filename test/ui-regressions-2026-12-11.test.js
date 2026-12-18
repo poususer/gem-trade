@@ -54,6 +54,6 @@ test("seat ribbon zero-shift regression: 深度思考提示为席位左侧头像
   assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-cameos \{\s*flex:\s*1 1 auto;/);
   assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-nobles \{\s*grid-template-rows:\s*none;\s*grid-auto-rows:\s*minmax\(0,\s*1fr\);/s);
   assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble \{[^}]*container-type:\s*inline-size;[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\);/s);
-  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble-cameo \{[^}]*max-height:\s*calc\(\(100cqw - 26px\) \* 4 \/ 3\);/s);
-  assert.match(portraitCss, /\.pt-right-rail \.dl-noble \.dl-cost > span \{\s*width:\s*18px;\s*height:\s*14px;/);
+  assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble-cameo \{[^}]*max-height:\s*calc\(\(100cqw - 44px\) \* 4 \/ 3\);/s);
+  assert.match(portraitCss, /\.pt-right-rail \.dl-noble \.dl-cost > span \{[^}]*min-width:\s*36px;[^}]*height:\s*21px;/s);
 });

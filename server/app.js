@@ -580,7 +580,7 @@ function broadcast(r, onlySeat) {
       const sendProviders = sync.providersJson !== providersJson;
       const gameView = r.game ? view(r.game, me, sameGame ? sync.lastSeq : -1) : null;
       let logDelta;
-      if (gameView && sameGame) {
+      if (gameView && samePerspective) {
         const deltaCount = (r.game.logSeq ?? 0) - sync.lastLogSeq;
         if (deltaCount >= 0 && deltaCount <= gameView.log.length) {
           logDelta = deltaCount > 0 ? gameView.log.slice(gameView.log.length - deltaCount) : [];

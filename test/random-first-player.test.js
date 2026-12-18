@@ -619,6 +619,7 @@ test("候场先手切换控件与双端牌桌/结算/席位详情先手徽标接
     "./table-copy": copy,
     "./table-art": tableArt,
     "./BrassDialog.vue": { __esModule: true, default: { template: "<div><slot name='tabs'/><slot :close='() => {}'/></div>" } },
+    "./ActionLogList.vue": { __esModule: true, default: { template: "<div />" } },
     "./RivalPortraitModal.vue": { __esModule: true, default: RivalPortraitModal },
     "./TableRulebook.vue": { __esModule: true, default: { template: "<div />" } },
     "./WinRateSheet.vue": { __esModule: true, default: { template: "<div />" } },

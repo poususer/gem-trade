@@ -83,6 +83,8 @@
 }
 .pt-left {
   position: relative;
+  z-index: var(--z-table-base, 1);
+  isolation: isolate;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 5px;
@@ -302,6 +304,7 @@
 .pt-rescue__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
 .pt-rescue__actions button { white-space: nowrap; }
 .pt-right-rail {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -328,6 +331,10 @@
   grid-area: auto;
   flex: none;
   min-width: 0;
+}
+.pt-table .pt-right-rail > :not(.pt-menu-bar) {
+  position: relative;
+  z-index: var(--z-table-base, 1);
 }
 .pt-table .pt-right-rail .pt-players {
   display: grid;
@@ -362,7 +369,7 @@
   justify-content: center;
 }
 .pt-table .pt-right-rail .dl-noble-cameo {
-  max-height: calc((100cqw - 26px) * 4 / 3);
+  max-height: calc((100cqw - 44px) * 4 / 3);
 }
 .pt-table .pt-right-rail .dl-noble-side {
   align-items: center;
@@ -422,11 +429,14 @@
 }
 .pt-menu-bar {
   position: relative;
-  z-index: 3;
+  z-index: var(--z-menu, 80);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
   align-items: center;
-  gap: 9px;
+  gap: 5px;
+}
+.pt-menu-bar .dl-head-btn {
+  padding: 0 6px;
 }
 .pt-menu-bar .dl-round {
   font-size: 11px;
@@ -439,18 +449,24 @@
 
 @media (min-height: 900px) and (min-width: 821px) {
   .pt-right-rail { justify-content: space-between; }
-  .pt-table .pt-right-rail .pt-players { gap: 8px; }
-  .pt-table .pt-right-rail .dl-seat { height: clamp(66px, 7.8dvh, 84px); }
-  .pt-table .pt-right-rail .dl-rival-slot { grid-template-rows: 35px 18px; }
-  .pt-table .pt-right-rail .dl-rival-chip { width: 32px; height: 32px; }
-  .pt-table .pt-right-rail .dl-rival-coin img { width: 24px; height: 24px; }
+  .pt-table .pt-right-rail .pt-players { gap: 5px; }
+  .pt-table .pt-right-rail .dl-seat { height: clamp(58px, 6.6dvh, 76px); }
+  .pt-table .pt-right-rail .dl-rival-slot { grid-template-rows: 32px 17px; }
+  .pt-table .pt-right-rail .dl-rival-chip { width: 30px; height: 30px; }
+  .pt-table .pt-right-rail .dl-rival-coin img { width: 22px; height: 22px; }
   .pt-table .pt-right-rail .dl-nobles { grid-auto-rows: minmax(0, 1fr); }
   .pt-table .pt-right-rail .dl-reserves { margin-top: 0; }
+  .pt-table .pt-right-rail .dl-reserve-cards {
+    width: min(100%, 284px);
+    margin-inline: auto;
+  }
 }
 
 @media (max-height: 800px) and (min-width: 821px) {
-  .pt-right-rail { gap: 6px; }
-  .pt-right-rail .pt-players { gap: 3px; }
+  .pt-right-rail { gap: 4px; }
+  .pt-right-rail .pt-players { gap: 2px; }
+  .pt-right-rail .ai-table-controls { padding: 3px 5px; gap: 2px; }
+  .pt-right-rail .az-winrate-bar.is-portrait { padding: 3px 6px; }
   .pt-table .pt-right-rail .dl-seat {
     height: clamp(52px, 7.4dvh, 58px);
     padding: 4px 7px;
@@ -460,23 +476,43 @@
   .pt-table .pt-right-rail .dl-rival-clasp { height: 15px; }
   .pt-right-rail .dl-rival-chip { width: 25px; height: 25px; }
   .pt-right-rail .dl-rival-coin img { width: 18px; height: 18px; }
-  .pt-right-rail .dl-cameos { padding: 4px 7px; }
+  .pt-right-rail .dl-cameos { padding: 3px 6px; }
+  .pt-table .pt-right-rail .dl-cameos h2 { font-size: 13px; margin-bottom: 1px; }
   .pt-table .pt-right-rail .dl-nobles {
     grid-auto-rows: minmax(0, 1fr);
   }
+  .pt-table .pt-right-rail .dl-noble {
+    padding: 0 2px;
+  }
+  .pt-table .pt-right-rail .dl-noble-side {
+    gap: 1px;
+  }
+  .pt-right-rail .dl-noble .dl-fame {
+    padding: 0 3px;
+    font-size: 8px;
+    line-height: 11px;
+  }
   .pt-right-rail .dl-noble .dl-cost {
     min-height: 0;
-    gap: 2px;
+    gap: 1px;
   }
   .pt-right-rail .dl-noble .dl-cost > span {
-    width: 18px;
-    height: 14px;
+    min-width: 36px;
+    height: 21px;
+    padding: 0 5px 0 3px;
   }
   .pt-right-rail .dl-noble .dl-cost img {
-    width: 11px;
-    height: 11px;
+    width: 15px;
+    height: 15px;
   }
-  .pt-right-rail .dl-reserves { padding: 5px; }
+  .pt-right-rail .dl-noble .dl-cost b {
+    font-size: 13.5px;
+  }
+  .pt-right-rail .dl-reserves { padding: 3px 5px; }
+  .pt-table .pt-right-rail .dl-reserve-cards {
+    width: min(100%, 160px);
+    margin-inline: auto;
+  }
 }
 
 @media (min-width: 821px) and (max-width: calc(75vh + 800px)), (min-height: 1040px) and (min-width: 821px) {

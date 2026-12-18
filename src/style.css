@@ -26,6 +26,17 @@
     drop-shadow(0 0 1px #d8b868)
     drop-shadow(0 0 1px #4a320e)
     drop-shadow(0 2px 3px #0008);
+  /* 全站统一层级阶梯：牌桌主内容 < 卡片高亮/hover < 本地滑牌 < 动画舞台 < 救援条 < 参谋浮卡 < 顶栏菜单 < 弹框 < 全局提示 < 下拉浮层 */
+  --z-table-base: 1;
+  --z-card-fx: 5;
+  --z-flight: 20;
+  --z-stage: 40;
+  --z-notices-bar: 50;
+  --z-advice: 60;
+  --z-menu: 80;
+  --z-dialog: 100;
+  --z-toast: 120;
+  --z-dropdown: 2147483000;
 }
 
 * {

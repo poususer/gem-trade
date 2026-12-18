@@ -244,7 +244,7 @@ test("UI 控件一致性与隐私/零权重边界扫描", async () => {
   // Tables adapt seat count & noble count dynamically and show WinRateBar
   for (const view of [byName["DaylightTable.vue"], byName["PortraitTable.vue"]]) {
     assert.match(view, /:data-seat-count="tableSeats\.length"/);
-    assert.match(view, /:data-noble-count="game\.goals\.length"/);
+    assert.match(view, /:data-noble-count="nobleSlots\.length"/);
     assert.match(view, /<WinRateBar\b/);
     assert.match(view, /allowWinRateAnalysis === true/);
   }

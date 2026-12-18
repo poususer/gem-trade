@@ -41,6 +41,26 @@ export interface Goal {
   name: string;
   cost: number[];
 }
+export interface GoalSlot extends Goal {
+  claimedBy: number | null;
+}
+export interface GameLogEntry {
+  seat: number;
+  type: string;
+  label: string;
+  round: number;
+  cs?: number[];
+  c?: number;
+  target?: string;
+  card?: Card;
+  pay?: number[];
+  fromReserve?: boolean;
+  tier?: number;
+  blind?: boolean;
+  hidden?: boolean;
+  gold?: boolean;
+  goal?: Goal;
+}
 export type TransitionKind = "take" | "buy" | "reserve" | "return" | "goal";
 
 export type TransitionVariant =
@@ -90,9 +110,10 @@ export interface Game {
   done: boolean;
   endedEarly?: boolean;
   winners: number[];
-  log: { seat: number; type: string; label: string; round: number }[];
+  log: GameLogEntry[];
   actions: Action[];
   goals: Goal[];
+  goalSlots?: GoalSlot[];
   transitions?: TransitionEvent[];
 }
 export type GameView = Omit<Game, "players"> & { players: PlayerView[] };

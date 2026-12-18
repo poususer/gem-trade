@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
+import ActionLogList from "./ActionLogList.vue";
 import BrassDialog from "./BrassDialog.vue";
 import RivalPortraitModal from "./RivalPortraitModal.vue";
 import TableRulebook from "./TableRulebook.vue";
@@ -154,19 +155,13 @@ function changeModel(choice: ModelChoice) {
         </section>
         <p class="brass-noble-note">{{ NOBLE_TIP }}</p>
       </template>
-      <template v-else-if="sheet?.kind === 'log'">
-        <ol v-if="game.log.length" class="brass-log">
-          <li
-            v-for="(entry, index) in game.log.slice().reverse()" :key="index"
-            :class="{ 'is-latest': index === 0, 'is-mine': entry.seat === me }"
-          >
-            <small>{{ TABLE_COPY.brand.roundLabel(entry.round) }}</small>
-            <b>{{ seatName(entry.seat) }}</b>
-            <span>{{ entry.label }}</span>
-          </li>
-        </ol>
-        <p v-else>{{ TABLE_COPY.empty.noLog }}</p>
-      </template>
+      <ActionLogList
+        v-else-if="sheet?.kind === 'log'"
+        :entries="game.log"
+        :me="me"
+        :seat-name="seatName"
+        :gem-images="gemImages"
+      />
       <TableRulebook v-else-if="sheet?.kind === 'rules'" />
       <WinRateSheet
         v-else-if="sheet?.kind === 'winrate'"
