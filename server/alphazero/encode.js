@@ -320,8 +320,12 @@ export function determinizeViewState(gameOrView, seat, rng = Math.random) {
   }));
 
   const nobleSlots = buildCanonicalNobleSlots(goals, players);
+  const startingSeat = Number.isInteger(sanitized.startingSeat)
+    ? ((sanitized.startingSeat % playerCount) + playerCount) % playerCount
+    : 0;
   const round = Math.max(1, Number(sanitized.round) || 1);
-  const turn = sanitized.turn ?? 0;
+  const turn = sanitized.turn ?? startingSeat;
+  const turnOffset = (turn - startingSeat + playerCount) % playerCount;
 
   return {
     players,
@@ -330,9 +334,10 @@ export function determinizeViewState(gameOrView, seat, rng = Math.random) {
     decks,
     goals,
     nobleSlots,
+    startingSeat,
     turn,
     round,
-    ply: (round - 1) * playerCount + turn,
+    ply: (round - 1) * playerCount + turnOffset,
     phase: sanitized.phase ?? "act",
     done: Boolean(sanitized.done),
     passes: sanitized.passes ?? 0,
@@ -380,7 +385,11 @@ export function encodeCanonicalBoard(state, outBoard) {
   for (let c = 0; c < 6; c++) {
     board[c] = state.bank[c] || 0;
   }
-  board[6] = state.ply ?? ((Math.max(1, state.round || 1) - 1) * playerCount + seat);
+  const startingSeat = Number.isInteger(state.startingSeat)
+    ? ((state.startingSeat % playerCount) + playerCount) % playerCount
+    : 0;
+  const turnOffset = (seat - startingSeat + playerCount) % playerCount;
+  board[6] = state.ply ?? ((Math.max(1, state.round || 1) - 1) * playerCount + turnOffset);
 
   // Rows 1..24: 12 market slots (2 rows per card)
   for (let t = 0; t < 3; t++) {

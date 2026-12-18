@@ -407,7 +407,7 @@ export async function decideStandalone(
     throw Error("尚未填写模型 API Key，请先在模型配置中填写或改用规则 AI");
   }
   const viewed = view(game, seat);
-  const { players, bank, market, decks, goals, turn, round, phase, log } = viewed;
+  const { players, bank, market, decks, goals, startingSeat = 0, turn, round, phase, log } = viewed;
   const options = profile.batchReturns === false ? actions(game) : aiActions(game);
   const model = profile.model || state.models[0];
   const myPlan = normalizePlan(profile.myPlan);
@@ -418,7 +418,7 @@ export async function decideStandalone(
         card.hidden ? card : sixColorCost(card),
       ),
     })),
-    bank, decks, turn, round, phase,
+    bank, decks, startingSeat, turn, round, phase,
     market: (market as Array<Array<{ cost: number[] } | null>>).map((row) =>
       row.map((card) => card && sixColorCost(card)),
     ),
@@ -431,7 +431,7 @@ export async function decideStandalone(
     {
       role: "system",
       content:
-        `本局有 ${players.length} 人，有玩家达到 15 声望后打完当前轮，players[turn] 是你的席位。` +
+        `本局有 ${players.length} 人，players[${startingSeat}] 为本局先手，有玩家达到 15 声望后打完当前轮（末轮至下一次回到先手前结算），players[turn] 是你的席位。` +
         "cost、玩家的 bonus、chips、bank、goals.cost 都是六元数组 [红,蓝,绿,白,紫,金]，bonus 是永久折扣，逐色实付为 max(0,cost-bonus)，第 6 位的黄金可补任意颜色的筹码缺口。" +
         "贵族按永久折扣达标自动触发领取（有领取动作时从 actions 选择），必须原样照抄 actions 中的动作 id。" +
         "若处于归还阶段，actions 中每个归还动作已包含本回合应归还的全部筹码组合，请一次选定一个完整组合，不要拆成多回合。" +

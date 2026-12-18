@@ -14,6 +14,7 @@ const props = defineProps<{
   player: Player;
   gemImages: readonly string[];
   isSelf?: boolean;
+  isFirst?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -73,6 +74,7 @@ const ariaSummary = computed(() =>
     reserveCount: props.player.reserve.length,
     statusText: props.statusText,
     isSelf: props.isSelf,
+    isFirst: props.isFirst,
   }),
 );
 </script>
@@ -81,8 +83,8 @@ const ariaSummary = computed(() =>
   <button
     type="button"
     class="dl-seat"
-    :class="{ 'dl-active-seat': active, 'dl-self-seat': isSelf }"
-    :title="formatSeatTitle(name, statusText, isSelf)"
+    :class="{ 'dl-active-seat': active, 'dl-self-seat': isSelf, 'dl-first-seat': isFirst }"
+    :title="formatSeatTitle(name, statusText, isSelf, isFirst)"
     :aria-label="ariaSummary"
     @click="emit('inspect', seat)"
   >
@@ -214,5 +216,6 @@ const ariaSummary = computed(() =>
         <b>{{ player.reserve.length }}</b>
       </span>
     </span>
+    <span v-if="isFirst" class="dl-seat-first" title="本局先手">{{ TABLE_COPY.seatTray.firstBadge }}</span>
   </button>
 </template>

@@ -82,6 +82,7 @@ const rankings = computed(() => {
     return { ...entry, rank };
   });
 });
+const startingSeat = computed(() => props.game.startingSeat ?? 0);
 const winner = computed(() => props.game.players[props.game.winners[0]]);
 function monogram(seat: number) {
   return Array.from(props.seatName(seat).trim())[0]?.toUpperCase() || String(seat + 1);
@@ -99,13 +100,16 @@ function changeModel(choice: ModelChoice) {
         <button
           v-for="entry in seats" :key="entry.seat" type="button"
           :aria-pressed="entry.seat === sheet.seat"
-          :aria-label="TABLE_COPY.overlays.seatTab(seatName(entry.seat), entry.player.score, entry.seat === me)"
+          :aria-label="TABLE_COPY.overlays.seatTab(seatName(entry.seat), entry.player.score, entry.seat === me, entry.seat === startingSeat)"
           @click="emit('selectSeat', entry.seat)"
         >
           <i aria-hidden="true">{{ monogram(entry.seat) }}</i>
           <b>{{ seatName(entry.seat) }}</b>
           <small>★{{ entry.player.score }}</small>
-          <span v-if="entry.seat === me" class="brass-you">{{ overlays.you }}</span>
+          <span v-if="entry.seat === startingSeat || entry.seat === me" class="brass-tab-tags">
+            <span v-if="entry.seat === startingSeat" class="brass-first">{{ overlays.first }}</span>
+            <span v-if="entry.seat === me" class="brass-you">{{ overlays.you }}</span>
+          </span>
         </button>
       </div>
     </template>
@@ -115,6 +119,7 @@ function changeModel(choice: ModelChoice) {
         :rivals="seats"
         :active-seat="sheet.seat"
         :me-seat="me"
+        :starting-seat="startingSeat"
         :me-score="player.score"
         :seat-name="seatName"
         :seat-status="seatStatus"
@@ -194,7 +199,10 @@ function changeModel(choice: ModelChoice) {
             <li v-for="{ rank, seat, player: result } in rankings" :key="seat" :class="{ 'is-mine': seat === me }">
               <span class="brass-rank">{{ rank }}</span>
               <i aria-hidden="true">{{ monogram(seat) }}</i>
-              <b>{{ seatName(seat) }}</b>
+              <span class="brass-rank-name">
+                <b>{{ seatName(seat) }}</b>
+                <span v-if="seat === startingSeat" class="brass-first-tag">{{ overlays.first }}</span>
+              </span>
               <span>{{ overlays.devCards(result.bought) }}</span>
               <span>{{ overlays.nobleCount(result.honors.length) }}</span>
               <strong :aria-label="TABLE_COPY.cards.fame(result.score)">{{ result.score }}</strong>

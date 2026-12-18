@@ -350,6 +350,9 @@
 .pt-table .pt-right-rail .dl-seat-thinking {
   left: 7px;
 }
+.pt-table .pt-right-rail .dl-seat-first {
+  right: 7px;
+}
 .pt-table .pt-right-rail .dl-noble {
   container-type: inline-size;
   grid-template-columns: auto auto;
