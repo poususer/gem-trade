@@ -501,19 +501,50 @@ fn test_c_abi_and_arena_external_model_calib() {
             ..SelfPlayConfig::default()
         };
         let sp = splendor_selfplay_create(&sp_cfg);
-        let n = splendor_selfplay_collect_leaves(
+        let mut env_ids = vec![0u32; 2];
+        let mut root_seats = vec![255u8; 2];
+        let n = splendor_selfplay_collect_leaves_ex(
             sp,
             obs.as_mut_ptr(),
             tm.as_mut_ptr(),
             lm.as_mut_ptr(),
+            env_ids.as_mut_ptr(),
+            root_seats.as_mut_ptr(),
             2,
         );
         assert!(n > 0);
+        assert!(root_seats[..n].iter().all(|&s| s < 4));
         assert_eq!(splendor_selfplay_apply_evals(sp, logits.as_ptr(), vals.as_ptr(), n), 0);
         let mut sp_stats = SelfPlayStats::default();
         splendor_selfplay_stats(sp, &mut sp_stats);
         assert_eq!(sp_stats.total_leaves_evaluated, n as u64);
         splendor_selfplay_free(sp);
+
+        // Test Arena _ex role reporting with 4 external seats
+        let arena_ex_cfg = ArenaConfig {
+            player_count: 4,
+            seat_kinds: [0, 0, 0, 0],
+            rotate_seats: 1,
+            record_calib: 0,
+            num_games: 2,
+            max_parallel: 2,
+            model_sims: 4,
+            max_considered: 4,
+            ..ArenaConfig::default()
+        };
+        let arena_ex = splendor_arena_create(&arena_ex_cfg);
+        let mut roles = vec![255u8; 2];
+        let na = splendor_arena_collect_leaves_ex(
+            arena_ex,
+            obs.as_mut_ptr(),
+            tm.as_mut_ptr(),
+            lm.as_mut_ptr(),
+            roles.as_mut_ptr(),
+            2,
+        );
+        assert!(na > 0);
+        assert!(roles[..na].iter().all(|&r| r < 4));
+        splendor_arena_free(arena_ex);
 
         // Test splendor_bench_bots C-ABI
         let kinds = [1u8, 2, 3, 3];

@@ -1,0 +1,321 @@
+"""End-to-end local verification suite for Splendor AlphaZero Python + Rust C-ABI."""
+
+from __future__ import annotations
+
+import ast
+import ctypes
+import importlib.util
+import json
+import py_compile
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT_AZ = Path(__file__).resolve().parent.parent
+PYTHON_DIR = ROOT_AZ / "python"
+if str(PYTHON_DIR) not in sys.path:
+    sys.path.insert(0, str(PYTHON_DIR))
+
+from bridge import (  # noqa: E402
+    ABI_VERSION,
+    ACTION_SIZE,
+    ArenaConfig,
+    BotKind,
+    CALIB_SAMPLE_DTYPE,
+    CalibSample,
+    NUM_PERMS,
+    OBS_DIM,
+    OBS_TOKENS,
+    SAMPLE_META_DTYPE,
+    SampleMeta,
+    SelfPlayConfig,
+    SplendorBridge,
+)
+from eval_calibrator import (  # noqa: E402
+    compute_ece,
+    fit_temperature_from_calib_samples,
+    fit_temperature_from_logits_np,
+    format_examiner_report,
+    run_examiner_suite,
+)
+from export_int8 import (  # noqa: E402
+    pack_state_dict_int8,
+    quantize_per_channel_int8,
+    unpack_state_dict_int8,
+)
+from train import ReplayBuffer  # noqa: E402
+
+HAS_TORCH = importlib.util.find_spec("torch") is not None
+
+
+def _dummy_eval_fn(obs: np.ndarray, tm: np.ndarray, lm: np.ndarray):
+    n = obs.shape[0]
+    logits = np.where(lm > 0, 0.0, -1e9).astype(np.float32)
+    pcs = 2 + np.argmax(obs[:, 0, 9:12], axis=1)
+    vals = np.zeros((n, 4), dtype=np.float32)
+    for i, pc in enumerate(pcs):
+        vals[i, :pc] = 1.0 / float(pc)
+    return logits, vals
+
+
+class SplendorPipelineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.bridge = SplendorBridge()
+
+    def test_01_bridge_constants_and_structs(self) -> None:
+        self.assertEqual(self.bridge.constants.abi_version, ABI_VERSION)
+        self.assertEqual(self.bridge.constants.obs_tokens, OBS_TOKENS)
+        self.assertEqual(self.bridge.constants.obs_dim, OBS_DIM)
+        self.assertEqual(self.bridge.constants.action_size, ACTION_SIZE)
+        self.assertEqual(self.bridge.constants.num_perms, NUM_PERMS)
+        self.assertEqual(ctypes.sizeof(SampleMeta), SAMPLE_META_DTYPE.itemsize)
+        self.assertEqual(ctypes.sizeof(CalibSample), CALIB_SAMPLE_DTYPE.itemsize)
+        np.testing.assert_array_equal(self.bridge.action_perm[0], np.arange(ACTION_SIZE, dtype=np.uint8))
+
+        bench = self.bridge.bench_bots(
+            player_count=4,
+            seat_kinds=(
+                BotKind.BIG_CARD_RUSH,
+                BotKind.HATE_DRAFT,
+                BotKind.STRONG_RULE,
+                BotKind.STRONG_RULE,
+            ),
+            num_games=16,
+            seed=777,
+            rotate_seats=True,
+        )
+        self.assertEqual(bench["games_completed"], 16)
+        self.assertGreater(bench["avg_rounds"], 10.0)
+
+    def test_02_selfplay_loop_and_120x_symmetry(self) -> None:
+        cfg = SelfPlayConfig(
+            num_envs=8,
+            full_sims=12,
+            fast_sims=4,
+            full_prob=0.5,
+            max_considered=8,
+            prob_2p=0.2,
+            prob_3p=0.2,
+            prob_4p=0.6,
+            seed=1234,
+        )
+        popped_batches = []
+        with self.bridge.create_selfplay(cfg) as sp:
+            iters = 0
+            while sp.stats().games_finished < 10 and iters < 5000:
+                obs, tm, lm, env_ids, root_seats = sp.collect_leaves_ex(8)
+                if obs.shape[0] == 0:
+                    continue
+                self.assertTrue(np.all(env_ids < 8))
+                self.assertTrue(np.all(root_seats < 4))
+                logits, vals = _dummy_eval_fn(obs, tm, lm)
+                sp.apply_evals(logits, vals)
+                if sp.pending_samples() >= 64:
+                    popped_batches.append(sp.pop_samples(128))
+                iters += 1
+            while sp.pending_samples() > 0:
+                popped_batches.append(sp.pop_samples(256))
+            st = sp.stats()
+            self.assertGreaterEqual(st.games_finished, 10)
+
+        self.assertTrue(len(popped_batches) > 0)
+        s_obs, s_tm, s_lm, s_pol, s_meta = popped_batches[0]
+        self.assertEqual(s_obs.shape[1:], (OBS_TOKENS, OBS_DIM))
+        self.assertEqual(s_pol.shape[1:], (ACTION_SIZE,))
+        np.testing.assert_allclose(s_pol.sum(axis=1), 1.0, atol=1e-4)
+        np.testing.assert_allclose(s_meta["winners_dist"].sum(axis=1), 1.0, atol=1e-4)
+        self.assertTrue(np.all(s_meta["turns_left"] >= 0.0))
+        self.assertTrue(np.all(s_meta["score_diff"] <= 1e-6))
+
+        # Verify 120x permutation symmetry round-trip & illegal-action zeroing
+        # Build inverse perm_id map in S_5 using action_perm
+        inv_perm_id = np.zeros((NUM_PERMS,), dtype=np.uint8)
+        for p in range(NUM_PERMS):
+            inv_row = self.bridge.inv_action_perm[p]
+            matches = np.all(self.bridge.action_perm == inv_row[None, :], axis=1)
+            inv_perm_id[p] = int(np.argmax(matches))
+
+        n = min(s_obs.shape[0], 32)
+        pids = np.arange(n, dtype=np.uint8) % NUM_PERMS
+        p_obs, p_lm, p_pol = self.bridge.permute_batch(s_obs[:n], s_lm[:n], s_pol[:n], pids)
+        np.testing.assert_allclose(p_pol.sum(axis=1), 1.0, atol=1e-5)
+        self.assertTrue(np.all(p_pol[p_lm == 0] == 0.0))
+
+        # Applying inverse permutation must recover original tensors exactly
+        inv_pids = inv_perm_id[pids]
+        r_obs, r_lm, r_pol = self.bridge.permute_batch(p_obs, p_lm, p_pol, inv_pids)
+        np.testing.assert_allclose(r_obs, s_obs[:n], atol=1e-6)
+        np.testing.assert_array_equal(r_lm, s_lm[:n])
+        np.testing.assert_allclose(r_pol, s_pol[:n], atol=1e-6)
+
+    def test_03_examiner_arena_suite_and_report(self) -> None:
+        eval_out = run_examiner_suite(
+            bridge=self.bridge,
+            candidate_eval_fn=_dummy_eval_fn,
+            best_eval_fn=_dummy_eval_fn,
+            include_2p=True,
+            num_games=8,
+            max_parallel=4,
+            model_sims=4,
+            seed=999,
+            current_temperature=1.0,
+        )
+        self.assertEqual(len(eval_out["results"]), 6)
+        self.assertGreater(eval_out["calib_samples"], 20)
+        report_text = format_examiner_report(eval_out, iteration=1)
+        self.assertIn("考官评测战报", report_text)
+        self.assertIn("BigCardRush" if "BigCardRush" in report_text else "大牌直冲", report_text)
+        self.assertIn("ECE", report_text)
+
+    def test_04_calibrator_temperature_reduces_overconfident_ece(self) -> None:
+        rng = np.random.default_rng(2026)
+        n = 4000
+        true_logits = rng.normal(0.0, 1.1, size=(n, 4))
+        true_probs = np.exp(true_logits - np.max(true_logits, axis=1, keepdims=True))
+        true_probs /= np.sum(true_probs, axis=1, keepdims=True)
+        # Sample realized outcomes
+        winners = np.zeros((n, 4), dtype=np.float32)
+        for i in range(n):
+            w = int(rng.choice(4, p=true_probs[i]))
+            winners[i, w] = 1.0
+
+        # Overconfident logits (3x scaled) -> high ECE before, T ~ 3.0 after
+        overconf_logits = true_logits * 3.0
+        mask = np.ones((n, 4), dtype=np.float32)
+        t_fit, metrics = fit_temperature_from_logits_np(overconf_logits, winners, mask)
+        self.assertGreater(t_fit, 2.0)
+        self.assertLess(metrics["after"]["ece"], metrics["before"]["ece"] * 0.5)
+
+        # Also test CalibSample 1D temperature fitting
+        overconf_p = np.exp(overconf_logits - np.max(overconf_logits, axis=1, keepdims=True))
+        overconf_p /= np.sum(overconf_p, axis=1, keepdims=True)
+        calib = np.zeros((n,), dtype=CALIB_SAMPLE_DTYPE)
+        calib["pred_win_prob"] = overconf_p[:, 0]
+        calib["actual_win"] = winners[:, 0]
+        calib["player_count"] = 4
+        t_1d, m_1d = fit_temperature_from_calib_samples(calib)
+        self.assertGreater(t_1d, 1.8)
+        self.assertLess(m_1d["after"]["ece"], m_1d["before"]["ece"] * 0.6)
+
+    def test_05_int8_quantization_size_and_sha256(self) -> None:
+        rng = np.random.default_rng(7)
+        # Synthetic ~1.65M parameter weight dict matching SplendorHybridNet layers
+        state_np = {
+            "proj_global.weight": rng.normal(0.0, 0.08, size=(128, 32)).astype(np.float32),
+            "proj_global.bias": np.zeros((128,), dtype=np.float32),
+            "deep_blocks.0.q_proj.weight": rng.normal(0.0, 0.08, size=(192, 192)).astype(np.float32),
+            "deep_blocks.0.ffn_in.weight": rng.normal(0.0, 0.08, size=(320, 192)).astype(np.float32),
+            "deep_blocks.0.ffn_out.weight": rng.normal(0.0, 0.08, size=(192, 320)).astype(np.float32),
+            "big_test.weight": rng.normal(0.0, 0.08, size=(1500, 1000)).astype(np.float32),
+            "entity_type_emb": rng.normal(0.0, 0.02, size=(5, 128)).astype(np.float32),
+        }
+        payload, meta = pack_state_dict_int8(
+            state_np,
+            model_config={"d_entity": 128, "d_deep": 192},
+            temperature=1.25,
+            training_stats={"total_games": 1000},
+        )
+        size_mb = len(payload) / (1024 * 1024)
+        self.assertGreater(size_mb, 1.3)
+        self.assertLess(size_mb, 1.8)
+
+        unpacked = unpack_state_dict_int8(payload, meta)
+        for k, v in state_np.items():
+            max_err = float(np.max(np.abs(v - unpacked[k])))
+            self.assertLess(max_err, 0.01, f"INT8 error too high for {k}: {max_err}")
+
+        # Verify SHA-256 tamper detection
+        tampered = bytearray(payload)
+        tampered[0] ^= 0xFF
+        with self.assertRaises(ValueError):
+            unpack_state_dict_int8(bytes(tampered), meta)
+
+    def test_06_replay_buffer_atomic_save_and_resume(self) -> None:
+        buf = ReplayBuffer(capacity=64)
+        rng = np.random.default_rng(11)
+        obs = rng.uniform(0, 1, size=(40, OBS_TOKENS, OBS_DIM)).astype(np.float32)
+        tm = np.ones((40, OBS_TOKENS), dtype=np.float32)
+        lm = np.ones((40, ACTION_SIZE), dtype=np.uint8)
+        pol = np.full((40, ACTION_SIZE), 1.0 / ACTION_SIZE, dtype=np.float32)
+        meta = np.zeros((40,), dtype=SAMPLE_META_DTYPE)
+        meta["player_count"] = 4
+        meta["is_full_search"] = 1
+        meta["winners_dist"] = 0.25
+
+        buf.add_batch(obs, tm, lm, pol, meta)
+        # Add another 40 to test circular wraparound
+        buf.add_batch(obs, tm, lm, pol, meta)
+        self.assertEqual(buf.size, 64)
+
+        sample = buf.sample_batch(16, rng, bridge=self.bridge, augment_120x=True)
+        self.assertEqual(sample["obs"].shape, (16, OBS_TOKENS, OBS_DIM))
+        np.testing.assert_allclose(sample["policy"].sum(axis=1), 1.0, atol=1e-5)
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "replay_buffer.npz"
+            buf.save_atomic(p)
+            self.assertTrue(p.is_file())
+            buf2 = ReplayBuffer(capacity=64)
+            self.assertTrue(buf2.load_if_exists(p))
+            self.assertEqual(buf2.size, buf.size)
+            self.assertEqual(buf2.cursor, buf.cursor)
+            np.testing.assert_array_equal(buf2.obs, buf.obs)
+            np.testing.assert_allclose(buf2.policy, buf.policy)
+
+    def test_07_static_py_compile_and_notebook_validation(self) -> None:
+        py_files = list(PYTHON_DIR.glob("*.py")) + [Path(__file__).resolve()]
+        for pf in py_files:
+            py_compile.compile(str(pf), doraise=True)
+
+        nb_path = ROOT_AZ / "colab_train.ipynb"
+        raw_text = nb_path.read_text(encoding="utf-8")
+        nb = json.loads(raw_text)
+        self.assertEqual(nb.get("nbformat"), 4)
+        self.assertGreaterEqual(nb.get("nbformat_minor", 0), 4)
+        self.assertIn("cells", nb)
+        code_cells = [c for c in nb["cells"] if c.get("cell_type") == "code"]
+        self.assertEqual(len(code_cells), 4)
+
+        # Check all code cells parse cleanly and have no personal local paths
+        self.assertNotIn("C:\\Users\\", raw_text)
+        self.assertNotIn("C:/Users/", raw_text)
+        for idx, cell in enumerate(code_cells):
+            src = "".join(cell["source"])
+            ast.parse(src, filename=f"colab_train.ipynb:cell_{idx}")
+
+    @unittest.skipUnless(HAS_TORCH, "PyTorch not installed in local environment")
+    def test_08_pytorch_model_and_smoke_loop(self) -> None:
+        import torch
+        from model import ModelConfig, SplendorHybridNet
+        from train import build_arg_parser, run_training
+
+        net = SplendorHybridNet(ModelConfig())
+        n_params = net.count_parameters()
+        self.assertGreater(n_params, 1_300_000)
+        self.assertLess(n_params, 1_900_000)
+
+        obs = torch.rand(4, OBS_TOKENS, OBS_DIM)
+        tm = torch.ones(4, OBS_TOKENS)
+        lm = torch.ones(4, ACTION_SIZE)
+        pol, val, sd, rt = net(obs, tm, lm)
+        self.assertEqual(pol.shape, (4, ACTION_SIZE))
+        self.assertEqual(val.shape, (4, 4))
+        self.assertEqual(sd.shape, (4, 4))
+        self.assertEqual(rt.shape, (4, 1))
+        (pol.sum() + val.sum() + sd.sum() + rt.sum()).backward()
+
+        with tempfile.TemporaryDirectory() as td:
+            args = build_arg_parser().parse_args(
+                ["--smoke-test", "--save-dir", td, "--profile", "cpu"]
+            )
+            run_training(args)
+            self.assertTrue((Path(td) / "checkpoints" / "latest.pt").is_file())
+            self.assertTrue((Path(td) / "exports" / "splendor_az_int8.bin").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

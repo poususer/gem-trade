@@ -116,6 +116,35 @@ pub unsafe extern "C" fn splendor_selfplay_collect_leaves(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn splendor_selfplay_collect_leaves_ex(
+    handle: *mut SelfPlayHandle,
+    out_obs: *mut f32,
+    out_token_mask: *mut f32,
+    out_legal_mask: *mut u8,
+    out_env_ids: *mut u32,
+    out_root_seats: *mut u8,
+    max_batch: usize,
+) -> usize {
+    if handle.is_null()
+        || out_obs.is_null()
+        || out_token_mask.is_null()
+        || out_legal_mask.is_null()
+        || out_env_ids.is_null()
+        || out_root_seats.is_null()
+        || max_batch == 0
+    {
+        return 0;
+    }
+    let mgr = &mut (*handle).0;
+    let obs = slice::from_raw_parts_mut(out_obs, max_batch * OBS_TOKENS * OBS_DIM);
+    let tm = slice::from_raw_parts_mut(out_token_mask, max_batch * OBS_TOKENS);
+    let lm = slice::from_raw_parts_mut(out_legal_mask, max_batch * ACTION_SIZE);
+    let env_ids = slice::from_raw_parts_mut(out_env_ids, max_batch);
+    let root_seats = slice::from_raw_parts_mut(out_root_seats, max_batch);
+    mgr.collect_leaves_ex(obs, tm, lm, env_ids, root_seats, max_batch)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn splendor_selfplay_apply_evals(
     handle: *mut SelfPlayHandle,
     policy_logits: *const f32,
@@ -225,6 +254,32 @@ pub unsafe extern "C" fn splendor_arena_collect_leaves(
     let tm = slice::from_raw_parts_mut(out_token_mask, max_batch * OBS_TOKENS);
     let lm = slice::from_raw_parts_mut(out_legal_mask, max_batch * ACTION_SIZE);
     mgr.collect_leaves(obs, tm, lm, max_batch)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn splendor_arena_collect_leaves_ex(
+    handle: *mut ArenaHandle,
+    out_obs: *mut f32,
+    out_token_mask: *mut f32,
+    out_legal_mask: *mut u8,
+    out_roles: *mut u8,
+    max_batch: usize,
+) -> usize {
+    if handle.is_null()
+        || out_obs.is_null()
+        || out_token_mask.is_null()
+        || out_legal_mask.is_null()
+        || out_roles.is_null()
+        || max_batch == 0
+    {
+        return 0;
+    }
+    let mgr = &mut (*handle).0;
+    let obs = slice::from_raw_parts_mut(out_obs, max_batch * OBS_TOKENS * OBS_DIM);
+    let tm = slice::from_raw_parts_mut(out_token_mask, max_batch * OBS_TOKENS);
+    let lm = slice::from_raw_parts_mut(out_legal_mask, max_batch * ACTION_SIZE);
+    let roles = slice::from_raw_parts_mut(out_roles, max_batch);
+    mgr.collect_leaves_ex(obs, tm, lm, roles, max_batch)
 }
 
 #[no_mangle]

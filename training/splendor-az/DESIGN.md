@@ -92,7 +92,7 @@ All values are normalized (roughly `[0, 1]` / `[-1, 1]`). **No `decks` contents 
 ### 5.2 Batched Self-Play (`SelfPlayHandle`)
 - `splendor_selfplay_create(cfg: *const SelfPlayConfig) -> *mut SelfPlayHandle`
 - `splendor_selfplay_free(handle: *mut SelfPlayHandle)`
-- `splendor_selfplay_collect_leaves(handle, out_obs, out_token_mask, out_legal_mask, max_batch) -> usize`
+- `splendor_selfplay_collect_leaves(handle, out_obs, out_token_mask, out_legal_mask, max_batch) -> usize` (and `_collect_leaves_ex` additionally writing `out_env_ids`, `out_root_seats` for PFSP routing)
   - Outputs: `out_obs[B, 34, 32]` (`f32`), `out_token_mask[B, 34]` (`f32`), `out_legal_mask[B, 72]` (`u8`).
 - `splendor_selfplay_apply_evals(handle, policy_logits, values, n_leaves) -> i32`
   - Inputs from Python GPU forward: `policy_logits[B, 72]` (`f32`), `values[B, 4]` (`f32`, win probabilities in **relative seat order `[self, +1, +2, +3]`**).
@@ -105,7 +105,7 @@ All values are normalized (roughly `[0, 1]` / `[-1, 1]`). **No `decks` contents 
 Seat kinds: `0 = ExternalModel`, `1 = BigCardRushBot`, `2 = HateDraftBot`, `3 = StrongRuleBot`, `4 = RandomBot`.
 - `splendor_arena_create(cfg: *const ArenaConfig) -> *mut ArenaHandle`
 - `splendor_arena_free(handle: *mut ArenaHandle)`
-- `splendor_arena_collect_leaves(handle, out_obs, out_token_mask, out_legal_mask, max_batch) -> usize`
+- `splendor_arena_collect_leaves(handle, out_obs, out_token_mask, out_legal_mask, max_batch) -> usize` (and `_collect_leaves_ex` additionally writing `out_roles` for multi-checkpoint arena matches)
 - `splendor_arena_apply_evals(handle, policy_logits, values, n_leaves) -> i32`
 - `splendor_arena_is_done(handle) -> u8`
 - `splendor_arena_get_summary(handle, out_summary: *mut ArenaSummary)`

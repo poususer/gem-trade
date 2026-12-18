@@ -167,6 +167,44 @@ impl SelfPlayManager {
         out_legal_mask: &mut [u8],
         max_batch: usize,
     ) -> usize {
+        self.collect_leaves_internal(
+            out_obs,
+            out_token_mask,
+            out_legal_mask,
+            None,
+            None,
+            max_batch,
+        )
+    }
+
+    pub fn collect_leaves_ex(
+        &mut self,
+        out_obs: &mut [f32],
+        out_token_mask: &mut [f32],
+        out_legal_mask: &mut [u8],
+        out_env_ids: &mut [u32],
+        out_root_seats: &mut [u8],
+        max_batch: usize,
+    ) -> usize {
+        self.collect_leaves_internal(
+            out_obs,
+            out_token_mask,
+            out_legal_mask,
+            Some(out_env_ids),
+            Some(out_root_seats),
+            max_batch,
+        )
+    }
+
+    fn collect_leaves_internal(
+        &mut self,
+        out_obs: &mut [f32],
+        out_token_mask: &mut [f32],
+        out_legal_mask: &mut [u8],
+        mut out_env_ids: Option<&mut [u32]>,
+        mut out_root_seats: Option<&mut [u8]>,
+        max_batch: usize,
+    ) -> usize {
         self.pending_eval_envs.clear();
         let n_envs = self.envs.len();
         let cap = max_batch.min(n_envs);
@@ -193,6 +231,12 @@ impl SelfPlayManager {
                             &mut out_token_mask[m_off..m_off + OBS_TOKENS],
                             &mut out_legal_mask[l_off..l_off + ACTION_SIZE],
                         );
+                        if let Some(ref mut ids) = out_env_ids {
+                            ids[count] = env_idx as u32;
+                        }
+                        if let Some(ref mut seats) = out_root_seats {
+                            seats[count] = slot.real_state.turn;
+                        }
                         slot.awaiting_leaf = true;
                         self.pending_eval_envs.push(env_idx);
                         count += 1;

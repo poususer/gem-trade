@@ -191,6 +191,34 @@ impl ArenaManager {
         out_legal_mask: &mut [u8],
         max_batch: usize,
     ) -> usize {
+        self.collect_leaves_internal(out_obs, out_token_mask, out_legal_mask, None, max_batch)
+    }
+
+    pub fn collect_leaves_ex(
+        &mut self,
+        out_obs: &mut [f32],
+        out_token_mask: &mut [f32],
+        out_legal_mask: &mut [u8],
+        out_roles: &mut [u8],
+        max_batch: usize,
+    ) -> usize {
+        self.collect_leaves_internal(
+            out_obs,
+            out_token_mask,
+            out_legal_mask,
+            Some(out_roles),
+            max_batch,
+        )
+    }
+
+    fn collect_leaves_internal(
+        &mut self,
+        out_obs: &mut [f32],
+        out_token_mask: &mut [f32],
+        out_legal_mask: &mut [u8],
+        mut out_roles: Option<&mut [u8]>,
+        max_batch: usize,
+    ) -> usize {
         self.pending_eval_slots.clear();
         let cap = max_batch.min(self.slots.len());
         let mut count = 0usize;
@@ -227,6 +255,9 @@ impl ArenaManager {
                             &mut out_token_mask[m_off..m_off + OBS_TOKENS],
                             &mut out_legal_mask[l_off..l_off + ACTION_SIZE],
                         );
+                        if let Some(ref mut roles) = out_roles {
+                            roles[count] = role as u8;
+                        }
                         self.pending_eval_slots.push(slot_idx);
                         count += 1;
                         break;
