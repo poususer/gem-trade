@@ -1,6 +1,6 @@
 import { LOCAL_AI_TIERS, localAiLabel } from "../server/local-ai-catalog.js";
 import type { ModelGroup } from "./model-search";
-import { colors, labels, standaloneBuild, type Action, type AiFault, type Card, type Game, type ModelChoice, type PlayerCount, type ReserveCard, type Seat, type WinRateAnalysis, type WinRateCandidate } from "./types";
+import { colors, labels, standaloneBuild, type Action, type AiFault, type Card, type FirstPlayerMode, type Game, type ModelChoice, type PlayerCount, type ReserveCard, type Seat, type WinRateAnalysis, type WinRateCandidate } from "./types";
 
 /**
  * 横竖双模牌桌共用的文案表与格式化函数。
@@ -215,7 +215,9 @@ export const TABLE_COPY = {
     inviteLink: "邀请链接",
     selectLink: "全选链接",
     you: "你",
-    seatTab: (name: string, score: number, own: boolean) => `${name}，声望 ${score}${own ? "，你的席位" : ""}`,
+    first: "先手",
+    seatTab: (name: string, score: number, own: boolean, first = false) =>
+      `${name}，声望 ${score}${first ? "，本局先手" : ""}${own ? "，你的席位" : ""}`,
     prestige: "声望",
     winner: "本局胜者",
     rankings: "最终排名",
@@ -268,6 +270,7 @@ export const TABLE_COPY = {
     title: "对局结算",
   },
   seatTray: {
+    firstBadge: "先手",
     inspectHint: "点击查看对手详情",
     inspectSelfHint: "点击查看我的发展牌与预留",
     fame: (score: number) => `声望 ${score}`,
@@ -586,18 +589,30 @@ export function formatSeatAriaSummary(params: {
   reserveCount: number;
   statusText?: string;
   isSelf?: boolean;
+  isFirst?: boolean;
 }): string {
+  const firstPart = params.isFirst ? "，本局先手" : "";
   const statusPart = params.statusText ? `，${params.statusText}` : "";
   const actionPart = `，${params.isSelf ? TABLE_COPY.seatTray.inspectSelfHint : TABLE_COPY.seatTray.inspectHint}`;
-  return `${params.name}，声望 ${params.score}，筹码 ${params.totalChips} 枚，已购 ${params.bought} 张，预留 ${params.reserveCount} 张${statusPart}${actionPart}`;
+  return `${params.name}，声望 ${params.score}，筹码 ${params.totalChips} 枚，已购 ${params.bought} 张，预留 ${params.reserveCount} 张${firstPart}${statusPart}${actionPart}`;
 }
 
-export function formatSeatTitle(name: string, statusText?: string, isSelf?: boolean): string {
+export function formatSeatTitle(name: string, statusText?: string, isSelf?: boolean, isFirst?: boolean): string {
+  const firstPart = isFirst ? ` · ${TABLE_COPY.seatTray.firstBadge}` : "";
   if (isSelf) {
-    return `${name}${statusText ? ` · ${statusText}` : ""} · ${TABLE_COPY.seatTray.inspectSelfHint}`;
+    return `${name}${firstPart}${statusText ? ` · ${statusText}` : ""} · ${TABLE_COPY.seatTray.inspectSelfHint}`;
   }
-  return `${name} · ${TABLE_COPY.seatTray.inspectHint}`;
+  return `${name}${firstPart} · ${TABLE_COPY.seatTray.inspectHint}`;
 }
+
+export const FIRST_PLAYER_MODE_OPTIONS: ReadonlyArray<{
+  readonly value: FirstPlayerMode;
+  readonly label: string;
+  readonly hint: string;
+}> = [
+  { value: "random", label: "随机先手", hint: "每局开局或再来一局时等概率抽取先手席位" },
+  { value: "seat", label: "按座位顺序", hint: "每局固定由第 1 席率先行动" },
+];
 
 export const PLAYER_COUNT_OPTIONS: readonly PlayerCount[] = [2, 3, 4];
 

@@ -1271,6 +1271,7 @@ defineExpose({
           :player="entry.player"
           :gem-images="gemImages"
           :is-self="entry.seat === room.me"
+          :is-first="entry.seat === (game.startingSeat ?? 0)"
           @inspect="(seat) => openSheet({ kind: 'compare', seat })"
           @interrupt="interruptSeat"
         />

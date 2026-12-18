@@ -122,11 +122,13 @@ function projectMove(move, viewerSeat, eventSeat) {
 function parseCreateGameArgs(rngOrOptions, maybeOptions) {
   let rng = Math.random;
   let rawPlayerCount = 4;
+  let rawStartingSeat;
   if (typeof rngOrOptions === "function") {
     rng = rngOrOptions;
     if (typeof maybeOptions === "number") rawPlayerCount = maybeOptions;
     else if (maybeOptions && typeof maybeOptions === "object") {
       if (maybeOptions.playerCount !== undefined) rawPlayerCount = maybeOptions.playerCount;
+      if (maybeOptions.startingSeat !== undefined) rawStartingSeat = maybeOptions.startingSeat;
       if (typeof maybeOptions.rng === "function") rng = maybeOptions.rng;
     }
   } else if (typeof rngOrOptions === "number") {
@@ -134,13 +136,26 @@ function parseCreateGameArgs(rngOrOptions, maybeOptions) {
     if (typeof maybeOptions === "function") rng = maybeOptions;
   } else if (rngOrOptions && typeof rngOrOptions === "object") {
     if (rngOrOptions.playerCount !== undefined) rawPlayerCount = rngOrOptions.playerCount;
+    if (rngOrOptions.startingSeat !== undefined) rawStartingSeat = rngOrOptions.startingSeat;
     if (typeof rngOrOptions.rng === "function") rng = rngOrOptions.rng;
   }
   const playerCount = Math.max(2, Math.min(4, Math.trunc(Number(rawPlayerCount) || 4)));
-  return { rng, playerCount };
+  let startingSeat = 0;
+  if (rawStartingSeat !== undefined) {
+    if (
+      typeof rawStartingSeat !== "number" ||
+      !Number.isInteger(rawStartingSeat) ||
+      rawStartingSeat < 0 ||
+      rawStartingSeat >= playerCount
+    ) {
+      throw new RangeError(`startingSeat 必须为 0..${playerCount - 1} 的整数，收到 ${rawStartingSeat}`);
+    }
+    startingSeat = rawStartingSeat;
+  }
+  return { rng, playerCount, startingSeat };
 }
 export function createGame(rngOrOptions = Math.random, maybeOptions) {
-  const { rng, playerCount } = parseCreateGameArgs(rngOrOptions, maybeOptions);
+  const { rng, playerCount, startingSeat } = parseCreateGameArgs(rngOrOptions, maybeOptions);
   const decks = buildDecks(rng);
   const gemCount = bankGemsByPlayers[playerCount];
   const goals = shuffle(
@@ -166,7 +181,8 @@ export function createGame(rngOrOptions = Math.random, maybeOptions) {
     market: decks.map((d) => d.splice(0, 4)),
     decks,
     goals,
-    turn: 0,
+    startingSeat,
+    turn: startingSeat,
     round: 1,
     phase: "act",
     done: false,
@@ -288,16 +304,20 @@ export function playAiAction(g, actionId) {
 
 function advance(g) {
   const playerCount = g.players.length;
+  const startingSeat = Number.isInteger(g.startingSeat)
+    ? ((g.startingSeat % playerCount) + playerCount) % playerCount
+    : 0;
+  const nextTurn = (g.turn + 1) % playerCount;
   if (
-    g.turn === playerCount - 1 &&
+    nextTurn === startingSeat &&
     (g.players.some((p) => p.score >= 15) || g.passes >= playerCount)
   ) {
     g.winners = settleWinners(g);
     g.done = true;
   }
   if (!g.done) {
-    g.turn = (g.turn + 1) % playerCount;
-    if (g.turn === 0) g.round++;
+    g.turn = nextTurn;
+    if (g.turn === startingSeat) g.round++;
   }
   g.phase = "act";
 }
@@ -480,8 +500,13 @@ export function view(g, seat, sinceSeq = -1) {
   const visibleTransitions = sinceSeq >= 0
     ? transitions.filter((event) => event.seq > sinceSeq)
     : transitions;
+  const playerCount = g.players.length;
+  const startingSeat = Number.isInteger(g.startingSeat)
+    ? ((g.startingSeat % playerCount) + playerCount) % playerCount
+    : 0;
   return {
     ...rest,
+    startingSeat,
     decks: decks.map((d) => d.length),
     transitions: visibleTransitions.map((event) => ({
       ...event,

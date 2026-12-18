@@ -5,11 +5,12 @@ import AlphaZeroNotice from "./AlphaZeroNotice.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import {
   ALPHAZERO_ANALYSIS_LABEL,
+  FIRST_PLAYER_MODE_OPTIONS,
   LOCAL_AI_GROUP,
   PLAYER_COUNT_OPTIONS,
   formatPlayerCountRuleHint,
 } from "./table-copy";
-import { standaloneBuild, type ExternalProvider, type ModelProvider, type PlayerCount, type Room, type Seat, type SeatStrategyMessage } from "./types";
+import { standaloneBuild, type ExternalProvider, type FirstPlayerMode, type ModelProvider, type PlayerCount, type Room, type Seat, type SeatStrategyMessage } from "./types";
 import "./lobby-redesign.css";
 
 const props = withDefaults(defineProps<{
@@ -49,12 +50,19 @@ const canEdit = computed(
 );
 const seatTotal = computed(() => props.room.seats.length || 4);
 const ruleHint = computed(() => formatPlayerCountRuleHint(seatTotal.value));
+const firstPlayerMode = computed<FirstPlayerMode>(() =>
+  props.room.firstPlayerMode === "seat" ? "seat" : "random",
+);
 const winrateActive = computed(() =>
   props.standalone ? props.winrateEnabled : props.room.allowWinRateAnalysis === true,
 );
 function setPlayerCount(count: PlayerCount) {
   if (!canEdit.value || count === seatTotal.value) return;
   emit("send", { type: "set_player_count", playerCount: count });
+}
+function setFirstPlayerMode(mode: FirstPlayerMode) {
+  if (!canEdit.value || mode === firstPlayerMode.value) return;
+  emit("send", { type: "set_first_player_mode", mode });
 }
 function toggleWinrateAnalysis() {
   if (!canEdit.value) return;
@@ -326,7 +334,7 @@ function commitRename(seatIndex: number) {
         </template>
       </div>
 
-      <div class="splendor-room-config" role="group" aria-label="对局人数与局势评估设置">
+      <div class="splendor-room-config" role="group" aria-label="对局人数、先手顺序与局势评估设置">
         <div class="splendor-room-config-group">
           <span class="splendor-control-label">对局人数</span>
           <div class="splendor-engine-toggle splendor-player-count" role="group" aria-label="选择对局人数">
@@ -343,6 +351,24 @@ function commitRename(seatIndex: number) {
             </button>
           </div>
           <span class="splendor-rule-hint">{{ ruleHint }}</span>
+        </div>
+
+        <div class="splendor-room-config-group">
+          <span class="splendor-control-label">先手顺序</span>
+          <div class="splendor-engine-toggle splendor-first-player" role="group" aria-label="选择先手顺序">
+            <button
+              v-for="option in FIRST_PLAYER_MODE_OPTIONS"
+              :key="option.value"
+              type="button"
+              :class="{ active: firstPlayerMode === option.value }"
+              :aria-pressed="firstPlayerMode === option.value"
+              :title="option.hint"
+              :disabled="!canEdit"
+              @click="setFirstPlayerMode(option.value)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
         </div>
 
         <div class="splendor-room-config-group">

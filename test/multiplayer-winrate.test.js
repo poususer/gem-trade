@@ -153,11 +153,12 @@ test("联机 2/3/4 人扩缩容契约：默认4人兼容、非法拒绝、尾部
   assert.equal(badCreate.joined.event, "error");
   assert.equal(badCreate.joined.message, "仅支持 2 至 4 人对局");
 
-  // Default create is 4 seats, allowWinRateAnalysis=false, compact carries both fields
+  // Default create is 4 seats, allowWinRateAnalysis=false, firstPlayerMode="random", compact carries fields
   const host = await connect(t, { type: "create", name: "房主", compact: true });
   const initial = await host.state(() => true);
   assert.equal(initial.playerCount, 4);
   assert.equal(initial.seats.length, 4);
+  assert.equal(initial.firstPlayerMode, "random");
   assert.equal(initial.allowWinRateAnalysis, false);
 
   // Guest joins seat 1
@@ -242,7 +243,7 @@ test("联机 2/3/4 人扩缩容契约：默认4人兼容、非法拒绝、尾部
 });
 
 test("联机胜率分析权限门禁、单播隐私隔离、指定动作浅评、单席单飞取消与让位 AI", async (t) => {
-  const host = await connect(t, { type: "create", name: "房主", playerCount: 3 });
+  const host = await connect(t, { type: "create", name: "房主", playerCount: 3, firstPlayerMode: "seat" });
   const guest = await connect(t, { type: "join", code: host.code, name: "访客" });
   await host.command({ type: "assign_seat_ai", seatIndex: 2, provider: "ollama", model: "slow-gate" },
     (f) => f.seats?.[2]?.kind === "ai");
@@ -501,6 +502,7 @@ test("单机版 2/3 人局、尾部真人缩容保护、热座盲留隐私胜率
   assert.equal(sendExpectError({ type: "start_game" }), "2 个席位全部入座后才能开局");
 
   // 2-player hotseat blind-reserve + winrate privacy & single-flight cancellation
+  send({ type: "set_first_player_mode", mode: "seat" });
   send({ type: "add_local_human", seatIndex: 1, name: "同桌乙" });
   const g2 = send({ type: "start_game" });
   assert.equal(g2.playerCount, 2);

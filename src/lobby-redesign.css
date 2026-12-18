@@ -956,7 +956,8 @@ body:has(.splendor-lobby) {
   min-width: 0;
 }
 
-.splendor-player-count > button {
+.splendor-player-count > button,
+.splendor-first-player > button {
   min-height: 26px;
   padding: 2px 11px;
   font-size: 0.72rem;

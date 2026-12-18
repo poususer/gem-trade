@@ -1,5 +1,5 @@
 import http from "node:http";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
@@ -88,6 +88,17 @@ function assertPlayerCount(value) {
     throw Error("仅支持 2 至 4 人对局");
   }
   return value;
+}
+
+function assertFirstPlayerMode(value) {
+  if (value !== "random" && value !== "seat") {
+    throw Error("先手方式仅支持随机先手或按座位顺序");
+  }
+  return value;
+}
+
+function pickStartingSeat(r) {
+  return r.firstPlayerMode === "seat" ? 0 : randomInt(r.seats.length);
 }
 
 function cancelWsWinrate(r, ws, requestId) {
@@ -537,7 +548,7 @@ function syncHostViewSeat(r) {
 function openGame(r) {
   invalidateWinrate(r);
   r.localOwner = localOwner(r);
-  r.game = createGame({ playerCount: r.seats.length });
+  r.game = createGame({ playerCount: r.seats.length, startingSeat: pickStartingSeat(r) });
   r.aiThoughts = r.seats.map(() => []);
   r.plans = r.seats.map(() => ({ plan: "", private: false }));
   r.hostViewSeat = r.localOwner;
@@ -584,6 +595,7 @@ function broadcast(r, onlySeat) {
         localSeats: myLocalSeats,
         host: r.host,
         playerCount: r.seats.length,
+        firstPlayerMode: r.firstPlayerMode === "seat" ? "seat" : "random",
         allowWinRateAnalysis: Boolean(r.allowWinRateAnalysis),
         busy: Boolean(r.inference),
         hostTransfer: r.hostTransfer,
@@ -626,6 +638,7 @@ function broadcast(r, onlySeat) {
       localSeats: myLocalSeats,
       host: r.host,
       playerCount: r.seats.length,
+      firstPlayerMode: r.firstPlayerMode === "seat" ? "seat" : "random",
       allowWinRateAnalysis: Boolean(r.allowWinRateAnalysis),
       busy: Boolean(r.inference),
       hostTransfer: r.hostTransfer,
@@ -1078,7 +1091,7 @@ const lobbyCommands = new Set([
   "assign_seat_ai", "add_rule_ai", "add_model_ai", "clear_seat_ai", "fill_empty_seats_ai",
   "add_local_human", "clear_local_human", "rename_local_human",
   "set_human_offline_policy", "set_seat_strategy", "set_seat_blocking",
-  "set_player_count", "set_winrate_analysis",
+  "set_player_count", "set_first_player_mode", "set_winrate_analysis",
   "start_game", "restart_game", "end_game", "quick_start_rule_ai",
 ]);
 
@@ -1223,6 +1236,9 @@ function lobbyCommand(r, i, m) {
       }
       break;
     }
+    case "set_first_player_mode":
+      r.firstPlayerMode = assertFirstPlayerMode(m.mode);
+      break;
     case "set_winrate_analysis":
       if (typeof m.enabled !== "boolean") throw Error("参数无效");
       r.allowWinRateAnalysis = m.enabled;
@@ -1283,6 +1299,7 @@ sockets.on("connection", (ws, req) => {
         let room, i;
         if (m.type === "create") {
           const playerCount = m.playerCount === undefined ? 4 : assertPlayerCount(m.playerCount);
+          const firstPlayerMode = m.firstPlayerMode === undefined ? "random" : assertFirstPlayerMode(m.firstPlayerMode);
           if (m.allowWinRateAnalysis !== undefined && typeof m.allowWinRateAnalysis !== "boolean") {
             throw Error("参数无效");
           }
@@ -1294,6 +1311,7 @@ sockets.on("connection", (ws, req) => {
             hostTransfer: null,
             hostNotice: "",
             hostGraceExpired: false,
+            firstPlayerMode,
             allowWinRateAnalysis: m.allowWinRateAnalysis === true,
             aiFault: null,
             inference: null,

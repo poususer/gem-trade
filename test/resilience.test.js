@@ -166,7 +166,7 @@ async function connect(t, frame) {
   };
 }
 
-const create = (t) => connect(t, { type: "create", name: "房主" });
+const create = (t) => connect(t, { type: "create", name: "房主", firstPlayerMode: "seat" });
 const joinRoom = (t, room, name = "客人") => connect(t, { type: "join", code: room.code, name });
 const resume = (t, player) => connect(t, { type: "resume", code: player.code, token: player.joined.token });
 const assign = (host, seatIndex, provider = "builtin", model = "rule-bot") =>
@@ -189,7 +189,7 @@ const rescue = (frame, mode, extra = {}) => ({
 const error = (frame) => frame.event === "error";
 
 test("同屏换手刷新精简房态中的私密牌面和参谋记录，房主仍能打断与重开", async (context) => {
-  const host = await connect(context, { type: "create", name: "甲", compact: true });
+  const host = await connect(context, { type: "create", name: "甲", compact: true, firstPlayerMode: "seat" });
   const add = { type: "add_local_human", seatIndex: 1 };
   const joined = await host.command(add, frame => frame.seats?.[1].local);
   assert.deepEqual(joined.localSeats, [0, 1]);

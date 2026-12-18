@@ -82,6 +82,7 @@ export interface Game {
   market: (Card | null)[][];
   bank: number[];
   decks: number[];
+  startingSeat?: number;
   turn: number;
   round: number;
   seq: number;
@@ -218,6 +219,7 @@ export interface AiFault extends ModelChoice {
   retrying: boolean;
 }
 export type PlayerCount = 2 | 3 | 4;
+export type FirstPlayerMode = "random" | "seat";
 
 export interface WinRateCandidate {
   actionId: string;
@@ -260,6 +262,7 @@ export interface Room {
   me: number;
   localSeats?: number[];
   playerCount: PlayerCount;
+  firstPlayerMode?: FirstPlayerMode;
   allowWinRateAnalysis: boolean;
   busy: boolean;
   hostTransfer: { pending: boolean; deadlineAt: number; fromSeat: number } | null;

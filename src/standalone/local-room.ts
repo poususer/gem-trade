@@ -24,6 +24,7 @@ import type {
   AiFault,
   AiThought,
   AiThoughtDelta,
+  FirstPlayerMode,
   ModelChoice,
   PlayerCount,
   Room,
@@ -139,6 +140,7 @@ export function createLocalRoomSession(
   ];
 
   let disposed = false;
+  let firstPlayerMode: FirstPlayerMode = "random";
   let game: ReturnType<typeof createGame> | null = null;
   let aiThoughts: InternalThought[][] = [];
   let plans: Array<{ plan: string; private: boolean }> = [];
@@ -173,6 +175,17 @@ export function createLocalRoomSession(
       throw Error("仅支持 2 至 4 人对局");
     }
     return value;
+  }
+
+  function assertFirstPlayerMode(value: unknown): FirstPlayerMode {
+    if (value !== "random" && value !== "seat") {
+      throw Error("先手方式仅支持随机先手或按座位顺序");
+    }
+    return value;
+  }
+
+  function pickStartingSeat(): number {
+    return firstPlayerMode === "seat" ? 0 : Math.floor(Math.random() * seats.length);
   }
 
   function cancelWinrate(requestId?: string) {
@@ -473,6 +486,7 @@ export function createLocalRoomSession(
       localSeats: localSeats(),
       host: 0,
       playerCount: seats.length as PlayerCount,
+      firstPlayerMode,
       allowWinRateAnalysis: true,
       busy: Boolean(inference),
       hostTransfer: null,
@@ -498,7 +512,7 @@ export function createLocalRoomSession(
     for (const seat of seats) {
       if (seat.kind === "ai" && seat.profile) resolveModel(seat.profile.provider, seat.profile.model);
     }
-    game = createGame(Math.random, { playerCount: seats.length });
+    game = createGame(Math.random, { playerCount: seats.length, startingSeat: pickStartingSeat() });
     aiThoughts = seats.map(() => []);
     plans = seats.map(() => ({ plan: "", private: false }));
     hostViewSeat = 0;
@@ -693,6 +707,12 @@ export function createLocalRoomSession(
     }
     if (type === "cancel_winrate") {
       cancelWinrate(typeof m.requestId === "string" ? m.requestId : undefined);
+      return;
+    }
+    if (type === "set_first_player_mode") {
+      if (game) throw Error("房间已开局");
+      firstPlayerMode = assertFirstPlayerMode(m.mode);
+      broadcast();
       return;
     }
     if (type === "set_winrate_analysis") {

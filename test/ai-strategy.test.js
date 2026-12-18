@@ -250,7 +250,7 @@ test("WebSocket 同步每席策略与开关，校验权限并把配置交给模�
   const guest = await connect(t, url.ws);
   const isState = (frame) => frame.event === "state";
   const isError = (frame) => frame.event === "error";
-  const initial = await host.next(isState, { type: "create" });
+  const initial = await host.next(isState, { type: "create", firstPlayerMode: "seat" });
   assert.deepEqual(initial.strategies, STRATEGIES);
   await guest.next(isState, { type: "join", code: initial.code });
   const rule = await host.next((frame) => frame.seats?.[2].kind === "ai", { type: "add_rule_ai", seatIndex: 2 });

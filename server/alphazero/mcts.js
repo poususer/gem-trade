@@ -119,6 +119,7 @@ export function cloneSimState(sim) {
       noble: slot.noble,
       ownerSeat: slot.ownerSeat,
     })),
+    startingSeat: sim.startingSeat ?? 0,
     turn: sim.turn,
     round: sim.round,
     ply: sim.ply,
@@ -298,16 +299,20 @@ function settleWinners(sim) {
 
 function advanceSim(sim) {
   const playerCount = sim.players.length;
+  const startingSeat = Number.isInteger(sim.startingSeat)
+    ? ((sim.startingSeat % playerCount) + playerCount) % playerCount
+    : 0;
+  const nextTurn = (sim.turn + 1) % playerCount;
   if (
-    sim.turn === playerCount - 1 &&
+    nextTurn === startingSeat &&
     (sim.players.some((p) => p.score >= 15) || sim.passes >= playerCount)
   ) {
     sim.winners = settleWinners(sim);
     sim.done = true;
   }
   if (!sim.done) {
-    sim.turn = (sim.turn + 1) % playerCount;
-    if (sim.turn === 0) sim.round++;
+    sim.turn = nextTurn;
+    if (sim.turn === startingSeat) sim.round++;
     sim.ply = (sim.ply ?? 0) + 1;
   }
   sim.phase = "act";
@@ -492,7 +497,12 @@ function toWinRate(qVal) {
 }
 
 function findImmediateSoloWinBuy(rootState, rootLegal) {
-  if (rootState.phase !== "act" || rootState.turn !== rootState.players.length - 1) {
+  const playerCount = rootState.players.length;
+  const startingSeat = Number.isInteger(rootState.startingSeat)
+    ? ((rootState.startingSeat % playerCount) + playerCount) % playerCount
+    : 0;
+  const isLastSeatOfRound = (rootState.turn + 1) % playerCount === startingSeat;
+  if (rootState.phase !== "act" || !isLastSeatOfRound) {
     return null;
   }
   const seat = rootState.turn;

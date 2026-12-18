@@ -19,6 +19,7 @@ function setup(context) {
     assert.notEqual(events.at(-1).event, "error", events.at(-1).message);
     return latest();
   };
+  send({ type: "set_first_player_mode", mode: "seat" });
   return { send, latest, events };
 }
 
