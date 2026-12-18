@@ -5,8 +5,9 @@ use splendor_az::bots::BotKind;
 use splendor_az::catalog::{CARD_CATALOG, NOBLE_CATALOG, TOTAL_CARDS, TOTAL_NOBLES};
 use splendor_az::encode::encode_state;
 use splendor_az::ffi::*;
+use splendor_az::mcts::{MctsParams, MctsSearch, SearchStep};
 use splendor_az::rng::Rng;
-use splendor_az::rules::{GameState, Phase};
+use splendor_az::rules::{GameState, Phase, SAFETY_MAX_ROUNDS};
 use splendor_az::selfplay::{SampleMeta, SelfPlayConfig, SelfPlayManager, SelfPlayStats};
 use splendor_az::symmetry::{
     permute_legal_mask, permute_obs_in_place, ACTION_PERM_120, ACTION_SIZE, NUM_PERMS, OBS_DIM,
@@ -39,6 +40,73 @@ fn test_official_catalog_90_cards_and_10_nobles() {
             assert_eq!(sum, 9);
         }
     }
+
+    // Regression: Tier 0 must NOT contain any erroneous 2-1-1 card (sum=4, 3 nonzero colors);
+    // instead it must contain the 5 official 2-2-1 cards (sum=5, sorted [2,2,1,0,0]).
+    let bad_211_count = CARD_CATALOG
+        .iter()
+        .filter(|c| {
+            c.tier == 0
+                && c.cost.iter().sum::<u8>() == 4
+                && c.cost.iter().filter(|&&x| x > 0).count() == 3
+        })
+        .count();
+    assert_eq!(bad_211_count, 0, "Tier 0 must not contain erroneous 2-1-1 cards");
+
+    let good_221_count = CARD_CATALOG
+        .iter()
+        .filter(|c| {
+            if c.tier != 0 {
+                return false;
+            }
+            let mut sorted = c.cost;
+            sorted.sort_unstable_by(|a, b| b.cmp(a));
+            sorted == [2, 2, 1, 0, 0] && c.points == 0
+        })
+        .count();
+    assert_eq!(good_221_count, 5, "Tier 0 must contain exactly 5 official 2-2-1 cards");
+
+    // Verify 90/90 cards and 10/10 nobles match Space Cowboys official physical card set
+    // Color order: [0=Red, 1=Blue, 2=Green, 3=White, 4=Black/Purple]
+    let mut official_cards: Vec<(u8, u8, u8, [u8; 5])> = vec![
+        // Tier 0 (40)
+        (0, 0, 0, [0, 0, 0, 3, 0]), (0, 1, 0, [0, 0, 0, 0, 3]), (0, 2, 0, [3, 0, 0, 0, 0]), (0, 3, 0, [0, 3, 0, 0, 0]), (0, 4, 0, [0, 0, 3, 0, 0]),
+        (0, 0, 0, [0, 2, 1, 0, 0]), (0, 1, 0, [0, 0, 0, 1, 2]), (0, 2, 0, [0, 1, 0, 2, 0]), (0, 3, 0, [2, 0, 0, 0, 1]), (0, 4, 0, [1, 0, 2, 0, 0]),
+        (0, 0, 0, [2, 0, 0, 2, 0]), (0, 1, 0, [0, 0, 2, 0, 2]), (0, 2, 0, [2, 2, 0, 0, 0]), (0, 3, 0, [0, 2, 0, 0, 2]), (0, 4, 0, [0, 0, 2, 2, 0]),
+        (0, 0, 0, [0, 0, 1, 2, 2]), (0, 1, 0, [2, 0, 2, 1, 0]), (0, 2, 0, [2, 1, 0, 0, 2]), (0, 3, 0, [0, 2, 2, 0, 1]), (0, 4, 0, [1, 2, 0, 2, 0]),
+        (0, 0, 0, [1, 0, 0, 1, 3]), (0, 1, 0, [1, 1, 3, 0, 0]), (0, 2, 0, [0, 3, 1, 1, 0]), (0, 3, 0, [0, 1, 0, 3, 1]), (0, 4, 0, [3, 0, 1, 0, 1]),
+        (0, 0, 0, [0, 1, 1, 1, 1]), (0, 1, 0, [1, 0, 1, 1, 1]), (0, 2, 0, [1, 1, 0, 1, 1]), (0, 3, 0, [1, 1, 1, 0, 1]), (0, 4, 0, [1, 1, 1, 1, 0]),
+        (0, 0, 0, [0, 1, 1, 2, 1]), (0, 1, 0, [2, 0, 1, 1, 1]), (0, 2, 0, [1, 1, 0, 1, 2]), (0, 3, 0, [1, 1, 2, 0, 1]), (0, 4, 0, [1, 2, 1, 1, 0]),
+        (0, 0, 1, [0, 0, 0, 4, 0]), (0, 1, 1, [4, 0, 0, 0, 0]), (0, 2, 1, [0, 0, 0, 0, 4]), (0, 3, 1, [0, 0, 4, 0, 0]), (0, 4, 1, [0, 4, 0, 0, 0]),
+        // Tier 1 (30)
+        (1, 0, 1, [2, 0, 0, 2, 3]), (1, 1, 1, [3, 2, 2, 0, 0]), (1, 2, 1, [0, 3, 0, 2, 2]), (1, 3, 1, [2, 0, 3, 0, 2]), (1, 4, 1, [0, 2, 2, 3, 0]),
+        (1, 0, 1, [2, 3, 0, 0, 3]), (1, 1, 1, [0, 2, 3, 0, 3]), (1, 2, 1, [3, 0, 2, 3, 0]), (1, 3, 1, [3, 3, 0, 2, 0]), (1, 4, 1, [0, 0, 3, 3, 2]),
+        (1, 0, 2, [0, 0, 0, 0, 5]), (1, 1, 2, [0, 5, 0, 0, 0]), (1, 2, 2, [0, 0, 5, 0, 0]), (1, 3, 2, [5, 0, 0, 0, 0]), (1, 4, 2, [0, 0, 0, 5, 0]),
+        (1, 0, 2, [0, 0, 0, 3, 5]), (1, 1, 2, [0, 3, 0, 5, 0]), (1, 2, 2, [0, 5, 3, 0, 0]), (1, 3, 2, [5, 0, 0, 0, 3]), (1, 4, 2, [3, 0, 5, 0, 0]),
+        (1, 0, 2, [0, 4, 2, 1, 0]), (1, 1, 2, [1, 0, 0, 2, 4]), (1, 2, 2, [0, 2, 0, 4, 1]), (1, 3, 2, [4, 0, 1, 0, 2]), (1, 4, 2, [2, 1, 4, 0, 0]),
+        (1, 0, 3, [6, 0, 0, 0, 0]), (1, 1, 3, [0, 6, 0, 0, 0]), (1, 2, 3, [0, 0, 6, 0, 0]), (1, 3, 3, [0, 0, 0, 6, 0]), (1, 4, 3, [0, 0, 0, 0, 6]),
+        // Tier 2 (20)
+        (2, 0, 3, [0, 5, 3, 3, 3]), (2, 1, 3, [3, 0, 3, 3, 5]), (2, 2, 3, [3, 3, 0, 5, 3]), (2, 3, 3, [5, 3, 3, 0, 3]), (2, 4, 3, [3, 3, 5, 3, 0]),
+        (2, 0, 4, [0, 0, 7, 0, 0]), (2, 1, 4, [0, 0, 0, 7, 0]), (2, 2, 4, [0, 7, 0, 0, 0]), (2, 3, 4, [0, 0, 0, 0, 7]), (2, 4, 4, [7, 0, 0, 0, 0]),
+        (2, 0, 4, [3, 3, 6, 0, 0]), (2, 1, 4, [0, 3, 0, 6, 3]), (2, 2, 4, [0, 6, 3, 3, 0]), (2, 3, 4, [3, 0, 0, 3, 6]), (2, 4, 4, [6, 0, 3, 0, 3]),
+        (2, 0, 5, [3, 0, 7, 0, 0]), (2, 1, 5, [0, 3, 0, 7, 0]), (2, 2, 5, [0, 7, 3, 0, 0]), (2, 3, 5, [0, 0, 0, 3, 7]), (2, 4, 5, [7, 0, 0, 0, 3]),
+    ];
+    let mut actual_cards: Vec<(u8, u8, u8, [u8; 5])> = CARD_CATALOG
+        .iter()
+        .map(|c| (c.tier, c.bonus, c.points, c.cost))
+        .collect();
+    official_cards.sort();
+    actual_cards.sort();
+    assert_eq!(actual_cards, official_cards, "90-card catalog does not match Space Cowboys official deck");
+
+    let mut official_nobles: Vec<[u8; 5]> = vec![
+        [4, 0, 4, 0, 0], [4, 0, 0, 0, 4], [0, 4, 4, 0, 0], [0, 0, 0, 4, 4], [0, 4, 0, 4, 0],
+        [3, 0, 0, 3, 3], [0, 3, 3, 3, 0], [3, 0, 3, 0, 3], [3, 3, 3, 0, 0], [0, 3, 0, 3, 3],
+    ];
+    let mut actual_nobles: Vec<[u8; 5]> = NOBLE_CATALOG.iter().map(|n| n.cost).collect();
+    official_nobles.sort();
+    actual_nobles.sort();
+    assert_eq!(actual_nobles, official_nobles, "10-noble catalog does not match Space Cowboys official nobles");
 
     // Verify 2p, 3p, 4p initial setup
     let mut rng = Rng::from_seed(777);
@@ -553,4 +621,137 @@ fn test_c_abi_and_arena_external_model_calib() {
         assert_eq!(rc, 0);
         assert_eq!(bench_sum.games_completed, 20);
     }
+}
+
+#[test]
+fn test_safety_max_rounds_equal_turns() {
+    let mut rng = Rng::from_seed(13579);
+    for pc in [2u8, 3, 4] {
+        let mut st = GameState::new(pc, &mut rng);
+        st.round = SAFETY_MAX_ROUNDS - 1;
+        let mut seat_actions = vec![0usize; pc as usize];
+
+        // Step cleanly across round 199 and round 200 using non-ending Take1 actions
+        // (keeping chips <= 10 and bank[0] replenished so nobody passes or reaches 15 pts).
+        while !st.done {
+            let seat = st.turn as usize;
+            st.bank[0] = 4;
+            st.players[seat].chips = [0; 6];
+            seat_actions[seat] += 1;
+            st.step(30); // Take1(Red)
+            if st.round == SAFETY_MAX_ROUNDS && seat < (pc as usize - 1) {
+                assert!(
+                    !st.done,
+                    "pc={pc} truncated prematurely at seat {seat} before completing round {}",
+                    SAFETY_MAX_ROUNDS
+                );
+            }
+        }
+
+        assert_eq!(st.round, SAFETY_MAX_ROUNDS);
+        assert_eq!(st.turn, pc - 1);
+        for s in 0..(pc as usize) {
+            assert_eq!(
+                seat_actions[s], 2,
+                "pc={pc} seat {s} action count mismatch: {:?}",
+                seat_actions
+            );
+        }
+    }
+}
+
+#[test]
+fn test_pass_still_checks_and_claims_nobles() {
+    let mut rng = Rng::from_seed(24680);
+
+    // Case 1: 1 eligible noble when passing -> auto-claimed at end of Pass turn
+    let mut st = GameState::new(2, &mut rng);
+    st.bank = [0; 6];
+    for t in 0..3 {
+        st.decks[t].len = 0;
+        for s in 0..4 {
+            st.market[t][s] = None;
+        }
+    }
+    st.nobles[0].cost = [2, 0, 0, 0, 0];
+    st.nobles[0].claimed_by = -1;
+    for ni in 1..(st.noble_count as usize) {
+        st.nobles[ni].cost = [9, 9, 9, 9, 9];
+    }
+    st.players[0].bonus = [2, 0, 0, 0, 0];
+
+    let mut mask = [0u8; ACTION_SIZE];
+    let cnt = st.legal_mask(&mut mask);
+    assert_eq!(cnt, 1);
+    assert_eq!(mask[71], 1);
+
+    let outcome = st.step(71);
+    assert!(outcome.claimed_noble, "Pass must check and claim eligible noble");
+    assert_eq!(st.nobles[0].claimed_by, 0);
+    assert_eq!(st.players[0].score, 3);
+    assert_eq!(st.players[0].honors_count, 1);
+    assert_eq!(st.passes, 1);
+    assert_eq!(st.turn, 1);
+    assert_eq!(st.phase, Phase::Act);
+
+    // Case 2: 2 eligible nobles when passing -> enters Phase::Goal on same seat
+    let mut st2 = GameState::new(2, &mut rng);
+    st2.bank = [0; 6];
+    for t in 0..3 {
+        st2.decks[t].len = 0;
+        for s in 0..4 {
+            st2.market[t][s] = None;
+        }
+    }
+    st2.nobles[0].cost = [2, 0, 0, 0, 0];
+    st2.nobles[1].cost = [2, 0, 0, 0, 0];
+    for ni in 2..(st2.noble_count as usize) {
+        st2.nobles[ni].cost = [9, 9, 9, 9, 9];
+    }
+    st2.players[0].bonus = [2, 0, 0, 0, 0];
+
+    let outcome2 = st2.step(71);
+    assert!(!outcome2.claimed_noble);
+    assert_eq!(st2.phase, Phase::Goal);
+    assert_eq!(st2.turn, 0);
+    assert_eq!(st2.passes, 1);
+    let outcome_goal = st2.step(67);
+    assert!(outcome_goal.claimed_noble);
+    assert_eq!(st2.nobles[1].claimed_by, 0);
+    assert_eq!(st2.players[0].score, 3);
+    assert_eq!(st2.turn, 1);
+    assert_eq!(st2.phase, Phase::Act);
+}
+
+#[test]
+fn test_single_legal_action_mcts_root_evaluated_flag() {
+    let mut rng = Rng::from_seed(54321);
+    let mut st = GameState::new(2, &mut rng);
+    st.phase = Phase::Return;
+    st.turn = 0;
+    st.players[0].chips = [11, 0, 0, 0, 0, 0];
+
+    let params = MctsParams {
+        num_sims: 8,
+        max_considered: 4,
+        c_visit: 50.0,
+        c_scale: 1.0,
+        gumbel_scale: 0.0,
+    };
+    let mut mcts = MctsSearch::new();
+    mcts.reset(st, params);
+    assert_eq!(mcts.step_if_ready(), SearchStep::Done(60));
+    assert!(!mcts.was_root_evaluated());
+
+    // Multi-action root evaluates root via NN and sets was_root_evaluated() = true
+    let st_multi = GameState::new(2, &mut rng);
+    mcts.reset(st_multi, params);
+    assert_eq!(mcts.step_if_ready(), SearchStep::NeedLeaf);
+    let mut mask = [0u8; ACTION_SIZE];
+    st_multi.legal_mask(&mut mask);
+    let logits: Vec<f32> = mask.iter().map(|&m| if m == 1 { 0.0 } else { -1e9 }).collect();
+    let vals = [0.7f32, 0.3, 0.0, 0.0];
+    let _ = mcts.apply_eval(&logits, &vals, &mut rng);
+    assert!(mcts.was_root_evaluated());
+    assert!((mcts.root_value_rel()[0] - 0.7).abs() < 1e-6);
 }

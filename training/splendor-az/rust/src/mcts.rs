@@ -153,6 +153,11 @@ impl MctsSearch {
     }
 
     #[inline]
+    pub fn was_root_evaluated(&self) -> bool {
+        self.nodes.first().map_or(false, |n| n.expanded)
+    }
+
+    #[inline]
     pub fn root_value_rel(&self) -> [f32; 4] {
         let root = &self.nodes[0];
         let turn = root.state.turn as usize;

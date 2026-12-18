@@ -446,11 +446,9 @@ impl GameState {
         } else if action == 71 {
             // Pass
             self.passes += 1;
-            self.advance_turn();
-            return outcome;
         }
 
-        if self.phase == Phase::Act {
+        if self.phase == Phase::Act && action != 71 {
             self.passes = 0;
         }
 
@@ -547,8 +545,8 @@ impl GameState {
 
     fn advance_turn(&mut self) {
         let n = self.player_count;
-        if (self.turn == n - 1 && (self.endgame_triggered || self.passes >= n))
-            || self.round >= SAFETY_MAX_ROUNDS
+        if self.turn == n - 1
+            && (self.endgame_triggered || self.passes >= n || self.round >= SAFETY_MAX_ROUNDS)
         {
             self.settle_winners();
             self.done = true;

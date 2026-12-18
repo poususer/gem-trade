@@ -1,5 +1,6 @@
-//! Official 90-card Splendor deck and 10 nobles catalog.
-//! Matches `server/game.js` and `server/alphazero/encode.js` 100%.
+//! Official 90-card Space Cowboys Splendor deck and 10 nobles catalog.
+//! Color indices: [0=Red, 1=Blue, 2=Green, 3=White, 4=Black/Purple].
+//! Matches `SplendorLogic.py` and `server/game.js` 100%.
 
 pub const NUM_COLORS: usize = 5;
 pub const GOLD_COLOR: usize = 5;
@@ -23,45 +24,164 @@ pub struct NobleDef {
     pub cost: [u8; 5],
 }
 
-const fn rotate5(v: [u8; 5], shift: usize) -> [u8; 5] {
-    [
-        v[(5 - shift) % 5],
-        v[(6 - shift) % 5],
-        v[(7 - shift) % 5],
-        v[(8 - shift) % 5],
-        v[(9 - shift) % 5],
-    ]
-}
-
+// Each entry: (cost [R, B, G, W, K], points, bonus_color, pattern_idx)
 // Tier 0: 8 patterns * 5 colors = 40 cards (ids 0..40)
-const TIER0_PATTERNS: [([u8; 5], u8); 8] = [
-    ([0, 3, 0, 0, 0], 0),
-    ([0, 0, 0, 2, 1], 0),
-    ([0, 2, 0, 0, 2], 0),
-    ([0, 2, 1, 1, 0], 0),
-    ([1, 3, 0, 0, 1], 0),
-    ([0, 1, 1, 1, 1], 0),
-    ([0, 1, 2, 1, 1], 0),
-    ([0, 0, 4, 0, 0], 1),
+const TIER0_SPECS: [([u8; 5], u8, u8, u8); 40] = [
+    // Pattern 0: 3 (0 pt)
+    ([0, 0, 0, 3, 0], 0, 0, 0),
+    ([0, 0, 0, 0, 3], 0, 1, 0),
+    ([3, 0, 0, 0, 0], 0, 2, 0),
+    ([0, 3, 0, 0, 0], 0, 3, 0),
+    ([0, 0, 3, 0, 0], 0, 4, 0),
+    // Pattern 1: 2-1 (0 pt)
+    ([0, 2, 1, 0, 0], 0, 0, 1),
+    ([0, 0, 0, 1, 2], 0, 1, 1),
+    ([0, 1, 0, 2, 0], 0, 2, 1),
+    ([2, 0, 0, 0, 1], 0, 3, 1),
+    ([1, 0, 2, 0, 0], 0, 4, 1),
+    // Pattern 2: 2-2 (0 pt)
+    ([2, 0, 0, 2, 0], 0, 0, 2),
+    ([0, 0, 2, 0, 2], 0, 1, 2),
+    ([2, 2, 0, 0, 0], 0, 2, 2),
+    ([0, 2, 0, 0, 2], 0, 3, 2),
+    ([0, 0, 2, 2, 0], 0, 4, 2),
+    // Pattern 3: 2-2-1 (0 pt)
+    ([0, 0, 1, 2, 2], 0, 0, 3),
+    ([2, 0, 2, 1, 0], 0, 1, 3),
+    ([2, 1, 0, 0, 2], 0, 2, 3),
+    ([0, 2, 2, 0, 1], 0, 3, 3),
+    ([1, 2, 0, 2, 0], 0, 4, 3),
+    // Pattern 4: 3-1-1 (0 pt)
+    ([1, 0, 0, 1, 3], 0, 0, 4),
+    ([1, 1, 3, 0, 0], 0, 1, 4),
+    ([0, 3, 1, 1, 0], 0, 2, 4),
+    ([0, 1, 0, 3, 1], 0, 3, 4),
+    ([3, 0, 1, 0, 1], 0, 4, 4),
+    // Pattern 5: 1-1-1-1 (0 pt)
+    ([0, 1, 1, 1, 1], 0, 0, 5),
+    ([1, 0, 1, 1, 1], 0, 1, 5),
+    ([1, 1, 0, 1, 1], 0, 2, 5),
+    ([1, 1, 1, 0, 1], 0, 3, 5),
+    ([1, 1, 1, 1, 0], 0, 4, 5),
+    // Pattern 6: 2-1-1-1 (0 pt)
+    ([0, 1, 1, 2, 1], 0, 0, 6),
+    ([2, 0, 1, 1, 1], 0, 1, 6),
+    ([1, 1, 0, 1, 2], 0, 2, 6),
+    ([1, 1, 2, 0, 1], 0, 3, 6),
+    ([1, 2, 1, 1, 0], 0, 4, 6),
+    // Pattern 7: 4 (1 pt)
+    ([0, 0, 0, 4, 0], 1, 0, 7),
+    ([4, 0, 0, 0, 0], 1, 1, 7),
+    ([0, 0, 0, 0, 4], 1, 2, 7),
+    ([0, 0, 4, 0, 0], 1, 3, 7),
+    ([0, 4, 0, 0, 0], 1, 4, 7),
 ];
 
 // Tier 1: 6 patterns * 5 colors = 30 cards (ids 40..70)
-const TIER1_PATTERNS: [([u8; 5], u8); 6] = [
-    ([0, 0, 3, 2, 2], 1),
-    ([2, 3, 0, 3, 0], 1),
-    ([0, 0, 0, 5, 0], 2),
-    ([0, 0, 0, 5, 3], 2),
-    ([0, 0, 1, 4, 2], 2),
-    ([6, 0, 0, 0, 0], 3),
+const TIER1_SPECS: [([u8; 5], u8, u8, u8); 30] = [
+    // Pattern 0: 3-2-2 (1 pt)
+    ([2, 0, 0, 2, 3], 1, 0, 0),
+    ([3, 2, 2, 0, 0], 1, 1, 0),
+    ([0, 3, 0, 2, 2], 1, 2, 0),
+    ([2, 0, 3, 0, 2], 1, 3, 0),
+    ([0, 2, 2, 3, 0], 1, 4, 0),
+    // Pattern 1: 3-3-2 (1 pt)
+    ([2, 3, 0, 0, 3], 1, 0, 1),
+    ([0, 2, 3, 0, 3], 1, 1, 1),
+    ([3, 0, 2, 3, 0], 1, 2, 1),
+    ([3, 3, 0, 2, 0], 1, 3, 1),
+    ([0, 0, 3, 3, 2], 1, 4, 1),
+    // Pattern 2: 5 (2 pt)
+    ([0, 0, 0, 0, 5], 2, 0, 2),
+    ([0, 5, 0, 0, 0], 2, 1, 2),
+    ([0, 0, 5, 0, 0], 2, 2, 2),
+    ([5, 0, 0, 0, 0], 2, 3, 2),
+    ([0, 0, 0, 5, 0], 2, 4, 2),
+    // Pattern 3: 5-3 (2 pt)
+    ([0, 0, 0, 3, 5], 2, 0, 3),
+    ([0, 3, 0, 5, 0], 2, 1, 3),
+    ([0, 5, 3, 0, 0], 2, 2, 3),
+    ([5, 0, 0, 0, 3], 2, 3, 3),
+    ([3, 0, 5, 0, 0], 2, 4, 3),
+    // Pattern 4: 4-2-1 (2 pt)
+    ([0, 4, 2, 1, 0], 2, 0, 4),
+    ([1, 0, 0, 2, 4], 2, 1, 4),
+    ([0, 2, 0, 4, 1], 2, 2, 4),
+    ([4, 0, 1, 0, 2], 2, 3, 4),
+    ([2, 1, 4, 0, 0], 2, 4, 4),
+    // Pattern 5: 6 (3 pt)
+    ([6, 0, 0, 0, 0], 3, 0, 5),
+    ([0, 6, 0, 0, 0], 3, 1, 5),
+    ([0, 0, 6, 0, 0], 3, 2, 5),
+    ([0, 0, 0, 6, 0], 3, 3, 5),
+    ([0, 0, 0, 0, 6], 3, 4, 5),
 ];
 
 // Tier 2: 4 patterns * 5 colors = 20 cards (ids 70..90)
-const TIER2_PATTERNS: [([u8; 5], u8); 4] = [
-    ([0, 3, 3, 5, 3], 3),
-    ([0, 0, 0, 0, 7], 4),
-    ([3, 0, 0, 3, 6], 4),
-    ([3, 0, 0, 0, 7], 5),
+const TIER2_SPECS: [([u8; 5], u8, u8, u8); 20] = [
+    // Pattern 0: 5-3-3-3 (3 pt)
+    ([0, 5, 3, 3, 3], 3, 0, 0),
+    ([3, 0, 3, 3, 5], 3, 1, 0),
+    ([3, 3, 0, 5, 3], 3, 2, 0),
+    ([5, 3, 3, 0, 3], 3, 3, 0),
+    ([3, 3, 5, 3, 0], 3, 4, 0),
+    // Pattern 1: 7 (4 pt)
+    ([0, 0, 7, 0, 0], 4, 0, 1),
+    ([0, 0, 0, 7, 0], 4, 1, 1),
+    ([0, 7, 0, 0, 0], 4, 2, 1),
+    ([0, 0, 0, 0, 7], 4, 3, 1),
+    ([7, 0, 0, 0, 0], 4, 4, 1),
+    // Pattern 2: 6-3-3 (4 pt)
+    ([3, 3, 6, 0, 0], 4, 0, 2),
+    ([0, 3, 0, 6, 3], 4, 1, 2),
+    ([0, 6, 3, 3, 0], 4, 2, 2),
+    ([3, 0, 0, 3, 6], 4, 3, 2),
+    ([6, 0, 3, 0, 3], 4, 4, 2),
+    // Pattern 3: 7-3 (5 pt)
+    ([3, 0, 7, 0, 0], 5, 0, 3),
+    ([0, 3, 0, 7, 0], 5, 1, 3),
+    ([0, 7, 3, 0, 0], 5, 2, 3),
+    ([0, 0, 0, 3, 7], 5, 3, 3),
+    ([7, 0, 0, 0, 3], 5, 4, 3),
 ];
+
+const NOBLE_COSTS: [[u8; 5]; TOTAL_NOBLES] = [
+    // 4-4 nobles
+    [4, 0, 4, 0, 0],
+    [4, 0, 0, 0, 4],
+    [0, 4, 4, 0, 0],
+    [0, 0, 0, 4, 4],
+    [0, 4, 0, 4, 0],
+    // 3-3-3 nobles
+    [3, 0, 0, 3, 3],
+    [0, 3, 3, 3, 0],
+    [3, 0, 3, 0, 3],
+    [3, 3, 3, 0, 0],
+    [0, 3, 0, 3, 3],
+];
+
+const fn fill_tier(
+    cards: &mut [CardDef; TOTAL_CARDS],
+    mut idx: usize,
+    tier: u8,
+    specs: &[([u8; 5], u8, u8, u8)],
+) -> usize {
+    let mut i = 0usize;
+    while i < specs.len() {
+        let (cost, points, bonus, pattern) = specs[i];
+        cards[idx] = CardDef {
+            id: idx as u8,
+            tier,
+            pattern,
+            cost,
+            points,
+            bonus,
+        };
+        idx += 1;
+        i += 1;
+    }
+    idx
+}
 
 const fn build_card_catalog() -> [CardDef; TOTAL_CARDS] {
     let dummy = CardDef {
@@ -73,65 +193,9 @@ const fn build_card_catalog() -> [CardDef; TOTAL_CARDS] {
         bonus: 0,
     };
     let mut cards = [dummy; TOTAL_CARDS];
-    let mut idx = 0usize;
-
-    let mut k = 0usize;
-    while k < 8 {
-        let (pat_cost, pts) = TIER0_PATTERNS[k];
-        let mut c = 0usize;
-        while c < 5 {
-            cards[idx] = CardDef {
-                id: idx as u8,
-                tier: 0,
-                pattern: k as u8,
-                cost: rotate5(pat_cost, c),
-                points: pts,
-                bonus: c as u8,
-            };
-            idx += 1;
-            c += 1;
-        }
-        k += 1;
-    }
-
-    let mut k = 0usize;
-    while k < 6 {
-        let (pat_cost, pts) = TIER1_PATTERNS[k];
-        let mut c = 0usize;
-        while c < 5 {
-            cards[idx] = CardDef {
-                id: idx as u8,
-                tier: 1,
-                pattern: k as u8,
-                cost: rotate5(pat_cost, c),
-                points: pts,
-                bonus: c as u8,
-            };
-            idx += 1;
-            c += 1;
-        }
-        k += 1;
-    }
-
-    let mut k = 0usize;
-    while k < 4 {
-        let (pat_cost, pts) = TIER2_PATTERNS[k];
-        let mut c = 0usize;
-        while c < 5 {
-            cards[idx] = CardDef {
-                id: idx as u8,
-                tier: 2,
-                pattern: k as u8,
-                cost: rotate5(pat_cost, c),
-                points: pts,
-                bonus: c as u8,
-            };
-            idx += 1;
-            c += 1;
-        }
-        k += 1;
-    }
-
+    let idx = fill_tier(&mut cards, 0, 0, &TIER0_SPECS);
+    let idx = fill_tier(&mut cards, idx, 1, &TIER1_SPECS);
+    let _idx = fill_tier(&mut cards, idx, 2, &TIER2_SPECS);
     cards
 }
 
@@ -142,15 +206,10 @@ const fn build_noble_catalog() -> [NobleDef; TOTAL_NOBLES] {
     };
     let mut nobles = [dummy; TOTAL_NOBLES];
     let mut i = 0usize;
-    while i < 10 {
-        let base = if i < 5 {
-            [4, 4, 0, 0, 0]
-        } else {
-            [3, 3, 3, 0, 0]
-        };
+    while i < TOTAL_NOBLES {
         nobles[i] = NobleDef {
             id: i as u8,
-            cost: rotate5(base, i % 5),
+            cost: NOBLE_COSTS[i],
         };
         i += 1;
     }

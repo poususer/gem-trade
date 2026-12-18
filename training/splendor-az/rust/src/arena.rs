@@ -313,7 +313,7 @@ impl ArenaManager {
         let slot = &mut self.slots[slot_idx];
         let abs_seat = slot.state.turn as usize;
 
-        if record_calib {
+        if record_calib && slot.mcts.was_root_evaluated() {
             let n = slot.state.player_count as usize;
             let self_score = slot.state.players[abs_seat].score;
             let opp_max_score = (0..n)
@@ -498,4 +498,69 @@ pub fn run_pure_bot_arena(
         assert_eq!(n, 0, "pure bot arena must not emit NN leaves");
     }
     arena.summary()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::Phase;
+
+    #[test]
+    fn single_legal_action_does_not_record_zero_calib() {
+        let cfg = ArenaConfig {
+            player_count: 2,
+            seat_kinds: [0, 0, 0, 0],
+            rotate_seats: 0,
+            record_calib: 1,
+            num_games: 1,
+            max_parallel: 1,
+            model_sims: 2,
+            max_considered: 2,
+            c_visit: 50.0,
+            c_scale: 1.0,
+            gumbel_scale: 0.0,
+            seed: 123,
+        };
+        let mut arena = ArenaManager::new(cfg);
+
+        // Force slot 0 into a single-legal-action Phase::Return state (only red chips > 10)
+        {
+            let slot = &mut arena.slots[0];
+            slot.state.phase = Phase::Return;
+            slot.state.turn = 0;
+            slot.state.players[0].chips = [11, 0, 0, 0, 0, 0];
+            prepare_turn_for_cfg(&arena.cfg, slot);
+            assert!(!slot.mcts.was_root_evaluated());
+        }
+
+        let mut obs = vec![0.0f32; OBS_TOKENS * OBS_DIM];
+        let mut tm = vec![0.0f32; OBS_TOKENS];
+        let mut lm = vec![0u8; ACTION_SIZE];
+
+        // collect_leaves executes the forced Return(0) without NN eval, then pauses on Seat 1's multi-action turn.
+        let n = arena.collect_leaves(&mut obs, &mut tm, &mut lm, 1);
+        assert_eq!(n, 1);
+        // Crucial: the forced single-action turn must NOT have pushed a fake 0.0 PendingCalib!
+        assert_eq!(arena.slots[0].calib_buf.len(), 0);
+
+        // Now evaluate Seat 1's multi-action root with [0.6, 0.4, 0, 0] and verify it DOES record 0.6.
+        let mut logits = vec![-1e9f32; ACTION_SIZE];
+        for a in 0..ACTION_SIZE {
+            if lm[a] == 1 {
+                logits[a] = 0.0;
+            }
+        }
+        let vals = [0.6f32, 0.4, 0.0, 0.0];
+        arena.apply_evals(&logits, &vals, 1).unwrap();
+        // Run remaining sim (model_sims = 2) until Seat 1 finishes its turn
+        let n2 = arena.collect_leaves(&mut obs, &mut tm, &mut lm, 1);
+        if n2 == 1 {
+            for a in 0..ACTION_SIZE {
+                logits[a] = if lm[a] == 1 { 0.0 } else { -1e9 };
+            }
+            arena.apply_evals(&logits, &vals, 1).unwrap();
+        }
+        assert_eq!(arena.slots[0].calib_buf.len(), 1);
+        assert!((arena.slots[0].calib_buf[0].pred_win_prob - 0.6).abs() < 1e-6);
+    }
 }
