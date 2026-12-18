@@ -1,0 +1,17 @@
+[package]
+name = "splendor_az"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Zero-dependency Rust Splendor engine, 120x symmetry, batched Gumbel MCTS, examiner bots, and C-ABI for AlphaZero training"
+
+[lib]
+name = "splendor_az"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

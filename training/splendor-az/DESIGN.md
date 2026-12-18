@@ -1,0 +1,113 @@
+# Splendor AlphaZero Superhuman Trainer — Interface Contract (`training/splendor-az`)
+
+This document defines the exact cross-language contract between the **Rust core simulation / Gumbel MCTS engine** (`training/splendor-az/rust/`) and **Slice 2 (PyTorch GPU trainer)** / **Slice 3 (WASM SIMD deployment)**.
+
+---
+
+## 1. Crate & Build Contract
+
+- **Location**: `training/splendor-az/rust/`
+- **Crate name**: `splendor_az` (`crate-type = ["cdylib", "rlib"]`)
+- **Dependencies**: Zero external crates (pure Rust `std` only; built-in `SplitMix64` + `Xoshiro256++` PRNG).
+- **Build on Google Colab Linux**:
+  ```bash
+  cd training/splendor-az/rust
+  cargo build --release
+  # Outputs: target/release/libsplendor_az.so
+  ```
+- **ABI Version**: `SPLENDOR_ABI_VERSION = 1` (`splendor_abi_version()`).
+
+---
+
+## 2. Official 2–4 Player Rules & 72-Action Space
+
+### 2.1 Setup by `player_count ∈ {2, 3, 4}`
+- **Gem bank (colors `0..5`)**: `2p → 4`, `3p → 5`, `4p → 7` per color; Gold (`5`): always `5`.
+- **Decks**: Standard 90 cards — Tier 0 (`40`), Tier 1 (`30`), Tier 2 (`20`), identical to `server/game.js` and `server/alphazero/encode.js`.
+- **Nobles**: `player_count + 1` nobles (`2p → 3`, `3p → 4`, `4p → 5`) drawn from the standard 10 nobles (each worth `3` points).
+- **Phases**:
+  - `Act`: main turn action.
+  - `Return`: entered whenever `sum(player.chips) > 10` after `Take` / `Reserve` / `BlindReserve`; player returns 1 gem per step (including Gold `5`) until `sum(player.chips) <= 10`.
+  - `Goal`: entered if 2+ nobles are simultaneously satisfied at end of turn (`player` picks 1); if exactly 1 noble is satisfied, it is claimed automatically.
+- **Endgame**: Checked at the end of a full round (`turn == player_count - 1`) if any player has `score >= 15` or `passes >= player_count` (or safety round cap `round >= 200`). Winner tie-breaker: highest `score`, then fewest `bought` cards; exact ties split `1.0 / num_winners`.
+
+### 2.2 Clean 72-Action Space (`ACTION_SIZE = 72`)
+
+| Index Range | Count | Action | Notes |
+| --- | ---: | --- | --- |
+| `0..12` | 12 | `BuyMarket(tier * 4 + slot)` | `tier ∈ 0..3`, `slot ∈ 0..4` |
+| `12..24` | 12 | `ReserveMarket(tier * 4 + slot)` | Legal if `reserve.len() < 3` (takes Gold if `bank[5] > 0`) |
+| `24..27` | 3 | `BlindReserve(tier)` | Legal if `reserve.len() < 3 && !decks[tier].is_empty()` |
+| `27..30` | 3 | `BuyReserve(slot)` | `slot ∈ 0..3` of acting player's reserve |
+| `30..35` | 5 | `Take1(color)` | Legal only when exactly 1 non-gold color has `bank[c] > 0` |
+| `35..45` | 10 | `Take2Distinct(pair_idx)` | Lexicographic `(a < b)` pair; legal only when `avail == 2` |
+| `45..55` | 10 | `Take3Distinct(triple_idx)` | Lexicographic `(a < b < c)` triple; legal when `avail >= 3` |
+| `55..60` | 5 | `Take2Same(color)` | Legal when `bank[color] >= 4` |
+| `60..66` | 6 | `Return1(color)` | `color ∈ 0..6` (includes Gold `5`) during `Phase::Return` |
+| `66..71` | 5 | `ClaimNoble(slot)` | `slot ∈ 0..5` in `noble_slots` during `Phase::Goal` |
+| `71` | 1 | `Pass` | Legal only when no other action is legal |
+
+**Over-10 Taking**: Fully legal in `Act` phase (`bank` availability permitting), transitioning to `Return` phase so the network naturally learns 8–9 gem wash-color lines.
+
+---
+
+## 3. Entity Observation Tensor (`[34, 32]` `f32`) & Privacy Boundary
+
+Rust exports `OBS_TOKENS = 34`, `OBS_DIM = 32` (`1088` `f32` per state) plus `token_mask: [f32; 34]` (`1.0` active, `0.0` masked).
+Slice 2 appends 4 learnable CLS query tokens (`[CLS_GLOBAL, CLS_TEMPO, CLS_POLICY, CLS_VALUE]`) to form 38 tokens.
+
+All values are normalized (roughly `[0, 1]` / `[-1, 1]`). **No `decks` contents and no opponent blind reserve card faces are ever accessed by `encode()`**.
+
+| Token Slots | Entity Type | Active Slice | Field Layout (unused indices up to `31` are `0.0`) |
+| --- | --- | --- | --- |
+| `0` | Global (`1`) | `0..22` | `[0..5]` `bank[0..5]/7.0`; `[5]` `bank[5]/5.0`; `[6..9]` `deck_len/[40,30,20]`; `[9..12]` `player_count` one-hot `(2p,3p,4p)`; `[12]` `(round-1)/30.0` clamped `[0,1]`; `[13]` `endgame_triggered`; `[14]` `(player_count-1-turn)/3.0`; `[15]` `phase` (`0.0/0.5/1.0`); `[16..21]` `bank[0..5]>=4`; `[21]` `max(0, sum(self.chips)-10)/3.0` |
+| `1..13` | Market Cards (`12`) | `0..24` | `[0..5]` `cost/7.0`; `[5..10]` `bonus` one-hot; `[10]` `points/5.0`; `[11..14]` `tier` one-hot; `[14..19]` `shortage(self)/7.0`; `[19]` `deficit(self)/10.0`; `[20]` `can_buy_now`; `[21]` `gold_needed/5.0`; `[22]` `triggers_noble`; `[23]` `reaches_15` |
+| `13..18` | Unclaimed Nobles (`5`) | `0..13` | `[0..5]` `cost/4.0`; `[5..10]` `missing_bonus(self)/4.0`; `[10]` `self_dist/9.0`; `[11]` `min_opp_dist/9.0`; `[12]` `1.0` (unclaimed) |
+| `18..22` | Players (`4`, rel `self,+1,+2,+3`) | `0..24` | `[0..5]` `chips[0..5]/7.0`; `[5]` `gold/5.0`; `[6..11]` `bonus[0..5]/7.0`; `[11]` `score/15.0`; `[12]` `bought/20.0`; `[13]` `honors/3.0`; `[14]` `(10-sum(chips))/10.0`; `[15]` `max(0,15-score)/15.0`; `[16]` `reserve.len()/3.0`; `[17]` `sum(bonus)/20.0`; `[18]` `sum(chips)/10.0`; `[19]` `is_leader`; `[20..24]` `seat_offset` one-hot |
+| `22..34` | Reserves (`4×3=12`, rel `self,+1,+2,+3`) | `0..30` | If visible (`off==0` or `!blind`): `[0..24]` card features & owner arithmetic (`[14..24]` from owner's perspective), `[24]=0.0`; If opponent blind (`off>0 && blind`): `[0..11]=0`, `[11..14]` `tier` one-hot, `[14..24]=0`, `[24]=1.0` (`is_blind_hidden`); Always: `[25..29]` `owner_offset` one-hot, `[29]` `is_self_blind` (`off==0 && blind`) |
+
+**Pointer Head alignment**:
+- Market Buy (`0..12`) & Market Reserve (`12..24`) read Market Card tokens `1..13` directly (slot-equivariant).
+- Reserve Buy (`27..30`) reads Self Reserve tokens `22..25` directly.
+
+---
+
+## 4. 120× Color Permutation Equivariance ($S_5$)
+
+- All `5! = 120` permutations of `[0,1,2,3,4]` are ordered lexicographically (`perm_id = 0` is identity).
+- Every 5-color feature block in `obs` (`Global[0..5, 16..21]`, `Market[0..5, 5..10, 14..19]`, `Noble[0..5, 5..10]`, `Player[0..5, 6..11]`, `Reserve[0..5, 5..10, 14..19]`) maps identically under `perm[old_c] = new_c`.
+- Action permutation table `ACTION_PERM[120][72]` maps `BuyMarket`, `ReserveMarket`, `BlindReserve`, `BuyReserve`, `Return1(5)`, `ClaimNoble`, `Pass` to themselves, and permutes `Take1`, `Take2Distinct`, `Take3Distinct`, `Take2Same`, `Return1(0..4)` consistently.
+- Queryable via `splendor_get_action_perm_table` and executable on batches via `splendor_permute_obs_batch`.
+
+---
+
+## 5. C-ABI Contract Summary (`ffi.rs`)
+
+### 5.1 Constants & Metadata
+- `splendor_abi_version() -> u32` (`1`)
+- `splendor_get_constants(out: *mut SplendorConstants)`
+- `splendor_get_action_perm_table(out_120x72: *mut u8)`
+- `splendor_permute_obs_batch(obs: *mut f32, count: usize, perm_ids: *const u8)`
+
+### 5.2 Batched Self-Play (`SelfPlayHandle`)
+- `splendor_selfplay_create(cfg: *const SelfPlayConfig) -> *mut SelfPlayHandle`
+- `splendor_selfplay_free(handle: *mut SelfPlayHandle)`
+- `splendor_selfplay_collect_leaves(handle, out_obs, out_token_mask, out_legal_mask, max_batch) -> usize`
+  - Outputs: `out_obs[B, 34, 32]` (`f32`), `out_token_mask[B, 34]` (`f32`), `out_legal_mask[B, 72]` (`u8`).
+- `splendor_selfplay_apply_evals(handle, policy_logits, values, n_leaves) -> i32`
+  - Inputs from Python GPU forward: `policy_logits[B, 72]` (`f32`), `values[B, 4]` (`f32`, win probabilities in **relative seat order `[self, +1, +2, +3]`**).
+- `splendor_selfplay_pending_samples(handle) -> usize`
+- `splendor_selfplay_pop_samples(handle, out_obs, out_token_mask, out_legal_mask, out_policy, out_meta, max_samples) -> usize`
+  - `SampleMeta` includes: `player_count`, `turn_seat`, `is_full_search`, `round`, `total_rounds`, `winners_dist[4]` (relative), `score_diff[4]` (relative `final_score - max_score`), `turns_left` (continuous rounds remaining), `final_bought[4]` (relative).
+- `splendor_selfplay_stats(handle, out_stats: *mut SelfPlayStats)`
+
+### 5.3 Examiner Arena (`ArenaHandle`)
+Seat kinds: `0 = ExternalModel`, `1 = BigCardRushBot`, `2 = HateDraftBot`, `3 = StrongRuleBot`, `4 = RandomBot`.
+- `splendor_arena_create(cfg: *const ArenaConfig) -> *mut ArenaHandle`
+- `splendor_arena_free(handle: *mut ArenaHandle)`
+- `splendor_arena_collect_leaves(handle, out_obs, out_token_mask, out_legal_mask, max_batch) -> usize`
+- `splendor_arena_apply_evals(handle, policy_logits, values, n_leaves) -> i32`
+- `splendor_arena_is_done(handle) -> u8`
+- `splendor_arena_get_summary(handle, out_summary: *mut ArenaSummary)`
+- `splendor_arena_pop_calib(handle, out_calib: *mut CalibSample, max_samples) -> usize`
+- `splendor_bench_bots(player_count, seat_kinds, num_games, seed, rotate_seats, out_summary) -> i32`
