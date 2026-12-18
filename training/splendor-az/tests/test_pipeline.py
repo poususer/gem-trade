@@ -6,7 +6,9 @@ import ast
 import ctypes
 import importlib.util
 import json
+import pickle
 import py_compile
+import re
 import sys
 import tempfile
 import unittest
@@ -46,7 +48,13 @@ from export_int8 import (  # noqa: E402
     quantize_per_channel_int8,
     unpack_state_dict_int8,
 )
-from train import ReplayBuffer  # noqa: E402
+from train import (  # noqa: E402
+    ReplayBuffer,
+    compute_az_losses,
+    load_scaler_state_safely,
+    reconcile_buffer_generation,
+    save_checkpoint_pair,
+)
 
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 
@@ -277,6 +285,14 @@ class SplendorPipelineTests(unittest.TestCase):
         self.assertEqual(nb.get("nbformat"), 4)
         self.assertGreaterEqual(nb.get("nbformat_minor", 0), 4)
         self.assertIn("cells", nb)
+        cell_ids = []
+        for idx, cell in enumerate(nb["cells"]):
+            cid = cell.get("id")
+            self.assertIsInstance(cid, str, f"Cell {idx} missing nbformat 4.5 string id")
+            self.assertRegex(cid, r"^[a-zA-Z0-9_-]{1,64}$", f"Invalid cell id: {cid!r}")
+            cell_ids.append(cid)
+        self.assertEqual(len(cell_ids), len(set(cell_ids)), "Duplicate cell ids in notebook")
+
         code_cells = [c for c in nb["cells"] if c.get("cell_type") == "code"]
         self.assertEqual(len(code_cells), 4)
 
@@ -313,8 +329,166 @@ class SplendorPipelineTests(unittest.TestCase):
                 ["--smoke-test", "--save-dir", td, "--profile", "cpu"]
             )
             run_training(args)
-            self.assertTrue((Path(td) / "checkpoints" / "latest.pt").is_file())
+            ckpt = torch.load(Path(td) / "checkpoints" / "latest.pt", map_location="cpu", weights_only=False)
+            self.assertIn("rng_states", ckpt)
+            self.assertIn("buffer_generation", ckpt)
             self.assertTrue((Path(td) / "exports" / "splendor_az_int8.bin").is_file())
+
+            # Verify compute_az_losses strictly ignores opponent turns (is_learner == 0) in policy loss
+            pol_logits = torch.randn(4, ACTION_SIZE, requires_grad=True)
+            val_logits = torch.randn(4, 4, requires_grad=True)
+            sd_pred = torch.zeros(4, 4)
+            rt_pred = torch.ones(4, 1)
+            target_pol_a = torch.full((4, ACTION_SIZE), 1.0 / ACTION_SIZE)
+            target_pol_b = target_pol_a.clone()
+            target_pol_b[2:] = 0.0
+            target_pol_b[2:, 0] = 1.0  # radically alter opponent policy targets
+            is_full = torch.ones(4)
+            is_learner = torch.tensor([1.0, 1.0, 0.0, 0.0])
+            target_wd = torch.full((4, 4), 0.25)
+            target_sd = torch.zeros(4, 4)
+            target_tl = torch.ones(4)
+
+            _, lp_a, _, _, _ = compute_az_losses(
+                pol_logits, val_logits, sd_pred, rt_pred,
+                tm, lm, target_pol_a, is_full, is_learner, target_wd, target_sd, target_tl,
+            )
+            _, lp_b, _, _, _ = compute_az_losses(
+                pol_logits, val_logits, sd_pred, rt_pred,
+                tm, lm, target_pol_b, is_full, is_learner, target_wd, target_sd, target_tl,
+            )
+            self.assertAlmostEqual(float(lp_a.item()), float(lp_b.item()), places=6)
+
+            # All-opponent batch must yield exact 0.0 policy loss
+            _, lp_zero, _, _, _ = compute_az_losses(
+                pol_logits, val_logits, sd_pred, rt_pred,
+                tm, lm, target_pol_b, is_full, torch.zeros(4), target_wd, target_sd, target_tl,
+            )
+            self.assertEqual(float(lp_zero.item()), 0.0)
+
+    def test_09_pfsp_learner_mask_cross_amp_scaler_and_checkpoint_consistency(self) -> None:
+        # 1. Verify SampleMeta.env_mod12 & ReplayBuffer is_learner persistence
+        cfg = SelfPlayConfig(num_envs=15, full_sims=8, fast_sims=4, full_prob=1.0, prob_2p=0.3, prob_3p=0.3, prob_4p=0.4, seed=555)
+        buf = ReplayBuffer(capacity=512)
+        with self.bridge.create_selfplay(cfg) as sp:
+            iters = 0
+            while sp.stats().games_finished < 15 and iters < 5000:
+                obs, tm, lm, env_ids, root_seats = sp.collect_leaves_ex(15)
+                if obs.shape[0] > 0:
+                    pcs = 2 + np.argmax(obs[:, 0, 9:12], axis=1)
+                    # env_mod12 invariant: (env_id % 12) % pc == env_id % pc for pc in {2,3,4}
+                    np.testing.assert_array_equal((env_ids % 12) % pcs, env_ids % pcs)
+                    logits, vals = _dummy_eval_fn(obs, tm, lm)
+                    sp.apply_evals(logits, vals)
+                iters += 1
+            while sp.pending_samples() > 0:
+                s_obs, s_tm, s_lm, s_pol, s_meta = sp.pop_samples(512)
+                self.assertTrue(np.all(s_meta["env_mod12"] < 12))
+                s_learner = (
+                    s_meta["turn_seat"] == (s_meta["env_mod12"] % s_meta["player_count"])
+                ).astype(np.uint8)
+                buf.add_batch(s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=s_learner)
+
+        self.assertGreater(buf.size, 50)
+        rng = np.random.default_rng(1)
+        sampled = buf.sample_batch(32, rng, bridge=self.bridge, augment_120x=True)
+        self.assertIn("is_learner", sampled)
+        self.assertGreater(int(np.sum(sampled["is_learner"] == 1)), 0)
+        self.assertGreater(int(np.sum(sampled["is_learner"] == 0)), 0)
+
+        # Verify opponent policy target does not affect learner-masked policy cross-entropy
+        pol = sampled["policy"].copy()
+        is_full = sampled["is_full"].astype(np.float32)
+        is_learner = sampled["is_learner"].astype(np.float32)
+        mask = is_full * is_learner
+        dummy_log_probs = np.where(sampled["legal_mask"] > 0, -1.0, -1e9)
+        loss_before = float(-np.sum(np.sum(pol * dummy_log_probs, axis=1) * mask) / max(mask.sum(), 1.0))
+        opp_rows = sampled["is_learner"] == 0
+        pol[opp_rows] = 0.0
+        pol[opp_rows, 0] = 1.0
+        loss_after = float(-np.sum(np.sum(pol * dummy_log_probs, axis=1) * mask) / max(mask.sum(), 1.0))
+        self.assertAlmostEqual(loss_before, loss_after, places=6)
+
+        # 2. Cross-AMP GradScaler resume safety (e.g. A100 bf16 `{}` -> T4 fp16 enabled scaler)
+        class _FakeScaler:
+            def __init__(self, enabled: bool) -> None:
+                self._enabled = enabled
+                self.state: dict = {"scale": 65536.0, "growth_factor": 2.0}
+                self.loaded = False
+
+            def is_enabled(self) -> bool:
+                return self._enabled
+
+            def load_state_dict(self, sd: dict) -> None:
+                if "scale" not in sd:
+                    raise RuntimeError("Invalid empty scaler_state_dict")
+                self.state = dict(sd)
+                self.loaded = True
+
+        t4_scaler = _FakeScaler(enabled=True)
+        self.assertFalse(load_scaler_state_safely(t4_scaler, {"scaler_state_dict": {}}))
+        self.assertFalse(t4_scaler.loaded)
+        self.assertFalse(load_scaler_state_safely(t4_scaler, {}))
+        self.assertTrue(
+            load_scaler_state_safely(
+                t4_scaler,
+                {"scaler_state_dict": {"scale": 32768.0, "growth_factor": 2.0}},
+            )
+        )
+        self.assertTrue(t4_scaler.loaded)
+        self.assertEqual(t4_scaler.state["scale"], 32768.0)
+
+        disabled_scaler = _FakeScaler(enabled=False)
+        self.assertFalse(
+            load_scaler_state_safely(
+                disabled_scaler,
+                {"scaler_state_dict": {"scale": 32768.0, "growth_factor": 2.0}},
+            )
+        )
+
+        # 3. ReplayBuffer-first -> latest.pt-second atomic ordering & generation reconciliation
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            buf_p = td_p / "replay_buffer.npz"
+            ckpt_p = td_p / "latest.pt"
+            write_order = []
+
+            def _pickle_save(obj, path: Path):
+                # Assert buffer already exists on disk with matching generation BEFORE ckpt is written
+                self.assertTrue(buf_p.is_file())
+                chk_buf = ReplayBuffer(capacity=512)
+                chk_buf.load_if_exists(buf_p)
+                self.assertEqual(chk_buf.generation, obj["buffer_generation"])
+                write_order.append(("ckpt", obj["buffer_generation"]))
+                path.write_bytes(pickle.dumps(obj))
+
+            save_checkpoint_pair(
+                replay_buffer=buf,
+                buf_path=buf_p,
+                ckpt_state={"iteration": 3},
+                latest_path=ckpt_p,
+                generation=3,
+                save_ckpt_fn=_pickle_save,
+            )
+            self.assertEqual(write_order, [("ckpt", 3)])
+
+            loaded_ckpt = pickle.loads(ckpt_p.read_bytes())
+            buf_reload = ReplayBuffer(capacity=512)
+            self.assertTrue(buf_reload.load_if_exists(buf_p))
+            status, _ = reconcile_buffer_generation(loaded_ckpt, buf_reload, True)
+            self.assertEqual(status, "matched")
+            np.testing.assert_array_equal(buf_reload.is_learner[:buf.size], buf.is_learner[:buf.size])
+
+            # Simulate crash after writing gen=4 buffer before writing gen=4 checkpoint
+            buf.save_atomic(buf_p, generation=4)
+            buf_ahead = ReplayBuffer(capacity=512)
+            buf_ahead.load_if_exists(buf_p)
+            status_ahead, _ = reconcile_buffer_generation(loaded_ckpt, buf_ahead, True)
+            self.assertEqual(status_ahead, "ahead")
+
+            # Missing buffer recovery
+            status_missing, _ = reconcile_buffer_generation(loaded_ckpt, ReplayBuffer(capacity=64), False)
+            self.assertEqual(status_missing, "missing")
 
 
 if __name__ == "__main__":

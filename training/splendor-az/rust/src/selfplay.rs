@@ -56,7 +56,8 @@ pub struct SampleMeta {
     pub player_count: u8,
     pub turn_seat: u8,
     pub is_full_search: u8,
-    pub _pad: u8,
+    /// `env_idx % 12` (`lcm(2,3,4) = 12`) so Python recovers `env_idx % player_count` identically for 2p/3p/4p.
+    pub env_mod12: u8,
     pub round: u16,
     pub total_rounds: u16,
     /// Relative win distribution `[self, +1, +2, +3]` summing to 1.0.
@@ -363,7 +364,7 @@ impl SelfPlayManager {
                     player_count: st.player_count,
                     turn_seat: sample.turn_seat,
                     is_full_search: sample.is_full_search,
-                    _pad: 0,
+                    env_mod12: (env_idx % 12) as u8,
                     round: sample.round,
                     total_rounds,
                     winners_dist,

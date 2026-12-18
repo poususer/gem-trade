@@ -10,7 +10,7 @@
 
 👉 **[点击这里在 Google Colab 中打开训练笔记本](https://colab.research.google.com/github/poususer/gem-trade/blob/feat/superhuman-az-trainer/training/splendor-az/colab_train.ipynb)**
 
-> 如果主分支已经合入，可以把网址里的 `feat/superhuman-az-trainer` 换成 `main`。
+> **提示**：请确保目标分支（`feat/superhuman-az-trainer` 或合入后的 `main`）已推送到 GitHub 后，再点击上方 `Open in Colab` 一键打开；如果已合入主分支，可以把网址里的 `feat/superhuman-az-trainer` 换成 `main`（并在第 2 格的 `BRANCH` 参数栏同步修改分支名）。
 
 ---
 

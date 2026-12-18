@@ -10,6 +10,7 @@ End-to-end GPU AlphaZero trainer for 2-4p Splendor with:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -19,7 +20,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -132,12 +133,14 @@ class ReplayBuffer:
         self.capacity = max(int(capacity), 64)
         self.size = 0
         self.cursor = 0
+        self.generation = 0
 
         self.obs = np.empty((self.capacity, OBS_TOKENS, OBS_DIM), dtype=np.float16)
         self.token_mask = np.empty((self.capacity, OBS_TOKENS), dtype=np.uint8)
         self.legal_mask = np.empty((self.capacity, ACTION_SIZE), dtype=np.uint8)
         self.policy = np.empty((self.capacity, ACTION_SIZE), dtype=np.float32)
         self.is_full = np.empty((self.capacity,), dtype=np.uint8)
+        self.is_learner = np.empty((self.capacity,), dtype=np.uint8)
         self.winners_dist = np.empty((self.capacity, 4), dtype=np.float32)
         self.score_diff = np.empty((self.capacity, 4), dtype=np.float32)
         self.turns_left = np.empty((self.capacity,), dtype=np.float32)
@@ -150,10 +153,18 @@ class ReplayBuffer:
         legal_mask: np.ndarray,
         policy: np.ndarray,
         meta: np.ndarray,
+        is_learner: Optional[np.ndarray] = None,
     ) -> int:
         n = int(obs.shape[0])
         if n == 0:
             return 0
+        if is_learner is None:
+            learner_arr = np.ones((n,), dtype=np.uint8)
+        else:
+            learner_arr = np.asarray(is_learner, dtype=np.uint8)
+            if learner_arr.shape != (n,):
+                raise ValueError(f"is_learner shape {learner_arr.shape} != ({n},)")
+
         if n >= self.capacity:
             # Keep the most recent `capacity` samples
             sl = slice(n - self.capacity, n)
@@ -162,12 +173,13 @@ class ReplayBuffer:
             legal_mask = legal_mask[sl]
             policy = policy[sl]
             meta = meta[sl]
+            learner_arr = learner_arr[sl]
             n = self.capacity
 
         end = self.cursor + n
         if end <= self.capacity:
             idx = slice(self.cursor, end)
-            self._write_slice(idx, obs, token_mask, legal_mask, policy, meta)
+            self._write_slice(idx, obs, token_mask, legal_mask, policy, meta, learner_arr)
         else:
             first = self.capacity - self.cursor
             self._write_slice(
@@ -177,6 +189,7 @@ class ReplayBuffer:
                 legal_mask[:first],
                 policy[:first],
                 meta[:first],
+                learner_arr[:first],
             )
             rem = n - first
             self._write_slice(
@@ -186,6 +199,7 @@ class ReplayBuffer:
                 legal_mask[first:],
                 policy[first:],
                 meta[first:],
+                learner_arr[first:],
             )
 
         self.cursor = end % self.capacity
@@ -200,12 +214,14 @@ class ReplayBuffer:
         legal_mask: np.ndarray,
         policy: np.ndarray,
         meta: np.ndarray,
+        is_learner: np.ndarray,
     ) -> None:
         self.obs[idx] = obs.astype(np.float16)
         self.token_mask[idx] = (token_mask > 0.5).astype(np.uint8)
         self.legal_mask[idx] = legal_mask.astype(np.uint8)
         self.policy[idx] = policy.astype(np.float32)
         self.is_full[idx] = meta["is_full_search"]
+        self.is_learner[idx] = is_learner
         self.winners_dist[idx] = meta["winners_dist"]
         self.score_diff[idx] = meta["score_diff"]
         self.turns_left[idx] = meta["turns_left"]
@@ -226,6 +242,7 @@ class ReplayBuffer:
         lm = self.legal_mask[idx].copy()
         pol = self.policy[idx].copy()
         is_full = self.is_full[idx].copy()
+        is_learner = self.is_learner[idx].copy()
         wd = self.winners_dist[idx].copy()
         sd = self.score_diff[idx].copy()
         tl = self.turns_left[idx].copy()
@@ -242,32 +259,40 @@ class ReplayBuffer:
             "legal_mask": lm,
             "policy": pol,
             "is_full": is_full,
+            "is_learner": is_learner,
             "winners_dist": wd,
             "score_diff": sd,
             "turns_left": tl,
         }
 
-    def save_atomic(self, path: Path) -> None:
+    def save_atomic(self, path: Path, generation: Optional[int] = None) -> None:
+        if generation is not None:
+            self.generation = int(generation)
         if self.size == 0:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.npz")
         n = self.size
-        np.savez_compressed(
-            tmp,
-            capacity=np.array([self.capacity], dtype=np.int64),
-            size=np.array([self.size], dtype=np.int64),
-            cursor=np.array([self.cursor], dtype=np.int64),
-            obs=self.obs[:n],
-            token_mask=self.token_mask[:n],
-            legal_mask=self.legal_mask[:n],
-            policy=self.policy[:n],
-            is_full=self.is_full[:n],
-            winners_dist=self.winners_dist[:n],
-            score_diff=self.score_diff[:n],
-            turns_left=self.turns_left[:n],
-            player_count=self.player_count[:n],
-        )
+        with open(tmp, "wb") as f:
+            np.savez_compressed(
+                f,
+                capacity=np.array([self.capacity], dtype=np.int64),
+                size=np.array([self.size], dtype=np.int64),
+                cursor=np.array([self.cursor], dtype=np.int64),
+                generation=np.array([self.generation], dtype=np.int64),
+                obs=self.obs[:n],
+                token_mask=self.token_mask[:n],
+                legal_mask=self.legal_mask[:n],
+                policy=self.policy[:n],
+                is_full=self.is_full[:n],
+                is_learner=self.is_learner[:n],
+                winners_dist=self.winners_dist[:n],
+                score_diff=self.score_diff[:n],
+                turns_left=self.turns_left[:n],
+                player_count=self.player_count[:n],
+            )
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
 
     def load_if_exists(self, path: Path) -> bool:
@@ -278,11 +303,16 @@ class ReplayBuffer:
             n = min(n, self.capacity)
             self.size = n
             self.cursor = int(data["cursor"][0]) % self.capacity
+            self.generation = int(data["generation"][0]) if "generation" in data else 0
             self.obs[:n] = data["obs"][:n]
             self.token_mask[:n] = data["token_mask"][:n]
             self.legal_mask[:n] = data["legal_mask"][:n]
             self.policy[:n] = data["policy"][:n]
             self.is_full[:n] = data["is_full"][:n]
+            if "is_learner" in data:
+                self.is_learner[:n] = data["is_learner"][:n]
+            else:
+                self.is_learner[:n] = 1
             self.winners_dist[:n] = data["winners_dist"][:n]
             self.score_diff[:n] = data["score_diff"][:n]
             self.turns_left[:n] = data["turns_left"][:n]
@@ -402,6 +432,97 @@ def atomic_torch_save(obj: Any, path: Path) -> None:
     os.replace(tmp, path)
 
 
+def create_grad_scaler(enabled: bool) -> Any:
+    """Create a CUDA GradScaler compatible with PyTorch >=2.3 (`torch.amp`) and 2.1/2.2 (`torch.cuda.amp`)."""
+    import torch
+
+    amp_mod = getattr(torch, "amp", None)
+    if amp_mod is not None and hasattr(amp_mod, "GradScaler"):
+        try:
+            return amp_mod.GradScaler("cuda", enabled=enabled)
+        except TypeError:
+            return amp_mod.GradScaler(enabled=enabled)
+    return torch.cuda.amp.GradScaler(enabled=enabled)
+
+
+def autocast_ctx(device: str, amp_dtype: str):
+    """Return an AMP autocast context manager compatible with PyTorch 2.1+ and CPU."""
+    import torch
+
+    dtype_map = {"bf16": torch.bfloat16, "fp16": torch.float16}
+    if not (device.startswith("cuda") and amp_dtype in dtype_map):
+        return contextlib.nullcontext()
+    amp_t = dtype_map[amp_dtype]
+    amp_mod = getattr(torch, "amp", None)
+    if amp_mod is not None and hasattr(amp_mod, "autocast"):
+        return amp_mod.autocast("cuda", dtype=amp_t)
+    return torch.cuda.amp.autocast(dtype=amp_t)
+
+
+def load_scaler_state_safely(scaler: Any, ckpt: Dict[str, Any]) -> bool:
+    """Restore GradScaler state only if enabled and checkpoint contains a valid scaler dict."""
+    if scaler is None or not scaler.is_enabled():
+        return False
+    sd = ckpt.get("scaler_state_dict")
+    if isinstance(sd, dict) and "scale" in sd and "growth_factor" in sd:
+        try:
+            scaler.load_state_dict(sd)
+            return True
+        except (RuntimeError, KeyError, ValueError):
+            return False
+    return False
+
+
+def save_checkpoint_pair(
+    replay_buffer: ReplayBuffer,
+    buf_path: Path,
+    ckpt_state: Dict[str, Any],
+    latest_path: Path,
+    generation: int,
+    save_ckpt_fn: Callable[[Any, Path], None] = atomic_torch_save,
+) -> None:
+    """
+    Persist ReplayBuffer FIRST with `generation`, then `latest.pt` recording `buffer_generation`.
+    This guarantees that an interruption never leaves `latest.pt` pointing at a missing/stale buffer.
+    """
+    buf_gen = int(generation) if replay_buffer.size > 0 else 0
+    if replay_buffer.size > 0:
+        replay_buffer.save_atomic(buf_path, generation=buf_gen)
+    ckpt_with_gen = dict(ckpt_state)
+    ckpt_with_gen["buffer_generation"] = buf_gen
+    save_ckpt_fn(ckpt_with_gen, latest_path)
+
+
+def reconcile_buffer_generation(
+    ckpt: Dict[str, Any],
+    replay_buffer: ReplayBuffer,
+    loaded_buf: bool,
+) -> Tuple[str, str]:
+    """Compare checkpoint `buffer_generation` against loaded `replay_buffer.generation`."""
+    expected_gen = int(ckpt.get("buffer_generation", -1))
+    if not loaded_buf:
+        if expected_gen > 0:
+            return (
+                "missing",
+                f"⚠️ 未找到回放池文件（断点期望代次 gen={expected_gen}），将从当前权重继续自博弈重建回放池。",
+            )
+        return ("empty", "回放池为空，将从当前权重开始收集新样本。")
+    actual_gen = int(replay_buffer.generation)
+    if expected_gen < 0 or actual_gen == expected_gen:
+        return ("matched", f"已恢复（代次 gen={actual_gen}，{replay_buffer.size} 样本）")
+    if actual_gen > expected_gen:
+        return (
+            "ahead",
+            f"ℹ️ 回放池代次 (gen={actual_gen}) 领先于断点 (gen={expected_gen})，"
+            f"说明上次在写 latest.pt 前中断，已保留最新 {replay_buffer.size} 条样本并无缝续训。",
+        )
+    return (
+        "behind",
+        f"⚠️ 回放池代次 (gen={actual_gen}) 滞后于断点 (gen={expected_gen})，"
+        f"将保留现有 {replay_buffer.size} 条样本并继续收集新样本对齐。",
+    )
+
+
 def make_eval_fn(
     model: Any,
     device: str,
@@ -410,10 +531,6 @@ def make_eval_fn(
 ):
     import torch
     import torch.nn.functional as F
-
-    dtype_map = {"bf16": torch.bfloat16, "fp16": torch.float16}
-    use_amp = device.startswith("cuda") and amp_dtype in dtype_map
-    amp_t = dtype_map.get(amp_dtype, torch.float32)
 
     @torch.no_grad()
     def eval_fn(
@@ -425,10 +542,7 @@ def make_eval_fn(
         t_tm = torch.from_numpy(token_mask).to(device=device, dtype=torch.float32, non_blocking=True)
         t_lm = torch.from_numpy(legal_mask).to(device=device, dtype=torch.float32, non_blocking=True)
 
-        if use_amp:
-            with torch.amp.autocast("cuda", dtype=amp_t):
-                pol_logits, val_logits, _, _ = model(t_obs, t_tm, t_lm)
-        else:
+        with autocast_ctx(device, amp_dtype):
             pol_logits, val_logits, _, _ = model(t_obs, t_tm, t_lm)
 
         val_probs = F.softmax(val_logits / max(float(temperature), 1e-4), dim=-1)
@@ -494,11 +608,15 @@ def collect_selfplay_games(
             sp.apply_evals(logits, vals)
             if sp.pending_samples() >= 2048:
                 s_obs, s_tm, s_lm, s_pol, s_meta = sp.pop_samples(4096)
-                total_samples += replay_buffer.add_batch(s_obs, s_tm, s_lm, s_pol, s_meta)
+                total_samples += replay_buffer.add_batch(
+                    s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=np.ones((s_obs.shape[0],), dtype=np.uint8)
+                )
 
         while sp.pending_samples() > 0:
             s_obs, s_tm, s_lm, s_pol, s_meta = sp.pop_samples(4096)
-            total_samples += replay_buffer.add_batch(s_obs, s_tm, s_lm, s_pol, s_meta)
+            total_samples += replay_buffer.add_batch(
+                s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=np.ones((s_obs.shape[0],), dtype=np.uint8)
+            )
         st = sp.stats()
         total_games += int(st.games_finished)
         total_leaves += int(st.total_leaves_evaluated)
@@ -552,11 +670,21 @@ def collect_selfplay_games(
 
                 if sp_pfsp.pending_samples() >= 2048:
                     s_obs, s_tm, s_lm, s_pol, s_meta = sp_pfsp.pop_samples(4096)
-                    total_samples += replay_buffer.add_batch(s_obs, s_tm, s_lm, s_pol, s_meta)
+                    s_learner = (
+                        s_meta["turn_seat"] == (s_meta["env_mod12"] % s_meta["player_count"])
+                    ).astype(np.uint8)
+                    total_samples += replay_buffer.add_batch(
+                        s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=s_learner
+                    )
 
             while sp_pfsp.pending_samples() > 0:
                 s_obs, s_tm, s_lm, s_pol, s_meta = sp_pfsp.pop_samples(4096)
-                total_samples += replay_buffer.add_batch(s_obs, s_tm, s_lm, s_pol, s_meta)
+                s_learner = (
+                    s_meta["turn_seat"] == (s_meta["env_mod12"] % s_meta["player_count"])
+                ).astype(np.uint8)
+                total_samples += replay_buffer.add_batch(
+                    s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=s_learner
+                )
             st2 = sp_pfsp.stats()
             total_games += int(st2.games_finished)
             total_leaves += int(st2.total_leaves_evaluated)
@@ -575,6 +703,48 @@ def collect_selfplay_games(
     }
 
 
+def compute_az_losses(
+    pol_logits: Any,
+    val_logits: Any,
+    sd_pred: Any,
+    rt_pred: Any,
+    tm: Any,
+    lm: Any,
+    target_pol: Any,
+    is_full: Any,
+    is_learner: Any,
+    target_wd: Any,
+    target_sd: Any,
+    target_tl: Any,
+):
+    """Compute multi-head AZ loss, strictly masking `policy_loss` to full-search LEARNER turns."""
+    import torch
+    import torch.nn.functional as F
+
+    log_probs_pol = F.log_softmax(pol_logits, dim=-1)
+    safe_pol = torch.where(lm > 0.5, target_pol, torch.zeros_like(target_pol))
+    pol_ce = -(safe_pol * log_probs_pol).sum(dim=-1)
+    policy_mask = (is_full > 0.5) & (is_learner > 0.5)
+    policy_mask_f = policy_mask.float()
+    pol_denom = policy_mask_f.sum()
+    if float(pol_denom.item()) > 0.0:
+        loss_pol = (pol_ce * policy_mask_f).sum() / pol_denom
+    else:
+        loss_pol = pol_logits.sum() * 0.0
+
+    player_mask = (tm[:, 18:22] > 0.5).float()
+    log_probs_val = F.log_softmax(val_logits, dim=-1)
+    safe_wd = target_wd * player_mask
+    loss_val = -(safe_wd * log_probs_val).sum(dim=-1).mean()
+
+    sd_err = F.smooth_l1_loss(sd_pred / 15.0, target_sd / 15.0, reduction="none")
+    loss_sd = (sd_err * player_mask).sum() / player_mask.sum().clamp(min=1.0)
+    loss_rt = F.smooth_l1_loss(rt_pred.squeeze(-1) / 10.0, target_tl / 10.0)
+
+    loss = loss_pol + 1.5 * loss_val + 0.5 * loss_sd + 0.4 * loss_rt
+    return loss, loss_pol, loss_val, loss_sd, loss_rt
+
+
 def train_steps(
     model: Any,
     optimizer: Any,
@@ -589,13 +759,8 @@ def train_steps(
     augment_120x: bool = True,
 ) -> Dict[str, float]:
     import torch
-    import torch.nn.functional as F
 
     model.train()
-    dtype_map = {"bf16": torch.bfloat16, "fp16": torch.float16}
-    use_amp = device.startswith("cuda") and amp_dtype in dtype_map
-    amp_t = dtype_map.get(amp_dtype, torch.float32)
-
     sums = {"loss": 0.0, "pol": 0.0, "val": 0.0, "sd": 0.0, "rt": 0.0}
     actual_steps = 0
 
@@ -606,33 +771,28 @@ def train_steps(
         lm = torch.from_numpy(batch["legal_mask"]).to(device=device, dtype=torch.float32, non_blocking=True)
         target_pol = torch.from_numpy(batch["policy"]).to(device=device, dtype=torch.float32, non_blocking=True)
         is_full = torch.from_numpy(batch["is_full"]).to(device=device, dtype=torch.float32, non_blocking=True)
+        is_learner = torch.from_numpy(batch["is_learner"]).to(device=device, dtype=torch.float32, non_blocking=True)
         target_wd = torch.from_numpy(batch["winners_dist"]).to(device=device, dtype=torch.float32, non_blocking=True)
         target_sd = torch.from_numpy(batch["score_diff"]).to(device=device, dtype=torch.float32, non_blocking=True)
         target_tl = torch.from_numpy(batch["turns_left"]).to(device=device, dtype=torch.float32, non_blocking=True)
 
         optimizer.zero_grad(set_to_none=True)
-        with torch.amp.autocast("cuda", dtype=amp_t, enabled=use_amp):
+        with autocast_ctx(device, amp_dtype):
             pol_logits, val_logits, sd_pred, rt_pred = model(obs, tm, lm)
-
-            # Policy cross-entropy ONLY on full-search samples (Playout Cap)
-            log_probs_pol = F.log_softmax(pol_logits, dim=-1)
-            safe_pol = torch.where(lm > 0.5, target_pol, torch.zeros_like(target_pol))
-            pol_ce = -(safe_pol * log_probs_pol).sum(dim=-1)
-            full_cnt = is_full.sum().clamp(min=1.0)
-            loss_pol = (pol_ce * is_full).sum() / full_cnt
-
-            # Value cross-entropy across active players
-            player_mask = (tm[:, 18:22] > 0.5).float()
-            log_probs_val = F.log_softmax(val_logits, dim=-1)
-            safe_wd = target_wd * player_mask
-            loss_val = -(safe_wd * log_probs_val).sum(dim=-1).mean()
-
-            # KataGo auxiliary losses: score_diff & remaining turns
-            sd_err = F.smooth_l1_loss(sd_pred / 15.0, target_sd / 15.0, reduction="none")
-            loss_sd = (sd_err * player_mask).sum() / player_mask.sum().clamp(min=1.0)
-            loss_rt = F.smooth_l1_loss(rt_pred.squeeze(-1) / 10.0, target_tl / 10.0)
-
-            loss = loss_pol + 1.5 * loss_val + 0.5 * loss_sd + 0.4 * loss_rt
+            loss, loss_pol, loss_val, loss_sd, loss_rt = compute_az_losses(
+                pol_logits=pol_logits,
+                val_logits=val_logits,
+                sd_pred=sd_pred,
+                rt_pred=rt_pred,
+                tm=tm,
+                lm=lm,
+                target_pol=target_pol,
+                is_full=is_full,
+                is_learner=is_learner,
+                target_wd=target_wd,
+                target_sd=target_sd,
+                target_tl=target_tl,
+            )
 
         if scaler is not None and scaler.is_enabled():
             scaler.scale(loss).backward()
@@ -702,7 +862,7 @@ def run_training(args: argparse.Namespace) -> None:
     param_count = model.count_parameters()
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     use_scaler = hw.device.startswith("cuda") and hw.amp_dtype == "fp16"
-    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
+    scaler = create_grad_scaler(enabled=use_scaler)
 
     replay_buffer = ReplayBuffer(capacity=args.buffer_capacity)
     pfsp_pool = PFSPPool(ckpt_dir / "pfsp_pool", max_size=args.pfsp_pool_size)
@@ -713,23 +873,46 @@ def run_training(args: argparse.Namespace) -> None:
     best_score = -1.0
     temperature = 1.0
     last_eval: Dict[str, Any] = {}
+    rng = np.random.default_rng(args.seed)
 
     if latest_path.is_file() and not args.fresh:
         ckpt = torch.load(latest_path, map_location=hw.device, weights_only=False)
         model.load_state_dict(ckpt["model_state_dict"])
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])
-        if "scaler_state_dict" in ckpt and use_scaler:
-            scaler.load_state_dict(ckpt["scaler_state_dict"])
+        scaler_restored = load_scaler_state_safely(scaler, ckpt)
         iteration = int(ckpt.get("iteration", 0))
         total_games = int(ckpt.get("total_games", 0))
         total_steps = int(ckpt.get("total_steps", 0))
         best_score = float(ckpt.get("best_score", -1.0))
         temperature = float(ckpt.get("temperature", 1.0))
         last_eval = ckpt.get("last_eval", {})
+
+        rng_states = ckpt.get("rng_states")
+        if isinstance(rng_states, dict):
+            if rng_states.get("py_rng") is not None:
+                random.setstate(rng_states["py_rng"])
+            if rng_states.get("np_rng") is not None:
+                rng.bit_generator.state = rng_states["np_rng"]
+            if rng_states.get("torch_rng") is not None:
+                try:
+                    torch.set_rng_state(rng_states["torch_rng"].cpu())
+                except Exception:
+                    pass
+            if torch.cuda.is_available() and rng_states.get("cuda_rng") is not None:
+                try:
+                    torch.cuda.set_rng_state_all([s.cpu() for s in rng_states["cuda_rng"]])
+                except Exception:
+                    pass
+        else:
+            rng = np.random.default_rng(args.seed + iteration * 131)
+
         loaded_buf = replay_buffer.load_if_exists(buf_path)
+        _, buf_msg = reconcile_buffer_generation(ckpt, replay_buffer, loaded_buf)
+        prev_amp = ckpt.get("amp_dtype", "unknown")
+        scaler_note = "已恢复" if scaler_restored else ("全新初始化(跨AMP迁移)" if use_scaler else "未启用")
         print(
             f"🔄 从断点续训: {latest_path} | 已练 {iteration} 轮, {total_games} 局, "
-            f"最优考官均胜率 {best_score*100:.1f}%, 回放池={'已恢复' if loaded_buf else '空'} ({replay_buffer.size} 样本)"
+            f"最优考官均胜率 {best_score*100:.1f}%, AMP {prev_amp}->{hw.amp_dtype} (Scaler={scaler_note})\n   回放池: {buf_msg}"
         )
     else:
         print(f"🆕 全新初始化训练 | 保存目录: {save_dir}")
@@ -745,7 +928,6 @@ def run_training(args: argparse.Namespace) -> None:
     else:
         prob_2p, prob_3p, prob_4p = 0.0, 0.0, 1.0
 
-    rng = np.random.default_rng(args.seed + iteration * 131)
     opp_model = SplendorHybridNet(model_cfg).to(hw.device)
     opp_model.eval()
 
@@ -758,11 +940,18 @@ def run_training(args: argparse.Namespace) -> None:
 
     signal.signal(signal.SIGINT, _sig_handler)
 
-    def _save_state(save_buffer: bool = True) -> None:
+    def _save_state() -> None:
+        rng_states = {
+            "py_rng": random.getstate(),
+            "np_rng": rng.bit_generator.state,
+            "torch_rng": torch.get_rng_state(),
+            "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+        }
         state = {
             "model_state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
             "scaler_state_dict": scaler.state_dict() if use_scaler else {},
+            "amp_dtype": hw.amp_dtype,
             "model_config": model_cfg.to_dict(),
             "iteration": iteration,
             "total_games": total_games,
@@ -770,10 +959,15 @@ def run_training(args: argparse.Namespace) -> None:
             "best_score": best_score,
             "temperature": temperature,
             "last_eval": last_eval,
+            "rng_states": rng_states,
         }
-        atomic_torch_save(state, latest_path)
-        if save_buffer and replay_buffer.size > 0:
-            replay_buffer.save_atomic(buf_path)
+        save_checkpoint_pair(
+            replay_buffer=replay_buffer,
+            buf_path=buf_path,
+            ckpt_state=state,
+            latest_path=latest_path,
+            generation=iteration,
+        )
 
     while total_games < args.total_games and not stop_requested:
         iteration += 1
@@ -949,12 +1143,11 @@ def run_training(args: argparse.Namespace) -> None:
         with open(metrics_path, "a", encoding="utf-8") as mf:
             mf.write(json.dumps(log_row, ensure_ascii=False) + "\n")
 
-        # Atomic checkpoint save (buffer saved periodically or at end to save Drive IO)
-        save_buf = (iteration % args.save_buffer_every == 0) or (total_games >= args.total_games)
-        _save_state(save_buffer=save_buf)
+        # Atomic checkpoint save: ReplayBuffer FIRST, then latest.pt (zero generation mismatch)
+        _save_state()
 
     if stop_requested:
-        _save_state(save_buffer=True)
+        _save_state()
         print(f"💾 已安全保存最新断点至 {latest_path}，下次运行自动从第 {total_games} 局续训。")
 
     if args.smoke_test:
@@ -977,7 +1170,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--eval-every", type=int, default=5)
     p.add_argument("--eval-games", type=int, default=120)
     p.add_argument("--buffer-capacity", type=int, default=120_000)
-    p.add_argument("--save-buffer-every", type=int, default=5)
     p.add_argument("--pfsp-pool-size", type=int, default=12)
     p.add_argument("--pfsp-snapshot-every", type=int, default=5)
     p.add_argument("--pfsp-fraction", type=float, default=0.35)
