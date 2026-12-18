@@ -84,6 +84,7 @@ const ariaSummary = computed(() =>
     type="button"
     class="dl-seat"
     :class="{ 'dl-active-seat': active, 'dl-self-seat': isSelf, 'dl-first-seat': isFirst }"
+    :data-fly-anchor="'seat:' + seat + ':collection'"
     :title="formatSeatTitle(name, statusText, isSelf, isFirst)"
     :aria-label="ariaSummary"
     @click="emit('inspect', seat)"
@@ -104,11 +105,6 @@ const ariaSummary = computed(() =>
             class="dl-fame dl-seat-fame"
             :data-fly-anchor="'seat:' + seat + ':honors'"
           >{{ TABLE_COPY.seatTray.fame(player.score) }}</span>
-          <span
-            class="dl-seat-bought"
-            :data-fly-anchor="'seat:' + seat + ':collection'"
-            :title="TABLE_COPY.seatTray.boughtTitle(player.bought)"
-          >{{ TABLE_COPY.seatTray.boughtShort(player.bought) }}</span>
           <span v-if="statusText" class="dl-seat-tag">{{ statusText }}</span>
         </span>
       </span>

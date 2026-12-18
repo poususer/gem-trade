@@ -449,6 +449,59 @@ test("单机版默认随机先手、模式切换、再来一局重抽与热座�
   assert.deepEqual(next.game.players[1].reserve[0], { tier: blind.t, blind: true, hidden: true });
 });
 
+test("单机与联机开局抽中非 0 先手 AI 时：先停留在 seq=0 供首帧渲染，延迟后由 startingSeat 真实先行首手", async (t) => {
+  // 1. Standalone: quick_start_rule_ai with random first player drawing seat 1 (AI)
+  const events = [];
+  const session = createLocalRoomSession((ev) => events.push(ev));
+  t.after(() => session.dispose());
+  const latest = () => events.findLast((e) => e.event === "state");
+  const send = (frame) => {
+    session.send(frame);
+    assert.notEqual(events.at(-1).event, "error", events.at(-1).message);
+    return latest();
+  };
+  await Promise.resolve();
+  send({ type: "set_player_count", playerCount: 2 });
+  let started = send({ type: "quick_start_rule_ai" });
+  for (let i = 0; i < 24 && started.game.startingSeat !== 1; i++) {
+    started = send({ type: "restart_game", immediate: true });
+  }
+  assert.equal(started.game.startingSeat, 1, "应在 2 人局抽中第 2 席 AI 先手");
+  // Immediately after start/restart, seq must still be 0 and turn must be 1 (no 0ms synchronous AI jump!)
+  assert.equal(started.game.seq, 0);
+  assert.equal(started.game.turn, 1);
+  assert.equal(started.game.log.length, 0);
+
+  // Wait for opening AI buffer delay (550ms) to elapse and AI to play first move
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline && latest().game.seq === 0) {
+    await delay(20);
+  }
+  const afterAi = latest();
+  assert.equal(afterAi.game.seq, 1);
+  assert.equal(afterAi.game.log[0].seat, 1, "行动记录第 1 条必须属于先手席位 1");
+  assert.equal(afterAi.game.turn, 0);
+
+  // 2. Online: startingSeat = 1 AI plays first move after opening buffer (log[0].seat === 1)
+  const host = await connectWs(t, { type: "create", name: "房主", playerCount: 2, compact: true });
+  let onlineStart = await host.command({ type: "quick_start_rule_ai" }, (f) => f.event === "state" && f.game);
+  for (let i = 0; i < 24 && onlineStart.game.startingSeat !== 1; i++) {
+    const prevId = onlineStart.game.gameId;
+    onlineStart = await host.command(
+      { type: "restart_game", immediate: true },
+      (f) => f.event === "state" && f.game && f.game.gameId !== prevId,
+    );
+  }
+  assert.equal(onlineStart.game.startingSeat, 1);
+  assert.equal(onlineStart.game.seq, 0);
+  assert.equal(onlineStart.game.turn, 1);
+  const onlineAfterAi = await host.state(
+    (f) => f.game?.gameId === onlineStart.game.gameId && f.game.seq > 0,
+  );
+  const onlineFirstLog = (onlineAfterAi.game.log ?? onlineAfterAi.logDelta)?.[0];
+  assert.equal(onlineFirstLog?.seat, 1);
+});
+
 test("候场先手切换控件与双端牌桌/结算/席位详情先手徽标接线正确", async () => {
   const copy = await loadTableCopy();
   assert.deepEqual(

@@ -38,6 +38,8 @@ const props = defineProps<{
   winrateQueryActionId?: string;
   actionBlock?: string;
   isAway?: boolean;
+  layout?: "portrait" | "horizontal";
+  cardSize?: { width: number; height: number } | null;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -161,6 +163,8 @@ function changeModel(choice: ModelChoice) {
         :me="me"
         :seat-name="seatName"
         :gem-images="gemImages"
+        :layout="layout"
+        :card-size="cardSize"
       />
       <TableRulebook v-else-if="sheet?.kind === 'rules'" />
       <WinRateSheet

@@ -138,22 +138,34 @@ test("贵族固定槽位在 2/3/4 人局锁死槽数，招揽 5→4→3→2→1�
   }
 });
 
-test("ActionLogList 渲染买牌迷你卡面、他人盲留暗背、拿石/贵族徽标与旧纯文本兼容", async () => {
+test("ActionLogList 渲染标准发展卡面（竖版/横版同尺寸同结构）、他人盲留暗背、拿石/贵族徽标与旧纯文本兼容", async () => {
   const sfc = await readSrc("ActionLogList.vue");
   const { descriptor, errors } = parse(sfc, { filename: "ActionLogList.vue" });
   assert.deepEqual(errors, []);
   const { content } = compileScript(descriptor, { id: "action-log-list", inlineTemplate: true });
 
-  const { descriptor: backDesc } = parse(await readSrc("CardBackArt.vue"), { filename: "CardBackArt.vue" });
-  const cardBack = loadTsModule(compileScript(backDesc, { id: "card-back-art", inlineTemplate: true }).content, {
-    "./table-art": tableArt,
-    vue: require("vue"),
-  });
+  const loadChild = async (filename) => {
+    const { descriptor: childDesc } = parse(await readSrc(filename), { filename });
+    return loadTsModule(compileScript(childDesc, { id: filename, inlineTemplate: true }).content, {
+      "./table-art": tableArt,
+      "./table-copy": copy,
+      "./types": types,
+      vue: require("vue"),
+    });
+  };
+  const [cardBack, daylightFace, portraitFace] = await Promise.all([
+    loadChild("CardBackArt.vue"),
+    loadChild("DaylightCardFace.vue"),
+    loadChild("PortraitCardFace.vue"),
+  ]);
 
   const { default: ActionLogList } = loadTsModule(content, {
     "./CardBackArt.vue": { __esModule: true, ...cardBack },
+    "./DaylightCardFace.vue": { __esModule: true, ...daylightFace },
+    "./PortraitCardFace.vue": { __esModule: true, ...portraitFace },
     "./table-art": tableArt,
     "./table-copy": copy,
+    "./types": types,
     vue: require("vue"),
   });
 
@@ -166,30 +178,52 @@ test("ActionLogList 渲染买牌迷你卡面、他人盲留暗背、拿石/贵�
     bonus: 2,
     art: 3,
   };
-  const html = await renderToString(
+  const entries = [
+    { seat: 0, type: "pass", label: "跳过回合", round: 1 },
+    { seat: 1, type: "take", label: "拿取 红·蓝·绿", round: 1, cs: [0, 1, 2] },
+    { seat: 1, type: "blind", label: "盲留第 3 档", round: 2, tier: 2, blind: true, hidden: true, gold: true },
+    { seat: 0, type: "buy", label: "购买 Ⅱ级 2分 翡翠牌", round: 3, card: sampleCard, pay: [0, 2, 1, 2, 0, 1] },
+    { seat: 0, type: "goal", label: "红晶公爵", round: 3, goal: { id: "g1", name: "红晶公爵", cost: [4, 4, 0, 0, 0] } },
+  ];
+
+  const portraitHtml = await renderToString(
     createSSRApp(ActionLogList, {
       me: 0,
       seatName: (seat) => `玩家${seat + 1}`,
       gemImages: ["/r.png", "/b.png", "/g.png", "/w.png", "/p.png", "/gold.png"],
-      entries: [
-        { seat: 0, type: "pass", label: "跳过回合", round: 1 },
-        { seat: 1, type: "take", label: "拿取 红·蓝·绿", round: 1, cs: [0, 1, 2] },
-        { seat: 1, type: "blind", label: "盲留第 3 档", round: 2, tier: 2, blind: true, hidden: true, gold: true },
-        { seat: 0, type: "buy", label: "购买 Ⅱ级 2分 翡翠牌", round: 3, card: sampleCard, pay: [0, 2, 1, 2, 0, 1] },
-        { seat: 0, type: "goal", label: "红晶公爵", round: 3, goal: { id: "g1", name: "红晶公爵", cost: [4, 4, 0, 0, 0] } },
-      ],
+      layout: "portrait",
+      cardSize: { width: 120, height: 168 },
+      entries,
     }),
   );
 
-  assert.match(html, /class="log-mini-card"/);
-  assert.match(html, /声望 2/);
-  assert.match(html, /产 翡翠/);
-  assert.match(html, /实付/);
-  assert.match(html, /is-blind-back/);
-  assert.match(html, /牌面隐藏/);
-  assert.match(html, /红晶公爵/);
-  assert.match(html, /跳过回合/);
-  assert.doesNotMatch(html, /undefined/);
+  assert.doesNotMatch(portraitHtml, /log-mini-card/);
+  assert.match(portraitHtml, /--log-card-w:\s*120px;\s*--log-card-h:\s*168px/);
+  assert.match(portraitHtml, /class="dl-card log-std-card"/);
+  assert.match(portraitHtml, /class="dl-art pt-face"/);
+  assert.match(portraitHtml, /声望 2/);
+  assert.match(portraitHtml, /产 翡翠/);
+  assert.match(portraitHtml, /实付/);
+  assert.match(portraitHtml, /is-blind-back/);
+  assert.match(portraitHtml, /牌面隐藏/);
+  assert.match(portraitHtml, /红晶公爵/);
+  assert.match(portraitHtml, /跳过回合/);
+  assert.doesNotMatch(portraitHtml, /undefined/);
+
+  const horizontalHtml = await renderToString(
+    createSSRApp(ActionLogList, {
+      me: 0,
+      seatName: (seat) => `玩家${seat + 1}`,
+      gemImages: ["/r.png", "/b.png", "/g.png", "/w.png", "/p.png", "/gold.png"],
+      layout: "horizontal",
+      cardSize: { width: 148, height: 102 },
+      entries,
+    }),
+  );
+  assert.match(horizontalHtml, /--log-card-w:\s*148px;\s*--log-card-h:\s*102px/);
+  assert.match(horizontalHtml, /class="dl-art"/);
+  assert.doesNotMatch(horizontalHtml, /pt-face/);
+  assert.match(horizontalHtml, /card-back-art--horizontal/);
 });
 
 test("全仓统一 z-index 层级阶梯与隔离上下文，横竖版行动记录移至玩法指南旁、横版胜率条进顶栏", async () => {
@@ -262,4 +296,44 @@ test("全仓统一 z-index 层级阶梯与隔离上下文，横竖版行动记�
 
   // 5. Compact WS re-projects full log on hotseat perspective switch to prevent blind-log leakage
   assert.match(appJs, /if \(gameView && samePerspective\)/);
+});
+
+test("RivalSeatTray 移除 x牌 文案并将 :collection 飞牌锚点保留在席位卡本体上", async () => {
+  const [traySrc, daylightCss] = await Promise.all([
+    readSrc("RivalSeatTray.vue"),
+    readSrc("daylight-table.css"),
+  ]);
+  assert.doesNotMatch(traySrc, /dl-seat-bought|boughtShort|boughtTitle/);
+  assert.doesNotMatch(daylightCss, /\.dl-seat-bought/);
+  assert.match(traySrc, /class="dl-seat"[\s\S]*?:data-fly-anchor="'seat:' \+ seat \+ ':collection'"/);
+
+  const { descriptor, errors } = parse(traySrc, { filename: "RivalSeatTray.vue" });
+  assert.deepEqual(errors, []);
+  const { content } = compileScript(descriptor, { id: "rival-seat-tray", inlineTemplate: true });
+  const { default: RivalSeatTray } = loadTsModule(content, {
+    "./table-copy": copy,
+    "./types": types,
+    vue: require("vue"),
+  });
+  const html = await renderToString(
+    createSSRApp(RivalSeatTray, {
+      seat: 0,
+      name: "玩家1",
+      active: true,
+      isSelf: true,
+      isFirst: true,
+      player: {
+        chips: [1, 0, 0, 0, 0, 0],
+        bonus: [1, 0, 0, 0, 0, 0],
+        score: 3,
+        bought: 4,
+        boughtCards: [],
+        reserve: [],
+        honors: [],
+      },
+      gemImages: ["/r.png", "/b.png", "/g.png", "/w.png", "/p.png", "/gold.png"],
+    }),
+  );
+  assert.match(html, /data-fly-anchor="seat:0:collection"/);
+  assert.doesNotMatch(html, /4牌/);
 });

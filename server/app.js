@@ -1374,6 +1374,7 @@ sockets.on("connection", (ws, req) => {
       }
       const actor = viewSeat(r, i);
       const actorSeat = r.seats[actor];
+      const prevGameId = r.game?.gameId;
       let humanActed = false;
       if (m.type === "analyze_winrate") {
         handleWinrateAnalyze(r, ws, i, m);
@@ -1427,10 +1428,15 @@ sockets.on("connection", (ws, req) => {
         return;
       } else throw Error("当前无法执行该操作");
       broadcast(r);
+      const gameOpened = Boolean(r.game && r.game.gameId !== prevGameId);
       if (humanActed && aiTurnDelayMs > 0 && r.game && !r.game.done) {
         clearTimeout(r.timer);
         const leadInMs = Math.max(1, Math.round(aiTurnDelayMs * 0.72));
         r.timer = setTimeout(() => tick(r), leadInMs);
+      } else if (gameOpened && aiTurnDelayMs > 0 && r.game && !r.game.done) {
+        clearTimeout(r.timer);
+        const openingDelayMs = Math.max(1, Math.min(550, Math.round(aiTurnDelayMs * 0.5)));
+        r.timer = setTimeout(() => tick(r), openingDelayMs);
       } else {
         tick(r);
       }

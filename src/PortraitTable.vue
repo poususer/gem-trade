@@ -406,6 +406,27 @@ const dockNotes = computed(() => {
   return reserveMode.value ? reserveReadyHint.value : "";
 });
 
+const market = ref<HTMLElement | null>(null);
+const marketCardDims = ref<{ width: number; height: number } | null>(null);
+function measureMarketCard() {
+  const slot = market.value?.querySelector('.pt-shelf [data-fly-anchor^="market:"]');
+  if (!slot) return;
+  const { width, height } = slot.getBoundingClientRect();
+  if (width > 0 && height > 0) {
+    marketCardDims.value = { width, height };
+  }
+}
+watch(market, (element, _, onCleanup) => {
+  if (!element) return;
+  const shelf = element.querySelector(".pt-shelf");
+  if (!shelf) return;
+
+  measureMarketCard();
+  const observer = new ResizeObserver(measureMarketCard);
+  observer.observe(shelf);
+  onCleanup(() => observer.disconnect());
+}, { flush: "post" });
+
 const tableRoot = ref<HTMLElement | null>(null);
 const dockCard = ref<HTMLElement | null>(null);
 const isReducedMotion = computed(() => props.animationStyle === "reduced" || prefersReducedMotion());
@@ -1026,6 +1047,7 @@ const lastAction = computed(() => game.value?.log.at(-1));
 
 function openSheet(content: TableSheet) {
   menu.value?.close()?.focus({ preventScroll: true });
+  if (content.kind === "log") measureMarketCard();
   sheet.value = content;
 }
 
@@ -1144,7 +1166,7 @@ defineExpose({
       </div>
       <div class="pt-mid">
         <!-- 3 级 × 4 列标准竖版发展牌阵 + 3 个竖版牌堆 -->
-        <section class="pt-market" :aria-label="TABLE_COPY.sections.market">
+        <section ref="market" class="pt-market" :aria-label="TABLE_COPY.sections.market">
           <div v-for="tier in shownTiers" :key="tier" class="pt-shelf" :data-tier="tier">
             <button
               type="button"
@@ -1618,6 +1640,8 @@ defineExpose({
       :winrate-query-action-id="winrateQueryActionId"
       :action-block="actionBlock"
       :is-away="isAway"
+      layout="portrait"
+      :card-size="marketCardDims"
       @notice="emit('notice', $event)"
       @close="sheet = null"
       @select-seat="(seat) => (sheet = { kind: 'compare', seat })"

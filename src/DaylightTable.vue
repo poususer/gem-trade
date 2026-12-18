@@ -409,21 +409,26 @@ const dockNotes = computed(() => {
 
 const market = ref<HTMLElement | null>(null);
 const marketCardSize = ref<Record<string, string>>({});
+const marketCardDims = ref<{ width: number; height: number } | null>(null);
+function measureMarketCard() {
+  const slot = market.value?.querySelector('.dl-shelf [data-fly-anchor^="market:"]');
+  if (!slot) return;
+  const { width, height } = slot.getBoundingClientRect();
+  if (width <= 0 || height <= 0) return;
+  marketCardDims.value = { width, height };
+  marketCardSize.value = {
+    "--dl-market-card-w": width + "px",
+    "--dl-market-card-h": height + "px",
+  };
+}
 watch(market, (element, _, onCleanup) => {
   if (!element) return;
   const shelf = element.querySelector(".dl-shelf");
   if (!shelf) return;
 
+  measureMarketCard();
   // The market grid determines both dimensions after breakpoints and room notices take effect.
-  const observer = new ResizeObserver(() => {
-    const slot = shelf.querySelector('[data-fly-anchor^="market:"]');
-    if (!slot) return;
-    const { width, height } = slot.getBoundingClientRect();
-    marketCardSize.value = {
-      "--dl-market-card-w": width + "px",
-      "--dl-market-card-h": height + "px",
-    };
-  });
+  const observer = new ResizeObserver(measureMarketCard);
   observer.observe(shelf);
   onCleanup(() => observer.disconnect());
 }, { flush: "post" });
@@ -1091,6 +1096,7 @@ const lastAction = computed(() => game.value?.log.at(-1));
 
 function openSheet(content: TableSheet) {
   menu.value?.close()?.focus({ preventScroll: true });
+  if (content.kind === "log") measureMarketCard();
   sheet.value = content;
 }
 
@@ -1710,6 +1716,8 @@ defineExpose({
       :winrate-query-action-id="winrateQueryActionId"
       :action-block="actionBlock"
       :is-away="isAway"
+      layout="horizontal"
+      :card-size="marketCardDims"
       @notice="emit('notice', $event)"
       @close="sheet = null"
       @select-seat="(seat) => (sheet = { kind: 'compare', seat })"

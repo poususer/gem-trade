@@ -34,6 +34,7 @@ import type {
 
 const defaultStrategy = STRATEGIES[0];
 const AI_TURN_DELAY_MS = 1050;
+const OPENING_AI_DELAY_MS = 550;
 const THOUGHT_LIMIT = 24000;
 const FULL_THOUGHT_HISTORY = 6;
 const THOUGHT_TRUNCATION_NOTICE = "\n…（思考过长已截断，正在继续决策）";
@@ -631,6 +632,14 @@ export function createLocalRoomSession(
     playTurn((s.kind === "human" ? s.awayProfile : s.profile) ?? (ruleBot as ModelChoice));
   }
 
+  function scheduleOpeningTick() {
+    clearTimeout(timer);
+    if (disposed || !game || game.done) return;
+    const s = seats[game.turn];
+    if (s.kind === "human" && !s.away) return;
+    timer = setTimeout(tick, OPENING_AI_DELAY_MS);
+  }
+
   function resolveModel(provider?: unknown, model?: unknown, useDefaults = false): ModelChoice {
     if (useDefaults && provider === undefined && model === undefined) return defaultStandaloneModel();
     if (provider === "builtin") return { provider, model: normalizeBuiltinModel(model) };
@@ -760,7 +769,7 @@ export function createLocalRoomSession(
           s.awayBlockOpponents = false;
         });
         broadcast();
-        tick();
+        scheduleOpeningTick();
         return;
       }
       if (!game.done) throw Error("对局尚未结束");
@@ -864,13 +873,13 @@ export function createLocalRoomSession(
           });
           openGame();
           broadcast();
-          tick();
+          scheduleOpeningTick();
           return;
         case "start_game":
           if (seats.some((s) => s.kind === "empty")) throw Error(`${seats.length} 个席位全部入座后才能开局`);
           openGame();
           broadcast();
-          tick();
+          scheduleOpeningTick();
           return;
         default:
           throw Error("当前无法执行该操作");

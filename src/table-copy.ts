@@ -202,6 +202,7 @@ export const TABLE_COPY = {
     mute: (muted: boolean) => hintNotice(muted ? "已开启静音" : "已关闭静音"),
     away: hintNotice("已交给 AI 托管"),
     restarted: hintNotice("已重开新局"),
+    firstSeat: (name: string) => hintNotice("本局先手", `由「${name}」率先行动`),
     reopenedLobby: standaloneBuild ? hintNotice("已返回单机工坊") : hintNotice("已回到候场", "房主可开始新局"),
     hostHandoff: (notice: string) => hintNotice(notice, "房主交接"),
     hostTransfer: (seconds: number) => warning("房主暂时离线", `${Math.max(0, seconds)} 秒后自动移交房主`),

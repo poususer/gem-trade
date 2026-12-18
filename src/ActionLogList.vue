@@ -1,18 +1,37 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import CardBackArt from "./CardBackArt.vue";
-import { cardArtUrl, nobleArtUrl } from "./table-art";
+import DaylightCardFace from "./DaylightCardFace.vue";
+import PortraitCardFace from "./PortraitCardFace.vue";
+import { nobleArtUrl } from "./table-art";
 import { GRADES, NOBLE_FAME_TEXT, TABLE_COPY } from "./table-copy";
 import { colors, type Card, type GameLogEntry } from "./types";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   entries: readonly GameLogEntry[];
   me: number;
   seatName: (seat: number) => string;
   gemImages: readonly string[];
-}>();
+  layout?: "portrait" | "horizontal";
+  cardSize?: { width: number; height: number } | null;
+}>(), {
+  layout: "portrait",
+  cardSize: null,
+});
 
 const GOLD = 5;
+const isHorizontal = computed(() => props.layout === "horizontal");
+const listStyle = computed(() => {
+  if (props.cardSize && props.cardSize.width > 0 && props.cardSize.height > 0) {
+    return {
+      "--log-card-w": `${props.cardSize.width}px`,
+      "--log-card-h": `${props.cardSize.height}px`,
+    };
+  }
+  return isHorizontal.value
+    ? { "--log-card-w": "140px", "--log-card-h": "98px" }
+    : { "--log-card-w": "112px", "--log-card-h": "157px" };
+});
 
 const reversedEntries = computed(() =>
   props.entries.map((entry, idx) => ({ entry, originalIndex: idx })).reverse(),
@@ -72,7 +91,7 @@ function cardTierLabel(card: Card): string {
 </script>
 
 <template>
-  <ol v-if="reversedEntries.length" class="brass-log brass-log-rich">
+  <ol v-if="reversedEntries.length" class="brass-log brass-log-rich" :style="listStyle">
     <li
       v-for="({ entry, originalIndex }, displayIndex) in reversedEntries"
       :key="originalIndex"
@@ -86,43 +105,15 @@ function cardTierLabel(card: Card): string {
       </div>
 
       <div class="brass-log-detail">
-        <!-- 公开卡牌或本人可见的盲留卡面 -->
+        <!-- 公开卡牌或本人可见的盲留卡面：与场上 12 张牌完全同尺寸同视觉结构 -->
         <div v-if="entry.card" class="log-card-row">
           <div
-            class="log-mini-card"
+            class="dl-card log-std-card"
             :class="{ 'is-blind-own': entry.type === 'blind' }"
             :aria-label="`${cardTierLabel(entry.card)}级，声望 ${entry.card.points}，产出 ${colors[entry.card.bonus]}`"
           >
-            <span
-              class="log-mini-card__art"
-              :style="{ backgroundImage: `url(${cardArtUrl(entry.card)})` }"
-              aria-hidden="true"
-            ></span>
-            <span class="log-mini-card__top">
-              <span class="log-mini-card__tier">{{ cardTierLabel(entry.card) }}</span>
-              <span v-if="entry.card.points > 0" class="log-mini-card__pts">{{ entry.card.points }}</span>
-              <span v-else class="log-mini-card__pts is-zero">0</span>
-              <img
-                v-if="entry.card.bonus >= 0 && gemImages[entry.card.bonus]"
-                class="log-mini-card__bonus"
-                :src="gemImages[entry.card.bonus]"
-                :alt="colors[entry.card.bonus]"
-                :title="TABLE_COPY.cards.bonusTitle(entry.card.bonus)"
-              />
-            </span>
-            <span class="log-mini-card__costs">
-              <span
-                v-for="item in nonZeroCounts(entry.card.cost)"
-                :key="item.color"
-                class="log-mini-cost"
-                :data-gem="item.color"
-                :title="`${colors[item.color]} ${item.count}`"
-              >
-                <img :src="gemImages[item.color]" :alt="colors[item.color]" />
-                <em>{{ item.count }}</em>
-              </span>
-              <span v-if="!nonZeroCounts(entry.card.cost).length" class="log-mini-free">{{ TABLE_COPY.cards.free }}</span>
-            </span>
+            <DaylightCardFace v-if="isHorizontal" :card="entry.card" :gem-images="gemImages" />
+            <PortraitCardFace v-else :card="entry.card" :gem-images="gemImages" />
           </div>
 
           <div class="log-card-meta">
@@ -173,15 +164,17 @@ function cardTierLabel(card: Card): string {
           </div>
         </div>
 
-        <!-- 他人盲留：隐藏暗面仅展示牌背与等级 -->
+        <!-- 他人盲留：隐藏暗面仅展示标准同尺寸牌背与等级 -->
         <div v-else-if="entry.type === 'blind'" class="log-card-row">
           <div
-            class="log-mini-card is-blind-back"
+            class="dl-deck log-std-card is-blind-back"
             :aria-label="`盲留 ${GRADES[entry.tier ?? 0]} 级暗牌`"
           >
-            <CardBackArt :tier="entry.tier ?? 0" />
-            <span class="log-mini-card__back-tier">{{ GRADES[entry.tier ?? 0] ?? GRADES[0] }}</span>
-            <span class="log-mini-card__back-tag">暗牌</span>
+            <CardBackArt :tier="entry.tier ?? 0" :horizontal="isHorizontal" />
+            <span class="dl-deck-face" aria-hidden="true">
+              <b>{{ GRADES[entry.tier ?? 0] ?? GRADES[0] }}</b>
+              <small>暗牌</small>
+            </span>
           </div>
           <div class="log-card-meta">
             <div class="log-card-title">
@@ -259,7 +252,9 @@ function cardTierLabel(card: Card): string {
 .brass-log-rich {
   display: grid;
   gap: 8px;
-  max-height: min(62dvh, 520px);
+  max-height: min(66dvh, 580px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   padding-right: 4px;
 }
 
@@ -357,153 +352,22 @@ function cardTierLabel(card: Card): string {
   min-width: 0;
 }
 
-.log-mini-card {
+.log-std-card {
   position: relative;
   flex: none;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  width: 72px;
-  height: 100px;
-  padding: 4px;
-  overflow: hidden;
-  border: 2px solid #f7e6bf;
-  border-radius: 7px;
-  background: #2b2118;
-  box-shadow: 0 3px 10px #00000055, inset 0 1px 0 #ffffff40;
+  width: var(--log-card-w);
+  height: var(--log-card-h);
+  min-width: var(--log-card-w);
+  min-height: var(--log-card-h);
 }
 
-.log-mini-card.is-blind-own {
+.log-std-card.is-blind-own {
   border-color: #e8c06e;
   box-shadow: 0 3px 10px #00000055, 0 0 0 1px #ffd88266;
 }
 
-.log-mini-card__art {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background-position: center;
-  background-size: cover;
-}
-
-.log-mini-card__top {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.log-mini-card__tier {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: #23180edd;
-  color: #f7e6b4;
-  font: 700 10px/1.1 Georgia, serif;
-}
-
-.log-mini-card__pts {
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: #ede0ec;
-  color: #5b2e61;
-  box-shadow: inset 0 0 0 1px #c7a6c4;
-  font: 800 11px/1.15 Georgia, serif;
-}
-
-.log-mini-card__pts.is-zero {
-  background: #eee7d7e6;
-  color: #6b5a44;
-  box-shadow: inset 0 0 0 1px #bfa984;
-}
-
-.log-mini-card__bonus {
-  width: 20px;
-  height: 20px;
-  margin-left: auto;
-  padding: 2px;
-  border: 1px solid #b4925ea8;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #fffdf7f5, #efe1c6eb);
-  box-shadow: 0 1px 3px #1c120870;
-  object-fit: contain;
-}
-
-.log-mini-card__costs {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  margin: 0 -4px -4px;
-  padding: 8px 4px 4px;
-  background: linear-gradient(to top, rgba(24, 17, 10, 0.88) 0%, rgba(24, 17, 10, 0.45) 68%, transparent 100%);
-}
-
-.log-mini-cost {
-  --gem-ring: #b4925e;
-  --gem-num: #2d2318;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 17px;
-  padding: 0 4px 0 2px;
-  border: 1.5px solid var(--gem-ring);
-  border-radius: 999px;
-  background: radial-gradient(circle at 32% 28%, #fffdf6fa, #f4e8cef0);
-  box-shadow: 0 1px 3px rgba(24, 15, 7, 0.45);
-}
-
-.log-mini-cost img {
-  width: 11px;
-  height: 11px;
-  object-fit: contain;
-}
-
-.log-mini-cost em {
-  font: 700 11px/1 Georgia, serif;
-  font-style: normal;
-  color: var(--gem-num);
-}
-
-.log-mini-free {
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: #fffbf0eb;
-  color: #4f412e;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.log-mini-card.is-blind-back {
-  padding: 0;
+.log-std-card.is-blind-back {
   border-color: #d9b97a;
-}
-
-.log-mini-card__back-tier {
-  position: absolute;
-  top: 4px;
-  left: 4px;
-  z-index: 2;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: #23180ee6;
-  color: #ffe8ad;
-  font: 700 11px/1.2 Georgia, serif;
-}
-
-.log-mini-card__back-tag {
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  z-index: 2;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: #23180ee6;
-  color: #e8c97a;
-  font-size: 10px;
-  font-weight: 700;
 }
 
 .log-card-meta {
@@ -604,12 +468,12 @@ function cardTierLabel(card: Card): string {
   font: 700 13px/1 Georgia, serif;
 }
 
-.log-mini-cost[data-gem="0"], .log-gem-pill[data-gem="0"] { --gem-ring: #be3f58; --gem-num: #7f1d32; }
-.log-mini-cost[data-gem="1"], .log-gem-pill[data-gem="1"] { --gem-ring: #2f66ad; --gem-num: #1c4174; }
-.log-mini-cost[data-gem="2"], .log-gem-pill[data-gem="2"] { --gem-ring: #227e62; --gem-num: #145340; }
-.log-mini-cost[data-gem="3"], .log-gem-pill[data-gem="3"] { --gem-ring: #6d85a6; --gem-num: #364a63; }
-.log-mini-cost[data-gem="4"], .log-gem-pill[data-gem="4"] { --gem-ring: #834da3; --gem-num: #532a6d; }
-.log-mini-cost[data-gem="5"], .log-gem-pill[data-gem="5"] { --gem-ring: #b58429; --gem-num: #6e4c10; }
+.log-gem-pill[data-gem="0"] { --gem-ring: #be3f58; --gem-num: #7f1d32; }
+.log-gem-pill[data-gem="1"] { --gem-ring: #2f66ad; --gem-num: #1c4174; }
+.log-gem-pill[data-gem="2"] { --gem-ring: #227e62; --gem-num: #145340; }
+.log-gem-pill[data-gem="3"] { --gem-ring: #6d85a6; --gem-num: #364a63; }
+.log-gem-pill[data-gem="4"] { --gem-ring: #834da3; --gem-num: #532a6d; }
+.log-gem-pill[data-gem="5"] { --gem-ring: #b58429; --gem-num: #6e4c10; }
 
 .log-noble-cameo {
   position: relative;
@@ -650,10 +514,6 @@ function cardTierLabel(card: Card): string {
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-  }
-  .log-mini-card {
-    width: 62px;
-    height: 86px;
   }
 }
 </style>
