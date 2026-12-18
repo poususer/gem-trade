@@ -563,6 +563,7 @@ def collect_selfplay_games(
     target_games: int,
     pfsp_fraction: float = 0.35,
     max_batch: Optional[int] = None,
+    iteration: int = 0,
 ) -> Dict[str, Any]:
     """Run batched Rust self-play (pure + PFSP opponent split) until `target_games` finish."""
     t0 = time.perf_counter()
@@ -598,11 +599,35 @@ def collect_selfplay_games(
     rounds_4p_sum = 0.0
     games_4p = 0
 
+    progress_interval_sec = 15.0
+    progress_frac_step = 0.2
+    last_progress_t = t0
+    next_progress_frac = progress_frac_step
+
+    def _print_selfplay_progress(done_games: int, phase: str) -> None:
+        nonlocal last_progress_t, next_progress_frac
+        done_games = int(done_games)
+        now = time.perf_counter()
+        frac = done_games / max(int(target_games), 1)
+        if (now - last_progress_t) < progress_interval_sec and frac < next_progress_frac:
+            return
+        elapsed = max(now - t0, 1e-6)
+        pct = min(100.0, frac * 100.0)
+        print(
+            f"[Iter {iteration}] 自博弈进度({phase}): {done_games}/{target_games} 局 ({pct:.0f}%) | "
+            f"速度 {done_games / elapsed:.1f} 局/秒 | 已采集样本 {total_samples:,}",
+            flush=True,
+        )
+        last_progress_t = now
+        while next_progress_frac <= frac + 1e-9:
+            next_progress_frac += progress_frac_step
+
     # 1. Pure latest-checkpoint self-play
     with bridge.create_selfplay(pure_cfg) as sp:
         while sp.stats().games_finished < games_pure:
             obs, tm, lm = sp.collect_leaves(max_batch or n_pure_envs)
             if obs.shape[0] == 0:
+                _print_selfplay_progress(total_games + int(sp.stats().games_finished), "纯自博弈")
                 continue
             logits, vals = learner_eval_fn(obs, tm, lm)
             sp.apply_evals(logits, vals)
@@ -611,6 +636,7 @@ def collect_selfplay_games(
                 total_samples += replay_buffer.add_batch(
                     s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=np.ones((s_obs.shape[0],), dtype=np.uint8)
                 )
+            _print_selfplay_progress(total_games + int(sp.stats().games_finished), "纯自博弈")
 
         while sp.pending_samples() > 0:
             s_obs, s_tm, s_lm, s_pol, s_meta = sp.pop_samples(4096)
@@ -649,6 +675,7 @@ def collect_selfplay_games(
                 )
                 n = obs.shape[0]
                 if n == 0:
+                    _print_selfplay_progress(total_games + int(sp_pfsp.stats().games_finished), "PFSP 对抗")
                     continue
                 # Extract player_count from Global token one-hot [9..12]
                 pcs = 2 + np.argmax(obs[:, 0, 9:12], axis=1)
@@ -676,6 +703,7 @@ def collect_selfplay_games(
                     total_samples += replay_buffer.add_batch(
                         s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=s_learner
                     )
+                _print_selfplay_progress(total_games + int(sp_pfsp.stats().games_finished), "PFSP 对抗")
 
             while sp_pfsp.pending_samples() > 0:
                 s_obs, s_tm, s_lm, s_pol, s_meta = sp_pfsp.pop_samples(4096)
@@ -824,7 +852,6 @@ def run_training(args: argparse.Namespace) -> None:
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
 
-    bridge = SplendorBridge(args.lib_path)
     hw = detect_hardware_profile(args.profile)
 
     num_envs = args.num_envs or hw.num_envs
@@ -848,6 +875,16 @@ def run_training(args: argparse.Namespace) -> None:
         args.steps_per_iter = 4
 
     save_dir = Path(args.save_dir).expanduser().resolve()
+    print("=" * 64, flush=True)
+    print(
+        f"🚀 璀璨宝石 AlphaZero 训练启动 | GPU: {hw.gpu_name} ({hw.vram_gb:.1f} GB) | "
+        f"模式: {args.mode} | 每轮局数: {args.games_per_iter} | 目标局数: {args.total_games} | "
+        f"存档目录: {save_dir}",
+        flush=True,
+    )
+    print("=" * 64, flush=True)
+
+    bridge = SplendorBridge(args.lib_path)
     ckpt_dir = save_dir / "checkpoints"
     export_dir = save_dir / "exports"
     ckpt_dir.mkdir(parents=True, exist_ok=True)
@@ -1011,6 +1048,7 @@ def run_training(args: argparse.Namespace) -> None:
             replay_buffer=replay_buffer,
             target_games=args.games_per_iter,
             pfsp_fraction=args.pfsp_fraction,
+            iteration=iteration,
         )
         total_games += int(sp_stats["games"])
 
