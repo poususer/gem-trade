@@ -97,6 +97,7 @@ export interface Game {
 export type GameView = Omit<Game, "players"> & { players: PlayerView[] };
 export type ExternalProvider = "bailian" | "ollama";
 export type ModelProvider = ExternalProvider | "builtin";
+export type ThinkingLevel = "low" | "medium" | "high" | "off";
 
 export type LocalAiModelId =
   | "rule-novice"
@@ -137,11 +138,13 @@ export interface ProviderInfo extends SeatProviderInfo {
   message: string;
   latencyMs: number | null;
   checkedAt: string | null;
+  thinkingLevel?: ThinkingLevel;
 }
 export interface ModelConfig {
   providers: Record<ExternalProvider, ProviderInfo>;
   envIgnored: boolean;
   strategies: string[];
+  thinkingLevel?: ThinkingLevel;
   persisted?: boolean;
 }
 export interface ModelChoice {
