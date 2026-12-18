@@ -76,6 +76,7 @@
 .theme-dropdown-panel {
   position: fixed;
   z-index: 2147483000;
+  z-index: var(--z-dropdown, 2147483000);
   inset: auto;
   min-width: 0;
   max-height: min(240px, 45vh);

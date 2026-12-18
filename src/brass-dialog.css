@@ -11,6 +11,7 @@
   --brass-round: radial-gradient(circle at 35% 28%, #fff3c0, #d8b868 40%, #8a6a24);
   position: fixed;
   inset: 0;
+  z-index: var(--z-dialog, 100);
   width: 100%;
   height: 100%;
   max-width: none;

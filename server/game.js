@@ -132,6 +132,29 @@ function recordTransition(g, seat, kind, moves) {
   if (g.transitions.length > transitionLimit)
     g.transitions.splice(0, g.transitions.length - transitionLimit);
 }
+function cardSnapshot(card) {
+  return {
+    id: card.id,
+    tier: card.tier,
+    name: card.name,
+    cost: [...card.cost],
+    points: card.points,
+    bonus: card.bonus,
+    art: card.art,
+  };
+}
+function projectLogEntry(entry, viewerSeat) {
+  if (entry.type === "blind" && entry.seat !== viewerSeat) {
+    const { card, ...rest } = entry;
+    return {
+      ...rest,
+      tier: entry.tier ?? card?.tier ?? 0,
+      blind: true,
+      hidden: true,
+    };
+  }
+  return entry;
+}
 function projectMove(move, viewerSeat, eventSeat) {
   const piece = move.blind && viewerSeat !== eventSeat && move.piece.kind === "card"
     ? { kind: "cardBack", tier: move.piece.card.tier }
@@ -178,6 +201,12 @@ export function createGame(rngOrOptions = Math.random, maybeOptions) {
     })),
     rng,
   ).slice(0, Math.min(10, playerCount + 1));
+  const goalSlots = goals.map((goal) => ({
+    id: goal.id,
+    name: goal.name,
+    cost: [...goal.cost],
+    claimedBy: null,
+  }));
   return {
     gameId: randomUUID(),
     players: Array.from({ length: playerCount }, () => ({
@@ -193,6 +222,7 @@ export function createGame(rngOrOptions = Math.random, maybeOptions) {
     market: decks.map((d) => d.splice(0, 4)),
     decks,
     goals,
+    goalSlots,
     turn: 0,
     round: 1,
     phase: "act",
@@ -363,6 +393,8 @@ export function play(g, seatOrId, actionId) {
     card = g.decks[a.t].pop();
     source = { type: "deck", tier: a.t };
     blind = true;
+  } else if (a.type === "goal") {
+    claimedGoal = g.goals.find((goal) => goal.id === a.target);
   }
   if (a.type === "take") a.cs.forEach((c) => transfer(c, 1));
   if (a.type === "buy") {
@@ -382,14 +414,36 @@ export function play(g, seatOrId, actionId) {
     }
   }
   if (a.type === "return") transfer(a.c, -1);
-  g.log.push({
+  const logEntry = {
     seat,
     label: a.label,
     type: a.type,
     round: g.round,
     cs: a.cs,
     target: a.target,
-  });
+  };
+  if (a.type === "buy" && card) {
+    logEntry.card = cardSnapshot(card);
+    if (a.pay) logEntry.pay = [...a.pay];
+    if (source?.type === "reserve") logEntry.fromReserve = true;
+  } else if (a.type === "reserve" && card) {
+    logEntry.card = cardSnapshot(card);
+    logEntry.gold = reserveGold;
+  } else if (a.type === "blind" && card) {
+    logEntry.card = cardSnapshot(card);
+    logEntry.tier = a.t;
+    logEntry.blind = true;
+    logEntry.gold = reserveGold;
+  } else if (a.type === "return" && a.c != null) {
+    logEntry.c = a.c;
+  } else if (a.type === "goal" && claimedGoal) {
+    logEntry.goal = {
+      id: claimedGoal.id,
+      name: claimedGoal.name,
+      cost: [...claimedGoal.cost],
+    };
+  }
+  g.log.push(logEntry);
   g.logSeq = (g.logSeq ?? 0) + 1;
   if (g.log.length > 60) g.log.shift();
   g.seq++;
@@ -474,7 +528,7 @@ export function play(g, seatOrId, actionId) {
       phase: "primary",
     });
   } else if (a.type === "goal") {
-    claimedGoal = g.goals.find((goal) => goal.id === a.target);
+    claimedGoal = claimedGoal ?? g.goals.find((goal) => goal.id === a.target);
     moves.push({
       from: `noble:${claimedGoal.id}`,
       to: `seat:${seat}:honors`,
@@ -488,6 +542,8 @@ export function play(g, seatOrId, actionId) {
   if (a.type === "goal") {
     const i = g.goals.indexOf(claimedGoal);
     p.honors.push(g.goals.splice(i, 1)[0].name);
+    const claimedSlot = g.goalSlots?.find((slot) => slot.id === claimedGoal.id);
+    if (claimedSlot) claimedSlot.claimedBy = seat;
     p.score += 3;
     advance(g);
     return;
@@ -509,6 +565,7 @@ export function view(g, seat, sinceSeq = -1) {
     : transitions;
   return {
     ...rest,
+    log: g.log.map((entry) => projectLogEntry(entry, seat)),
     decks: decks.map((d) => d.length),
     transitions: visibleTransitions.map((event) => ({
       ...event,

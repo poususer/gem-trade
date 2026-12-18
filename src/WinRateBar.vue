@@ -186,6 +186,33 @@ const summaryAria = computed(() => {
   line-height: 1.2;
 }
 
+.az-winrate-bar.is-horizontal {
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.az-winrate-bar.is-horizontal .az-wr-main {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.az-winrate-bar.is-horizontal .az-wr-track {
+  flex: 1 1 76px;
+  min-width: 44px;
+  max-width: 136px;
+  height: 7px;
+}
+
+.az-winrate-bar.is-horizontal .az-wr-seats {
+  flex-wrap: nowrap;
+  gap: 3px 5px;
+  overflow: hidden;
+}
+
+.az-winrate-bar.is-horizontal .az-wr-name {
+  max-width: 52px;
+}
+
 .az-winrate-bar.is-portrait {
   padding: 5px 7px;
 }
@@ -370,18 +397,39 @@ const summaryAria = computed(() => {
   background: #1d4c40;
 }
 
+@media (max-width: 1240px) {
+  .az-winrate-bar.is-horizontal .az-wr-track {
+    display: none;
+  }
+}
+
+@media (max-width: 1040px) {
+  .az-winrate-bar.is-horizontal .az-wr-seat:not(.is-me) .az-wr-name {
+    display: none;
+  }
+}
+
 @media (max-width: 760px) {
+  .az-winrate-bar.is-horizontal {
+    border-radius: 6px;
+  }
   .az-winrate-bar.is-horizontal .az-wr-main {
     flex-wrap: wrap;
     gap: 4px 6px;
   }
   .az-winrate-bar.is-horizontal .az-wr-track {
+    display: flex;
     flex: 1 0 100%;
+    max-width: none;
     order: 2;
   }
   .az-winrate-bar.is-horizontal .az-wr-seats {
     flex: 1 0 100%;
+    flex-wrap: wrap;
     order: 3;
+  }
+  .az-winrate-bar.is-horizontal .az-wr-seat:not(.is-me) .az-wr-name {
+    display: inline;
   }
 }
 </style>

@@ -39,6 +39,9 @@ import {
   formatBlindReserveLabel,
   formatBuyBlock,
   formatCardAriaLabel,
+  formatClaimedNobleAriaLabel,
+  formatClaimedNobleLabel,
+  formatClaimedNobleTitle,
   formatDeckAriaLabel,
   formatDeckTitle,
   formatHoveredWinRateHint,
@@ -46,7 +49,6 @@ import {
   formatMarketCardTitle,
   formatNobleAriaLabel,
   formatPickBlock,
-  formatRecentAction,
   formatRecentActionTitle,
   formatReservationLabel,
   formatReserveBlock,
@@ -63,6 +65,7 @@ import {
   formatThoughtModel,
   formatTurnStatus,
   rescueModelGroups,
+  resolveNobleSlots,
 } from "./table-copy";
 import "./daylight-table.css";
 import "./portrait-table.css";
@@ -156,6 +159,7 @@ const nobleChoices = computed(() => (game.value?.goals ?? []).flatMap((goal) => 
   const action = actionFor("goal", goal.id);
   return action ? [{ goal, action }] : [];
 }));
+const nobleSlots = computed(() => game.value ? resolveNobleSlots(game.value) : []);
 const pass = computed(() => moves.value.find((action) => action.type === "pass"));
 
 function seatName(seat: number) {
@@ -1431,6 +1435,12 @@ defineExpose({
         <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">{{ TABLE_COPY.buttons.rules }}</button>
         <button
           type="button"
+          class="dl-head-btn dl-log-btn"
+          :title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
+          @click="openSheet({ kind: 'log' })"
+        >{{ TABLE_COPY.buttons.log }}</button>
+        <button
+          type="button"
           class="dl-head-btn dl-layout-toggle"
           :title="TABLE_COPY.layout.toHorizontalTitle"
           @click="emit('toggle-layout')"
@@ -1479,31 +1489,49 @@ defineExpose({
 
       <section class="dl-cameos" :aria-label="TABLE_COPY.sections.nobles">
         <h2>{{ TABLE_COPY.sections.nobles }}</h2>
-        <div class="dl-nobles" :data-noble-count="game.goals.length" data-fly-anchor="noble:cabinet">
-          <button
-            v-for="goal in game.goals"
-            :key="goal.id"
-            type="button"
-            class="dl-noble"
-            :data-fly-anchor="'noble:' + goal.id"
-            :class="{ 'dl-reserve-ready': noblePhase && actionFor('goal', goal.id) }"
-            :aria-label="formatNobleAriaLabel(goal.name)"
-            :title="goal.name"
-            @click="openSheet({ kind: 'noble', goal })"
-          >
-            <span class="dl-noble-cameo">
-              <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
-            </span>
-            <span class="dl-noble-side">
-              <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
-              <span class="dl-cost">
-                <template v-for="(count, color) in goal.cost" :key="color">
-                  <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
-                </template>
+        <div class="dl-nobles" :data-noble-count="nobleSlots.length" data-fly-anchor="noble:cabinet">
+          <template v-for="goal in nobleSlots" :key="goal.id">
+            <button
+              v-if="goal.claimedBy == null"
+              type="button"
+              class="dl-noble"
+              :data-fly-anchor="'noble:' + goal.id"
+              :class="{ 'dl-reserve-ready': noblePhase && actionFor('goal', goal.id) }"
+              :aria-label="formatNobleAriaLabel(goal.name)"
+              :title="goal.name"
+              @click="openSheet({ kind: 'noble', goal })"
+            >
+              <span class="dl-noble-cameo">
+                <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
               </span>
-            </span>
-          </button>
-          <small v-if="!game.goals.length" class="dl-empty">{{ TABLE_COPY.empty.noNobles }}</small>
+              <span class="dl-noble-side">
+                <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
+                <span class="dl-cost">
+                  <template v-for="(count, color) in goal.cost" :key="color">
+                    <span v-if="count" :data-gem="color" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
+                  </template>
+                </span>
+              </span>
+            </button>
+            <div
+              v-else
+              class="dl-noble dl-noble-claimed"
+              :data-fly-anchor="'noble:' + goal.id"
+              role="group"
+              :aria-label="formatClaimedNobleAriaLabel(goal.name, seatName(goal.claimedBy))"
+              :title="formatClaimedNobleTitle(goal.name, seatName(goal.claimedBy))"
+            >
+              <span class="dl-noble-cameo">
+                <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
+                <span class="dl-noble-seal" aria-hidden="true">已归</span>
+              </span>
+              <span class="dl-noble-side">
+                <span class="dl-noble-claimed-name">{{ goal.name }}</span>
+                <span class="dl-noble-claimed-owner">{{ formatClaimedNobleLabel(seatName(goal.claimedBy)) }}</span>
+              </span>
+            </div>
+          </template>
+          <small v-if="!nobleSlots.length" class="dl-empty">{{ TABLE_COPY.empty.noNobles }}</small>
         </div>
       </section>
 
