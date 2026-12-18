@@ -44,6 +44,7 @@ function receive(event: LocalRoomEvent) {
     if (previous && ingestAiThoughtDelta(previous, event).structural) room.value = { ...previous };
     return;
   }
+  if (event.event === "winrate_result") return;
   const next = mergeRoomState(previous ?? null, event);
   const game = next.game;
   const before = previous?.game;

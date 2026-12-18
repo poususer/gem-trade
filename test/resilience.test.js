@@ -322,7 +322,7 @@ test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序�
   assert.deepEqual(Object.keys(initial.providers).sort(), ["bailian", "builtin", "ollama"]);
   assert.equal(initial.providers.bailian.status, "error");
   assert.equal(initial.providers.bailian.available, true);
-  assert.equal((await host.command({ type: "start_game" }, error)).message, "四个席位全部入座后才能开局");
+  assert.equal((await host.command({ type: "start_game" }, error)).message, "4 个席位全部入座后才能开局");
 
   const cloud = await assign(host, 1, "bailian", "cloud-healthy");
   assert.deepEqual(cloud.seats[1], {

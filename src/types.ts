@@ -214,12 +214,50 @@ export interface AiFault extends ModelChoice {
   attempts: number;
   retrying: boolean;
 }
+export type PlayerCount = 2 | 3 | 4;
+
+export interface WinRateCandidate {
+  actionId: string;
+  type: string;
+  label: string;
+  winRate: number;
+  delta: number;
+  visitShare: number;
+  visits: number;
+  prior: number;
+  source: "mcts" | "shallow" | "terminal";
+}
+
+export interface WinRateAnalysis {
+  gameId: string;
+  seq: number;
+  round: number;
+  turn: number;
+  phase: string;
+  viewerSeat: number;
+  playerCount: PlayerCount;
+  winRates: number[];
+  viewerWinRate: number;
+  turnWinRate: number;
+  candidates: WinRateCandidate[];
+  queriedAction?: WinRateCandidate | null;
+  meta: {
+    sims: number;
+    universes: number;
+    elapsedMs: number;
+    degraded: boolean;
+    source: "mcts" | "nn_only" | "terminal";
+  };
+}
+
 export interface Room {
   inviteOrigin: string;
   code: string;
   host: number;
   me: number;
   localSeats?: number[];
+  playerCount: PlayerCount;
+  allowWinRateAnalysis: boolean;
   busy: boolean;
   hostTransfer: { pending: boolean; deadlineAt: number; fromSeat: number } | null;
   hostNotice: string;
