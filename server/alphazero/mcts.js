@@ -86,7 +86,7 @@ function isPlayableAction(sim, action) {
   return true;
 }
 
-function playableSimActions(sim, batchReturns = true) {
+export function playableSimActions(sim, batchReturns = true) {
   const all = simActions(sim, batchReturns);
   if (sim.phase !== "return" || !batchReturns) return all;
   const filtered = all.filter((action) => isPlayableAction(sim, action));
@@ -581,12 +581,19 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
   let softTimeout = false;
 
   const aggregatedById = new Map();
+  const totalRootVVec = new Float64Array(playerCount);
+  let totalRootVCount = 0;
   let rootQSum = 0;
   let rootTrees = 0;
+  const sampleStates = [];
 
   const recordRootTree = (root) => {
     rootQSum += root.qSelf;
     rootTrees += 1;
+    for (let p = 0; p < playerCount; p++) {
+      totalRootVVec[p] += root.vVec[p];
+    }
+    totalRootVCount += root.vCount;
     for (let i = 0; i < root.edges.length; i++) {
       const edge = root.edges[i];
       let entry = aggregatedById.get(edge.action.id);
@@ -596,12 +603,16 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
           visits: 0,
           prior: 0,
           wSum: 0,
+          wVec: new Float64Array(playerCount),
         };
         aggregatedById.set(edge.action.id, entry);
       }
       entry.visits += edge.n;
       entry.prior += edge.prior;
       entry.wSum += edge.w;
+      for (let p = 0; p < playerCount; p++) {
+        entry.wVec[p] += edge.wVec[p];
+      }
     }
   };
 
@@ -625,6 +636,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
     }
 
     const rootState = determinizeViewState(sanitized, seat, rng);
+    sampleStates.push(rootState);
     const rootLegal = playableSimActions(rootState, batchReturns);
     if (!rootLegal.length) {
       throw new Error("No legal actions available in MCTS root");
@@ -637,6 +649,11 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
       scratch,
     );
 
+    const rootVVec = new Float64Array(playerCount);
+    for (let off = 0; off < playerCount; off++) {
+      rootVVec[(rootState.turn + off) % playerCount] = rootVal[off];
+    }
+
     const root = {
       state: rootState,
       turn: rootState.turn,
@@ -646,12 +663,14 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
       qSelf: rootVal[0],
       vSum: rootVal[0],
       vCount: 1,
+      vVec: rootVVec,
       edges: rootLegal.map((action, idx) => ({
         action,
         prior: priors[idx],
         n: 0,
         w: 0,
         q: 0,
+        wVec: new Float64Array(playerCount),
         child: null,
       })),
     };
@@ -667,6 +686,20 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
       targetEdge.n = 1;
       targetEdge.w = lethalWinAction ? 1.0 : rootVal[0];
       targetEdge.q = targetEdge.w;
+      if (lethalWinAction) {
+        for (let p = 0; p < playerCount; p++) {
+          const v = p === rootState.turn ? 1.0 : -1.0;
+          targetEdge.wVec[p] = v;
+          root.vVec[p] = v;
+        }
+        root.qSelf = 1.0;
+        root.vSum = 1.0;
+        root.vCount = 1;
+      } else {
+        for (let p = 0; p < playerCount; p++) {
+          targetEdge.wVec[p] = root.vVec[p];
+        }
+      }
       totalCompletedSims += 1;
       recordRootTree(root);
       break;
@@ -761,6 +794,14 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
         edge.n += 1;
         edge.w += parentVal[0];
         edge.q = edge.w / edge.n;
+        if (k === 0) {
+          for (let off = 0; off < playerCount; off++) {
+            const absSeat = (node.turn + off) % playerCount;
+            const v = parentVal[off];
+            edge.wVec[absSeat] += v;
+            node.vVec[absSeat] += v;
+          }
+        }
         node.n += 1;
         node.vSum += parentVal[0];
         node.vCount += 1;
@@ -784,9 +825,14 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
 
   return {
     playerCount,
+    rootTurn: sanitized.turn,
     aggregated,
     rootTrees,
     rootQSum,
+    rootVVec: totalRootVVec,
+    rootVCount: totalRootVCount,
+    sampleStates,
+    evaluator,
     totalCompletedSims,
     softTimeout,
     elapsedMs: Math.round(performance.now() - searchStart),

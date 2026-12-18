@@ -14,6 +14,7 @@ import {
 } from "./local-ai-catalog.js";
 import { sanitizeViewState } from "./alphazero/encode.js";
 import { MctsTimeoutError, createAbortError, searchMcts } from "./alphazero/mcts.js";
+import { analyzePosition, normalizeWinRates } from "./alphazero/analyze.js";
 
 export const LOCAL_ALPHAZERO_TIMEOUT_MS = 5000;
 
@@ -21,11 +22,13 @@ export {
   DEFAULT_LOCAL_AI_MODEL,
   LOCAL_AI_MODELS,
   LOCAL_AI_TIERS,
+  analyzePosition,
   getLocalAiTier,
   isAlphaZeroModel,
   isAsyncLocalAi,
   localAiLabel,
   normalizeBuiltinModel,
+  normalizeWinRates,
 };
 
 function resolveLegalActions(gameOrView, seat, batchReturns) {
