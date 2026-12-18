@@ -8,6 +8,8 @@ const props = defineProps<{
   placeholder: string;
   groups: ModelGroup[];
   searchable?: boolean;
+  searchPlaceholder?: string;
+  emptyText?: string;
   value?: string;
   selected?: string[];
   badge?: string;
@@ -240,7 +242,7 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="searchable" class="theme-dropdown-search">
           <input ref="search" v-model="query" type="search" autocomplete="off" spellcheck="false"
-            aria-label="搜索模型" placeholder="搜索模型名称" />
+            :aria-label="searchPlaceholder || '搜索模型'" :placeholder="searchPlaceholder || '搜索模型名称'" />
         </div>
         <div v-for="(group, index) in visibleGroups" :key="index" class="theme-dropdown-group">
           <p v-if="group.label" class="theme-dropdown-heading">{{ group.label }}</p>
@@ -264,7 +266,7 @@ onBeforeUnmount(() => {
             </button>
           </template>
         </div>
-        <p v-if="query.trim() && !visibleGroups.length" class="theme-dropdown-heading" role="status">没有匹配的模型</p>
+        <p v-if="query.trim() && !visibleGroups.length" class="theme-dropdown-heading" role="status">{{ emptyText || "没有匹配的模型" }}</p>
         <slot v-else name="empty" />
       </div>
     </Teleport>

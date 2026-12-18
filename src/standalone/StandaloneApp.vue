@@ -12,9 +12,10 @@ import { captureAnchorSnapshot, rectToAnchorBox } from "../anim/anchors";
 import { ANIMATION_STYLES, readAnimationStyle, type AnimationStatus } from "../anim/styles";
 import type { AnchorBox, AnimationStyleId } from "../anim/types";
 import { buyCue, configureSeats, isMuted, playCue, reserveCueFor, setMuted, unlock } from "../audio";
-import { TABLE_COPY } from "../table-copy";
+import { TABLE_COPY, readStandaloneWinRateEnabled, writeStandaloneWinRateEnabled } from "../table-copy";
 import { createNoticeQueue, noticesForRoom, type ActiveNotice } from "../table-notices";
 import type { Action, ModelChoice, Room, TransitionEvent } from "../types";
+import { useWinRateAnalysis } from "../winrate-controller";
 import StandaloneConfigModal from "./StandaloneConfigModal.vue";
 import { createLocalRoomSession, type LocalRoomEvent } from "./local-room";
 
@@ -28,6 +29,8 @@ const animationStyle = ref(readAnimationStyle());
 const engine = ref<ModelChoice>();
 const strategy = ref("均衡自适应");
 const blockOpponents = ref(false);
+const winrateEnabled = ref(readStandaloneWinRateEnabled());
+const standaloneOnline = ref(true);
 const activeNotice = ref<ActiveNotice | null>(null);
 const notices = createNoticeQueue(notice => { activeNotice.value = notice; });
 const copy = TABLE_COPY.notices;
@@ -44,7 +47,10 @@ function receive(event: LocalRoomEvent) {
     if (previous && ingestAiThoughtDelta(previous, event).structural) room.value = { ...previous };
     return;
   }
-  if (event.event === "winrate_result") return;
+  if (event.event === "winrate_result") {
+    winrate.handleResult(event);
+    return;
+  }
   const next = mergeRoomState(previous ?? null, event);
   const game = next.game;
   const before = previous?.game;
@@ -84,6 +90,17 @@ function receive(event: LocalRoomEvent) {
 
 const session = createLocalRoomSession(receive);
 const send = session.send;
+const winrate = useWinRateAnalysis({
+  room,
+  enabled: winrateEnabled,
+  online: standaloneOnline,
+  send,
+});
+function toggleWinrate() {
+  winrateEnabled.value = !winrateEnabled.value;
+  writeStandaloneWinRateEnabled(winrateEnabled.value);
+  if (!winrateEnabled.value) winrate.reset();
+}
 onUnmounted(() => { session.dispose(); notices.clear(); });
 
 function start(empty: number[]) {
@@ -92,6 +109,7 @@ function start(empty: number[]) {
 }
 
 function act(action: Action, adviceId?: string) {
+  winrate.cancelInFlight();
   send({ type: "act", seq: room.value?.game?.seq, id: action.id, adviceId });
 }
 
@@ -201,13 +219,23 @@ function fly(input: Flight | Flight[]) {
 <template>
   <div v-if="room" class="shell">
     <LobbyView v-if="!room.game" :room="room" standalone is-host can-configure online :starting="false" copy-hint=""
+      :winrate-enabled="winrateEnabled" @toggle-winrate="toggleWinrate"
       @open-config="configOpen = true" @send="send" @start="start"
       @set-seat-blocking="(seatIndex, blockOpponents) => send({ type: 'set_seat_blocking', seatIndex, blockOpponents })" />
     <component :is="portrait ? PortraitTable : DaylightTable" v-else ref="activeTable"
-      :room="room" online is-host can-configure :muted="muted" :animate-picks="false" :animation-style="animationStyle"
+      :room="room" standalone online is-host can-configure :muted="muted" :animate-picks="false" :animation-style="animationStyle"
+      :winrate-enabled="winrateEnabled"
+      :winrate-analysis="winrate.analysis.value"
+      :winrate-exact="winrate.isExactCurrent.value"
+      :winrate-loading="winrate.loading.value"
+      :winrate-collapsed="winrate.collapsed.value"
+      :winrate-depth="winrate.depth.value"
+      :winrate-query-action-id="winrate.queryActionId.value"
       @act="act" @send="send({ ...$event })" @notice="notices.push" @open-config="configOpen = true" @toggle-muted="toggleMuted"
       @restart="returnToLobby" @exit="returnToLobby" @restart-immediate="send({ type: 'restart_game', immediate: true })"
       @end-game="send({ type: 'end_game' })" @toggle-layout="toggleLayout" @set-animation-style="changeStyle"
+      @toggle-winrate="toggleWinrate" @toggle-winrate-collapse="winrate.toggleCollapsed"
+      @query-winrate-action="winrate.queryAction" @set-winrate-depth="winrate.setDepth" @refresh-winrate="winrate.refresh"
       @gem-picked="fly" @gem-returned="fly" @gems-cleared="fly">
       <template #bank-stone="{ color, count, disabled }">
         <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />

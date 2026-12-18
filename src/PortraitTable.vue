@@ -7,6 +7,7 @@ import { nobleArtUrl } from "./table-art";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import TableMenu from "./TableMenu.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
+import WinRateBar from "./WinRateBar.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import {
   GEM_IMAGES as gemImages,
@@ -22,7 +23,7 @@ import {
   sumCounts as sum,
   triggerDishLandingEffect,
 } from "./table-shared";
-import { colors, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat, type SeatModelMessage } from "./types";
+import { colors, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat, type SeatModelMessage, type WinRateAnalysis } from "./types";
 import { REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim/types";
 import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
 import { StagedMarketTracker } from "./anim/queue";
@@ -40,6 +41,7 @@ import {
   formatCardAriaLabel,
   formatDeckAriaLabel,
   formatDeckTitle,
+  formatHoveredWinRateHint,
   formatMainActionBlock,
   formatMarketCardTitle,
   formatNobleAriaLabel,
@@ -96,7 +98,15 @@ const props = withDefaults(defineProps<{
   animatePicks?: boolean;
   animationStyle?: AnimationStyleId;
   isHost?: boolean;
-}>(), { animatePicks: true });
+  standalone?: boolean;
+  winrateEnabled?: boolean;
+  winrateAnalysis?: WinRateAnalysis | null;
+  winrateExact?: boolean;
+  winrateLoading?: boolean;
+  winrateCollapsed?: boolean;
+  winrateDepth?: "fast" | "deep";
+  winrateQueryActionId?: string;
+}>(), { animatePicks: true, standalone: false, winrateEnabled: false, winrateExact: false, winrateLoading: false, winrateCollapsed: false, winrateDepth: "fast", winrateQueryActionId: "" });
 const emit = defineEmits<{
   act: [action: Action, adviceId?: string];
   send: [frame: RescueFrame | InterruptAiFrame | SeatModelMessage];
@@ -111,6 +121,11 @@ const emit = defineEmits<{
   "gems-cleared": [flights: ReturnFlight[]];
   "set-animation-style": [style: AnimationStyleId];
   "toggle-layout": [];
+  "toggle-winrate": [];
+  "toggle-winrate-collapse": [];
+  "query-winrate-action": [actionId: string];
+  "set-winrate-depth": [depth: "fast" | "deep"];
+  "refresh-winrate": [];
   notice: [notice: TableNotice];
 }>();
 defineSlots<{
@@ -983,6 +998,24 @@ onBeforeUnmount(() => {
   clearInterruptPending();
 });
 
+const showWinRateAccess = computed(() => props.room.allowWinRateAnalysis === true);
+const hoveredWinRateHint = computed(() => {
+  if (!showWinRateAccess.value || !props.winrateEnabled || !props.winrateExact || !props.winrateAnalysis ||
+      !isMyTurn.value || isAway.value || game.value?.done) {
+    return "";
+  }
+  if (inspecting.value) {
+    return formatHoveredWinRateHint(props.winrateAnalysis, [
+      { prefix: "买", actionId: buyAction.value?.id },
+      { prefix: "留", actionId: reserveAction.value?.id },
+    ]);
+  }
+  if (takeChoice.value) {
+    return formatHoveredWinRateHint(props.winrateAnalysis, [{ actionId: takeChoice.value.id }]);
+  }
+  return "";
+});
+
 const menu = ref<InstanceType<typeof TableMenu> | null>(null);
 const sheet = ref<TableSheet | null>(null);
 const lastAction = computed(() => game.value?.log.at(-1));
@@ -1250,9 +1283,10 @@ defineExpose({
                     </template>
                   </span>
                 </div>
-                <div v-if="dockNotes || (payment?.missing && !mainActionBlock)" class="dl-dock-note" role="status">
+                <div v-if="dockNotes || (payment?.missing && !mainActionBlock) || hoveredWinRateHint" class="dl-dock-note" role="status">
                   <p v-if="payment?.missing && !mainActionBlock" class="dl-shortage">{{ shortage }}</p>
                   <p v-if="dockNotes">{{ dockNotes }}</p>
+                  <p v-if="hoveredWinRateHint" class="dl-az-hint">{{ hoveredWinRateHint }}</p>
                 </div>
                 <div class="dl-buttons">
                   <button type="button" class="dl-primary" :aria-disabled="!!buyBlock" @click="buySelected">{{ TABLE_COPY.buttons.buy }}</button>
@@ -1269,8 +1303,9 @@ defineExpose({
               </template>
               <template v-else-if="blindTier != null">
                 <p class="dl-blind-dock-note">{{ TABLE_COPY.dock.blindDockNote(blindTier, game.decks[blindTier]) }}</p>
-                <div v-if="dockNotes || reserveReadyHint" class="dl-dock-note" role="status">
+                <div v-if="dockNotes || reserveReadyHint || hoveredWinRateHint" class="dl-dock-note" role="status">
                   <p>{{ dockNotes || reserveReadyHint }}</p>
+                  <p v-if="hoveredWinRateHint" class="dl-az-hint">{{ hoveredWinRateHint }}</p>
                 </div>
                 <div class="dl-buttons">
                   <button
@@ -1362,6 +1397,7 @@ defineExpose({
               </div>
               <div class="dl-hint" role="status">
                 <p>{{ reserveMode ? TABLE_COPY.dock.reserveModePrompt : takeGuide }}</p>
+                <p v-if="hoveredWinRateHint" class="dl-az-hint">{{ hoveredWinRateHint }}</p>
               </div>
             </div>
           </template>
@@ -1381,9 +1417,12 @@ defineExpose({
           :is-host="isHost"
           :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
           :animation-style="animationStyle"
+          :show-winrate-toggle="showWinRateAccess && standalone"
+          :winrate-enabled="winrateEnabled"
           @log="openSheet({ kind: 'log' })"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
+          @toggle-winrate="emit('toggle-winrate')"
           @restart="emit('restartImmediate')"
           @end="emit('endGame')"
           @lobby="emit('restart')"
@@ -1401,7 +1440,25 @@ defineExpose({
         :inspect="() => openSheet({ kind: 'compare', seat: room.me })"
         :execute-advice="executeAdvice"
       />
-      <section class="dl-rivals pt-players" :aria-label="TABLE_COPY.sections.seats">
+      <WinRateBar
+        v-if="showWinRateAccess && (standalone || winrateEnabled)"
+        layout="portrait"
+        :seats="tableSeats"
+        :me="room.me"
+        :turn="game.turn"
+        :done="game.done"
+        :seat-name="seatName"
+        :analysis="winrateAnalysis ?? null"
+        :loading="winrateLoading"
+        :exact="winrateExact"
+        :collapsed="winrateCollapsed"
+        :standalone="standalone"
+        :enabled="winrateEnabled"
+        @open-sheet="openSheet({ kind: 'winrate' })"
+        @toggle-collapse="emit('toggle-winrate-collapse')"
+        @toggle-enabled="emit('toggle-winrate')"
+      />
+      <section class="dl-rivals pt-players" :data-seat-count="tableSeats.length" :aria-label="TABLE_COPY.sections.seats">
         <RivalSeatTray
           v-for="entry in tableSeats"
           :key="entry.seat"
@@ -1422,7 +1479,7 @@ defineExpose({
 
       <section class="dl-cameos" :aria-label="TABLE_COPY.sections.nobles">
         <h2>{{ TABLE_COPY.sections.nobles }}</h2>
-        <div class="dl-nobles" data-fly-anchor="noble:cabinet">
+        <div class="dl-nobles" :data-noble-count="game.goals.length" data-fly-anchor="noble:cabinet">
           <button
             v-for="goal in game.goals"
             :key="goal.id"
@@ -1525,12 +1582,23 @@ defineExpose({
       :can-restart="online && !pending && isHost"
       :is-host="isHost"
       :reduced-motion="isReducedMotion"
+      :winrate-analysis="winrateAnalysis ?? null"
+      :winrate-exact="winrateExact"
+      :winrate-loading="winrateLoading"
+      :winrate-depth="winrateDepth"
+      :winrate-query-action-id="winrateQueryActionId"
+      :action-block="actionBlock"
+      :is-away="isAway"
       @notice="emit('notice', $event)"
       @close="sheet = null"
       @select-seat="(seat) => (sheet = { kind: 'compare', seat })"
       @claim="(goal) => act(actionFor('goal', goal.id))"
       @interrupt="interruptSeat"
       @change-model="changeSeatModel"
+      @execute-action="(action) => act(action)"
+      @query-winrate-action="emit('query-winrate-action', $event)"
+      @set-winrate-depth="emit('set-winrate-depth', $event)"
+      @refresh-winrate="emit('refresh-winrate')"
       @exit="emit('exit')"
       @restart="emit('restart')"
     />

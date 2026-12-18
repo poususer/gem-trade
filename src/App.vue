@@ -44,6 +44,7 @@ import type {
 } from "./anim";
 import { captureAnchorSnapshot, rectToAnchorBox } from "./anim/anchors";
 import type { AnchorBox, PlaybackContext } from "./anim/types";
+import { useWinRateAnalysis } from "./winrate-controller";
 const room = ref<Room | null>(null),
   g = computed(() => room.value?.game),
   me = computed(() => room.value?.me ?? -1);
@@ -213,6 +214,10 @@ function connect(frame: Record<string, unknown>) {
         if (frame.kind === "advisor" && frame.seat === current.me) requestingAdvice.value = false;
         if (result.structural) room.value = { ...current };
       }
+      return;
+    }
+    if (data.event === "winrate_result") {
+      winrate.handleResult(data);
       return;
     }
     if (data.event === "state") {
@@ -554,10 +559,17 @@ function startGame(expectedEmptySeats: number[]) {
 }
 function act(a?: Action, adviceId?: string) {
   if (a && online.value && !pending.value) {
+    winrate.cancelInFlight();
     pending.value = true;
     msg({ type: "act", id: a.id, seq: g.value?.seq, ...(adviceId ? { adviceId } : {}) });
   }
 }
+const winrate = useWinRateAnalysis({
+  room,
+  enabled: computed(() => room.value?.allowWinRateAnalysis === true),
+  online,
+  send: msg,
+});
 function toggle() {
   unlock();
   muted.value = !muted.value;
@@ -846,6 +858,13 @@ function flyClear(flights: {
       :animate-picks="false"
       :animation-style="animationStyle"
       :is-host="isHost"
+      :winrate-enabled="room.allowWinRateAnalysis"
+      :winrate-analysis="winrate.analysis.value"
+      :winrate-exact="winrate.isExactCurrent.value"
+      :winrate-loading="winrate.loading.value"
+      :winrate-collapsed="winrate.collapsed.value"
+      :winrate-depth="winrate.depth.value"
+      :winrate-query-action-id="winrate.queryActionId.value"
       @act="act"
       @notice="notices.push"
       @send="msg"
@@ -860,6 +879,10 @@ function flyClear(flights: {
       @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
       @toggle-layout="toggleTableLayout"
+      @toggle-winrate-collapse="winrate.toggleCollapsed"
+      @query-winrate-action="winrate.queryAction"
+      @set-winrate-depth="winrate.setDepth"
+      @refresh-winrate="winrate.refresh"
     >
       <template #bank-stone="{ color, count, disabled }">
         <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />
@@ -887,6 +910,13 @@ function flyClear(flights: {
       :animate-picks="false"
       :animation-style="animationStyle"
       :is-host="isHost"
+      :winrate-enabled="room.allowWinRateAnalysis"
+      :winrate-analysis="winrate.analysis.value"
+      :winrate-exact="winrate.isExactCurrent.value"
+      :winrate-loading="winrate.loading.value"
+      :winrate-collapsed="winrate.collapsed.value"
+      :winrate-depth="winrate.depth.value"
+      :winrate-query-action-id="winrate.queryActionId.value"
       @act="act"
       @notice="notices.push"
       @send="msg"
@@ -901,6 +931,10 @@ function flyClear(flights: {
       @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
       @toggle-layout="toggleTableLayout"
+      @toggle-winrate-collapse="winrate.toggleCollapsed"
+      @query-winrate-action="winrate.queryAction"
+      @set-winrate-depth="winrate.setDepth"
+      @refresh-winrate="winrate.refresh"
     >
       <template #bank-stone="{ color, count, disabled }">
         <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />

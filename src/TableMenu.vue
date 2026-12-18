@@ -13,12 +13,15 @@ const props = defineProps<{
   isHost: boolean;
   lastActionTitle: string;
   animationStyle?: AnimationStyleId;
+  showWinrateToggle?: boolean;
+  winrateEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
   log: [];
   "toggle-muted": [];
   "set-animation-style": [style: AnimationStyleId];
+  "toggle-winrate": [];
   restart: [];
   end: [];
   lobby: [];
@@ -111,6 +114,14 @@ defineExpose({ close });
           :style="{ '--volume': `${volume * 100}%` }" @input="changeVolume" />
       </div>
       <button type="button" :title="lastActionTitle" @click="emit('log')">{{ TABLE_COPY.buttons.log }}</button>
+      <button
+        v-if="showWinrateToggle"
+        type="button"
+        :aria-pressed="Boolean(winrateEnabled)"
+        @click="emit('toggle-winrate')"
+      >
+        ✦ AlphaZero 胜率分析 · {{ winrateEnabled ? "开" : "关" }}
+      </button>
       <slot name="ai-controls" />
 
       <div class="dl-menu-section" role="group" :aria-label="TABLE_COPY.anim.title">

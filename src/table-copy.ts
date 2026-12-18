@@ -1,6 +1,6 @@
 import { LOCAL_AI_TIERS, localAiLabel } from "../server/local-ai-catalog.js";
 import type { ModelGroup } from "./model-search";
-import { colors, labels, standaloneBuild, type AiFault, type Card, type ModelChoice, type ReserveCard, type Seat } from "./types";
+import { colors, labels, standaloneBuild, type Action, type AiFault, type Card, type Game, type ModelChoice, type PlayerCount, type ReserveCard, type Seat, type WinRateAnalysis, type WinRateCandidate } from "./types";
 
 /**
  * 横竖双模牌桌共用的文案表与格式化函数。
@@ -106,7 +106,7 @@ export const TABLE_COPY = {
   },
   host: {
     controlsTitle: standaloneBuild ? "对局控制" : "房主控制",
-    restartTitle: "保留当前四席配置，立刻重开一局",
+    restartTitle: "保留当前席位配置，立刻重开一局",
     endTitle: "按当前声望提前结束并结算",
     confirmRestart: "确认重开新局？",
     confirmEnd: "提前结束并结算？",
@@ -585,4 +585,130 @@ export function formatSeatTitle(name: string, statusText?: string, isSelf?: bool
     return `${name}${statusText ? ` · ${statusText}` : ""} · ${TABLE_COPY.seatTray.inspectSelfHint}`;
   }
   return `${name} · ${TABLE_COPY.seatTray.inspectHint}`;
+}
+
+export const PLAYER_COUNT_OPTIONS: readonly PlayerCount[] = [2, 3, 4];
+
+export const PLAYER_COUNT_RULES: Record<PlayerCount, { gems: number; nobles: number }> = {
+  2: { gems: 4, nobles: 3 },
+  3: { gems: 5, nobles: 4 },
+  4: { gems: 7, nobles: 5 },
+};
+
+export function formatPlayerCountRuleHint(playerCount: number): string {
+  const count = (playerCount === 2 || playerCount === 3 || playerCount === 4 ? playerCount : 4) as PlayerCount;
+  const { gems, nobles } = PLAYER_COUNT_RULES[count];
+  return `每色 ${gems} 宝石 · ${nobles} 位贵族`;
+}
+
+export const WINRATE_ENABLED_STORAGE_KEY = "atelier-winrate-enabled";
+
+export function readStandaloneWinRateEnabled(): boolean {
+  try {
+    return localStorage.getItem(WINRATE_ENABLED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeStandaloneWinRateEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(WINRATE_ENABLED_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function formatWinRatePercent(value: number): string {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "--.-%";
+  const normalized = Math.abs(num) < 0.05 ? 0 : num;
+  return `${normalized.toFixed(1)}%`;
+}
+
+export function formatWinRateDelta(delta: number): string {
+  const num = Number(delta);
+  if (!Number.isFinite(num)) return "0.0%";
+  const rounded = Math.round(num * 10) / 10;
+  if (rounded > 0) return `+${rounded.toFixed(1)}%`;
+  if (rounded < 0) return `${rounded.toFixed(1)}%`;
+  return "0.0%";
+}
+
+export function formatCandidateSource(source: WinRateCandidate["source"]): string {
+  if (source === "mcts") return "树搜";
+  if (source === "terminal") return "终局";
+  return "浅评";
+}
+
+export function formatActionTypeLabel(type: string): string {
+  switch (type) {
+    case "buy": return "购买";
+    case "take": return "拿取";
+    case "reserve": return "预留";
+    case "blind": return "盲留";
+    case "return": return "归还";
+    case "goal": return "贵族";
+    case "pass": return "跳过";
+    default: return type;
+  }
+}
+
+export function formatWinRateMeta(meta: WinRateAnalysis["meta"]): string {
+  if (meta.source === "terminal") return "终局精确结算";
+  if (meta.source === "nn_only") return "神经网络快评（降级）";
+  const simsText = `${meta.sims} 次推演 · ${meta.elapsedMs} ms`;
+  return meta.degraded ? `${simsText} · 部分结果` : simsText;
+}
+
+export function isWinRateAnalysisMatching(
+  analysis: WinRateAnalysis | null | undefined,
+  game: Pick<Game, "gameId" | "seq"> | null | undefined,
+  viewerSeat: number,
+): boolean {
+  return Boolean(
+    analysis &&
+    game &&
+    analysis.gameId === game.gameId &&
+    analysis.seq === game.seq &&
+    analysis.viewerSeat === viewerSeat,
+  );
+}
+
+export function groupLegalActionsForDropdown(actions: readonly Action[]): ModelGroup[] {
+  const buckets: Array<{ label: string; types: Set<string>; options: { value: string; label: string }[] }> = [
+    { label: "购买发展牌", types: new Set(["buy"]), options: [] },
+    { label: "拿取宝石", types: new Set(["take"]), options: [] },
+    { label: "预留 / 盲留", types: new Set(["reserve", "blind"]), options: [] },
+    { label: "其他动作", types: new Set(["return", "goal", "pass"]), options: [] },
+  ];
+  for (const action of actions) {
+    const bucket = buckets.find((entry) => entry.types.has(action.type)) ?? buckets[3];
+    bucket.options.push({ value: action.id, label: action.label || action.id });
+  }
+  return buckets.filter((entry) => entry.options.length > 0).map(({ label, options }) => ({ label, options }));
+}
+
+export function findCandidateWinRate(
+  analysis: WinRateAnalysis | null | undefined,
+  actionId: string | undefined,
+): WinRateCandidate | null {
+  if (!analysis || !actionId) return null;
+  if (analysis.queriedAction?.actionId === actionId) return analysis.queriedAction;
+  return analysis.candidates.find((cand) => cand.actionId === actionId) ?? null;
+}
+
+export function formatHoveredWinRateHint(
+  analysis: WinRateAnalysis | null | undefined,
+  entries: ReadonlyArray<{ prefix?: string; actionId?: string }>,
+): string {
+  if (!analysis) return "";
+  const parts: string[] = [];
+  for (const entry of entries) {
+    const hit = findCandidateWinRate(analysis, entry.actionId);
+    if (!hit) continue;
+    const summary = `${formatWinRatePercent(hit.winRate)} (${formatWinRateDelta(hit.delta)})`;
+    parts.push(entry.prefix ? `${entry.prefix} ${summary}` : summary);
+  }
+  return parts.length ? `AZ 预估：${parts.join(" · ")}` : "";
 }

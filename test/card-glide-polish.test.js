@@ -191,7 +191,7 @@ test("横版工作台同排四席、右侧横版留牌复用市场卡面与尺�
   assert.match(dlCss, /\.dl-card\.dl-affordable:not\(\.dl-inspected-slot\)::after[\s\S]*conic-gradient[\s\S]*dl-flow/);
   assert.match(dlSrc, /const tableSeats = computed\(\(\) => player\.value \? \[\{ seat: props\.room\.me, player: player\.value \}, \.\.\.rivals\.value]/);
   assert.match(dlSrc, /class="dl-rivals"[\s\S]*?<RivalSeatTray[\s\S]*?:is-self="entry\.seat === room\.me"/);
-  assert.match(dlCss, /\.dl-rivals \{[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(dlCss, /\.dl-rivals \{[^}]*repeat\(var\(--dl-seat-count,\s*4\),\s*minmax\(0, 1fr\)\)/);
   assert.match(dlSrc, /class="dl-workbench"[\s\S]*?:style="marketCardSize"[\s\S]*?class="dl-sample"[\s\S]*?class="dl-reserves"[\s\S]*?class="dl-reserve-cards"[\s\S]*?v-for="slot in reserveSlots"[\s\S]*?class="dl-card"[\s\S]*?<DaylightCardFace/);
   assert.match(dlSrc, /ResizeObserver\([\s\S]*?slot\.getBoundingClientRect\(\)/);
   assert.match(dlCss, /\.dl-workbench \.dl-reserve-cards \{[^}]*repeat\(3, var\(--dl-market-card-w/);

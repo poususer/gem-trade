@@ -3,12 +3,13 @@ import { computed, watch } from "vue";
 import BrassDialog from "./BrassDialog.vue";
 import RivalPortraitModal from "./RivalPortraitModal.vue";
 import TableRulebook from "./TableRulebook.vue";
+import WinRateSheet from "./WinRateSheet.vue";
 import { NOBLE_FAME_TEXT, NOBLE_TIP, TABLE_COPY, formatNobleRequirement, type TableNotice } from "./table-copy";
 import { nobleArtUrl } from "./table-art";
-import type { AiThought, Game, Goal, ModelChoice, Player, Room, Seat } from "./types";
+import type { Action, AiThought, Game, Goal, ModelChoice, Player, Room, Seat, WinRateAnalysis } from "./types";
 
 export type TableSheet = { kind: "compare"; seat: number } | { kind: "noble"; goal: Goal } |
-  { kind: "log" | "rules" | "results" };
+  { kind: "log" | "rules" | "results" | "winrate" };
 
 const props = defineProps<{
   sheet: TableSheet | null;
@@ -29,6 +30,13 @@ const props = defineProps<{
   canRestart: boolean;
   isHost: boolean;
   reducedMotion: boolean;
+  winrateAnalysis?: WinRateAnalysis | null;
+  winrateExact?: boolean;
+  winrateLoading?: boolean;
+  winrateDepth?: "fast" | "deep";
+  winrateQueryActionId?: string;
+  actionBlock?: string;
+  isAway?: boolean;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -39,6 +47,10 @@ const emit = defineEmits<{
   interrupt: [seat: number];
   changeModel: [seat: number, choice: ModelChoice];
   notice: [notice: TableNotice];
+  executeAction: [action: Action];
+  queryWinrateAction: [actionId: string];
+  setWinrateDepth: [depth: "fast" | "deep"];
+  refreshWinrate: [];
 }>();
 const { overlays, buttons, results, rules } = TABLE_COPY;
 watch(() => props.sheet?.kind, (kind) => {
@@ -51,10 +63,15 @@ const title = computed(() => {
     case "log": return buttons.log;
     case "rules": return rules.title;
     case "results": return results.title;
+    case "winrate": return "AlphaZero 胜率分析";
     default: return "";
   }
 });
-const subtitle = computed(() => props.sheet?.kind === "log" ? overlays.logCount(props.game.log.length) : undefined);
+const subtitle = computed(() => {
+  if (props.sheet?.kind === "log") return overlays.logCount(props.game.log.length);
+  if (props.sheet?.kind === "winrate") return `${props.game.players.length} 人模型 · 第 ${props.game.round} 轮`;
+  return undefined;
+});
 const rankings = computed(() => {
   const sorted = props.game.players.map((player, seat) => ({ player, seat }))
     .sort((a, b) => b.player.score - a.player.score || a.player.bought - b.player.bought);
@@ -146,6 +163,24 @@ function changeModel(choice: ModelChoice) {
         <p v-else>{{ TABLE_COPY.empty.noLog }}</p>
       </template>
       <TableRulebook v-else-if="sheet?.kind === 'rules'" />
+      <WinRateSheet
+        v-else-if="sheet?.kind === 'winrate'"
+        :game="game"
+        :me="me"
+        :seats="seats"
+        :seat-name="seatName"
+        :analysis="winrateAnalysis ?? null"
+        :is-exact-current="Boolean(winrateExact)"
+        :loading="Boolean(winrateLoading)"
+        :depth="winrateDepth ?? 'fast'"
+        :query-action-id="winrateQueryActionId ?? ''"
+        :action-block="actionBlock ?? ''"
+        :is-away="Boolean(isAway)"
+        @execute="(action) => { emit('executeAction', action); close(); }"
+        @query-action="(id) => emit('queryWinrateAction', id)"
+        @set-depth="(d) => emit('setWinrateDepth', d)"
+        @refresh="emit('refreshWinrate')"
+      />
       <template v-else-if="sheet?.kind === 'results'">
         <div class="brass-results">
           <div v-if="winner" class="brass-winner">

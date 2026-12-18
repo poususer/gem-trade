@@ -547,7 +547,7 @@
   }
   .pt-right-rail {
     display: grid;
-    grid-template-rows: auto auto auto auto;
+    grid-auto-rows: auto;
     width: 100%;
     height: auto;
     margin-top: 8px;

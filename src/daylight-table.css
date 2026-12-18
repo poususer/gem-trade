@@ -135,6 +135,12 @@
 :is(.dl-table, .pt-table) .dl-head-btn:hover:enabled {
   background: linear-gradient(180deg, #fffdf6, #f1deb9);
 }
+:is(.dl-table, .pt-table) .dl-head-btn.dl-winrate-pill.is-active {
+  border-color: #2c6654;
+  background: linear-gradient(180deg, #e3f0e5, #cde2d3);
+  color: #1f4b3c;
+  font-variant-numeric: tabular-nums;
+}
 @media (min-width: 761px) {
   .dl-table .dl-head { padding-right: 14px; }
   .dl-table .dl-head > .dl-round {
@@ -347,7 +353,11 @@
   padding: 8px 0 5px;
   min-height: 0;
 }
-.dl-rivals { grid-area: rivals; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.dl-table .dl-layout.has-winrate-bar {
+  grid-template: "winrate" auto "rivals" 66px "board" minmax(0, 1fr) "bench" var(--dl-bench-height) "activity" 22px / minmax(0, 1fr);
+}
+.dl-winrate-slot { grid-area: winrate; }
+.dl-rivals { grid-area: rivals; display: grid; grid-template-columns: repeat(var(--dl-seat-count, 4), minmax(0, 1fr)); gap: 8px; }
 :is(.dl-table, .pt-table) .dl-seat {
   position: relative;
   display: grid;
@@ -1166,6 +1176,31 @@
   overflow: hidden;
 }
 :is(.dl-table, .pt-table) .dl-noble:nth-child(4) { grid-column: 2 / span 2; }
+.dl-nobles[data-noble-count="4"] {
+  grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
+}
+.dl-nobles[data-noble-count="3"] {
+  grid-template: minmax(0, min(114px, 100%)) / repeat(3, minmax(0, 1fr));
+  align-content: center;
+}
+.dl-nobles[data-noble-count="2"] {
+  grid-template: minmax(0, min(118px, 100%)) / repeat(2, minmax(0, 1fr));
+  align-content: center;
+}
+.dl-nobles[data-noble-count="1"] {
+  grid-template: minmax(0, min(124px, 100%)) / minmax(0, 180px);
+  justify-content: center;
+  align-content: center;
+}
+:is(.dl-table, .pt-table) .dl-nobles:is([data-noble-count="1"], [data-noble-count="2"], [data-noble-count="3"], [data-noble-count="4"]) .dl-noble,
+:is(.dl-table, .pt-table) .dl-nobles:is([data-noble-count="1"], [data-noble-count="2"], [data-noble-count="3"], [data-noble-count="4"]) .dl-noble:nth-child(4) {
+  grid-column: auto;
+}
+:is(.dl-table, .pt-table) .dl-az-hint {
+  color: #215b4b;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .dl-noble-cameo {
   position: relative;
   display: block;
