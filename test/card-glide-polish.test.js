@@ -169,7 +169,7 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   for (const face of [daylightFace, portraitFace]) {
     assert.doesNotMatch(face, /<strong|card\.name/);
   }
-  assert.match(css, /\.dl-cost\.pt-face__cost \{\s*flex-direction: row;\s*flex-wrap: wrap;/);
+  assert.match(css, /\.dl-cost\.pt-face__cost \{\s*flex-direction: column;/);
   assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-chip \{\s*height: 21px;/);
   assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-chip img \{ width: 15px; height: 15px; \}/);
   assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-num \{ font-size: 13px; \}/);

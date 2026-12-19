@@ -210,11 +210,9 @@
   );
 }
 .dl-cost.pt-face__cost {
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  align-items: center;
-  gap: 3px 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
 }
 :is(.pt-table, .brass-dialog) .pt-face .dl-cost-chip {
   height: 21px;
@@ -377,7 +375,7 @@
 }
 .pt-table .pt-right-rail .dl-noble-portrait-wrap,
 .pt-table .pt-right-rail .dl-noble-cameo {
-  max-height: calc((100cqw - 44px) * 4 / 3);
+  max-height: calc((100cqw - 50px) * 4 / 3);
 }
 .pt-table .pt-right-rail .dl-noble-side {
   align-items: center;

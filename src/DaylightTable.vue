@@ -1387,7 +1387,7 @@ defineExpose({
                   <span class="dl-noble-side">
                     <span class="dl-cost">
                       <template v-for="(count, color) in goal.cost" :key="color">
-                        <span v-if="count" :data-gem="color" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
+                        <span v-if="count" :data-gem="color" :class="{ 'is-met': (player.bonus[color] || 0) >= count }" :title="`${colors[color]}折扣 ${Math.min(player.bonus[color] || 0, count)}/${count}`"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ Math.min(player.bonus[color] || 0, count) }}<small>/{{ count }}</small></b></span>
                       </template>
                     </span>
                   </span>
