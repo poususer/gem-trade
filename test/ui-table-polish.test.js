@@ -348,5 +348,7 @@ test("审查回归：动画结束通过 whenIdle 触发轮到你了通知、横�
   assert.match(appVue, /tableStage\.value\.whenIdle\(\)\.then\(flushDeferredTurns\)/);
   assert.match(standaloneVue, /stage\.whenIdle\(\)\.then\(flushDeferredTurn\)/);
   assert.match(daylightCss, /\.dl-table \.dl-head \.dl-menu\s*\{[^}]*max\(88px,/s);
-  assert.match(portraitCss, /@media\s*\(max-width:\s*1280px\)\s*and\s*\(min-width:\s*821px\)\s*\{\s*\.pt-left\s*>\s*\.dl-brand\s*\{\s*display:\s*none;\s*\}\s*\}/s);
+  assert.match(portraitCss, /--pt-left-gutter:\s*clamp\(/);
+  assert.match(portraitCss, /container-name:\s*pt-brand;/);
+  assert.match(portraitCss, /@container\s+pt-brand\s*\(max-width:\s*125px\)/);
 });

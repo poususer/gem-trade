@@ -38,6 +38,16 @@
     + (var(--pt-market-pad) + 1px) * 2 + var(--pt-bank-w) + var(--pt-mid-gap)
   );
 
+  --pt-brand-x: calc((100vw - min(96vw, 1520px)) / 2 + 14px);
+  --pt-left-gutter: clamp(
+    var(--pt-pad),
+    max(
+      calc((100vw - var(--pt-stage-w) - var(--pt-gap) - var(--pt-rail-w)) / 2),
+      calc((100vw - min(96vw, 1520px)) / 2 + 146px)
+    ),
+    max(var(--pt-pad), calc(100vw - var(--pt-stage-w) - var(--pt-gap) - var(--pt-rail-w) - var(--pt-pad)))
+  );
+
   position: relative;
   display: grid;
   grid-template-columns: var(--pt-stage-w) var(--pt-rail-w);
@@ -48,14 +58,7 @@
   height: 100dvh;
   min-height: 0;
   padding: var(--pt-pad);
-  padding-inline-start: clamp(
-    var(--pt-pad),
-    max(
-      calc((100vw - var(--pt-stage-w) - var(--pt-gap) - var(--pt-rail-w)) / 2),
-      calc((100vw - min(96vw, 1520px)) / 2 + 146px)
-    ),
-    max(var(--pt-pad), calc(100vw - var(--pt-stage-w) - var(--pt-gap) - var(--pt-rail-w) - var(--pt-pad)))
-  );
+  padding-inline-start: var(--pt-left-gutter);
   overflow: hidden;
   background:
     linear-gradient(90deg, #f8ead450, #f7efdfdd 8% 92%, #f0dbb699),
@@ -101,15 +104,23 @@
   min-width: 0;
   min-height: 0;
 }
-.pt-left > .dl-brand {
+.pt-left > .pt-brand-slot {
   position: fixed;
   inset-block-start: 8px;
-  inset-inline-start: calc((100vw - min(96vw, 1520px)) / 2 + 14px);
+  inset-inline-start: var(--pt-brand-x);
+  width: max(0px, calc(var(--pt-left-gutter) - var(--pt-brand-x) - 6px));
   z-index: 35;
   pointer-events: none;
+  container-type: inline-size;
+  container-name: pt-brand;
 }
-@media (max-width: 1280px) and (min-width: 821px) {
-  .pt-left > .dl-brand { display: none; }
+.pt-left > .pt-brand-slot > .dl-brand {
+  width: fit-content;
+}
+@container pt-brand (max-width: 125px) {
+  .pt-left > .pt-brand-slot > .dl-brand {
+    display: none;
+  }
 }
 .pt-mid {
   display: flex;
@@ -541,7 +552,13 @@
     width: 100%;
     gap: 8px;
   }
-  .pt-left > .dl-brand { position: static; justify-self: center; }
+  .pt-left > .pt-brand-slot {
+    position: static;
+    width: auto;
+    container-type: normal;
+    justify-self: center;
+  }
+  .pt-left > .pt-brand-slot > .dl-brand { display: flex; }
   .pt-mid {
     flex-direction: column;
     align-items: stretch;

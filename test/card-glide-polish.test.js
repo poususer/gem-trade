@@ -116,14 +116,15 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(tableSrc, /:is-self="entry\.seat === room\.me"/);
   assert.match(tableSrc, /class="pt-menu-bar">\s*<TableMenu[\s\S]*?TABLE_COPY\.brand\.roundLabel[\s\S]*?TABLE_COPY\.buttons\.rules[\s\S]*?TABLE_COPY\.layout\.toHorizontal/);
   assert.match(tableSrc, /class="pt-right-rail"[^>]+>\s*<div class="pt-menu-bar">[\s\S]*?<TableMenu[\s\S]*?<template #ai-controls>[\s\S]*?<slot name="ai-controls"[\s\S]*?<\/TableMenu>[\s\S]*?<section class="dl-rivals pt-players"[\s\S]*?<section class="dl-cameos"[\s\S]*?class="dl-nobles"[\s\S]*?<section class="dl-reserves"/);
-  assert.match(tableSrc, /class="pt-left">\s*<div class="dl-brand">\s*<h1>\{\{ TABLE_COPY\.brand\.title \}\}<\/h1>\s*<small class="dl-credit">开发 · <strong>\{\{ TABLE_COPY\.brand\.developer \}\}<\/strong><\/small>\s*<\/div>/);
+  assert.match(tableSrc, /class="pt-left">\s*<div class="pt-brand-slot">\s*<div class="dl-brand">\s*<h1>\{\{ TABLE_COPY\.brand\.title \}\}<\/h1>\s*<small class="dl-credit">开发 · <strong>\{\{ TABLE_COPY\.brand\.developer \}\}<\/strong><\/small>\s*<\/div>\s*<\/div>/);
   assert.doesNotMatch(tableSrc, /brand\.collection|dl-collection|日光橱窗/);
   assert.match(css, /\.pt-left \{[^}]*grid-template-rows:\s*auto\s+minmax\(calc\(var\(--pt-card-h\)\s*\+\s*14px\),\s*1fr\);/);
   assert.match(css, /\.pt-mid \{[^}]*align-items:\s*start;/);
-  assert.match(css, /\.pt-left > \.dl-brand \{[^}]*position:\s*fixed;[^}]*inset-block-start:\s*8px;[^}]*inset-inline-start:\s*calc\(\(100vw - min\(96vw, 1520px\)\) \/ 2 \+ 14px\);[^}]*pointer-events:\s*none;/);
+  assert.match(css, /\.pt-left > \.pt-brand-slot \{[^}]*position:\s*fixed;[^}]*inset-block-start:\s*8px;[^}]*inset-inline-start:\s*var\(--pt-brand-x\);[^}]*pointer-events:\s*none;/);
   assert.match(css, /--pt-card-h:\s*min\(\s*calc\(\(100dvh - 88px\) \/ 4\),/s);
   assert.doesNotMatch(css, /100dvh - 128px/);
-  assert.match(css, /padding-inline-start:\s*clamp\(/);
+  assert.match(css, /--pt-left-gutter:\s*clamp\(/);
+  assert.match(css, /padding-inline-start:\s*var\(--pt-left-gutter\)/);
   assert.doesNotMatch(css, /\.pt-left \.dl-brand h1/);
   assert.doesNotMatch(sharedCss, /--dl-menu-w/);
   assert.match(sharedCss, /@media \(min-width: 761px\) \{\s*\.dl-table \.dl-head \{ padding-right: 14px; \}/);

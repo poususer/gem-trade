@@ -1159,9 +1159,11 @@ defineExpose({
     </div>
 
     <main class="pt-left">
-      <div class="dl-brand">
-        <h1>{{ TABLE_COPY.brand.title }}</h1>
-        <small class="dl-credit">开发 · <strong>{{ TABLE_COPY.brand.developer }}</strong></small>
+      <div class="pt-brand-slot">
+        <div class="dl-brand">
+          <h1>{{ TABLE_COPY.brand.title }}</h1>
+          <small class="dl-credit">开发 · <strong>{{ TABLE_COPY.brand.developer }}</strong></small>
+        </div>
       </div>
       <div class="pt-mid">
         <!-- 3 级 × 4 列标准竖版发展牌阵 + 3 个竖版牌堆 -->
