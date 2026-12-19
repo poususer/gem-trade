@@ -153,8 +153,8 @@
     height: 28px;
   }
   .dl-table .dl-head .dl-menu {
-    flex: 0 0 calc(var(--dl-head-right) - 19px);
-    width: calc(var(--dl-head-right) - 19px);
+    flex: 0 0 max(88px, calc(var(--dl-head-right) - 19px));
+    width: max(88px, calc(var(--dl-head-right) - 19px));
   }
 }
 .dl-menu { position: relative; min-width: 0; z-index: var(--z-menu, 80); }

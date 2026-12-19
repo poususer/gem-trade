@@ -107,10 +107,9 @@ const props = withDefaults(defineProps<{
   winrateAnalysis?: WinRateAnalysis | null;
   winrateExact?: boolean;
   winrateLoading?: boolean;
-  winrateCollapsed?: boolean;
   winrateDepth?: "fast" | "deep";
   winrateQueryActionId?: string;
-}>(), { animatePicks: true, standalone: false, winrateEnabled: false, winrateExact: false, winrateLoading: false, winrateCollapsed: false, winrateDepth: "fast", winrateQueryActionId: "" });
+}>(), { animatePicks: true, standalone: false, winrateEnabled: false, winrateExact: false, winrateLoading: false, winrateDepth: "fast", winrateQueryActionId: "" });
 const emit = defineEmits<{
   act: [action: Action, adviceId?: string];
   send: [frame: RescueFrame | InterruptAiFrame | SeatModelMessage];
@@ -126,7 +125,6 @@ const emit = defineEmits<{
   "set-animation-style": [style: AnimationStyleId];
   "toggle-layout": [];
   "toggle-winrate": [];
-  "toggle-winrate-collapse": [];
   "query-winrate-action": [actionId: string];
   "set-winrate-depth": [depth: "fast" | "deep"];
   "refresh-winrate": [];

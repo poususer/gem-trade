@@ -108,6 +108,9 @@
   z-index: 35;
   pointer-events: none;
 }
+@media (max-width: 1280px) and (min-width: 821px) {
+  .pt-left > .dl-brand { display: none; }
+}
 .pt-mid {
   display: flex;
   align-items: start;

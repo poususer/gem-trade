@@ -78,11 +78,11 @@ function receive(event: LocalRoomEvent) {
           snapshotRects,
           sourceOverrides: local?.sourceOverrides,
           onEventStart: (move, context) => table?.beginTransitionEvent(move, context),
-          onClear: () => {
-            table?.clearStagedTransitions();
-            flushDeferredTurn?.();
-          },
+          onClear: () => table?.clearStagedTransitions(),
         });
+        if (flushDeferredTurn) {
+          void stage.whenIdle().then(flushDeferredTurn);
+        }
       });
     }
   }
@@ -255,13 +255,12 @@ function fly(input: Flight | Flight[]) {
       :winrate-analysis="winrate.analysis.value"
       :winrate-exact="winrate.isExactCurrent.value"
       :winrate-loading="winrate.loading.value"
-      :winrate-collapsed="winrate.collapsed.value"
       :winrate-depth="winrate.depth.value"
       :winrate-query-action-id="winrate.queryActionId.value"
       @act="act" @send="send({ ...$event })" @notice="notices.push" @open-config="configOpen = true" @toggle-muted="toggleMuted"
       @restart="returnToLobby" @exit="returnToLobby" @restart-immediate="send({ type: 'restart_game', immediate: true })"
       @end-game="send({ type: 'end_game' })" @toggle-layout="toggleLayout" @set-animation-style="changeStyle"
-      @toggle-winrate="toggleWinrate" @toggle-winrate-collapse="winrate.toggleCollapsed"
+      @toggle-winrate="toggleWinrate"
       @query-winrate-action="winrate.queryAction" @set-winrate-depth="winrate.setDepth" @refresh-winrate="winrate.refresh"
       @gem-picked="fly" @gem-returned="fly" @gems-cleared="fly">
       <template #bank-stone="{ color, count, disabled }">

@@ -337,3 +337,16 @@ test("RivalSeatTray 移除 x牌 文案并将 :collection 飞牌锚点保留在�
   assert.match(html, /data-fly-anchor="seat:0:collection"/);
   assert.doesNotMatch(html, /4牌/);
 });
+
+test("审查回归：动画结束通过 whenIdle 触发轮到你了通知、横版菜单保底宽度、竖版中屏隐藏固定品牌防压牌", async () => {
+  const [appVue, standaloneVue, daylightCss, portraitCss] = await Promise.all([
+    readSrc("App.vue"),
+    readSrc("standalone/StandaloneApp.vue"),
+    readSrc("daylight-table.css"),
+    readSrc("portrait-table.css"),
+  ]);
+  assert.match(appVue, /tableStage\.value\.whenIdle\(\)\.then\(flushDeferredTurns\)/);
+  assert.match(standaloneVue, /stage\.whenIdle\(\)\.then\(flushDeferredTurn\)/);
+  assert.match(daylightCss, /\.dl-table \.dl-head \.dl-menu\s*\{[^}]*max\(88px,/s);
+  assert.match(portraitCss, /@media\s*\(max-width:\s*1280px\)\s*and\s*\(min-width:\s*821px\)\s*\{\s*\.pt-left\s*>\s*\.dl-brand\s*\{\s*display:\s*none;\s*\}\s*\}/s);
+});

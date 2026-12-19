@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { ANIMATION_STYLES } from "./anim/styles";
 import type { AnimationStyleId } from "./anim/types";
 import { getVolume, setVolume } from "./audio";
-import { ALPHAZERO_ANALYSIS_LABEL, HORIZONTAL_WINRATE_STYLES, TABLE_COPY, type HorizontalWinRateStyle } from "./table-copy";
+import { HORIZONTAL_WINRATE_STYLES, TABLE_COPY, type HorizontalWinRateStyle } from "./table-copy";
 
 const props = defineProps<{
   online: boolean;
@@ -13,8 +13,6 @@ const props = defineProps<{
   isHost: boolean;
   lastActionTitle: string;
   animationStyle?: AnimationStyleId;
-  showWinrateToggle?: boolean;
-  winrateEnabled?: boolean;
   showWinrateStyleToggle?: boolean;
   winrateStyle?: HorizontalWinRateStyle;
 }>();
@@ -24,7 +22,6 @@ const emit = defineEmits<{
   "toggle-muted": [];
   "set-animation-style": [style: AnimationStyleId];
   "set-winrate-style": [style: HorizontalWinRateStyle];
-  "toggle-winrate": [];
   restart: [];
   end: [];
   lobby: [];
@@ -117,14 +114,6 @@ defineExpose({ close });
           :style="{ '--volume': `${volume * 100}%` }" @input="changeVolume" />
       </div>
       <button type="button" :title="lastActionTitle" @click="emit('log')">{{ TABLE_COPY.buttons.log }}</button>
-      <button
-        v-if="showWinrateToggle"
-        type="button"
-        :aria-pressed="Boolean(winrateEnabled)"
-        @click="emit('toggle-winrate')"
-      >
-        ✦ {{ ALPHAZERO_ANALYSIS_LABEL }} · {{ winrateEnabled ? "开" : "关" }}
-      </button>
       <slot name="ai-controls" />
 
       <div v-if="showWinrateStyleToggle" class="dl-menu-section" role="group" aria-label="横版胜率样式">

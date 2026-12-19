@@ -289,21 +289,17 @@ function connect(frame: Record<string, unknown>) {
       for (const notice of incomingNotices) {
         if (!playback || notice.kind !== "turn") notices.push(notice);
       }
+      let flushDeferredTurns: (() => void) | null = null;
       if (playback && deferredTurns.length && nextGame) {
         let flushed = false;
-        const origOnClear = playback.options.onClear;
         const targetSeq = nextGame.seq;
         const targetId = nextGame.gameId;
-        const flushTurns = () => {
+        flushDeferredTurns = () => {
           if (flushed) return;
           flushed = true;
           const cur = room.value?.game;
           if (!cur || cur.gameId !== targetId || cur.seq !== targetSeq || cur.done) return;
           for (const notice of deferredTurns) notices.push(notice);
-        };
-        playback.options.onClear = () => {
-          origOnClear?.();
-          flushTurns();
         };
       }
       firstState = false;
@@ -323,12 +319,16 @@ function connect(frame: Record<string, unknown>) {
         void nextTick(() => {
           if (!tableStage.value || (targetGameId && animationGameId !== targetGameId)) {
             queued.options.onClear?.();
+            flushDeferredTurns?.();
             return;
           }
           tableStage.value.play(
             queued.events,
             queued.options,
           );
+          if (flushDeferredTurns) {
+            void tableStage.value.whenIdle().then(flushDeferredTurns);
+          }
         });
       }
     }
@@ -881,7 +881,6 @@ function flyClear(flights: {
       :winrate-analysis="winrate.analysis.value"
       :winrate-exact="winrate.isExactCurrent.value"
       :winrate-loading="winrate.loading.value"
-      :winrate-collapsed="winrate.collapsed.value"
       :winrate-depth="winrate.depth.value"
       :winrate-query-action-id="winrate.queryActionId.value"
       @act="act"
@@ -898,7 +897,6 @@ function flyClear(flights: {
       @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
       @toggle-layout="toggleTableLayout"
-      @toggle-winrate-collapse="winrate.toggleCollapsed"
       @query-winrate-action="winrate.queryAction"
       @set-winrate-depth="winrate.setDepth"
       @refresh-winrate="winrate.refresh"
@@ -933,7 +931,6 @@ function flyClear(flights: {
       :winrate-analysis="winrate.analysis.value"
       :winrate-exact="winrate.isExactCurrent.value"
       :winrate-loading="winrate.loading.value"
-      :winrate-collapsed="winrate.collapsed.value"
       :winrate-depth="winrate.depth.value"
       :winrate-query-action-id="winrate.queryActionId.value"
       @act="act"
@@ -950,7 +947,6 @@ function flyClear(flights: {
       @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
       @toggle-layout="toggleTableLayout"
-      @toggle-winrate-collapse="winrate.toggleCollapsed"
       @query-winrate-action="winrate.queryAction"
       @set-winrate-depth="winrate.setDepth"
       @refresh-winrate="winrate.refresh"
