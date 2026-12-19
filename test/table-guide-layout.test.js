@@ -36,10 +36,10 @@ test("横版顶栏按轮次/指南/切换/菜单排列，菜单右侧留出与�
   assert.match(css, /\.dl-table \.dl-head \{ padding-right: 14px; \}/);
   assert.match(
     css,
-    /\.dl-table \.dl-head \.dl-menu \{\s*flex: 0 0 calc\(var\(--dl-head-right\) - 19px\);\s*width: calc\(var\(--dl-head-right\) - 19px\);/,
+    /\.dl-table \.dl-head \.dl-menu \{\s*flex: 0 0 max\(88px, calc\(var\(--dl-head-right\) - 19px\)\);\s*width: max\(88px, calc\(var\(--dl-head-right\) - 19px\)\);/,
   );
   assert.doesNotMatch(css, /\.dl-table \.dl-head \.dl-menu \{[^}]*margin-left:\s*-5px/);
-  assert.match(css, /\.dl-table \.dl-head > \.dl-round \{[^}]*height: 28px;[^}]*transform: translateY\(5px\);/);
+  assert.match(css, /\.dl-table \.dl-head > \.dl-round \{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*height:\s*28px;/);
 });
 
 test("盲留只抽出牌背，牌堆本体留在原地并保留剩余张数", async () => {
