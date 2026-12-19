@@ -466,7 +466,8 @@ test("2/3/4 人默认 200 sims 局势评估基准耗时与 <=10ms 事件循环�
   for (const playerCount of [2, 3, 4]) {
     await getV80Evaluator(playerCount);
     const game = createGame(makeRng(900 + playerCount), playerCount);
-    await analyzePosition(game, 0, { sims: 8, rng: makeRng(76) });
+    await analyzePosition(game, 0, { sims: 24, rng: makeRng(76) });
+    await new Promise((resolve) => setImmediate(resolve));
 
     let active = true;
     let yieldTicks = 0;
@@ -495,8 +496,7 @@ test("2/3/4 人默认 200 sims 局势评估基准耗时与 <=10ms 事件循环�
     assert.equal(res.meta.degraded, false);
     assertValidWinRates(res.winRates, playerCount);
     assert.ok(wallMs < 1500, `${playerCount}p 200 sims 耗时过长: ${wallMs.toFixed(1)}ms`);
-    assert.ok(yieldTicks >= 20, `事件循环让出过少: ${yieldTicks}`);
-    const maxSliceLimit = process.env.CI ? 20 : 12;
-    assert.ok(maxSliceMs <= maxSliceLimit, `单次事件循环阻塞超标: ${maxSliceMs.toFixed(1)}ms`);
+    assert.ok(yieldTicks >= 100, `事件循环让出过少: ${yieldTicks}`);
+    assert.ok(maxSliceMs <= 10, `单次事件循环阻塞超标: ${maxSliceMs.toFixed(1)}ms`);
   }
 });
