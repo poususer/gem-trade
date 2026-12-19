@@ -414,6 +414,18 @@
   font: 700 14px/1 Georgia, var(--dl-serif);
   box-shadow: inset 0 1px 0 #ffffff3d, 0 1px 3px #2a1c0f3d;
 }
+.dl-seat[data-seat-tone="0"] .dl-seat-avatar {
+  background: radial-gradient(circle at 35% 28%, #df6b7a, #a53c4b 62%, #7c2634);
+}
+.dl-seat[data-seat-tone="1"] .dl-seat-avatar {
+  background: radial-gradient(circle at 35% 28%, #5e97de, #2f66ad 62%, #1f4a86);
+}
+.dl-seat[data-seat-tone="2"] .dl-seat-avatar {
+  background: radial-gradient(circle at 35% 28%, #47b08e, #227e62 62%, #175c47);
+}
+.dl-seat[data-seat-tone="3"] .dl-seat-avatar {
+  background: radial-gradient(circle at 35% 28%, #a676c7, #784996 62%, #58306f);
+}
 .dl-avatar-turn::before,
 .dl-avatar-turn::after {
   content: "";

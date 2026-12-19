@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import WinRateMedalsB from "./WinRateMedalsB.vue";
-import WinRateRailA from "./WinRateRailA.vue";
 import {
   ALPHAZERO_ANALYSIS_LABEL,
   formatWinRatePercent,
@@ -58,8 +57,8 @@ const seatItems = computed(() =>
   }),
 );
 
-// ---- 横版：怀表徽章展示模型 ----
-const isHorizontal = computed(() => props.layout === "horizontal");
+// ---- 横版怀表徽章展示模型 ----
+const useMedals = computed(() => props.layout === "horizontal" && props.winrateStyle === "medals");
 const pulse = ref(0);
 
 const horizontalView = computed(() => {
@@ -101,17 +100,16 @@ const summaryAria = computed(() => {
 </script>
 
 <template>
-  <component
-    :is="winrateStyle === 'medals' ? WinRateMedalsB : WinRateRailA"
-    v-if="isHorizontal"
+  <WinRateMedalsB
+    v-if="useMedals"
     :view="horizontalView"
     @open-sheet="emit('open-sheet')"
   />
 
   <section
     v-else
-    class="az-winrate-bar is-portrait"
-    :class="{ 'is-loading': loading || (enabled && !exact) }"
+    class="az-winrate-bar"
+    :class="[`is-${layout}`, { 'is-loading': loading || (enabled && !exact) }]"
     :aria-label="summaryAria"
   >
     <div class="az-wr-main">
@@ -173,12 +171,23 @@ const summaryAria = computed(() => {
   line-height: 1.2;
 }
 
+.az-winrate-bar.is-horizontal {
+  flex: 0 1 560px;
+  max-width: 560px;
+  margin-left: 6px;
+  padding: 4px 8px;
+}
+
 .az-wr-main {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 6px;
   min-width: 0;
+}
+
+.az-winrate-bar.is-horizontal .az-wr-main {
+  gap: 3px 8px;
 }
 
 .az-wr-title {
@@ -208,6 +217,11 @@ const summaryAria = computed(() => {
   border-radius: 999px;
   background: #e5d5b7;
   box-shadow: inset 0 1px 2px #3b271128;
+}
+
+.az-winrate-bar.is-horizontal .az-wr-track {
+  order: 3;
+  height: 7px;
 }
 
 .az-wr-seg {
@@ -241,6 +255,13 @@ const summaryAria = computed(() => {
   padding: 0;
   list-style: none;
   min-width: 0;
+}
+
+.az-winrate-bar.is-horizontal .az-wr-seats {
+  flex: 0 1 auto;
+  order: 1;
+  justify-content: flex-start;
+  gap: 4px;
 }
 
 .az-wr-seat {
@@ -304,6 +325,10 @@ const summaryAria = computed(() => {
   gap: 4px;
   margin-left: auto;
   flex: none;
+}
+
+.az-winrate-bar.is-horizontal .az-wr-actions {
+  order: 2;
 }
 
 .az-winrate-bar .az-wr-btn {
