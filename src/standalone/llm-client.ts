@@ -4,7 +4,15 @@ import { ruleBot } from "../../server/rule-bot.js";
 import { LOCAL_AI_MODELS, isAsyncLocalAi } from "../../server/local-ai-catalog.js";
 import { decideLocalAi } from "../../server/local-ai.js";
 import { normalizeStrategy } from "../../server/ai-strategy.js";
-import type { ModelChoice, ModelProvider, ProviderInfo, SeatProviderInfo } from "../types";
+import {
+  DEFAULT_THINKING_LEVEL,
+  advanceThinkingFallback,
+  buildOpenAiBodyParams,
+  buildThinkingDirective,
+  createThinkingMode,
+  normalizeThinkingLevel,
+} from "../../server/thinking-level.js";
+import type { ModelChoice, ModelProvider, ProviderInfo, SeatProviderInfo, ThinkingLevel } from "../types";
 
 const STORAGE_KEY = "gem-trade-standalone-ai-v1";
 const DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1";
@@ -39,6 +47,7 @@ export interface StandaloneApiState {
   apiKey: string;
   models: string[];
   catalog: string[];
+  thinkingLevel: ThinkingLevel;
   status: "ok" | "error" | "unconfigured" | "unknown";
   message: string;
   latencyMs: number | null;
@@ -77,6 +86,7 @@ function createInitialState(): StandaloneApiState {
     apiKey: "",
     models: [...DEFAULT_MODELS],
     catalog: [...DEFAULT_MODELS],
+    thinkingLevel: DEFAULT_THINKING_LEVEL,
     status: "unconfigured",
     message: "未填写 API Key（内置规则 AI 随时可用）",
     latencyMs: null,
@@ -91,11 +101,13 @@ function createInitialState(): StandaloneApiState {
     const catalog = Array.isArray(saved.catalog)
       ? dedupeModels([...saved.catalog, ...models])
       : dedupeModels([...DEFAULT_MODELS, ...models]);
+    const thinkingLevel = normalizeThinkingLevel(saved.thinkingLevel);
     return {
       url,
       apiKey,
       models,
       catalog,
+      thinkingLevel,
       status: apiKey ? "unknown" : "unconfigured",
       message: apiKey ? "已加载本地保存的 API Key，可点击测试连通性" : base.message,
       latencyMs: null,
@@ -115,6 +127,7 @@ function persist() {
       apiKey: state.apiKey,
       models: state.models,
       catalog: state.catalog,
+      thinkingLevel: state.thinkingLevel,
     }));
   } catch {
     state.message = "浏览器禁止保存配置，本次修改仅在当前页面有效";
@@ -128,6 +141,16 @@ function notify() {
 export function subscribeApiState(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+export function getStandaloneThinkingLevel(): ThinkingLevel {
+  return state.thinkingLevel;
+}
+
+export function reloadStandaloneApiConfig(): ProviderInfo {
+  state = createInitialState();
+  notify();
+  return getStandaloneProviderInfo();
 }
 
 export function getStandaloneProviderInfo(): ProviderInfo {
@@ -148,6 +171,7 @@ export function getStandaloneProviderInfo(): ProviderInfo {
     status: state.status,
     message: state.message,
     latencyMs: state.latencyMs,
+    thinkingLevel: state.thinkingLevel,
   };
 }
 
@@ -185,6 +209,7 @@ export function updateStandaloneApiConfig(patch: {
   clearKey?: boolean;
   models?: string[];
   catalog?: string[];
+  thinkingLevel?: ThinkingLevel | string;
 }) {
   const nextUrl = patch.url !== undefined ? normalizeUrl(patch.url) : state.url;
   if (state.apiKey && nextUrl !== state.url && !patch.clearKey && !patch.apiKey?.trim())
@@ -196,18 +221,28 @@ export function updateStandaloneApiConfig(patch: {
       : state.apiKey;
   const nextModels = dedupeModels(patch.models ?? state.models);
   const nextCatalog = dedupeModels([...(patch.catalog ?? state.catalog), ...nextModels]);
+  const nextThinkingLevel = patch.thinkingLevel !== undefined
+    ? normalizeThinkingLevel(patch.thinkingLevel)
+    : state.thinkingLevel;
+  const connectionUnchanged = nextUrl === state.url && nextKey === state.apiKey &&
+    nextModels.length === state.models.length && nextModels.every((m, idx) => m === state.models[idx]);
   state = {
     url: nextUrl,
     apiKey: nextKey,
     models: nextModels,
     catalog: nextCatalog,
-    status: nextKey ? (nextModels.length ? "unknown" : "error") : "unconfigured",
-    message: !nextKey
-      ? "未填写 API Key（内置规则 AI 随时可用）"
-      : nextModels.length
-        ? "配置已保存到当前浏览器"
-        : "请至少勾选或添加一个模型名称",
-    latencyMs: null,
+    thinkingLevel: nextThinkingLevel,
+    status: connectionUnchanged && state.status === "ok"
+      ? "ok"
+      : nextKey ? (nextModels.length ? "unknown" : "error") : "unconfigured",
+    message: connectionUnchanged && state.status === "ok"
+      ? state.message
+      : !nextKey
+        ? "未填写 API Key（内置规则 AI 随时可用）"
+        : nextModels.length
+          ? "配置已保存到当前浏览器"
+          : "请至少勾选或添加一个模型名称",
+    latencyMs: connectionUnchanged && state.status === "ok" ? state.latencyMs : null,
   };
   persist();
   notify();
@@ -391,6 +426,7 @@ export async function decideStandalone(
     blockOpponents?: boolean;
     myPlan?: string;
     batchReturns?: boolean;
+    thinkingLevel?: ThinkingLevel;
   },
   signal: AbortSignal,
   onDelta?: (delta: { thinking?: string; content?: string; summary?: string }) => void,
@@ -407,7 +443,7 @@ export async function decideStandalone(
     throw Error("尚未填写模型 API Key，请先在模型配置中填写或改用规则 AI");
   }
   const viewed = view(game, seat);
-  const { players, bank, market, decks, goals, turn, round, phase, log } = viewed;
+  const { players, bank, market, decks, goals, startingSeat = 0, turn, round, phase, log } = viewed;
   const options = profile.batchReturns === false ? actions(game) : aiActions(game);
   const model = profile.model || state.models[0];
   const myPlan = normalizePlan(profile.myPlan);
@@ -418,7 +454,7 @@ export async function decideStandalone(
         card.hidden ? card : sixColorCost(card),
       ),
     })),
-    bank, decks, turn, round, phase,
+    bank, decks, startingSeat, turn, round, phase,
     market: (market as Array<Array<{ cost: number[] } | null>>).map((row) =>
       row.map((card) => card && sixColorCost(card)),
     ),
@@ -427,22 +463,24 @@ export async function decideStandalone(
     log: (log as unknown[]).slice(-8),
     ...(myPlan ? { myPlan } : {}),
   };
+  const effectiveThinkingLevel = normalizeThinkingLevel(profile.thinkingLevel ?? state.thinkingLevel);
   const messages = [
     {
       role: "system",
       content:
-        `本局有 ${players.length} 人，有玩家达到 15 声望后打完当前轮，players[turn] 是你的席位。` +
+        `本局有 ${players.length} 人，players[${startingSeat}] 为本局先手，有玩家达到 15 声望后打完当前轮（末轮至下一次回到先手前结算），players[turn] 是你的席位。` +
         "cost、玩家的 bonus、chips、bank、goals.cost 都是六元数组 [红,蓝,绿,白,紫,金]，bonus 是永久折扣，逐色实付为 max(0,cost-bonus)，第 6 位的黄金可补任意颜色的筹码缺口。" +
         "贵族按永久折扣达标自动触发领取（有领取动作时从 actions 选择），必须原样照抄 actions 中的动作 id。" +
         "若处于归还阶段，actions 中每个归还动作已包含本回合应归还的全部筹码组合，请一次选定一个完整组合，不要拆成多回合。" +
         '请全程使用简体中文进行思考分析，最后返回 JSON 对象 {"action":"动作id","plan":"30-60字下步战略计划（说明目标发展牌/贵族路线与防对手要点）"}。' +
         "myPlan 是你上一回合留给自己的战略便签，可沿用或根据最新局面修订；plan 为可选字段，但请尽量填写。" +
-        buildStrategyDirective(profile.strategy, profile.blockOpponents),
+        buildStrategyDirective(profile.strategy, profile.blockOpponents) +
+        buildThinkingDirective(effectiveThinkingLevel),
     },
     { role: "user", content: "当前局面如下，请用简体中文分析后选择最佳合法动作：" + JSON.stringify(payloadState) },
   ];
 
-  const request = (mode: { stream: boolean; thinking: boolean }) => {
+  const request = (mode: ReturnType<typeof createThinkingMode>) => {
     const timeout = AbortSignal.timeout(MODEL_TIMEOUT_MS);
     const combinedSignal = typeof AbortSignal.any === "function"
       ? AbortSignal.any([signal, timeout])
@@ -457,32 +495,28 @@ export async function decideStandalone(
       body: JSON.stringify({
         model,
         messages,
-        stream: mode.stream,
-        ...(mode.thinking ? { enable_thinking: true } : { max_tokens: 256 }),
+        ...buildOpenAiBodyParams(mode),
       }),
     });
   };
 
-  const mode = { stream: true, thinking: true };
-  let response: Response;
-  try {
-    response = await request(mode);
-  } catch (err) {
-    if (signal.aborted) throw err;
-    throw Error(classifyFetchError(err));
-  }
+  const sendRequest = async (mode: ReturnType<typeof createThinkingMode>): Promise<Response> => {
+    try {
+      return await request(mode);
+    } catch (err) {
+      if (signal.aborted) throw err;
+      throw Error(classifyFetchError(err));
+    }
+  };
+
+  const mode = createThinkingMode(effectiveThinkingLevel);
+  let response = await sendRequest(mode);
   for (let fallback = 0; !response.ok; fallback++) {
     const error = await httpError(response);
-    if (![400, 422, 501].includes(response.status) || fallback >= 3) throw error;
-    if (mode.thinking && /think|reasoning|enable_thinking|extra|unknown|思考/i.test(error.message)) {
-      mode.thinking = false;
-    } else if (mode.stream && /stream|流式/i.test(error.message)) {
-      mode.stream = false;
-      mode.thinking = false;
-    } else {
+    if (fallback >= 5 || !advanceThinkingFallback(mode, response.status, error.message)) {
       throw error;
     }
-    response = await request(mode);
+    response = await sendRequest(mode);
   }
 
   const { content, thinking, finishReason } = await readModelOutput(response, {

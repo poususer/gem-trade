@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
+import ActionLogList from "./ActionLogList.vue";
 import BrassDialog from "./BrassDialog.vue";
 import RivalPortraitModal from "./RivalPortraitModal.vue";
 import TableRulebook from "./TableRulebook.vue";
+import WinRateSheet from "./WinRateSheet.vue";
 import { NOBLE_FAME_TEXT, NOBLE_TIP, TABLE_COPY, formatNobleRequirement, type TableNotice } from "./table-copy";
 import { nobleArtUrl } from "./table-art";
-import type { AiThought, Game, Goal, ModelChoice, Player, Room, Seat } from "./types";
+import type { Action, AiThought, Game, Goal, ModelChoice, Player, Room, Seat, WinRateAnalysis } from "./types";
 
 export type TableSheet = { kind: "compare"; seat: number } | { kind: "noble"; goal: Goal } |
-  { kind: "log" | "rules" | "results" };
+  { kind: "log" | "rules" | "results" | "winrate" };
 
 const props = defineProps<{
   sheet: TableSheet | null;
@@ -29,6 +31,15 @@ const props = defineProps<{
   canRestart: boolean;
   isHost: boolean;
   reducedMotion: boolean;
+  winrateAnalysis?: WinRateAnalysis | null;
+  winrateExact?: boolean;
+  winrateLoading?: boolean;
+  winrateDepth?: "fast" | "deep";
+  winrateQueryActionId?: string;
+  actionBlock?: string;
+  isAway?: boolean;
+  layout?: "portrait" | "horizontal";
+  cardSize?: { width: number; height: number } | null;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -39,6 +50,10 @@ const emit = defineEmits<{
   interrupt: [seat: number];
   changeModel: [seat: number, choice: ModelChoice];
   notice: [notice: TableNotice];
+  executeAction: [action: Action];
+  queryWinrateAction: [actionId: string];
+  setWinrateDepth: [depth: "fast" | "deep"];
+  refreshWinrate: [];
 }>();
 const { overlays, buttons, results, rules } = TABLE_COPY;
 watch(() => props.sheet?.kind, (kind) => {
@@ -51,10 +66,15 @@ const title = computed(() => {
     case "log": return buttons.log;
     case "rules": return rules.title;
     case "results": return results.title;
+    case "winrate": return "AlphaZero 胜率分析";
     default: return "";
   }
 });
-const subtitle = computed(() => props.sheet?.kind === "log" ? overlays.logCount(props.game.log.length) : undefined);
+const subtitle = computed(() => {
+  if (props.sheet?.kind === "log") return overlays.logCount(props.game.log.length);
+  if (props.sheet?.kind === "winrate") return `${props.game.players.length} 人模型 · 第 ${props.game.round} 轮`;
+  return undefined;
+});
 const rankings = computed(() => {
   const sorted = props.game.players.map((player, seat) => ({ player, seat }))
     .sort((a, b) => b.player.score - a.player.score || a.player.bought - b.player.bought);
@@ -65,6 +85,7 @@ const rankings = computed(() => {
     return { ...entry, rank };
   });
 });
+const startingSeat = computed(() => props.game.startingSeat ?? 0);
 const winner = computed(() => props.game.players[props.game.winners[0]]);
 function monogram(seat: number) {
   return Array.from(props.seatName(seat).trim())[0]?.toUpperCase() || String(seat + 1);
@@ -82,13 +103,16 @@ function changeModel(choice: ModelChoice) {
         <button
           v-for="entry in seats" :key="entry.seat" type="button"
           :aria-pressed="entry.seat === sheet.seat"
-          :aria-label="TABLE_COPY.overlays.seatTab(seatName(entry.seat), entry.player.score, entry.seat === me)"
+          :aria-label="TABLE_COPY.overlays.seatTab(seatName(entry.seat), entry.player.score, entry.seat === me, entry.seat === startingSeat)"
           @click="emit('selectSeat', entry.seat)"
         >
           <i aria-hidden="true">{{ monogram(entry.seat) }}</i>
           <b>{{ seatName(entry.seat) }}</b>
           <small>★{{ entry.player.score }}</small>
-          <span v-if="entry.seat === me" class="brass-you">{{ overlays.you }}</span>
+          <span v-if="entry.seat === startingSeat || entry.seat === me" class="brass-tab-tags">
+            <span v-if="entry.seat === startingSeat" class="brass-first">{{ overlays.first }}</span>
+            <span v-if="entry.seat === me" class="brass-you">{{ overlays.you }}</span>
+          </span>
         </button>
       </div>
     </template>
@@ -98,6 +122,7 @@ function changeModel(choice: ModelChoice) {
         :rivals="seats"
         :active-seat="sheet.seat"
         :me-seat="me"
+        :starting-seat="startingSeat"
         :me-score="player.score"
         :seat-name="seatName"
         :seat-status="seatStatus"
@@ -132,20 +157,34 @@ function changeModel(choice: ModelChoice) {
         </section>
         <p class="brass-noble-note">{{ NOBLE_TIP }}</p>
       </template>
-      <template v-else-if="sheet?.kind === 'log'">
-        <ol v-if="game.log.length" class="brass-log">
-          <li
-            v-for="(entry, index) in game.log.slice().reverse()" :key="index"
-            :class="{ 'is-latest': index === 0, 'is-mine': entry.seat === me }"
-          >
-            <small>{{ TABLE_COPY.brand.roundLabel(entry.round) }}</small>
-            <b>{{ seatName(entry.seat) }}</b>
-            <span>{{ entry.label }}</span>
-          </li>
-        </ol>
-        <p v-else>{{ TABLE_COPY.empty.noLog }}</p>
-      </template>
+      <ActionLogList
+        v-else-if="sheet?.kind === 'log'"
+        :entries="game.log"
+        :me="me"
+        :seat-name="seatName"
+        :gem-images="gemImages"
+        :layout="layout"
+        :card-size="cardSize"
+      />
       <TableRulebook v-else-if="sheet?.kind === 'rules'" />
+      <WinRateSheet
+        v-else-if="sheet?.kind === 'winrate'"
+        :game="game"
+        :me="me"
+        :seats="seats"
+        :seat-name="seatName"
+        :analysis="winrateAnalysis ?? null"
+        :is-exact-current="Boolean(winrateExact)"
+        :loading="Boolean(winrateLoading)"
+        :depth="winrateDepth ?? 'fast'"
+        :query-action-id="winrateQueryActionId ?? ''"
+        :action-block="actionBlock ?? ''"
+        :is-away="Boolean(isAway)"
+        @execute="(action) => { emit('executeAction', action); close(); }"
+        @query-action="(id) => emit('queryWinrateAction', id)"
+        @set-depth="(d) => emit('setWinrateDepth', d)"
+        @refresh="emit('refreshWinrate')"
+      />
       <template v-else-if="sheet?.kind === 'results'">
         <div class="brass-results">
           <div v-if="winner" class="brass-winner">
@@ -159,7 +198,10 @@ function changeModel(choice: ModelChoice) {
             <li v-for="{ rank, seat, player: result } in rankings" :key="seat" :class="{ 'is-mine': seat === me }">
               <span class="brass-rank">{{ rank }}</span>
               <i aria-hidden="true">{{ monogram(seat) }}</i>
-              <b>{{ seatName(seat) }}</b>
+              <span class="brass-rank-name">
+                <b>{{ seatName(seat) }}</b>
+                <span v-if="seat === startingSeat" class="brass-first-tag">{{ overlays.first }}</span>
+              </span>
               <span>{{ overlays.devCards(result.bought) }}</span>
               <span>{{ overlays.nobleCount(result.honors.length) }}</span>
               <strong :aria-label="TABLE_COPY.cards.fame(result.score)">{{ result.score }}</strong>

@@ -124,9 +124,14 @@ test("横竖版共用菜单、房主二次确认及对手详情，并移除可�
   const [horizontal, portrait, menu, css, sheet] = await Promise.all(
     ["DaylightTable.vue", "PortraitTable.vue", "TableMenu.vue", "style.css", "GameTableSheet.vue"].map(fromSource),
   );
-  const menuBinding = (source) => source.match(/<TableMenu\b([\s\S]*?)\s*\/?>/)?.[1].replace(/\r?\n\s+/g, "\n");
+  const menuBinding = (source) => source
+    .match(/<TableMenu\b([\s\S]*?)\s*\/?>/)?.[1]
+    .replace(/\r?\n\s+/g, "\n")
+    .replace(/\n(?::show-winrate-style-toggle|:winrate-style|@set-winrate-style)="[^"]*"/g, "");
   assert.ok(menuBinding(horizontal));
   assert.equal(menuBinding(horizontal), menuBinding(portrait));
+  assert.match(horizontal, /:show-winrate-style-toggle="showWinRateBar"/);
+  assert.doesNotMatch(portrait, /show-winrate-style-toggle/);
   for (const table of [horizontal, portrait]) {
     assert.match(table, /<GameTableSheet\s/);
     assert.doesNotMatch(table, /青边可购买|affordableLegend|dl-affordable-legend/);
@@ -364,7 +369,7 @@ test("seat tray shows deep-thinking badge and turn halo", async () => {
   assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-seat:has\(\.dl-seat-thinking\) \{\s*z-index:\s*4;/);
   assert.match(css, /:is\(\.dl-table, \.pt-table\) \.dl-noble \{[^}]*grid-template-columns:\s*auto\s*minmax\(0,\s*1fr\);/s);
   assert.match(css, /\.dl-noble-cameo \{[^}]*height:\s*100%;[^}]*aspect-ratio:\s*3 \/ 4;/s);
-  assert.match(css, /\.dl-noble-side \{[^}]*align-items:\s*flex-start;[^}]*justify-content:\s*flex-start;/s);
+  assert.match(css, /\.dl-noble-side \{[^}]*align-items:\s*flex-start;[^}]*justify-content:\s*center;/s);
   const portraitCss = await fromSource("portrait-table.css");
   assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble \{[^}]*grid-template-columns:\s*auto auto;[^}]*align-content:\s*center;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/s);
   assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-noble-side \{[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/s);

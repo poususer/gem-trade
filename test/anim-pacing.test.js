@@ -97,7 +97,7 @@ test("连续 3 个规则 AI 回合遵循 AI_TURN_DELAY_MS 节拍且真人行动�
     }
   });
   await once(ws, "open");
-  ws.send(JSON.stringify({ type: "create", name: "房主" }));
+  ws.send(JSON.stringify({ type: "create", name: "房主", firstPlayerMode: "seat" }));
 
   const waitFor = async (predicate, timeoutMs = 4000) => {
     const deadline = performance.now() + timeoutMs;

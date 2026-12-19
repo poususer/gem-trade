@@ -41,6 +41,26 @@ export interface Goal {
   name: string;
   cost: number[];
 }
+export interface GoalSlot extends Goal {
+  claimedBy: number | null;
+}
+export interface GameLogEntry {
+  seat: number;
+  type: string;
+  label: string;
+  round: number;
+  cs?: number[];
+  c?: number;
+  target?: string;
+  card?: Card;
+  pay?: number[];
+  fromReserve?: boolean;
+  tier?: number;
+  blind?: boolean;
+  hidden?: boolean;
+  gold?: boolean;
+  goal?: Goal;
+}
 export type TransitionKind = "take" | "buy" | "reserve" | "return" | "goal";
 
 export type TransitionVariant =
@@ -82,6 +102,7 @@ export interface Game {
   market: (Card | null)[][];
   bank: number[];
   decks: number[];
+  startingSeat?: number;
   turn: number;
   round: number;
   seq: number;
@@ -89,14 +110,16 @@ export interface Game {
   done: boolean;
   endedEarly?: boolean;
   winners: number[];
-  log: { seat: number; type: string; label: string; round: number }[];
+  log: GameLogEntry[];
   actions: Action[];
   goals: Goal[];
+  goalSlots?: GoalSlot[];
   transitions?: TransitionEvent[];
 }
 export type GameView = Omit<Game, "players"> & { players: PlayerView[] };
 export type ExternalProvider = "bailian" | "ollama";
 export type ModelProvider = ExternalProvider | "builtin";
+export type ThinkingLevel = "low" | "medium" | "high" | "off";
 
 export type LocalAiModelId =
   | "rule-novice"
@@ -137,11 +160,13 @@ export interface ProviderInfo extends SeatProviderInfo {
   message: string;
   latencyMs: number | null;
   checkedAt: string | null;
+  thinkingLevel?: ThinkingLevel;
 }
 export interface ModelConfig {
   providers: Record<ExternalProvider, ProviderInfo>;
   envIgnored: boolean;
   strategies: string[];
+  thinkingLevel?: ThinkingLevel;
   persisted?: boolean;
 }
 export interface ModelChoice {
@@ -214,12 +239,52 @@ export interface AiFault extends ModelChoice {
   attempts: number;
   retrying: boolean;
 }
+export type PlayerCount = 2 | 3 | 4;
+export type FirstPlayerMode = "random" | "seat";
+
+export interface WinRateCandidate {
+  actionId: string;
+  type: string;
+  label: string;
+  winRate: number;
+  delta: number;
+  visitShare: number;
+  visits: number;
+  prior: number;
+  source: "mcts" | "shallow" | "terminal";
+}
+
+export interface WinRateAnalysis {
+  gameId: string;
+  seq: number;
+  round: number;
+  turn: number;
+  phase: string;
+  viewerSeat: number;
+  playerCount: PlayerCount;
+  winRates: number[];
+  viewerWinRate: number;
+  turnWinRate: number;
+  candidates: WinRateCandidate[];
+  queriedAction?: WinRateCandidate | null;
+  meta: {
+    sims: number;
+    universes: number;
+    elapsedMs: number;
+    degraded: boolean;
+    source: "mcts" | "nn_only" | "terminal";
+  };
+}
+
 export interface Room {
   inviteOrigin: string;
   code: string;
   host: number;
   me: number;
   localSeats?: number[];
+  playerCount: PlayerCount;
+  firstPlayerMode?: FirstPlayerMode;
+  allowWinRateAnalysis: boolean;
   busy: boolean;
   hostTransfer: { pending: boolean; deadlineAt: number; fromSeat: number } | null;
   hostNotice: string;

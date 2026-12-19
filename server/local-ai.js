@@ -14,18 +14,21 @@ import {
 } from "./local-ai-catalog.js";
 import { sanitizeViewState } from "./alphazero/encode.js";
 import { MctsTimeoutError, createAbortError, searchMcts } from "./alphazero/mcts.js";
+import { analyzePosition, normalizeWinRates } from "./alphazero/analyze.js";
 
-export const LOCAL_ALPHAZERO_TIMEOUT_MS = 5000;
+export const LOCAL_ALPHAZERO_TIMEOUT_MS = 10000;
 
 export {
   DEFAULT_LOCAL_AI_MODEL,
   LOCAL_AI_MODELS,
   LOCAL_AI_TIERS,
+  analyzePosition,
   getLocalAiTier,
   isAlphaZeroModel,
   isAsyncLocalAi,
   localAiLabel,
   normalizeBuiltinModel,
+  normalizeWinRates,
 };
 
 function resolveLegalActions(gameOrView, seat, batchReturns) {
@@ -118,8 +121,9 @@ export async function decideLocalAi(game, seat, profile = {}, signal, testOption
     };
   };
 
-  if (game?.players?.length !== 4) {
-    return fallback("非 4 人对局");
+  const playerCount = game?.players?.length;
+  if (playerCount !== 2 && playerCount !== 3 && playerCount !== 4) {
+    return fallback("仅支持 2 至 4 人对局");
   }
 
   try {

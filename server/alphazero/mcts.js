@@ -9,7 +9,7 @@ const cardLabel = (card) =>
 import { getV80Evaluator } from "./vnet80.js";
 import {
   ACTION_SIZE,
-  BOARD_SIZE,
+  boardSizeForPlayers,
   determinizeViewState,
   evaluateNodePriors,
   sanitizeViewState,
@@ -86,7 +86,7 @@ function isPlayableAction(sim, action) {
   return true;
 }
 
-function playableSimActions(sim, batchReturns = true) {
+export function playableSimActions(sim, batchReturns = true) {
   const all = simActions(sim, batchReturns);
   if (sim.phase !== "return" || !batchReturns) return all;
   const filtered = all.filter((action) => isPlayableAction(sim, action));
@@ -119,6 +119,7 @@ export function cloneSimState(sim) {
       noble: slot.noble,
       ownerSeat: slot.ownerSeat,
     })),
+    startingSeat: sim.startingSeat ?? 0,
     turn: sim.turn,
     round: sim.round,
     ply: sim.ply,
@@ -298,16 +299,20 @@ function settleWinners(sim) {
 
 function advanceSim(sim) {
   const playerCount = sim.players.length;
+  const startingSeat = Number.isInteger(sim.startingSeat)
+    ? ((sim.startingSeat % playerCount) + playerCount) % playerCount
+    : 0;
+  const nextTurn = (sim.turn + 1) % playerCount;
   if (
-    sim.turn === playerCount - 1 &&
+    nextTurn === startingSeat &&
     (sim.players.some((p) => p.score >= 15) || sim.passes >= playerCount)
   ) {
     sim.winners = settleWinners(sim);
     sim.done = true;
   }
   if (!sim.done) {
-    sim.turn = (sim.turn + 1) % playerCount;
-    if (sim.turn === 0) sim.round++;
+    sim.turn = nextTurn;
+    if (sim.turn === startingSeat) sim.round++;
     sim.ply = (sim.ply ?? 0) + 1;
   }
   sim.phase = "act";
@@ -399,22 +404,23 @@ export function simPlay(sim, actionOrId) {
   advanceSim(sim);
 }
 
-function terminalValuesForTurn(sim) {
-  const out = new Float32Array(4);
+export function terminalValuesForTurn(sim) {
+  const playerCount = sim.players.length;
+  const out = new Float32Array(playerCount);
   const winVal = sim.winners.length > 1 ? 0.01 : 1.0;
   const winSet = new Set(sim.winners);
-  for (let off = 0; off < 4; off++) {
-    const playerIdx = (sim.turn + off) % 4;
+  for (let off = 0; off < playerCount; off++) {
+    const playerIdx = (sim.turn + off) % playerCount;
     out[off] = winSet.has(playerIdx) ? winVal : -1.0;
   }
   return out;
 }
 
-function rotateValueVector(childVal, childTurn, parentTurn) {
+export function rotateValueVector(childVal, childTurn, parentTurn, playerCount = childVal.length) {
   if (childTurn === parentTurn) return childVal;
-  const out = new Float32Array(4);
-  for (let off = 0; off < 4; off++) {
-    const srcIdx = (parentTurn + off - childTurn + 4) % 4;
+  const out = new Float32Array(playerCount);
+  for (let off = 0; off < playerCount; off++) {
+    const srcIdx = (parentTurn + off - childTurn + playerCount) % playerCount;
     out[off] = childVal[srcIdx];
   }
   return out;
@@ -491,7 +497,12 @@ function toWinRate(qVal) {
 }
 
 function findImmediateSoloWinBuy(rootState, rootLegal) {
-  if (rootState.phase !== "act" || rootState.turn !== rootState.players.length - 1) {
+  const playerCount = rootState.players.length;
+  const startingSeat = Number.isInteger(rootState.startingSeat)
+    ? ((rootState.startingSeat % playerCount) + playerCount) % playerCount
+    : 0;
+  const isLastSeatOfRound = (rootState.turn + 1) % playerCount === startingSeat;
+  if (rootState.phase !== "act" || !isLastSeatOfRound) {
     return null;
   }
   const seat = rootState.turn;
@@ -540,38 +551,39 @@ function findImmediateSoloWinBuy(rootState, rootLegal) {
 }
 
 /**
- * Run time-sliced asynchronous PUCT MCTS from view(game, seat).
- * Strictly reads only sanitized view state and yields every 8 sims or 10ms.
+ * Shared time-sliced asynchronous PUCT MCTS root search kernel.
+ * Returns aggregated root/edge statistics ready for move selection or win-rate analysis.
  */
-export async function searchMcts(gameOrView, seat, options = {}, signal) {
+export async function runRootMcts(gameOrView, seat, options = {}, signal) {
   if (signal?.aborted) throw createAbortError();
 
   const sanitized = sanitizeViewState(gameOrView, seat);
-  if (sanitized.players?.length !== 4) {
-    throw new RangeError(`AlphaZero MCTS requires 4 players, got ${sanitized.players?.length}`);
+  const playerCount = sanitized.players?.length;
+  if (playerCount !== 2 && playerCount !== 3 && playerCount !== 4) {
+    throw new RangeError(`AlphaZero MCTS requires 2, 3, or 4 players, got ${playerCount}`);
   }
 
   const sims = Math.max(1, Math.trunc(options.sims ?? 280));
   const universes = Math.max(1, Math.trunc(options.universes ?? 1));
-  const cpuct = options.cpuct ?? 0.85;
+  const cpuct = options.cpuct ?? 1.25;
   const fpu = options.fpu ?? 0.1;
-  const fpuRoot = options.fpuRoot ?? 0.1;
-  const temp = options.temp ?? 0;
+  const fpuRoot = options.fpuRoot ?? 0;
   const batchReturns = options.batchReturns !== false;
   const timeoutMs = options.timeoutMs ?? 5000;
-  const yieldEverySims = Math.max(1, options.yieldEverySims ?? 8);
-  const yieldSliceMs = Math.max(1, options.yieldSliceMs ?? 10);
+  const yieldEverySims = Math.max(1, options.yieldEverySims ?? 3);
+  const yieldSliceMs = Math.max(1, options.yieldSliceMs ?? 5);
   const rng = typeof options.rng === "function" ? options.rng : Math.random;
-  const tierLabel = options.tierLabel ?? "AlphaZero";
 
-  const evaluator = options.evaluator ?? (await getV80Evaluator());
+  const evaluator = options.evaluator ?? (await getV80Evaluator(playerCount));
+  if (signal?.aborted) throw createAbortError();
+  await yieldToEventLoop();
   if (signal?.aborted) throw createAbortError();
 
   const scratch = {
-    board: new Float32Array(BOARD_SIZE),
+    board: new Float32Array(boardSizeForPlayers(playerCount)),
     validMask: new Uint8Array(ACTION_SIZE),
     policy: new Float32Array(ACTION_SIZE),
-    value: new Float32Array(4),
+    value: new Float32Array(playerCount),
   };
 
   const searchStart = performance.now();
@@ -581,12 +593,19 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
   let softTimeout = false;
 
   const aggregatedById = new Map();
+  const totalRootVVec = new Float64Array(playerCount);
+  let totalRootVCount = 0;
   let rootQSum = 0;
   let rootTrees = 0;
+  const sampleStates = [];
 
   const recordRootTree = (root) => {
     rootQSum += root.qSelf;
     rootTrees += 1;
+    for (let p = 0; p < playerCount; p++) {
+      totalRootVVec[p] += root.vVec[p];
+    }
+    totalRootVCount += root.vCount;
     for (let i = 0; i < root.edges.length; i++) {
       const edge = root.edges[i];
       let entry = aggregatedById.get(edge.action.id);
@@ -596,12 +615,16 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
           visits: 0,
           prior: 0,
           wSum: 0,
+          wVec: new Float64Array(playerCount),
         };
         aggregatedById.set(edge.action.id, entry);
       }
       entry.visits += edge.n;
       entry.prior += edge.prior;
       entry.wSum += edge.w;
+      for (let p = 0; p < playerCount; p++) {
+        entry.wVec[p] += edge.wVec[p];
+      }
     }
   };
 
@@ -625,6 +648,7 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
     }
 
     const rootState = determinizeViewState(sanitized, seat, rng);
+    sampleStates.push(rootState);
     const rootLegal = playableSimActions(rootState, batchReturns);
     if (!rootLegal.length) {
       throw new Error("No legal actions available in MCTS root");
@@ -637,6 +661,11 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
       scratch,
     );
 
+    const rootVVec = new Float64Array(playerCount);
+    for (let off = 0; off < playerCount; off++) {
+      rootVVec[(rootState.turn + off) % playerCount] = rootVal[off];
+    }
+
     const root = {
       state: rootState,
       turn: rootState.turn,
@@ -646,12 +675,14 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
       qSelf: rootVal[0],
       vSum: rootVal[0],
       vCount: 1,
+      vVec: rootVVec,
       edges: rootLegal.map((action, idx) => ({
         action,
         prior: priors[idx],
         n: 0,
         w: 0,
         q: 0,
+        wVec: new Float64Array(playerCount),
         child: null,
       })),
     };
@@ -667,6 +698,20 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
       targetEdge.n = 1;
       targetEdge.w = lethalWinAction ? 1.0 : rootVal[0];
       targetEdge.q = targetEdge.w;
+      if (lethalWinAction) {
+        for (let p = 0; p < playerCount; p++) {
+          const v = p === rootState.turn ? 1.0 : -1.0;
+          targetEdge.wVec[p] = v;
+          root.vVec[p] = v;
+        }
+        root.qSelf = 1.0;
+        root.vSum = 1.0;
+        root.vCount = 1;
+      } else {
+        for (let p = 0; p < playerCount; p++) {
+          targetEdge.wVec[p] = root.vVec[p];
+        }
+      }
       totalCompletedSims += 1;
       recordRootTree(root);
       break;
@@ -757,10 +802,18 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
       let childVal = leafValue;
       for (let k = path.length - 1; k >= 0; k--) {
         const { node, edge } = path[k];
-        const parentVal = rotateValueVector(childVal, childTurn, node.turn);
+        const parentVal = rotateValueVector(childVal, childTurn, node.turn, playerCount);
         edge.n += 1;
         edge.w += parentVal[0];
         edge.q = edge.w / edge.n;
+        if (k === 0) {
+          for (let off = 0; off < playerCount; off++) {
+            const absSeat = (node.turn + off) % playerCount;
+            const v = parentVal[off];
+            edge.wVec[absSeat] += v;
+            node.vVec[absSeat] += v;
+          }
+        }
         node.n += 1;
         node.vSum += parentVal[0];
         node.vCount += 1;
@@ -782,32 +835,65 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
     entry.prior /= rootTrees;
   }
 
+  return {
+    playerCount,
+    rootTurn: sanitized.turn,
+    aggregated,
+    rootTrees,
+    rootQSum,
+    rootVVec: totalRootVVec,
+    rootVCount: totalRootVCount,
+    sampleStates,
+    evaluator,
+    totalCompletedSims,
+    softTimeout,
+    elapsedMs: Math.round(performance.now() - searchStart),
+  };
+}
+
+/**
+ * Run time-sliced asynchronous PUCT MCTS from view(game, seat).
+ * Strictly reads only sanitized view state and yields every 3 sims or 5ms.
+ */
+export async function searchMcts(gameOrView, seat, options = {}, signal) {
+  const temp = options.temp ?? 0;
+  const rng = typeof options.rng === "function" ? options.rng : Math.random;
+  const tierLabel = options.tierLabel ?? "AlphaZero";
+
+  const {
+    aggregated,
+    rootTrees,
+    rootQSum,
+    totalCompletedSims,
+    softTimeout,
+    elapsedMs,
+  } = await runRootMcts(gameOrView, seat, options, signal);
+
   const chosenEntry = pickActionByTemperature(aggregated, temp, rng);
   const totalVisits = aggregated.reduce((acc, item) => acc + item.visits, 0);
   const avgRootQ = rootTrees > 0 ? rootQSum / rootTrees : 0;
   const winRate = toWinRate(
     chosenEntry.visits > 0 ? chosenEntry.wSum / chosenEntry.visits : avgRootQ,
   );
-  const elapsedMs = Math.round(performance.now() - searchStart);
 
   const ranked = [...aggregated]
     .sort((a, b) => b.visits - a.visits || b.prior - a.prior)
     .slice(0, 3);
 
   const thinkingLines = [
-    `推演 ${totalCompletedSims} 步（${rootTrees} 组盲牌采样，耗时 ${elapsedMs} ms，当前胜率 ${(toWinRate(avgRootQ) * 100).toFixed(1)}%）：`,
+    `推演 ${totalCompletedSims} 步（${rootTrees} 组盲牌采样，耗时 ${elapsedMs} ms，当前局势评估 ${(toWinRate(avgRootQ) * 100).toFixed(1)}%）：`,
   ];
   ranked.forEach((entry, idx) => {
     const share = totalVisits > 0 ? (entry.visits / totalVisits) * 100 : entry.prior * 100;
     const candWin = toWinRate(entry.visits > 0 ? entry.wSum / entry.visits : avgRootQ) * 100;
     thinkingLines.push(
-      `${idx + 1}. ${entry.action.label} — 访问 ${share.toFixed(1)}%（${entry.visits} 次），胜率 ${candWin.toFixed(1)}%`,
+      `${idx + 1}. ${entry.action.label} — 访问 ${share.toFixed(1)}%（${entry.visits} 次），评估 ${candWin.toFixed(1)}%`,
     );
   });
 
   const summaryPrefix = softTimeout
-    ? `${tierLabel}（超时提前截断于 ${totalCompletedSims} 步，预估胜率 ${(winRate * 100).toFixed(0)}%）`
-    : `${tierLabel}（${totalCompletedSims} 步推演，预估胜率 ${(winRate * 100).toFixed(0)}%）`;
+    ? `${tierLabel}（超时提前截断于 ${totalCompletedSims} 步，局势评估 ${(winRate * 100).toFixed(0)}%）`
+    : `${tierLabel}（${totalCompletedSims} 步推演，局势评估 ${(winRate * 100).toFixed(0)}%）`;
 
   return {
     actionId: chosenEntry.action.id,

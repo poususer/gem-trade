@@ -211,7 +211,9 @@ test("横竖贵族徽章共用左肖像右窄列布局，声望与竖排迷你�
   assert.match(css, /\.dl-noble-side \{[^}]*flex-direction:\s*column;/s);
   assert.match(css, /\.dl-noble \.dl-fame \{[^}]*border-radius:\s*999px;/s);
   assert.match(css, /\.dl-noble \.dl-cost \{[^}]*flex-direction:\s*column;/s);
-  assert.match(css, /\.dl-noble \.dl-cost > span \{[^}]*width:\s*18px;[^}]*height:\s*14px;/s);
+  assert.match(css, /\.dl-noble \.dl-cost > span \{[^}]*min-width:\s*46px;[^}]*height:\s*22px;[^}]*border-radius:\s*3px;/s);
+  assert.match(css, /\.dl-noble \.dl-cost img \{[^}]*width:\s*15px;[^}]*height:\s*15px;/s);
+  assert.match(css, /\.dl-noble \.dl-cost b \{[^}]*font:\s*800 12\.5px\/1/s);
   assert.match(portraitCss, /\.pt-table \.pt-right-rail \.dl-nobles \{[^}]*grid-auto-rows:/s);
   assert.match(brassCss, /\.brass-cameo \{[^}]*height:\s*clamp\(128px, 20dvh, 168px\);[^}]*aspect-ratio:\s*3 \/ 4;/s);
   assert.match(brassCss, /\.brass-noble h3 \{[^}]*overflow-wrap:\s*anywhere;[^}]*white-space:\s*normal;/s);
@@ -219,7 +221,7 @@ test("横竖贵族徽章共用左肖像右窄列布局，声望与竖排迷你�
     assert.match(view, /:title="goal\.name"/);
     assert.match(
       view,
-      /<span class="dl-noble-cameo">\s*<img class="dl-portrait"[^>]*\/>\s*<\/span>\s*<span class="dl-noble-side">[\s\S]*?<span class="dl-fame"[^>]*>\{\{ NOBLE_FAME_TEXT \}\}[\s\S]*?<span class="dl-cost">/,
+      /<span class="dl-noble-portrait-wrap">\s*<span class="dl-noble-cameo">\s*<img class="dl-portrait"[^>]*\/>\s*<\/span>\s*<span class="dl-fame"[^>]*>\{\{ NOBLE_FAME_BADGE \}\}<\/span>\s*<\/span>\s*<span class="dl-noble-side">\s*<span class="dl-cost">/,
     );
     assert.doesNotMatch(view, /class="dl-noble-name"/);
     assert.doesNotMatch(view, /goal\.name\.replace/);

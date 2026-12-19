@@ -3,8 +3,14 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { DEFAULT_LOCAL_AI_MODEL, getLocalAiTier, isAlphaZeroModel, normalizeBuiltinModel } from "../server/local-ai-catalog.js";
 import AlphaZeroNotice from "./AlphaZeroNotice.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
-import { LOCAL_AI_GROUP } from "./table-copy";
-import { standaloneBuild, type ExternalProvider, type ModelProvider, type Room, type Seat, type SeatStrategyMessage } from "./types";
+import {
+  ALPHAZERO_ANALYSIS_LABEL,
+  FIRST_PLAYER_MODE_OPTIONS,
+  LOCAL_AI_GROUP,
+  PLAYER_COUNT_OPTIONS,
+  formatPlayerCountRuleHint,
+} from "./table-copy";
+import { standaloneBuild, type ExternalProvider, type FirstPlayerMode, type ModelProvider, type PlayerCount, type Room, type Seat, type SeatStrategyMessage } from "./types";
 import "./lobby-redesign.css";
 
 const props = withDefaults(defineProps<{
@@ -15,7 +21,8 @@ const props = withDefaults(defineProps<{
   starting: boolean;
   copyHint: string;
   standalone?: boolean;
-}>(), { standalone: false });
+  winrateEnabled?: boolean;
+}>(), { standalone: false, winrateEnabled: false });
 
 const emit = defineEmits<{
   copy: [];
@@ -23,6 +30,7 @@ const emit = defineEmits<{
   "open-config": [reason?: string];
   send: [frame: Record<string, unknown>];
   "set-seat-blocking": [seatIndex: number, blockOpponents: boolean];
+  "toggle-winrate": [];
   start: [expectedEmptySeats: number[]];
 }>();
 
@@ -41,6 +49,29 @@ const canEdit = computed(
   () => props.isHost && props.online && !props.starting,
 );
 const seatTotal = computed(() => props.room.seats.length || 4);
+const ruleHint = computed(() => formatPlayerCountRuleHint(seatTotal.value));
+const firstPlayerMode = computed<FirstPlayerMode>(() =>
+  props.room.firstPlayerMode === "seat" ? "seat" : "random",
+);
+const winrateActive = computed(() =>
+  props.standalone ? props.winrateEnabled : props.room.allowWinRateAnalysis === true,
+);
+function setPlayerCount(count: PlayerCount) {
+  if (!canEdit.value || count === seatTotal.value) return;
+  emit("send", { type: "set_player_count", playerCount: count });
+}
+function setFirstPlayerMode(mode: FirstPlayerMode) {
+  if (!canEdit.value || mode === firstPlayerMode.value) return;
+  emit("send", { type: "set_first_player_mode", mode });
+}
+function toggleWinrateAnalysis() {
+  if (!canEdit.value) return;
+  if (props.standalone) {
+    emit("toggle-winrate");
+  } else {
+    emit("send", { type: "set_winrate_analysis", enabled: !props.room.allowWinRateAnalysis });
+  }
+}
 const emptySeats = computed(() =>
   props.room.seats
     .filter((seat) => seat.kind === "empty")
@@ -269,7 +300,7 @@ function commitRename(seatIndex: number) {
         <span class="splendor-room-note">
           {{ standalone
             ? "五档本地 AI 离线可玩 · 支持同屏热座"
-            : isHost ? "房主 · 可直接安排四席" : "已入席 · 等待房主开局" }}
+            : isHost ? `房主 · 可直接安排 ${seatTotal} 席` : "已入席 · 等待房主开局" }}
         </span>
       </div>
 
@@ -303,9 +334,65 @@ function commitRename(seatIndex: number) {
         </template>
       </div>
 
+      <div class="splendor-room-config" role="group" aria-label="对局人数、先手顺序与胜率分析设置">
+        <div class="splendor-room-config-group">
+          <span class="splendor-control-label">对局人数</span>
+          <div class="splendor-engine-toggle splendor-player-count" role="group" aria-label="选择对局人数">
+            <button
+              v-for="count in PLAYER_COUNT_OPTIONS"
+              :key="count"
+              type="button"
+              :class="{ active: seatTotal === count }"
+              :aria-pressed="seatTotal === count"
+              :disabled="!canEdit"
+              @click="setPlayerCount(count)"
+            >
+              {{ count }} 人
+            </button>
+          </div>
+          <span class="splendor-rule-hint">{{ ruleHint }}</span>
+        </div>
+
+        <div class="splendor-room-config-group">
+          <span class="splendor-control-label">先手顺序</span>
+          <div class="splendor-engine-toggle splendor-first-player" role="group" aria-label="选择先手顺序">
+            <button
+              v-for="option in FIRST_PLAYER_MODE_OPTIONS"
+              :key="option.value"
+              type="button"
+              :class="{ active: firstPlayerMode === option.value }"
+              :aria-pressed="firstPlayerMode === option.value"
+              :title="option.hint"
+              :disabled="!canEdit"
+              @click="setFirstPlayerMode(option.value)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="splendor-room-config-group">
+          <button
+            type="button"
+            class="splendor-blocking-toggle splendor-winrate-toggle"
+            :class="{ active: winrateActive }"
+            :aria-pressed="winrateActive"
+            :disabled="!canEdit"
+            :title="standalone
+              ? '开启后牌桌内实时展示 AlphaZero 胜率分析与候选招法分析'
+              : isHost
+                ? '房主候场开关：开启后全员局内可使用 AlphaZero 胜率分析，开局后锁定'
+                : '由房主在候场控制是否允许胜率分析'"
+            @click="toggleWinrateAnalysis"
+          >
+            ✦ {{ ALPHAZERO_ANALYSIS_LABEL }} · {{ winrateActive ? (standalone || isHost ? "已开启" : "房主已开启") : "已关闭" }}
+          </button>
+        </div>
+      </div>
+
     </section>
 
-    <section class="splendor-seats" aria-label="四席实景牌桌">
+    <section class="splendor-seats" :data-player-count="seatTotal" :aria-label="`${seatTotal}席实景牌桌`">
       <article
         v-for="seat in room.seats"
         :key="seat.seatIndex"

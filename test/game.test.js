@@ -218,7 +218,7 @@ test("品牌统一为璀璨宝石与 SPLENDOR", async () => {
   assert.ok(!readme.includes("琉光商会"));
 });
 
-test("正版 90 张发展牌 40/30/20、5 色对称且全部提供永久折扣", () => {
+test("正版 90 张发展牌保持 40/30/20、每色 18 张且全部提供永久折扣", () => {
   const g = createGame();
   const allCards = [0, 1, 2].flatMap((tier) => [...g.market[tier], ...g.decks[tier]]);
   assert.equal(allCards.length, 90);
@@ -231,41 +231,13 @@ test("正版 90 张发展牌 40/30/20、5 色对称且全部提供永久折扣",
     assert.ok(!card.name.includes("undefined"), `卡牌名称不应包含 undefined: ${card.name}`);
   }
 
-  const expectedByTier = [
-    ["0:3", "0:1,2", "0:2,2", "0:1,1,2", "0:1,1,3", "0:1,1,1,1", "0:1,1,1,2", "1:4"],
-    ["1:2,2,3", "1:2,3,3", "2:5", "2:3,5", "2:1,2,4", "3:6"],
-    ["3:3,3,3,5", "4:7", "4:3,3,6", "5:3,7"],
-  ];
-  const colorTotals = Array(5).fill(0);
-  const relativeSignaturesByColor = Array.from({ length: 5 }, () => []);
-
   for (let c = 0; c < 5; c++) {
     const mine = allCards.filter((card) => card.bonus === c);
     assert.equal(mine.length, 18);
     for (let tier = 0; tier < 3; tier++) {
       const tierCards = mine.filter((card) => card.tier === tier);
       assert.equal(tierCards.length, [8, 6, 4][tier]);
-      const actualSignatures = tierCards
-        .map((card) => {
-          const nz = card.cost.filter((n) => n > 0).sort((a, b) => a - b);
-          return `${card.points}:${nz.join(",")}`;
-        })
-        .sort();
-      assert.deepEqual(actualSignatures, [...expectedByTier[tier]].sort());
     }
-    for (const card of mine) {
-      card.cost.forEach((n, color) => {
-        colorTotals[color] += n;
-      });
-      const relativeCost = Array.from({ length: 5 }, (_, offset) => card.cost[(c + offset) % 5]);
-      relativeSignaturesByColor[c].push(`${card.tier}:${card.points}:${relativeCost.join(",")}`);
-    }
-    relativeSignaturesByColor[c].sort();
-  }
-
-  assert.equal(new Set(colorTotals).size, 1, "5 色总宝石需求应完全对称");
-  for (let c = 1; c < 5; c++) {
-    assert.deepEqual(relativeSignaturesByColor[c], relativeSignaturesByColor[0]);
   }
 });
 
@@ -294,11 +266,11 @@ test("正版 10 张官方贵族板为 5×(4+4) 与 5×(3+3+3)，每人 +3 声望
   }
   assert.deepEqual(
     [...pairCosts].sort(),
-    ["0,0,0,4,4", "0,0,4,4,0", "0,4,4,0,0", "4,0,0,0,4", "4,4,0,0,0"],
+    ["0,0,0,4,4", "0,4,0,4,0", "0,4,4,0,0", "4,0,0,0,4", "4,0,4,0,0"],
   );
   assert.deepEqual(
     [...tripleCosts].sort(),
-    ["0,0,3,3,3", "0,3,3,3,0", "3,0,0,3,3", "3,3,0,0,3", "3,3,3,0,0"],
+    ["0,3,0,3,3", "0,3,3,3,0", "3,0,0,3,3", "3,0,3,0,3", "3,3,3,0,0"],
   );
 });
 

@@ -14,6 +14,7 @@ const props = defineProps<{
   player: Player;
   gemImages: readonly string[];
   isSelf?: boolean;
+  isFirst?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -73,6 +74,7 @@ const ariaSummary = computed(() =>
     reserveCount: props.player.reserve.length,
     statusText: props.statusText,
     isSelf: props.isSelf,
+    isFirst: props.isFirst,
   }),
 );
 </script>
@@ -81,8 +83,10 @@ const ariaSummary = computed(() =>
   <button
     type="button"
     class="dl-seat"
-    :class="{ 'dl-active-seat': active, 'dl-self-seat': isSelf }"
-    :title="formatSeatTitle(name, statusText, isSelf)"
+    :class="{ 'dl-active-seat': active, 'dl-self-seat': isSelf, 'dl-first-seat': isFirst }"
+    :data-seat-tone="seat % 4"
+    :data-fly-anchor="'seat:' + seat + ':collection'"
+    :title="formatSeatTitle(name, statusText, isSelf, isFirst)"
     :aria-label="ariaSummary"
     @click="emit('inspect', seat)"
   >
@@ -102,11 +106,6 @@ const ariaSummary = computed(() =>
             class="dl-fame dl-seat-fame"
             :data-fly-anchor="'seat:' + seat + ':honors'"
           >{{ TABLE_COPY.seatTray.fame(player.score) }}</span>
-          <span
-            class="dl-seat-bought"
-            :data-fly-anchor="'seat:' + seat + ':collection'"
-            :title="TABLE_COPY.seatTray.boughtTitle(player.bought)"
-          >{{ TABLE_COPY.seatTray.boughtShort(player.bought) }}</span>
           <span v-if="statusText" class="dl-seat-tag">{{ statusText }}</span>
         </span>
       </span>
@@ -214,5 +213,6 @@ const ariaSummary = computed(() =>
         <b>{{ player.reserve.length }}</b>
       </span>
     </span>
+    <span v-if="isFirst" class="dl-seat-first" title="本局先手">{{ TABLE_COPY.seatTray.firstBadge }}</span>
   </button>
 </template>

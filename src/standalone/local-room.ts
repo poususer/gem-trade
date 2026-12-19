@@ -8,6 +8,7 @@ import {
   view,
 } from "../../server/game.js";
 import { decideByRules, ruleBot } from "../../server/rule-bot.js";
+import { analyzePosition } from "../../server/local-ai.js";
 import { isAsyncLocalAi, localAiLabel, normalizeBuiltinModel } from "../../server/local-ai-catalog.js";
 import { STRATEGIES, normalizeStrategy } from "../../server/ai-strategy.js";
 import { randomUUID } from "./crypto-shim.ts";
@@ -19,10 +20,21 @@ import {
   redactError,
   subscribeApiState,
 } from "./llm-client.ts";
-import type { AiFault, AiThought, AiThoughtDelta, ModelChoice, Room, Seat } from "../types";
+import type {
+  AiFault,
+  AiThought,
+  AiThoughtDelta,
+  FirstPlayerMode,
+  ModelChoice,
+  PlayerCount,
+  Room,
+  Seat,
+  WinRateAnalysis,
+} from "../types";
 
 const defaultStrategy = STRATEGIES[0];
 const AI_TURN_DELAY_MS = 1050;
+const OPENING_AI_DELAY_MS = 550;
 const THOUGHT_LIMIT = 24000;
 const FULL_THOUGHT_HISTORY = 6;
 const THOUGHT_TRUNCATION_NOTICE = "\n…（思考过长已截断，正在继续决策）";
@@ -61,6 +73,7 @@ interface InternalThought extends AiThought {
 export type LocalRoomEvent =
   | ({ event: "state" } & Room)
   | AiThoughtDelta
+  | { event: "winrate_result"; requestId: string; analysis: WinRateAnalysis }
   | { event: "error"; message: string };
 
 export interface LocalRoomSession {
@@ -128,6 +141,7 @@ export function createLocalRoomSession(
   ];
 
   let disposed = false;
+  let firstPlayerMode: FirstPlayerMode = "random";
   let game: ReturnType<typeof createGame> | null = null;
   let aiThoughts: InternalThought[][] = [];
   let plans: Array<{ plan: string; private: boolean }> = [];
@@ -141,6 +155,158 @@ export function createLocalRoomSession(
   } | null = null;
   let aiFault: AiFault | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  interface WinRateTask {
+    requestId: string;
+    gameId: string;
+    seq: number;
+    viewerSeat: number;
+    depth: "fast" | "deep";
+    queryActionId?: string;
+    controller: AbortController;
+    running: boolean;
+    cached?: WinRateAnalysis;
+  }
+  let winrateTask: WinRateTask | null = null;
+  let winrateRunning: WinRateTask | null = null;
+  let winrateCacheSeq = "";
+  const winrateCache = new Map<string, WinRateAnalysis>();
+
+  function assertPlayerCount(value: unknown): PlayerCount {
+    if (value !== 2 && value !== 3 && value !== 4) {
+      throw Error("仅支持 2 至 4 人对局");
+    }
+    return value;
+  }
+
+  function assertFirstPlayerMode(value: unknown): FirstPlayerMode {
+    if (value !== "random" && value !== "seat") {
+      throw Error("先手方式仅支持随机先手或按座位顺序");
+    }
+    return value;
+  }
+
+  function pickStartingSeat(): number {
+    return firstPlayerMode === "seat" ? 0 : Math.floor(Math.random() * seats.length);
+  }
+
+  function cancelWinrate(requestId?: string) {
+    if (winrateTask && (requestId === undefined || winrateTask.requestId === requestId)) {
+      winrateTask.controller.abort();
+      winrateTask = null;
+    }
+    if (winrateRunning && (requestId === undefined || winrateRunning.requestId === requestId)) {
+      winrateRunning.controller.abort();
+    }
+  }
+
+  function abortRunningWinrateForAi() {
+    if (winrateRunning) {
+      winrateRunning.controller.abort();
+    }
+    if (winrateTask?.running) {
+      winrateTask.controller.abort();
+      winrateTask = null;
+    }
+  }
+
+  function invalidateWinrate() {
+    winrateCacheSeq = "";
+    winrateCache.clear();
+    cancelWinrate();
+  }
+
+  function pumpWinrate() {
+    if (disposed || winrateRunning || !winrateTask || winrateTask.running || !game || inference || advisor) {
+      return;
+    }
+    const task = winrateTask;
+    if (
+      task.controller.signal.aborted ||
+      task.gameId !== game.gameId ||
+      task.seq !== game.seq ||
+      task.viewerSeat !== hostViewSeat
+    ) {
+      winrateTask = null;
+      return;
+    }
+
+    const seqKey = `${task.gameId}:${task.seq}`;
+    if (winrateCacheSeq !== seqKey) {
+      winrateCacheSeq = seqKey;
+      winrateCache.clear();
+    }
+    const cacheKey = `${task.viewerSeat}:${task.depth}:${task.queryActionId ?? ""}`;
+    const cached = task.cached ?? winrateCache.get(cacheKey);
+    if (cached) {
+      task.running = true;
+      winrateRunning = task;
+      queueMicrotask(() => {
+        if (winrateRunning === task) winrateRunning = null;
+        if (
+          disposed ||
+          winrateTask !== task ||
+          task.controller.signal.aborted ||
+          !game ||
+          game.gameId !== task.gameId ||
+          game.seq !== task.seq ||
+          hostViewSeat !== task.viewerSeat
+        ) {
+          if (winrateTask === task) winrateTask = null;
+          queueMicrotask(pumpWinrate);
+          return;
+        }
+        winrateTask = null;
+        onEvent({ event: "winrate_result", requestId: task.requestId, analysis: cached });
+        queueMicrotask(pumpWinrate);
+      });
+      return;
+    }
+
+    task.running = true;
+    winrateRunning = task;
+    const viewSnapshot = structuredClone(view(game, task.viewerSeat));
+    void analyzePosition(
+      viewSnapshot,
+      task.viewerSeat,
+      {
+        depth: task.depth,
+        queryActionId: task.queryActionId,
+      },
+      task.controller.signal,
+    )
+      .then((analysis) => {
+        if (
+          disposed ||
+          winrateTask !== task ||
+          task.controller.signal.aborted ||
+          !game ||
+          game.gameId !== task.gameId ||
+          game.seq !== task.seq ||
+          hostViewSeat !== task.viewerSeat
+        ) {
+          return;
+        }
+        const typed = analysis as WinRateAnalysis;
+        if (winrateCacheSeq !== seqKey) {
+          winrateCacheSeq = seqKey;
+          winrateCache.clear();
+        }
+        winrateCache.set(cacheKey, typed);
+        onEvent({ event: "winrate_result", requestId: task.requestId, analysis: typed });
+      })
+      .catch(() => {
+        // AbortError or unexpected fallback failure is silently ignored.
+      })
+      .finally(() => {
+        if (winrateRunning === task) {
+          winrateRunning = null;
+        }
+        if (winrateTask === task) {
+          winrateTask = null;
+        }
+        queueMicrotask(pumpWinrate);
+      });
+  }
 
   const isLocalHuman = (idx: number) => seats[idx]?.kind === "human" && (idx === 0 || seats[idx].local === true);
   const localSeats = () => seats.flatMap((_, idx) => (isLocalHuman(idx) ? [idx] : []));
@@ -320,6 +486,9 @@ export function createLocalRoomSession(
       me,
       localSeats: localSeats(),
       host: 0,
+      playerCount: seats.length as PlayerCount,
+      firstPlayerMode,
+      allowWinRateAnalysis: true,
       busy: Boolean(inference),
       hostTransfer: null,
       hostNotice: "",
@@ -340,10 +509,11 @@ export function createLocalRoomSession(
   }
 
   function openGame() {
+    invalidateWinrate();
     for (const seat of seats) {
       if (seat.kind === "ai" && seat.profile) resolveModel(seat.profile.provider, seat.profile.model);
     }
-    game = createGame();
+    game = createGame(Math.random, { playerCount: seats.length, startingSeat: pickStartingSeat() });
     aiThoughts = seats.map(() => []);
     plans = seats.map(() => ({ plan: "", private: false }));
     hostViewSeat = 0;
@@ -371,6 +541,7 @@ export function createLocalRoomSession(
       const id = decideByRules(game, { ...options, model }, legal);
       const action = legal.find((option: { id: string }) => option.id === id);
       playAiAction(game, action.id);
+      invalidateWinrate();
       finishThought(thought, action, ruleReasons[action.type] ?? "");
     } while (!game.done && game.turn === seatIdx);
     aiFault = null;
@@ -398,6 +569,7 @@ export function createLocalRoomSession(
     const current = { seatIndex, thought, controller: new AbortController() };
     const active = () =>
       !disposed && inference === current && game !== null && game.gameId === gameId && game.seq === seq;
+    abortRunningWinrateForAi();
     inference = current;
     broadcast();
     decideStandalone(
@@ -421,6 +593,7 @@ export function createLocalRoomSession(
       .then((id) => {
         if (!active() || !game) return;
         playAiAction(game, id);
+        invalidateWinrate();
         aiFault = null;
         const action = availableActions.find((item: { id: string }) => item.id === id) ?? null;
         finishThought(thought, action, thought.summary || "已从合法动作中选定并执行。");
@@ -446,6 +619,7 @@ export function createLocalRoomSession(
         if (inference !== current) return;
         inference = null;
         broadcast();
+        pumpWinrate();
         timer = setTimeout(tick, AI_TURN_DELAY_MS);
       });
   }
@@ -456,6 +630,14 @@ export function createLocalRoomSession(
     const s = seats[game.turn];
     if (s.kind === "human" && !s.away) return;
     playTurn((s.kind === "human" ? s.awayProfile : s.profile) ?? (ruleBot as ModelChoice));
+  }
+
+  function scheduleOpeningTick() {
+    clearTimeout(timer);
+    if (disposed || !game || game.done) return;
+    const s = seats[game.turn];
+    if (s.kind === "human" && !s.away) return;
+    timer = setTimeout(tick, OPENING_AI_DELAY_MS);
   }
 
   function resolveModel(provider?: unknown, model?: unknown, useDefaults = false): ModelChoice {
@@ -510,9 +692,66 @@ export function createLocalRoomSession(
     const actor = game ? hostViewSeat : 0;
     const actorSeat = seats[actor];
 
+    if (type === "analyze_winrate") {
+      if (!game) throw Error("当前没有进行中的对局");
+      if (typeof m.requestId !== "string" || !m.requestId.trim()) throw Error("参数无效");
+      if (m.depth !== undefined && m.depth !== "fast" && m.depth !== "deep") throw Error("参数无效");
+      if (m.queryActionId !== undefined && typeof m.queryActionId !== "string") throw Error("参数无效");
+      cancelWinrate();
+      if (m.gameId !== game.gameId || m.seq !== game.seq) return;
+      const depth = m.depth ?? "fast";
+      const queryActionId = m.queryActionId && m.queryActionId.length > 0 ? m.queryActionId : undefined;
+      winrateTask = {
+        requestId: m.requestId,
+        gameId: game.gameId,
+        seq: game.seq,
+        viewerSeat: hostViewSeat,
+        depth,
+        queryActionId,
+        controller: new AbortController(),
+        running: false,
+      };
+      pumpWinrate();
+      return;
+    }
+    if (type === "cancel_winrate") {
+      cancelWinrate(typeof m.requestId === "string" ? m.requestId : undefined);
+      return;
+    }
+    if (type === "set_first_player_mode") {
+      if (game) throw Error("房间已开局");
+      firstPlayerMode = assertFirstPlayerMode(m.mode);
+      broadcast();
+      return;
+    }
+    if (type === "set_winrate_analysis") {
+      if (typeof m.enabled !== "boolean") throw Error("参数无效");
+      broadcast();
+      return;
+    }
+    if (type === "set_player_count") {
+      if (game) throw Error("房间已开局");
+      const nextCount = assertPlayerCount(m.playerCount);
+      const prevCount = seats.length;
+      if (nextCount > prevCount) {
+        while (seats.length < nextCount) seats.push(emptySeat());
+      } else if (nextCount < prevCount) {
+        for (let idx = nextCount; idx < prevCount; idx++) {
+          if (seats[idx].kind === "human") {
+            throw Error(`第 ${idx + 1} 席已有真人入座，请先移出或待其离席后再缩减人数`);
+          }
+        }
+        seats.length = nextCount;
+        refreshAiNames(seats);
+      }
+      broadcast();
+      return;
+    }
+
     if (type === "end_game") {
       if (!game || game.done) throw Error("当前没有进行中的对局");
       cancelPendingAi();
+      invalidateWinrate();
       endGameEarly(game, 0);
       broadcast();
       return;
@@ -530,11 +769,12 @@ export function createLocalRoomSession(
           s.awayBlockOpponents = false;
         });
         broadcast();
-        tick();
+        scheduleOpeningTick();
         return;
       }
       if (!game.done) throw Error("对局尚未结束");
       cancelPendingAi();
+      invalidateWinrate();
       game = null;
       aiThoughts = [];
       plans = [];
@@ -633,13 +873,13 @@ export function createLocalRoomSession(
           });
           openGame();
           broadcast();
-          tick();
+          scheduleOpeningTick();
           return;
         case "start_game":
-          if (seats.some((s) => s.kind === "empty")) throw Error("四个席位全部入座后才能开局");
+          if (seats.some((s) => s.kind === "empty")) throw Error(`${seats.length} 个席位全部入座后才能开局`);
           openGame();
           broadcast();
-          tick();
+          scheduleOpeningTick();
           return;
         default:
           throw Error("当前无法执行该操作");
@@ -662,6 +902,7 @@ export function createLocalRoomSession(
         }
       }
       play(game, String(m.id));
+      invalidateWinrate();
       cancelThought("advisor");
       broadcast();
       if (!game.done) {
@@ -693,6 +934,7 @@ export function createLocalRoomSession(
         options: { strategy: profile.strategy, blockOpponents: profile.blockOpponents },
         controller: new AbortController(),
       };
+      abortRunningWinrateForAi();
       advisor = current;
       decideStandalone(
         game,
@@ -735,6 +977,7 @@ export function createLocalRoomSession(
           if (advisor !== current) return;
           advisor = null;
           broadcast();
+          pumpWinrate();
         });
       return;
     }
@@ -786,6 +1029,7 @@ export function createLocalRoomSession(
         const action = availableActions.find((option: { id: string }) => option.id === id) ?? null;
         finishThought(thought, action, action ? ruleReasons[action.type] ?? "" : "");
         broadcast();
+        pumpWinrate();
         return;
       }
       throw Error("当前席位未在思考，或操作已过期");
@@ -860,6 +1104,7 @@ export function createLocalRoomSession(
       disposed = true;
       unsubApi();
       cancelPendingAi();
+      invalidateWinrate();
     },
   };
 }

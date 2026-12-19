@@ -16,9 +16,12 @@ import {
 } from "../server/local-ai-catalog.js";
 import {
   OVER_TEN_PRIOR_FLOOR,
+  boardRowsForPlayers,
+  boardSizeForPlayers,
   determinizeViewState,
   encodeCanonicalBoard,
   evaluateNodePriors,
+  mapActionToAzIndex,
 } from "../server/alphazero/encode.js";
 import {
   cloneSimState,
@@ -76,93 +79,296 @@ test("local-ai-catalog 保持极薄零权重并正确规范化 5 档本地 AI", 
 
   assert.equal(localAiLabel("alphazero-master"), "AlphaZero · 大师");
   assert.equal(getLocalAiTier("unknown").id, "rule-bot");
+  const lite = getLocalAiTier("alphazero-lite");
+  const pro = getLocalAiTier("alphazero-pro");
+  const master = getLocalAiTier("alphazero-master");
+  assert.ok(lite.sims < pro.sims && pro.sims < master.sims);
+  assert.ok(lite.cpuct <= pro.cpuct && pro.cpuct < master.cpuct);
+  assert.ok(lite.fpuRoot >= pro.fpuRoot && pro.fpuRoot >= master.fpuRoot);
+  assert.equal(pro.sims, 320);
+  assert.equal(pro.cpuct, 0.9);
+  assert.equal(master.sims, 1400);
+  assert.equal(master.cpuct, 1.25);
+  assert.equal(master.fpuRoot, 0);
+  assert.equal(master.universes, 2);
 });
 
-test("SimGame 状态转移与 server/game.js 在随机 500+ 步动作序列上逐字段完全等价", () => {
+test("SimGame 状态转移与 server/game.js 在 2/3/4 人随机 500+ 步动作序列上逐字段完全等价", () => {
   let totalSteps = 0;
-  for (const seed of [11, 29, 47, 73, 101, 149]) {
-    const rng = makeRng(seed);
-    const real = createGame(rng, 4);
-    const sim = createSimStateFromView(view(real, real.turn), real.turn, rng);
-    // Sync hidden decks & blind slots directly for strict state-transition equivalence test
-    sim.decks = real.decks.map((d) => d.map((c) => ({ ...c })));
+  for (const [playerCount, seeds] of [
+    [2, [11, 29]],
+    [3, [47, 73]],
+    [4, [101, 149]],
+  ]) {
+    const expectedBoardLen = boardSizeForPlayers(playerCount);
+    for (const seed of seeds) {
+      const rng = makeRng(seed);
+      const real = createGame(rng, playerCount);
+      const sim = createSimStateFromView(view(real, real.turn), real.turn, rng);
+      // Sync hidden decks & blind slots directly for strict state-transition equivalence test
+      sim.decks = real.decks.map((d) => d.map((c) => ({ ...c })));
 
-    while (!real.done && totalSteps < 600) {
-      const realAiOpts = aiActions(real);
-      const simAiOpts = simActions(sim, true);
-      assert.deepEqual(
-        simAiOpts.map((a) => a.id),
-        realAiOpts.map((a) => a.id),
-        `aiActions mismatch at seed=${seed} seq=${real.seq}`,
-      );
-
-      const realRawOpts = actions(real);
-      const simRawOpts = simActions(sim, false);
-      assert.deepEqual(
-        simRawOpts.map((a) => a.id),
-        realRawOpts.map((a) => a.id),
-        `raw actions mismatch at seed=${seed} seq=${real.seq}`,
-      );
-
-      const useBatch = rng() < 0.8;
-      const rawPool = useBatch
-        ? realAiOpts.filter(
-            (a) =>
-              !a.counts ||
-              a.counts.every((n, c) => n <= real.players[real.turn].chips[c]),
-          )
-        : realRawOpts;
-      const pool = rawPool.length ? rawPool : realRawOpts;
-      const chosen = pool[Math.floor(rng() * pool.length)];
-
-      if (useBatch && rawPool.length) {
-        playAiAction(real, chosen.id);
-      } else {
-        play(real, chosen.id);
-      }
-      simPlay(sim, chosen.id);
-      totalSteps++;
-
-      assert.equal(sim.turn, real.turn);
-      assert.equal(sim.round, real.round);
-      assert.equal(sim.phase, real.phase);
-      assert.equal(sim.done, real.done);
-      assert.equal(sim.passes, real.passes);
-      assert.deepEqual(sim.winners, real.winners);
-      assert.deepEqual(sim.bank, real.bank);
-      assert.deepEqual(
-        sim.goals.map((g) => g.id),
-        real.goals.map((g) => g.id),
-      );
-      assert.deepEqual(
-        sim.decks.map((d) => d.length),
-        real.decks.map((d) => d.length),
-      );
-      assert.deepEqual(
-        sim.market.map((row) => row.map((c) => c?.id ?? null)),
-        real.market.map((row) => row.map((c) => c?.id ?? null)),
-      );
-      for (let p = 0; p < 4; p++) {
-        assert.deepEqual(sim.players[p].chips, real.players[p].chips);
-        assert.deepEqual(sim.players[p].bonus, real.players[p].bonus);
-        assert.equal(sim.players[p].score, real.players[p].score);
-        assert.equal(sim.players[p].bought, real.players[p].bought);
-        assert.deepEqual(sim.players[p].honors, real.players[p].honors);
+      while (!real.done && totalSteps < 900) {
+        const realAiOpts = aiActions(real);
+        const simAiOpts = simActions(sim, true);
         assert.deepEqual(
-          sim.players[p].reserve.map((c) => ({ id: c.id, blind: Boolean(c.blind) })),
-          real.players[p].reserve.map((c) => ({ id: c.id, blind: Boolean(c.blind) })),
+          simAiOpts.map((a) => a.id),
+          realAiOpts.map((a) => a.id),
+          `aiActions mismatch at ${playerCount}p seed=${seed} seq=${real.seq}`,
         );
-      }
 
-      // Verify canonical encoding stays finite on every state
-      const board = encodeCanonicalBoard(sim);
-      assert.equal(board.length, 88 * 7);
-      for (let i = 0; i < board.length; i++) {
-        assert.ok(Number.isFinite(board[i]), `Non-finite board entry at ${i}`);
+        const realRawOpts = actions(real);
+        const simRawOpts = simActions(sim, false);
+        assert.deepEqual(
+          simRawOpts.map((a) => a.id),
+          realRawOpts.map((a) => a.id),
+          `raw actions mismatch at ${playerCount}p seed=${seed} seq=${real.seq}`,
+        );
+
+        const useBatch = rng() < 0.8;
+        const rawPool = useBatch
+          ? realAiOpts.filter(
+              (a) =>
+                !a.counts ||
+                a.counts.every((n, c) => n <= real.players[real.turn].chips[c]),
+            )
+          : realRawOpts;
+        const pool = rawPool.length ? rawPool : realRawOpts;
+        const chosen = pool[Math.floor(rng() * pool.length)];
+
+        if (useBatch && rawPool.length) {
+          playAiAction(real, chosen.id);
+        } else {
+          play(real, chosen.id);
+        }
+        simPlay(sim, chosen.id);
+        totalSteps++;
+
+        assert.equal(sim.turn, real.turn);
+        assert.equal(sim.round, real.round);
+        assert.equal(sim.phase, real.phase);
+        assert.equal(sim.done, real.done);
+        assert.equal(sim.passes, real.passes);
+        assert.deepEqual(sim.winners, real.winners);
+        assert.deepEqual(sim.bank, real.bank);
+        assert.deepEqual(
+          sim.goals.map((g) => g.id),
+          real.goals.map((g) => g.id),
+        );
+        assert.deepEqual(
+          sim.decks.map((d) => d.length),
+          real.decks.map((d) => d.length),
+        );
+        assert.deepEqual(
+          sim.market.map((row) => row.map((c) => c?.id ?? null)),
+          real.market.map((row) => row.map((c) => c?.id ?? null)),
+        );
+        for (let p = 0; p < playerCount; p++) {
+          assert.deepEqual(sim.players[p].chips, real.players[p].chips);
+          assert.deepEqual(sim.players[p].bonus, real.players[p].bonus);
+          assert.equal(sim.players[p].score, real.players[p].score);
+          assert.equal(sim.players[p].bought, real.players[p].bought);
+          assert.deepEqual(sim.players[p].honors, real.players[p].honors);
+          assert.deepEqual(
+            sim.players[p].reserve.map((c) => ({ id: c.id, blind: Boolean(c.blind) })),
+            real.players[p].reserve.map((c) => ({ id: c.id, blind: Boolean(c.blind) })),
+          );
+        }
+
+        // Verify canonical encoding stays finite on every state
+        const board = encodeCanonicalBoard(sim);
+        assert.equal(board.length, expectedBoardLen);
+        for (let i = 0; i < board.length; i++) {
+          assert.ok(Number.isFinite(board[i]), `Non-finite board entry at ${i}`);
+        }
       }
     }
   }
   assert.ok(totalSteps >= 500, `Expected >= 500 steps, ran ${totalSteps}`);
+});
+
+test("2/3/4 人编码器行布局、贵族槽与轮转视角的精确对齐", () => {
+  for (const [playerCount, expectedRows, expectedGems] of [
+    [2, 56, 4],
+    [3, 71, 5],
+    [4, 88, 7],
+  ]) {
+    assert.equal(boardRowsForPlayers(playerCount), expectedRows);
+    const g = createGame(makeRng(300 + playerCount), playerCount);
+    g.turn = 1;
+    g.round = 3;
+    g.players[0].chips = [1, 2, 0, 1, 0, 1];
+    g.players[1].chips = [0, 1, 2, 0, 1, 0];
+    g.players[0].bonus = [3, 0, 1, 0, 0];
+    g.players[0].score = 7; // 4 card pts + 3 noble pt
+    const claimedGoal = g.goals.pop();
+    g.players[0].honors.push(claimedGoal.name);
+
+    const sim = createSimStateFromView(view(g, 1), 1, makeRng(9));
+    const board = encodeCanonicalBoard(sim);
+    assert.equal(board.length, expectedRows * 7);
+
+    // Row 0: bank + ply
+    assert.equal(board[0], expectedGems);
+    assert.equal(board[6], (3 - 1) * playerCount + 1);
+
+    // Unclaimed nobles: 31 .. 31 + playerCount (only playerCount unclaimed left since 1 was claimed)
+    const unclaimedCount = g.goals.length;
+    assert.equal(unclaimedCount, playerCount);
+    let foundUnclaimed = 0;
+    for (let ni = 0; ni < playerCount + 1; ni++) {
+      if (board[(31 + ni) * 7 + 6] === 3) foundUnclaimed++;
+    }
+    assert.equal(foundUnclaimed, unclaimedCount);
+
+    // Current player (seat 1) chips at 32 + n, seat 0 chips at 32 + n + (playerCount - 1)
+    const gemsRow = 32 + playerCount;
+    assert.deepEqual(Array.from(board.subarray(gemsRow * 7, gemsRow * 7 + 6)), [0, 1, 2, 0, 1, 0]);
+    const opp0Off = playerCount - 1;
+    assert.deepEqual(
+      Array.from(board.subarray((gemsRow + opp0Off) * 7, (gemsRow + opp0Off) * 7 + 6)),
+      [1, 2, 0, 1, 0, 1],
+    );
+
+    // Seat 0's claimed noble at 32 + 2n + opp0Off * (n + 1) ..
+    const pNoblesStart = 32 + 2 * playerCount;
+    let foundClaimed = 0;
+    for (let ni = 0; ni < playerCount + 1; ni++) {
+      const r = (pNoblesStart + opp0Off * (playerCount + 1) + ni) * 7;
+      if (board[r + 6] === 3) foundClaimed++;
+    }
+    assert.equal(foundClaimed, 1);
+
+    // Seat 0's cards & card points (7 - 3 = 4) at 32 + 3n + n^2 + opp0Off
+    const cardsRow = 32 + 3 * playerCount + playerCount * playerCount + opp0Off;
+    assert.equal(board[cardsRow * 7 + 3], 3);
+    assert.equal(board[cardsRow * 7 + 2], 1);
+    assert.equal(board[cardsRow * 7 + 6], 4);
+  }
+});
+
+test("模型边界把本地五色映射到上游白蓝绿红黑列序并同步映射拿还动作", () => {
+  const g = createGame(makeRng(401), 2);
+  g.bank = [1, 2, 3, 4, 5, 6];
+  g.players[0].chips = [11, 12, 13, 14, 15, 16];
+  g.players[0].bonus = [21, 22, 23, 24, 25, 0];
+  const board = encodeCanonicalBoard(g);
+
+  assert.deepEqual(Array.from(board.slice(0, 6)), [4, 2, 3, 1, 5, 6]);
+  const gemsRow = (32 + 2) * 7;
+  assert.deepEqual(Array.from(board.slice(gemsRow, gemsRow + 6)), [14, 12, 13, 11, 15, 16]);
+  const cardsRow = (32 + 3 * 2 + 2 * 2) * 7;
+  assert.deepEqual(Array.from(board.slice(cardsRow, cardsRow + 5)), [24, 22, 23, 21, 25]);
+
+  const state = { market: [[], [], []], players: [{ reserve: [] }], turn: 0 };
+  assert.equal(mapActionToAzIndex(state, { type: "take", cs: [0] }), 33);
+  assert.equal(mapActionToAzIndex(state, { type: "take", cs: [4] }), 34);
+  assert.equal(mapActionToAzIndex(state, { type: "take", cs: [0, 0] }), 58);
+  assert.equal(mapActionToAzIndex(state, { type: "take", cs: [3, 4] }), 38);
+  assert.equal(mapActionToAzIndex(state, { type: "take", cs: [0, 1, 3] }), 46);
+  assert.equal(mapActionToAzIndex(state, { type: "return", c: 3 }), 60);
+  assert.equal(mapActionToAzIndex(state, { type: "return", c: 0 }), 63);
+  assert.equal(
+    mapActionToAzIndex(state, { type: "return", counts: [0, 0, 0, 1, 1, 0] }),
+    68,
+  );
+  assert.equal(
+    mapActionToAzIndex(state, { type: "return", counts: [2, 0, 0, 0, 0, 0] }),
+    78,
+  );
+  assert.equal(
+    mapActionToAzIndex(state, { type: "return", counts: [0, 0, 0, 0, 0, 1] }),
+    -1,
+  );
+});
+
+test("81 维动作索引精确覆盖三级买牌、明留/盲留预留与预留牌购买", () => {
+  const market = [0, 1, 2].map((tier) =>
+    [0, 1, 2, 3].map((slot) => ({ id: `m${tier}${slot}`, tier, bonus: slot, cost: [0, 0, 0, 0, 0], points: 0 })),
+  );
+  const state = {
+    market,
+    players: [{
+      reserve: [0, 1, 2].map((slot) => ({ id: `r${slot}`, tier: 0, bonus: slot, cost: [0, 0, 0, 0, 0], points: 0 })),
+    }],
+    turn: 0,
+  };
+
+  for (let tier = 0; tier < 3; tier++) {
+    for (let slot = 0; slot < 4; slot++) {
+      assert.equal(
+        mapActionToAzIndex(state, { type: "buy", target: `m${tier}${slot}` }),
+        tier * 4 + slot,
+      );
+      assert.equal(
+        mapActionToAzIndex(state, { type: "reserve", target: `m${tier}${slot}` }),
+        12 + tier * 4 + slot,
+      );
+    }
+  }
+  for (let tier = 0; tier < 3; tier++) {
+    assert.equal(mapActionToAzIndex(state, { type: "blind", t: tier }), 24 + tier);
+  }
+  assert.deepEqual(
+    [0, 1, 2].map((slot) =>
+      mapActionToAzIndex(state, { type: "buy", target: `r${slot}` }),
+    ),
+    [27, 28, 29],
+  );
+});
+
+test("明留与盲留全部进入 V80 合法掩码并保留非零先验", async () => {
+  const evaluator = await getV80Evaluator(4);
+  const game = createGame(makeRng(403), 4);
+  const state = determinizeViewState(view(game, 0), 0, makeRng(404));
+  const legal = simActions(state, true);
+  const scratch = {
+    board: new Float32Array(boardSizeForPlayers(4)),
+    validMask: new Uint8Array(81),
+    policy: new Float32Array(81),
+    value: new Float32Array(4),
+  };
+  const { priors } = evaluateNodePriors(state, legal, evaluator, scratch);
+  const reserves = legal
+    .map((action, index) => ({ action, index, azIndex: mapActionToAzIndex(state, action) }))
+    .filter(({ action }) => action.type === "reserve" || action.type === "blind");
+
+  assert.equal(reserves.filter(({ action }) => action.type === "reserve").length, 12);
+  assert.deepEqual(
+    reserves.filter(({ action }) => action.type === "blind").map(({ azIndex }) => azIndex),
+    [24, 25, 26],
+  );
+  for (const { action, index, azIndex } of reserves) {
+    const inRange = action.type === "reserve"
+      ? azIndex >= 12 && azIndex <= 23
+      : azIndex >= 24 && azIndex <= 26;
+    assert.ok(inRange, `Unexpected reserve action index ${azIndex} for ${action.id}`);
+    assert.equal(scratch.validMask[azIndex], 1, `${action.id} 必须进入合法掩码`);
+    assert.ok(priors[index] > 0, `${action.id} 不应被零先验压制`);
+  }
+});
+
+test("牌堆计数与位图按上游 all_cards 外层组序编码，位图高位优先并按 int8 回绕", () => {
+  const g = createGame(makeRng(402), 2);
+  g.decks = [[], [], []];
+  g.decks[0] = [
+    { tier: 0, patternIdx: 0, bonus: 3 },
+    { tier: 0, patternIdx: 1, bonus: 3 },
+    { tier: 0, patternIdx: 7, bonus: 3 },
+  ];
+  const board = encodeCanonicalBoard(g);
+  const countRow = 25 * 7;
+  const bitRow = 26 * 7;
+  // 本地白(3)属于上游 all_cards 第 3 组；pattern 0/1/7 对应 128/64/1 = 193 -> int8 -63
+  assert.equal(board[countRow + 3], 3);
+  assert.equal(board[bitRow + 3], -63);
+
+  // 本地红(0)属于上游 all_cards 第 1 组；单张 pattern 6 对应 mask 2。
+  g.decks[0] = [{ tier: 0, patternIdx: 6, bonus: 0 }];
+  const redBoard = encodeCanonicalBoard(g);
+  assert.equal(redBoard[countRow + 1], 1);
+  assert.equal(redBoard[bitRow + 1], 2);
+  assert.equal(redBoard[bitRow + 3], 0);
 });
 
 test("特殊规则边界：超 10 筹码先验底噪、满 10 盲留拿金、含金多枚归还、多贵族选 1 与仅 pass", async () => {
@@ -259,66 +465,65 @@ test("特殊规则边界：超 10 筹码先验底噪、满 10 盲留拿金、含
   assert.equal(passRes.actionId, "pass:0");
 });
 
-test("防作弊底线：篡改隐藏 decks 牌序与对手盲留牌面不改变神经网络输入或确定性决策", async () => {
-  const g1 = createGame(makeRng(42), 4);
-  // Make seat 1 & 2 blind reserve two known distinct cards from decks
-  play(g1, "take:012"); // seat 0
-  play(g1, "blind:2"); // seat 1 blind reserves tier 2 card
-  play(g1, "blind:1"); // seat 2 blind reserves tier 1 card
-  play(g1, "take:012"); // seat 3
-  assert.equal(g1.turn, 0);
+test("2/3/4 人防作弊底线：篡改隐藏 decks 牌序与对手盲留牌面不改变神经网络输入或确定性决策", async () => {
+  for (const playerCount of [2, 3, 4]) {
+    const g1 = createGame(makeRng(42 + playerCount), playerCount);
+    play(g1, "take:012"); // seat 0
+    play(g1, "blind:2"); // seat 1 blind reserves tier 2 card
+    for (let s = 2; s < playerCount; s++) {
+      play(g1, s === 2 ? "blind:1" : "take:012");
+    }
+    assert.equal(g1.turn, 0);
 
-  // Clone g1 to g2 and tamper ONLY with hidden state: decks order/contents and opponents' blind cards
-  const g2 = structuredClone(g1);
-  g2.decks.forEach((d) => d.reverse());
-  // Swap opponent 1's blind tier-2 card with another tier-2 card in g2.decks[2]
-  const origBlind1 = g2.players[1].reserve[0];
-  const altTier2 = g2.decks[2][0];
-  g2.players[1].reserve[0] = { ...altTier2, blind: true };
-  g2.decks[2][0] = { ...origBlind1 };
-  delete g2.decks[2][0].blind;
+    // Clone g1 to g2 and tamper ONLY with hidden state: decks order/contents and opponents' blind cards
+    const g2 = structuredClone(g1);
+    g2.decks.forEach((d) => d.reverse());
+    const origBlind1 = g2.players[1].reserve[0];
+    const altTier2 = g2.decks[2][0];
+    g2.players[1].reserve[0] = { ...altTier2, blind: true };
+    g2.decks[2][0] = { ...origBlind1 };
+    delete g2.decks[2][0].blind;
 
-  // Views for seat 0 must be identical (ignoring random gameId)
-  const v1 = view(g1, 0);
-  const v2 = view(g2, 0);
-  assert.deepEqual(v1, v2);
-  assert.notDeepEqual(g1.players[1].reserve[0], g2.players[1].reserve[0]);
+    const v1 = view(g1, 0);
+    const v2 = view(g2, 0);
+    assert.deepEqual(v1, v2);
+    assert.notDeepEqual(g1.players[1].reserve[0], g2.players[1].reserve[0]);
 
-  const realEval = await getV80Evaluator();
-  const captured1 = [];
-  const captured2 = [];
-  const spyEval = (bucket) => ({
-    evaluateInto(board, mask, outPolicy, outValue) {
-      bucket.push(Array.from(board));
-      realEval.evaluateInto(board, mask, outPolicy, outValue);
-    },
-  });
+    const realEval = await getV80Evaluator(playerCount);
+    const captured1 = [];
+    const captured2 = [];
+    const spyEval = (bucket) => ({
+      evaluateInto(board, mask, outPolicy, outValue) {
+        bucket.push(Array.from(board));
+        realEval.evaluateInto(board, mask, outPolicy, outValue);
+      },
+    });
 
-  const dec1 = await decideLocalAi(g1, 0, { model: "alphazero-pro" }, undefined, {
-    rng: makeRng(777),
-    evaluator: spyEval(captured1),
-  });
-  const dec2 = await decideLocalAi(g2, 0, { model: "alphazero-pro" }, undefined, {
-    rng: makeRng(777),
-    evaluator: spyEval(captured2),
-  });
+    const dec1 = await decideLocalAi(g1, 0, { model: "alphazero-pro" }, undefined, {
+      rng: makeRng(777),
+      evaluator: spyEval(captured1),
+    });
+    const dec2 = await decideLocalAi(g2, 0, { model: "alphazero-pro" }, undefined, {
+      rng: makeRng(777),
+      evaluator: spyEval(captured2),
+    });
 
-  assert.equal(captured1.length, captured2.length);
-  assert.deepEqual(captured1, captured2);
-  assert.equal(dec1.actionId, dec2.actionId);
-  assert.equal(dec1.stats.sims, dec2.stats.sims);
-  assert.equal(dec1.stats.universes, dec2.stats.universes);
-  assert.equal(dec1.stats.winRate, dec2.stats.winRate);
-  const normTime = (s) => (s ?? "").replace(/耗时 \d+ ms/, "耗时 X ms");
-  assert.equal(dec1.summary, dec2.summary);
-  assert.equal(normTime(dec1.thinking), normTime(dec2.thinking));
+    assert.equal(captured1.length, captured2.length);
+    assert.deepEqual(captured1, captured2);
+    assert.equal(dec1.actionId, dec2.actionId);
+    assert.equal(dec1.stats.sims, dec2.stats.sims);
+    assert.equal(dec1.stats.universes, dec2.stats.universes);
+    assert.equal(dec1.stats.winRate, dec2.stats.winRate);
+    const normTime = (s) => (s ?? "").replace(/耗时 \d+ ms/, "耗时 X ms");
+    assert.equal(dec1.summary, dec2.summary);
+    assert.equal(normTime(dec1.thinking), normTime(dec2.thinking));
 
-  // Also ensure opponent blind card IDs never appear in thinking or summary
-  assert.doesNotMatch(dec1.thinking ?? "", new RegExp(g1.players[1].reserve[0].id));
-  assert.doesNotMatch(dec1.summary ?? "", new RegExp(g1.players[1].reserve[0].id));
+    assert.doesNotMatch(dec1.thinking ?? "", new RegExp(g1.players[1].reserve[0].id));
+    assert.doesNotMatch(dec1.summary ?? "", new RegExp(g1.players[1].reserve[0].id));
+  }
 });
 
-test("AbortController 立即中断搜索抛 AbortError，超时/异常/非4人局静默降级 rule-bot", async () => {
+test("AbortController 立即中断搜索抛 AbortError，2/3人原生支持 AlphaZero，非法人数/超时/异常静默降级 rule-bot", async () => {
   const g4 = createGame(makeRng(99), 4);
   const realEval = await getV80Evaluator();
 
@@ -376,7 +581,7 @@ test("AbortController 立即中断搜索抛 AbortError，超时/异常/非4人�
   });
   assert.equal(softRes.engine, "alphazero");
   assert.equal(softRes.degraded, true);
-  assert.ok(softRes.stats.sims >= 16 && softRes.stats.sims < 800);
+  assert.ok(softRes.stats.sims >= 16 && softRes.stats.sims < 1400);
   assert.ok(actions(g4).some((a) => a.id === softRes.actionId));
 
   // 4. Hard timeout (< 16 sims) silently degrades to rule-bot
@@ -424,21 +629,39 @@ test("AbortController 立即中断搜索抛 AbortError，超时/异常/非4人�
   assert.equal(errRes.degraded, true);
   assert.ok(actions(g4).some((a) => a.id === errRes.actionId));
 
-  // 6. Non-4-player (2p & 3p) games degrade cleanly to rule-bot
+  // 6. 2-player & 3-player games run AlphaZero natively; unsupported counts (<2 or >4) degrade cleanly
   for (const playerCount of [2, 3]) {
-    const gSmall = createGame(makeRng(33), playerCount);
-    const res = await decideLocalAi(gSmall, 0, { model: "alphazero-master" });
+    const gMulti = createGame(makeRng(33), playerCount);
+    const res = await decideLocalAi(gMulti, 0, { model: "alphazero-master" }, undefined, {
+      rng: makeRng(34 + playerCount),
+    });
+    assert.equal(res.engine, "alphazero");
+    assert.equal(res.degraded, false);
+    assert.equal(res.stats.sims, 1400);
+    assert.ok(actions(gMulti).some((a) => a.id === res.actionId));
+  }
+
+  for (const badCount of [1, 5]) {
+    const base = createGame(makeRng(40 + badCount), 4);
+    const synthetic = {
+      ...base,
+      players: Array.from({ length: badCount }, (_, i) => base.players[i % 4]),
+    };
+    const res = await decideLocalAi(synthetic, 0, { model: "alphazero-master" });
     assert.equal(res.engine, "rule");
     assert.equal(res.degraded, true);
-    assert.match(res.summary, /非 4 人/);
-    assert.ok(actions(gSmall).some((a) => a.id === res.actionId));
+    assert.match(res.summary, /仅支持 2 至 4 人对局/);
+    assert.ok(actions(synthetic).some((a) => a.id === res.actionId));
   }
 });
 
-test("800 sims 大师档时间片让出事件循环（单次阻塞 < 30 ms，总耗时 < 3000 ms）", async () => {
+test("1400 sims 大师档时间片让出事件循环（单次阻塞 <= 15 ms，总耗时 < 3000 ms）", async () => {
   const game = createGame(makeRng(2026), 4);
-  // Warm up V80 evaluator first
   await getV80Evaluator();
+  await decideLocalAi(game, 0, { model: "alphazero-master" }, undefined, {
+    sims: 8,
+    rng: makeRng(87),
+  });
 
   let active = true;
   let yieldTicks = 0;
@@ -463,34 +686,36 @@ test("800 sims 大师档时间片让出事件循环（单次阻塞 < 30 ms，总
   active = false;
 
   console.log(
-    `[alphazero-mcts] master 800 sims wall=${wallMs.toFixed(1)}ms, maxSlice=${maxSliceMs.toFixed(1)}ms, yields=${yieldTicks}`,
+    `[alphazero-mcts] master 1400 sims wall=${wallMs.toFixed(1)}ms, maxSlice=${maxSliceMs.toFixed(1)}ms, yields=${yieldTicks}`,
   );
   assert.equal(decision.engine, "alphazero");
-  assert.equal(decision.stats.sims, 800);
+  assert.equal(decision.stats.sims, 1400);
   assert.equal(decision.stats.universes, 2);
-  assert.ok(wallMs < 3000, `800 sims 耗时超限: ${wallMs.toFixed(1)} ms`);
-  assert.ok(yieldTicks >= 70, `事件循环让出次数过少: ${yieldTicks}`);
-  assert.ok(maxSliceMs < 30, `单次同步事件循环阻塞超标: ${maxSliceMs.toFixed(1)} ms`);
+  assert.ok(wallMs < 3000, `1400 sims 耗时超限: ${wallMs.toFixed(1)} ms`);
+  assert.ok(yieldTicks >= 100, `事件循环让出次数过少: ${yieldTicks}`);
+  assert.ok(maxSliceMs <= 15, `单次同步事件循环阻塞超标: ${maxSliceMs.toFixed(1)} ms`);
 });
 
-test("末位回合一步必胜购买在轻量/专家档均被立即锁定", async () => {
-  const game = createGame(makeRng(77), 4);
-  game.turn = 3;
-  game.players[3].score = 13;
-  game.players[3].chips = [7, 7, 7, 7, 7, 0];
-  game.players[0].score = 14;
-  game.players[1].score = 12;
-  game.players[2].score = 10;
+test("2/3/4 人末位回合一步必胜购买在轻量/专家档均被立即锁定", async () => {
+  for (const playerCount of [2, 3, 4]) {
+    const lastSeat = playerCount - 1;
+    const game = createGame(makeRng(77 + playerCount), playerCount);
+    game.turn = lastSeat;
+    game.players[lastSeat].score = 13;
+    game.players[lastSeat].chips = [7, 7, 7, 7, 7, 0];
+    for (let s = 0; s < lastSeat; s++) {
+      game.players[s].score = s === 0 ? 14 : 11;
+    }
 
-  // Ensure market[2][0] has a 3-pt+ card affordable with chips
-  const winCard = game.market[2][0];
-  assert.ok(winCard.points >= 3);
+    const winCard = game.market[2][0];
+    assert.ok(winCard.points >= 3);
 
-  for (const model of ["alphazero-lite", "alphazero-pro"]) {
-    const res = await decideLocalAi(game, 3, { model }, undefined, { rng: makeRng(1) });
-    assert.equal(res.engine, "alphazero");
-    const chosenCard = game.market.flat().find((c) => `buy:${c?.id}` === res.actionId);
-    assert.ok(chosenCard && game.players[3].score + chosenCard.points >= 15);
-    assert.ok(res.stats.winRate >= 0.99);
+    for (const model of ["alphazero-lite", "alphazero-pro"]) {
+      const res = await decideLocalAi(game, lastSeat, { model }, undefined, { rng: makeRng(1) });
+      assert.equal(res.engine, "alphazero");
+      const chosenCard = game.market.flat().find((c) => `buy:${c?.id}` === res.actionId);
+      assert.ok(chosenCard && game.players[lastSeat].score + chosenCard.points >= 15);
+      assert.ok(res.stats.winRate >= 0.99);
+    }
   }
 });

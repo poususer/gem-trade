@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { ANIMATION_STYLES } from "./anim/styles";
 import type { AnimationStyleId } from "./anim/types";
 import { getVolume, setVolume } from "./audio";
-import { TABLE_COPY } from "./table-copy";
+import { HORIZONTAL_WINRATE_STYLES, TABLE_COPY, type HorizontalWinRateStyle } from "./table-copy";
 
 const props = defineProps<{
   online: boolean;
@@ -13,12 +13,15 @@ const props = defineProps<{
   isHost: boolean;
   lastActionTitle: string;
   animationStyle?: AnimationStyleId;
+  showWinrateStyleToggle?: boolean;
+  winrateStyle?: HorizontalWinRateStyle;
 }>();
 
 const emit = defineEmits<{
   log: [];
   "toggle-muted": [];
   "set-animation-style": [style: AnimationStyleId];
+  "set-winrate-style": [style: HorizontalWinRateStyle];
   restart: [];
   end: [];
   lobby: [];
@@ -112,6 +115,19 @@ defineExpose({ close });
       </div>
       <button type="button" :title="lastActionTitle" @click="emit('log')">{{ TABLE_COPY.buttons.log }}</button>
       <slot name="ai-controls" />
+
+      <div v-if="showWinrateStyleToggle" class="dl-menu-section" role="group" aria-label="横版胜率样式">
+        <span class="dl-menu-title">横版胜率样式</span>
+        <div class="dl-menu-actions">
+          <button
+            v-for="option in HORIZONTAL_WINRATE_STYLES"
+            :key="option.id"
+            type="button"
+            :aria-pressed="(winrateStyle || 'rail') === option.id"
+            @click="emit('set-winrate-style', option.id)"
+          >{{ option.label }}</button>
+        </div>
+      </div>
 
       <div class="dl-menu-section" role="group" :aria-label="TABLE_COPY.anim.title">
         <span class="dl-menu-title">{{ TABLE_COPY.anim.title }}</span>

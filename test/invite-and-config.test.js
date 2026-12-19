@@ -335,6 +335,7 @@ async function runAppSetup({
     "rectToAnchorBox",
     "createNoticeQueue",
     "TABLE_COPY",
+    "useWinRateAnalysis",
     `
     ${js}
     return {
@@ -382,6 +383,21 @@ async function runAppSetup({
     () => null,
     createNoticeQueue,
     tableCopy.TABLE_COPY,
+    () => ({
+      analysis: ref(null),
+      isExactCurrent: ref(false),
+      loading: ref(false),
+      collapsed: ref(false),
+      depth: ref("fast"),
+      queryActionId: ref(""),
+      cancelInFlight: noop,
+      handleResult: () => false,
+      queryAction: noop,
+      setDepth: noop,
+      refresh: noop,
+      toggleCollapsed: noop,
+      reset: noop,
+    }),
   );
   ctx.manualCopyInput.value = fakeInput;
   const dispose = () => {

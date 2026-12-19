@@ -44,6 +44,7 @@ import type {
 } from "./anim";
 import { captureAnchorSnapshot, rectToAnchorBox } from "./anim/anchors";
 import type { AnchorBox, PlaybackContext } from "./anim/types";
+import { useWinRateAnalysis } from "./winrate-controller";
 const room = ref<Room | null>(null),
   g = computed(() => room.value?.game),
   me = computed(() => room.value?.me ?? -1);
@@ -215,6 +216,10 @@ function connect(frame: Record<string, unknown>) {
       }
       return;
     }
+    if (data.event === "winrate_result") {
+      winrate.handleResult(data);
+      return;
+    }
     if (data.event === "state") {
       const nextRoom = mergeRoomState(room.value, data);
       let playback: {
@@ -279,8 +284,23 @@ function connect(frame: Record<string, unknown>) {
         tableStage.value?.clear();
       }
       if (g.value && g.value.gameId !== nextGame?.gameId) notices.clear();
-      for (const notice of noticesForRoom(room.value, nextRoom, firstState && frame.type === "resume")) {
-        notices.push(notice);
+      const incomingNotices = noticesForRoom(room.value, nextRoom, firstState && frame.type === "resume");
+      const deferredTurns = playback ? incomingNotices.filter((notice) => notice.kind === "turn") : [];
+      for (const notice of incomingNotices) {
+        if (!playback || notice.kind !== "turn") notices.push(notice);
+      }
+      let flushDeferredTurns: (() => void) | null = null;
+      if (playback && deferredTurns.length && nextGame) {
+        let flushed = false;
+        const targetSeq = nextGame.seq;
+        const targetId = nextGame.gameId;
+        flushDeferredTurns = () => {
+          if (flushed) return;
+          flushed = true;
+          const cur = room.value?.game;
+          if (!cur || cur.gameId !== targetId || cur.seq !== targetSeq || cur.done) return;
+          for (const notice of deferredTurns) notices.push(notice);
+        };
       }
       firstState = false;
       room.value = nextRoom;
@@ -298,13 +318,17 @@ function connect(frame: Record<string, unknown>) {
         const targetGameId = queued.events[0]?.gameId ?? null;
         void nextTick(() => {
           if (!tableStage.value || (targetGameId && animationGameId !== targetGameId)) {
-            activeTable.value?.clearStagedTransitions();
+            queued.options.onClear?.();
+            flushDeferredTurns?.();
             return;
           }
           tableStage.value.play(
             queued.events,
             queued.options,
           );
+          if (flushDeferredTurns) {
+            void tableStage.value.whenIdle().then(flushDeferredTurns);
+          }
         });
       }
     }
@@ -554,10 +578,17 @@ function startGame(expectedEmptySeats: number[]) {
 }
 function act(a?: Action, adviceId?: string) {
   if (a && online.value && !pending.value) {
+    winrate.cancelInFlight();
     pending.value = true;
     msg({ type: "act", id: a.id, seq: g.value?.seq, ...(adviceId ? { adviceId } : {}) });
   }
 }
+const winrate = useWinRateAnalysis({
+  room,
+  enabled: computed(() => room.value?.allowWinRateAnalysis === true),
+  online,
+  send: msg,
+});
 function toggle() {
   unlock();
   muted.value = !muted.value;
@@ -846,6 +877,12 @@ function flyClear(flights: {
       :animate-picks="false"
       :animation-style="animationStyle"
       :is-host="isHost"
+      :winrate-enabled="room.allowWinRateAnalysis"
+      :winrate-analysis="winrate.analysis.value"
+      :winrate-exact="winrate.isExactCurrent.value"
+      :winrate-loading="winrate.loading.value"
+      :winrate-depth="winrate.depth.value"
+      :winrate-query-action-id="winrate.queryActionId.value"
       @act="act"
       @notice="notices.push"
       @send="msg"
@@ -860,6 +897,9 @@ function flyClear(flights: {
       @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
       @toggle-layout="toggleTableLayout"
+      @query-winrate-action="winrate.queryAction"
+      @set-winrate-depth="winrate.setDepth"
+      @refresh-winrate="winrate.refresh"
     >
       <template #bank-stone="{ color, count, disabled }">
         <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />
@@ -870,7 +910,7 @@ function flyClear(flights: {
       <template #ai-controls="{ inspect, executeAdvice }">
         <AiTableControls v-model="tableEngine" v-model:strategy="tableStrategy"
           v-model:block-opponents="tableBlockOpponents"
-          layout="rail" :room="room" :online="online"
+          layout="menu" :room="room" :online="online"
           :pending="pending" :requesting-advice="requestingAdvice"
           @send="sendAiControl" @inspect="inspect" @execute="executeAdvice" />
       </template>
@@ -887,6 +927,12 @@ function flyClear(flights: {
       :animate-picks="false"
       :animation-style="animationStyle"
       :is-host="isHost"
+      :winrate-enabled="room.allowWinRateAnalysis"
+      :winrate-analysis="winrate.analysis.value"
+      :winrate-exact="winrate.isExactCurrent.value"
+      :winrate-loading="winrate.loading.value"
+      :winrate-depth="winrate.depth.value"
+      :winrate-query-action-id="winrate.queryActionId.value"
       @act="act"
       @notice="notices.push"
       @send="msg"
@@ -901,6 +947,9 @@ function flyClear(flights: {
       @gems-cleared="flyClear"
       @set-animation-style="changeAnimationStyle"
       @toggle-layout="toggleTableLayout"
+      @query-winrate-action="winrate.queryAction"
+      @set-winrate-depth="winrate.setDepth"
+      @refresh-winrate="winrate.refresh"
     >
       <template #bank-stone="{ color, count, disabled }">
         <GemStone :color="color" size="bank" :disabled="disabled || !count" interactive />

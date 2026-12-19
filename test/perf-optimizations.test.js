@@ -117,7 +117,7 @@ test("compact WebSocket 增量同步在同局内省去重复 providers、aiThoug
     if (msg.event === "state") states.push(msg);
   });
   await once(ws, "open");
-  ws.send(JSON.stringify({ type: "create", name: "测试", compact: true }));
+  ws.send(JSON.stringify({ type: "create", name: "测试", compact: true, firstPlayerMode: "seat" }));
   const waitStates = async (pred) => {
     const dead = Date.now() + 5000;
     while (Date.now() < dead) {

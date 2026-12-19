@@ -6,6 +6,7 @@ import { nobleArtUrl } from "./table-art";
 import RivalSeatTray from "./RivalSeatTray.vue";
 import TableMenu from "./TableMenu.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
+import WinRateBar from "./WinRateBar.vue";
 import GameTableSheet, { type TableSheet } from "./GameTableSheet.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import {
@@ -22,15 +23,19 @@ import {
   sumCounts as sum,
   triggerDishLandingEffect,
 } from "./table-shared";
-import { colors, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat, type SeatModelMessage } from "./types";
+import { colors, type Action, type AiThought, type Card, type ModelChoice, type Player, type Room, type Seat, type SeatModelMessage, type WinRateAnalysis } from "./types";
 import { REFILL_ARRIVED_EVENT, type AnimationStyleId } from "./anim/types";
 import { measureAnchorElement, rectToAnchorBox, resolveAnchor } from "./anim/anchors";
 import { StagedMarketTracker } from "./anim/queue";
 import type { AnchorBox, PlaybackContext, TransitionEvent } from "./anim/types";
 import {
   GRADES,
+  NOBLE_FAME_BADGE,
   NOBLE_FAME_TEXT,
   TABLE_COPY,
+  readHorizontalWinRateStyle,
+  writeHorizontalWinRateStyle,
+  type HorizontalWinRateStyle,
   type TableNotice,
   formatBankStoneAria,
   formatBankStoneLabel,
@@ -39,13 +44,16 @@ import {
   formatBlindReserveLabel,
   formatBuyBlock,
   formatCardAriaLabel,
+  formatClaimedNobleAriaLabel,
+  formatClaimedNobleLabel,
+  formatClaimedNobleTitle,
   formatDeckAriaLabel,
   formatDeckTitle,
+  formatHoveredWinRateHint,
   formatMainActionBlock,
   formatMarketCardTitle,
   formatNobleAriaLabel,
   formatPickBlock,
-  formatRecentAction,
   formatRecentActionTitle,
   formatReservationLabel,
   formatReserveBlock,
@@ -61,7 +69,9 @@ import {
   formatTakeGuide,
   formatThoughtModel,
   formatTurnStatus,
+  formatWinRatePercent,
   rescueModelGroups,
+  resolveNobleSlots,
 } from "./table-copy";
 import "./daylight-table.css";
 
@@ -96,7 +106,14 @@ const props = withDefaults(defineProps<{
   animatePicks?: boolean;
   animationStyle?: AnimationStyleId;
   isHost?: boolean;
-}>(), { animatePicks: true });
+  standalone?: boolean;
+  winrateEnabled?: boolean;
+  winrateAnalysis?: WinRateAnalysis | null;
+  winrateExact?: boolean;
+  winrateLoading?: boolean;
+  winrateDepth?: "fast" | "deep";
+  winrateQueryActionId?: string;
+}>(), { animatePicks: true, standalone: false, winrateEnabled: false, winrateExact: false, winrateLoading: false, winrateDepth: "fast", winrateQueryActionId: "" });
 const emit = defineEmits<{
   act: [action: Action, adviceId?: string];
   send: [frame: RescueFrame | InterruptAiFrame | SeatModelMessage];
@@ -111,6 +128,10 @@ const emit = defineEmits<{
   "gems-cleared": [flights: ReturnFlight[]];
   "set-animation-style": [style: AnimationStyleId];
   "toggle-layout": [];
+  "toggle-winrate": [];
+  "query-winrate-action": [actionId: string];
+  "set-winrate-depth": [depth: "fast" | "deep"];
+  "refresh-winrate": [];
   notice: [notice: TableNotice];
 }>();
 defineSlots<{
@@ -141,6 +162,7 @@ const nobleChoices = computed(() => (game.value?.goals ?? []).flatMap((goal) => 
   const action = actionFor("goal", goal.id);
   return action ? [{ goal, action }] : [];
 }));
+const nobleSlots = computed(() => game.value ? resolveNobleSlots(game.value) : []);
 const pass = computed(() => moves.value.find((action) => action.type === "pass"));
 
 function seatName(seat: number) {
@@ -389,21 +411,26 @@ const dockNotes = computed(() => {
 
 const market = ref<HTMLElement | null>(null);
 const marketCardSize = ref<Record<string, string>>({});
+const marketCardDims = ref<{ width: number; height: number } | null>(null);
+function measureMarketCard() {
+  const slot = market.value?.querySelector('.dl-shelf [data-fly-anchor^="market:"]');
+  if (!slot) return;
+  const { width, height } = slot.getBoundingClientRect();
+  if (width <= 0 || height <= 0) return;
+  marketCardDims.value = { width, height };
+  marketCardSize.value = {
+    "--dl-market-card-w": width + "px",
+    "--dl-market-card-h": height + "px",
+  };
+}
 watch(market, (element, _, onCleanup) => {
   if (!element) return;
   const shelf = element.querySelector(".dl-shelf");
   if (!shelf) return;
 
+  measureMarketCard();
   // The market grid determines both dimensions after breakpoints and room notices take effect.
-  const observer = new ResizeObserver(() => {
-    const slot = shelf.querySelector('[data-fly-anchor^="market:"]');
-    if (!slot) return;
-    const { width, height } = slot.getBoundingClientRect();
-    marketCardSize.value = {
-      "--dl-market-card-w": width + "px",
-      "--dl-market-card-h": height + "px",
-    };
-  });
+  const observer = new ResizeObserver(measureMarketCard);
   observer.observe(shelf);
   onCleanup(() => observer.disconnect());
 }, { flush: "post" });
@@ -1039,12 +1066,37 @@ onBeforeUnmount(() => {
   clearInterruptPending();
 });
 
+const showWinRateAccess = computed(() => props.room.allowWinRateAnalysis === true);
+const showWinRateBar = computed(() => showWinRateAccess.value && props.winrateEnabled);
+const winrateStyle = ref<HorizontalWinRateStyle>(readHorizontalWinRateStyle());
+function setWinRateStyle(style: HorizontalWinRateStyle) {
+  winrateStyle.value = style;
+  writeHorizontalWinRateStyle(style);
+}
+const hoveredWinRateHint = computed(() => {
+  if (!showWinRateAccess.value || !props.winrateEnabled || !props.winrateExact || !props.winrateAnalysis ||
+      !isMyTurn.value || isAway.value || game.value?.done) {
+    return "";
+  }
+  if (inspecting.value) {
+    return formatHoveredWinRateHint(props.winrateAnalysis, [
+      { prefix: "买", actionId: buyAction.value?.id },
+      { prefix: "留", actionId: reserveAction.value?.id },
+    ]);
+  }
+  if (takeChoice.value) {
+    return formatHoveredWinRateHint(props.winrateAnalysis, [{ actionId: takeChoice.value.id }]);
+  }
+  return "";
+});
+
 const menu = ref<InstanceType<typeof TableMenu> | null>(null);
 const sheet = ref<TableSheet | null>(null);
 const lastAction = computed(() => game.value?.log.at(-1));
 
 function openSheet(content: TableSheet) {
   menu.value?.close()?.focus({ preventScroll: true });
+  if (content.kind === "log") measureMarketCard();
   sheet.value = content;
 }
 
@@ -1131,9 +1183,32 @@ defineExpose({
         <h1>{{ TABLE_COPY.brand.title }}</h1>
         <small class="dl-credit">开发 · <strong>{{ TABLE_COPY.brand.developer }}</strong></small>
       </div>
+      <WinRateBar
+        v-if="showWinRateBar"
+        class="dl-head-winrate"
+        layout="horizontal"
+        :winrate-style="winrateStyle"
+        :seats="tableSeats"
+        :me="room.me"
+        :turn="game.turn"
+        :done="game.done"
+        :seat-name="seatName"
+        :analysis="winrateAnalysis ?? null"
+        :loading="winrateLoading"
+        :exact="winrateExact"
+        :standalone="standalone"
+        :enabled="winrateEnabled"
+        @open-sheet="openSheet({ kind: 'winrate' })"
+      />
       <span class="dl-round">{{ TABLE_COPY.brand.roundLabel(game.round) }}</span>
       <div class="dl-head-tools">
         <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">{{ TABLE_COPY.buttons.rules }}</button>
+        <button
+          type="button"
+          class="dl-head-btn dl-log-btn"
+          :title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
+          @click="openSheet({ kind: 'log' })"
+        >{{ TABLE_COPY.buttons.log }}</button>
         <button v-if="game.done" type="button" class="dl-head-btn" @click="openSheet({ kind: 'results' })">{{ TABLE_COPY.buttons.results }}</button>
         <button
           type="button"
@@ -1150,9 +1225,12 @@ defineExpose({
           :is-host="isHost"
           :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
           :animation-style="animationStyle"
+          :show-winrate-style-toggle="showWinRateBar"
+          :winrate-style="winrateStyle"
           @log="openSheet({ kind: 'log' })"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
+          @set-winrate-style="setWinRateStyle"
           @restart="emit('restartImmediate')"
           @end="emit('endGame')"
           @lobby="emit('restart')"
@@ -1168,7 +1246,12 @@ defineExpose({
     </header>
 
     <main class="dl-layout">
-      <section class="dl-rivals" :aria-label="TABLE_COPY.sections.seats">
+      <section
+        class="dl-rivals"
+        :data-seat-count="tableSeats.length"
+        :style="{ '--dl-seat-count': tableSeats.length }"
+        :aria-label="TABLE_COPY.sections.seats"
+      >
         <RivalSeatTray
           v-for="entry in tableSeats"
           :key="entry.seat"
@@ -1182,6 +1265,7 @@ defineExpose({
           :player="entry.player"
           :gem-images="gemImages"
           :is-self="entry.seat === room.me"
+          :is-first="entry.seat === (game.startingSeat ?? 0)"
           @inspect="(seat) => openSheet({ kind: 'compare', seat })"
           @interrupt="interruptSeat"
         />
@@ -1280,31 +1364,51 @@ defineExpose({
         <aside class="dl-cabinet">
           <section class="dl-cameos">
             <h2>{{ TABLE_COPY.sections.nobles }}</h2>
-            <div class="dl-nobles" data-fly-anchor="noble:cabinet">
-              <button
-                v-for="goal in game.goals"
-                :key="goal.id"
-                type="button"
-                class="dl-noble"
-                :data-fly-anchor="'noble:' + goal.id"
-                :class="{ 'dl-reserve-ready': noblePhase && actionFor('goal', goal.id) }"
-                :aria-label="formatNobleAriaLabel(goal.name)"
-                :title="goal.name"
-                @click="openSheet({ kind: 'noble', goal })"
-              >
-                <span class="dl-noble-cameo">
-                  <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
-                </span>
-                <span class="dl-noble-side">
-                  <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
-                  <span class="dl-cost">
-                    <template v-for="(count, color) in goal.cost" :key="color">
-                      <span v-if="count" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
-                    </template>
+            <div class="dl-nobles" :data-noble-count="nobleSlots.length" data-fly-anchor="noble:cabinet">
+              <template v-for="goal in nobleSlots" :key="goal.id">
+                <button
+                  v-if="goal.claimedBy == null"
+                  type="button"
+                  class="dl-noble"
+                  :data-fly-anchor="'noble:' + goal.id"
+                  :class="{ 'dl-reserve-ready': noblePhase && actionFor('goal', goal.id) }"
+                  :aria-label="formatNobleAriaLabel(goal.name)"
+                  :title="goal.name"
+                  @click="openSheet({ kind: 'noble', goal })"
+                >
+                  <span class="dl-noble-portrait-wrap">
+                    <span class="dl-noble-cameo">
+                      <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
+                    </span>
+                    <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_BADGE }}</span>
                   </span>
-                </span>
-              </button>
-              <small v-if="!game.goals.length" class="dl-empty">{{ TABLE_COPY.empty.noNobles }}</small>
+                  <span class="dl-noble-side">
+                    <span class="dl-cost">
+                      <template v-for="(count, color) in goal.cost" :key="color">
+                        <span v-if="count" :data-gem="color" :class="{ 'is-met': (player.bonus[color] || 0) >= count }" :title="`${colors[color]}折扣 ${Math.min(player.bonus[color] || 0, count)}/${count}`"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ Math.min(player.bonus[color] || 0, count) }}<small>/{{ count }}</small></b></span>
+                      </template>
+                    </span>
+                  </span>
+                </button>
+                <div
+                  v-else
+                  class="dl-noble dl-noble-claimed"
+                  :data-fly-anchor="'noble:' + goal.id"
+                  role="group"
+                  :aria-label="formatClaimedNobleAriaLabel(goal.name, seatName(goal.claimedBy))"
+                  :title="formatClaimedNobleTitle(goal.name, seatName(goal.claimedBy))"
+                >
+                  <span class="dl-noble-cameo">
+                    <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
+                    <span class="dl-noble-seal" aria-hidden="true">已归</span>
+                  </span>
+                  <span class="dl-noble-side">
+                    <span class="dl-noble-claimed-name">{{ goal.name }}</span>
+                    <span class="dl-noble-claimed-owner">{{ formatClaimedNobleLabel(seatName(goal.claimedBy)) }}</span>
+                  </span>
+                </div>
+              </template>
+              <small v-if="!nobleSlots.length" class="dl-empty">{{ TABLE_COPY.empty.noNobles }}</small>
             </div>
           </section>
 
@@ -1389,9 +1493,10 @@ defineExpose({
                     </template>
                   </span>
                 </div>
-                <div v-if="dockNotes || (payment?.missing && !mainActionBlock)" class="dl-dock-note" role="status">
+                <div v-if="dockNotes || (payment?.missing && !mainActionBlock) || hoveredWinRateHint" class="dl-dock-note" role="status">
                   <p v-if="payment?.missing && !mainActionBlock" class="dl-shortage">{{ shortage }}</p>
                   <p v-if="dockNotes">{{ dockNotes }}</p>
+                  <p v-if="hoveredWinRateHint" class="dl-az-hint">{{ hoveredWinRateHint }}</p>
                 </div>
                 <div class="dl-buttons">
                   <button type="button" class="dl-primary" :aria-disabled="!!buyBlock" @click="buySelected">{{ TABLE_COPY.buttons.buy }}</button>
@@ -1408,8 +1513,9 @@ defineExpose({
               </template>
               <template v-else-if="blindTier != null">
                 <p class="dl-blind-dock-note">{{ TABLE_COPY.dock.blindDockNote(blindTier, game.decks[blindTier]) }}</p>
-                <div v-if="dockNotes || reserveReadyHint" class="dl-dock-note" role="status">
+                <div v-if="dockNotes || reserveReadyHint || hoveredWinRateHint" class="dl-dock-note" role="status">
                   <p>{{ dockNotes || reserveReadyHint }}</p>
+                  <p v-if="hoveredWinRateHint" class="dl-az-hint">{{ hoveredWinRateHint }}</p>
                 </div>
                 <div class="dl-buttons">
                   <button
@@ -1501,6 +1607,7 @@ defineExpose({
               </div>
               <div class="dl-hint" role="status">
                 <p>{{ reserveMode ? TABLE_COPY.dock.reserveModePrompt : takeGuide }}</p>
+                <p v-if="hoveredWinRateHint" class="dl-az-hint">{{ hoveredWinRateHint }}</p>
               </div>
             </div>
           </template>
@@ -1561,17 +1668,6 @@ defineExpose({
           </div>
         </section>
       </section>
-
-      <button
-        type="button"
-        class="dl-activity"
-        :title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
-        @click="openSheet({ kind: 'log' })"
-      >
-        <span>{{ TABLE_COPY.buttons.log }}</span>
-        <span v-if="lastAction" class="dl-latest">{{ formatRecentAction(seatName(lastAction.seat), lastAction.label) }}</span>
-        <span aria-hidden="true">›</span>
-      </button>
     </main>
 
     <GameTableSheet
@@ -1593,12 +1689,25 @@ defineExpose({
       :can-restart="online && !pending && isHost"
       :is-host="isHost"
       :reduced-motion="isReducedMotion"
+      :winrate-analysis="winrateAnalysis ?? null"
+      :winrate-exact="winrateExact"
+      :winrate-loading="winrateLoading"
+      :winrate-depth="winrateDepth"
+      :winrate-query-action-id="winrateQueryActionId"
+      :action-block="actionBlock"
+      :is-away="isAway"
+      layout="horizontal"
+      :card-size="marketCardDims"
       @notice="emit('notice', $event)"
       @close="sheet = null"
       @select-seat="(seat) => (sheet = { kind: 'compare', seat })"
       @claim="(goal) => act(actionFor('goal', goal.id))"
       @interrupt="interruptSeat"
       @change-model="changeSeatModel"
+      @execute-action="(action) => act(action)"
+      @query-winrate-action="emit('query-winrate-action', $event)"
+      @set-winrate-depth="emit('set-winrate-depth', $event)"
+      @refresh-winrate="emit('refresh-winrate')"
       @exit="emit('exit')"
       @restart="emit('restart')"
     />

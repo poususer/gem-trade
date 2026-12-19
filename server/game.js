@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { STANDARD_CARD_GROUPS, STANDARD_NOBLE_COSTS } from "./standard-catalog.js";
 
 export const colors = ["红", "蓝", "绿", "白", "紫", "金"];
 const cardColors = ["红晶", "蓝晶", "翡翠", "月白", "紫晶", "黄金"];
@@ -12,8 +13,6 @@ const choose = (items, n) =>
     : items.flatMap((item, i) =>
         choose(items.slice(i + 1), n - 1).map((rest) => [item, ...rest]),
       );
-const rotate = (v, n) =>
-  Array.from({ length: 5 }, (_, i) => v[(i + 5 - n) % 5]);
 const titles = ["露台工坊", "潮汐工坊", "玻璃花房", "晨星工坊", "暮光工坊"];
 const works = ["切面镜", "刻花杯", "星盘", "棱镜灯", "珐琅匣", "镶嵌环", "日晷仪", "万花筒"];
 const nobleNames = [
@@ -31,32 +30,6 @@ const nobleNames = [
 const cardLabel = (card) =>
   `${grades[card.tier] ?? grades[0]}级 ${card.points}分 ${cardColors[card.bonus] ?? "发展"}牌`;
 const bankGemsByPlayers = { 2: 4, 3: 5, 4: 7 };
-const patterns = [
-  [
-    [[0, 3, 0, 0, 0], 0],
-    [[0, 0, 0, 2, 1], 0],
-    [[0, 2, 0, 0, 2], 0],
-    [[0, 2, 1, 1, 0], 0],
-    [[1, 3, 0, 0, 1], 0],
-    [[0, 1, 1, 1, 1], 0],
-    [[0, 1, 2, 1, 1], 0],
-    [[0, 0, 4, 0, 0], 1],
-  ],
-  [
-    [[0, 0, 3, 2, 2], 1],
-    [[2, 3, 0, 3, 0], 1],
-    [[0, 0, 0, 5, 0], 2],
-    [[0, 0, 0, 5, 3], 2],
-    [[0, 0, 1, 4, 2], 2],
-    [[6, 0, 0, 0, 0], 3],
-  ],
-  [
-    [[0, 3, 3, 5, 3], 3],
-    [[0, 0, 0, 0, 7], 4],
-    [[3, 0, 0, 3, 6], 4],
-    [[3, 0, 0, 0, 7], 5],
-  ],
-];
 function shuffle(items, rng) {
   for (let i = items.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
@@ -65,16 +38,16 @@ function shuffle(items, rng) {
   return items;
 }
 function buildDecks(rng) {
-  const rawDecks = [0, 1, 2].map((tier) =>
+  const rawDecks = STANDARD_CARD_GROUPS.map((groups, tier) =>
     shuffle(
-      patterns[tier].flatMap(([cost, points], k) =>
-        colors.slice(0, 5).map((_, c) => ({
-          id: "c" + tier + k + c,
+      groups.flatMap(({ cards }) =>
+        cards.map((card) => ({
+          id: card.id,
           tier,
-          cost: rotate(cost, c),
-          points,
-          bonus: c,
-          name: titles[c].slice(0, 2) + " · " + works[k],
+          cost: [...card.cost],
+          points: card.points,
+          bonus: card.bonus,
+          name: titles[card.bonus].slice(0, 2) + " · " + works[card.patternIdx],
           art: 0,
         })),
       ),
@@ -132,6 +105,29 @@ function recordTransition(g, seat, kind, moves) {
   if (g.transitions.length > transitionLimit)
     g.transitions.splice(0, g.transitions.length - transitionLimit);
 }
+function cardSnapshot(card) {
+  return {
+    id: card.id,
+    tier: card.tier,
+    name: card.name,
+    cost: [...card.cost],
+    points: card.points,
+    bonus: card.bonus,
+    art: card.art,
+  };
+}
+function projectLogEntry(entry, viewerSeat) {
+  if (entry.type === "blind" && entry.seat !== viewerSeat) {
+    const { card, ...rest } = entry;
+    return {
+      ...rest,
+      tier: entry.tier ?? card?.tier ?? 0,
+      blind: true,
+      hidden: true,
+    };
+  }
+  return entry;
+}
 function projectMove(move, viewerSeat, eventSeat) {
   const piece = move.blind && viewerSeat !== eventSeat && move.piece.kind === "card"
     ? { kind: "cardBack", tier: move.piece.card.tier }
@@ -149,11 +145,13 @@ function projectMove(move, viewerSeat, eventSeat) {
 function parseCreateGameArgs(rngOrOptions, maybeOptions) {
   let rng = Math.random;
   let rawPlayerCount = 4;
+  let rawStartingSeat;
   if (typeof rngOrOptions === "function") {
     rng = rngOrOptions;
     if (typeof maybeOptions === "number") rawPlayerCount = maybeOptions;
     else if (maybeOptions && typeof maybeOptions === "object") {
       if (maybeOptions.playerCount !== undefined) rawPlayerCount = maybeOptions.playerCount;
+      if (maybeOptions.startingSeat !== undefined) rawStartingSeat = maybeOptions.startingSeat;
       if (typeof maybeOptions.rng === "function") rng = maybeOptions.rng;
     }
   } else if (typeof rngOrOptions === "number") {
@@ -161,23 +159,42 @@ function parseCreateGameArgs(rngOrOptions, maybeOptions) {
     if (typeof maybeOptions === "function") rng = maybeOptions;
   } else if (rngOrOptions && typeof rngOrOptions === "object") {
     if (rngOrOptions.playerCount !== undefined) rawPlayerCount = rngOrOptions.playerCount;
+    if (rngOrOptions.startingSeat !== undefined) rawStartingSeat = rngOrOptions.startingSeat;
     if (typeof rngOrOptions.rng === "function") rng = rngOrOptions.rng;
   }
   const playerCount = Math.max(2, Math.min(4, Math.trunc(Number(rawPlayerCount) || 4)));
-  return { rng, playerCount };
+  let startingSeat = 0;
+  if (rawStartingSeat !== undefined) {
+    if (
+      typeof rawStartingSeat !== "number" ||
+      !Number.isInteger(rawStartingSeat) ||
+      rawStartingSeat < 0 ||
+      rawStartingSeat >= playerCount
+    ) {
+      throw new RangeError(`startingSeat 必须为 0..${playerCount - 1} 的整数，收到 ${rawStartingSeat}`);
+    }
+    startingSeat = rawStartingSeat;
+  }
+  return { rng, playerCount, startingSeat };
 }
 export function createGame(rngOrOptions = Math.random, maybeOptions) {
-  const { rng, playerCount } = parseCreateGameArgs(rngOrOptions, maybeOptions);
+  const { rng, playerCount, startingSeat } = parseCreateGameArgs(rngOrOptions, maybeOptions);
   const decks = buildDecks(rng);
   const gemCount = bankGemsByPlayers[playerCount];
   const goals = shuffle(
     Array.from({ length: 10 }, (_, i) => ({
       id: "g" + i,
       name: nobleNames[i],
-      cost: rotate(i < 5 ? [4, 4, 0, 0, 0] : [3, 3, 3, 0, 0], i % 5),
+      cost: [...STANDARD_NOBLE_COSTS[i]],
     })),
     rng,
   ).slice(0, Math.min(10, playerCount + 1));
+  const goalSlots = goals.map((goal) => ({
+    id: goal.id,
+    name: goal.name,
+    cost: [...goal.cost],
+    claimedBy: null,
+  }));
   return {
     gameId: randomUUID(),
     players: Array.from({ length: playerCount }, () => ({
@@ -193,7 +210,9 @@ export function createGame(rngOrOptions = Math.random, maybeOptions) {
     market: decks.map((d) => d.splice(0, 4)),
     decks,
     goals,
-    turn: 0,
+    goalSlots,
+    startingSeat,
+    turn: startingSeat,
     round: 1,
     phase: "act",
     done: false,
@@ -315,16 +334,20 @@ export function playAiAction(g, actionId) {
 
 function advance(g) {
   const playerCount = g.players.length;
+  const startingSeat = Number.isInteger(g.startingSeat)
+    ? ((g.startingSeat % playerCount) + playerCount) % playerCount
+    : 0;
+  const nextTurn = (g.turn + 1) % playerCount;
   if (
-    g.turn === playerCount - 1 &&
+    nextTurn === startingSeat &&
     (g.players.some((p) => p.score >= 15) || g.passes >= playerCount)
   ) {
     g.winners = settleWinners(g);
     g.done = true;
   }
   if (!g.done) {
-    g.turn = (g.turn + 1) % playerCount;
-    if (g.turn === 0) g.round++;
+    g.turn = nextTurn;
+    if (g.turn === startingSeat) g.round++;
   }
   g.phase = "act";
 }
@@ -363,6 +386,8 @@ export function play(g, seatOrId, actionId) {
     card = g.decks[a.t].pop();
     source = { type: "deck", tier: a.t };
     blind = true;
+  } else if (a.type === "goal") {
+    claimedGoal = g.goals.find((goal) => goal.id === a.target);
   }
   if (a.type === "take") a.cs.forEach((c) => transfer(c, 1));
   if (a.type === "buy") {
@@ -382,14 +407,36 @@ export function play(g, seatOrId, actionId) {
     }
   }
   if (a.type === "return") transfer(a.c, -1);
-  g.log.push({
+  const logEntry = {
     seat,
     label: a.label,
     type: a.type,
     round: g.round,
     cs: a.cs,
     target: a.target,
-  });
+  };
+  if (a.type === "buy" && card) {
+    logEntry.card = cardSnapshot(card);
+    if (a.pay) logEntry.pay = [...a.pay];
+    if (source?.type === "reserve") logEntry.fromReserve = true;
+  } else if (a.type === "reserve" && card) {
+    logEntry.card = cardSnapshot(card);
+    logEntry.gold = reserveGold;
+  } else if (a.type === "blind" && card) {
+    logEntry.card = cardSnapshot(card);
+    logEntry.tier = a.t;
+    logEntry.blind = true;
+    logEntry.gold = reserveGold;
+  } else if (a.type === "return" && a.c != null) {
+    logEntry.c = a.c;
+  } else if (a.type === "goal" && claimedGoal) {
+    logEntry.goal = {
+      id: claimedGoal.id,
+      name: claimedGoal.name,
+      cost: [...claimedGoal.cost],
+    };
+  }
+  g.log.push(logEntry);
   g.logSeq = (g.logSeq ?? 0) + 1;
   if (g.log.length > 60) g.log.shift();
   g.seq++;
@@ -474,7 +521,7 @@ export function play(g, seatOrId, actionId) {
       phase: "primary",
     });
   } else if (a.type === "goal") {
-    claimedGoal = g.goals.find((goal) => goal.id === a.target);
+    claimedGoal = claimedGoal ?? g.goals.find((goal) => goal.id === a.target);
     moves.push({
       from: `noble:${claimedGoal.id}`,
       to: `seat:${seat}:honors`,
@@ -488,6 +535,8 @@ export function play(g, seatOrId, actionId) {
   if (a.type === "goal") {
     const i = g.goals.indexOf(claimedGoal);
     p.honors.push(g.goals.splice(i, 1)[0].name);
+    const claimedSlot = g.goalSlots?.find((slot) => slot.id === claimedGoal.id);
+    if (claimedSlot) claimedSlot.claimedBy = seat;
     p.score += 3;
     advance(g);
     return;
@@ -507,8 +556,14 @@ export function view(g, seat, sinceSeq = -1) {
   const visibleTransitions = sinceSeq >= 0
     ? transitions.filter((event) => event.seq > sinceSeq)
     : transitions;
+  const playerCount = g.players.length;
+  const startingSeat = Number.isInteger(g.startingSeat)
+    ? ((g.startingSeat % playerCount) + playerCount) % playerCount
+    : 0;
   return {
     ...rest,
+    startingSeat,
+    log: g.log.map((entry) => projectLogEntry(entry, seat)),
     decks: decks.map((d) => d.length),
     transitions: visibleTransitions.map((event) => ({
       ...event,

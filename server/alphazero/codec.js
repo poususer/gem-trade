@@ -2,10 +2,26 @@
 // Supports Node.js (sync via process.getBuiltinModule("zlib") and async) and
 // browsers including file:// standalone HTML (async via DecompressionStream("gzip")).
 
+import { WEIGHTS_2P_GZIP_B64, WEIGHTS_2P_META } from "./weights-2p.js";
+import { WEIGHTS_3P_GZIP_B64, WEIGHTS_3P_META } from "./weights-3p.js";
 import { WEIGHTS_4P_GZIP_B64, WEIGHTS_4P_META } from "./weights-4p.js";
 
 const AZS4_HEADER_BYTES = 16;
 const AZS4_MAGIC = "AZS4";
+
+const WEIGHT_SOURCES = Object.freeze({
+  2: Object.freeze({ meta: WEIGHTS_2P_META, b64: WEIGHTS_2P_GZIP_B64 }),
+  3: Object.freeze({ meta: WEIGHTS_3P_META, b64: WEIGHTS_3P_GZIP_B64 }),
+  4: Object.freeze({ meta: WEIGHTS_4P_META, b64: WEIGHTS_4P_GZIP_B64 }),
+});
+
+function resolveWeightSource(playerCount = 4) {
+  const src = WEIGHT_SOURCES[playerCount];
+  if (!src) {
+    throw new RangeError(`Unsupported AlphaZero player count: ${playerCount} (expected 2, 3, or 4)`);
+  }
+  return src;
+}
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -260,37 +276,60 @@ export function decodeAzs4Blob(rawBytes, expectedMeta = WEIGHTS_4P_META) {
   return weights;
 }
 
-let cachedWeights4p = null;
-let pendingWeights4p = null;
+const cachedWeightsByPlayers = new Map();
+const pendingWeightsByPlayers = new Map();
+
+/** Return already-decoded weights for `playerCount` synchronously if initialized, else null. */
+export function getCachedWeights(playerCount = 4) {
+  resolveWeightSource(playerCount);
+  return cachedWeightsByPlayers.get(playerCount) ?? null;
+}
+
+/** Synchronously decode and cache weights for `playerCount` (Node.js only, or after async load). */
+export function loadWeightsSync(playerCount = 4) {
+  const cached = cachedWeightsByPlayers.get(playerCount);
+  if (cached) return cached;
+  const { meta, b64 } = resolveWeightSource(playerCount);
+  const compressed = decodeBase64ToBytes(b64);
+  const raw = gunzipSyncNode(compressed);
+  const decoded = decodeAzs4Blob(raw, meta);
+  cachedWeightsByPlayers.set(playerCount, decoded);
+  return decoded;
+}
+
+/** Asynchronously decode and cache weights for `playerCount` across both Node.js and browsers. */
+export async function loadWeights(playerCount = 4) {
+  const cached = cachedWeightsByPlayers.get(playerCount);
+  if (cached) return cached;
+  const { meta, b64 } = resolveWeightSource(playerCount);
+  let pending = pendingWeightsByPlayers.get(playerCount);
+  if (!pending) {
+    pending = (async () => {
+      const compressed = decodeBase64ToBytes(b64);
+      const raw = await gunzipBytes(compressed);
+      const decoded = decodeAzs4Blob(raw, meta);
+      cachedWeightsByPlayers.set(playerCount, decoded);
+      return decoded;
+    })().catch((err) => {
+      pendingWeightsByPlayers.delete(playerCount);
+      throw err;
+    });
+    pendingWeightsByPlayers.set(playerCount, pending);
+  }
+  return pending;
+}
 
 /** Return already-decoded 4-player weights synchronously if initialized, else null. */
 export function getCachedWeights4p() {
-  return cachedWeights4p;
+  return getCachedWeights(4);
 }
 
 /** Synchronously decode and cache 4-player weights (Node.js only, or after async load). */
 export function loadWeights4pSync() {
-  if (cachedWeights4p) return cachedWeights4p;
-  const compressed = decodeBase64ToBytes(WEIGHTS_4P_GZIP_B64);
-  const raw = gunzipSyncNode(compressed);
-  cachedWeights4p = decodeAzs4Blob(raw, WEIGHTS_4P_META);
-  return cachedWeights4p;
+  return loadWeightsSync(4);
 }
 
 /** Asynchronously decode and cache 4-player weights across both Node.js and browsers. */
-export async function loadWeights4p() {
-  if (cachedWeights4p) return cachedWeights4p;
-  if (!pendingWeights4p) {
-    pendingWeights4p = (async () => {
-      const compressed = decodeBase64ToBytes(WEIGHTS_4P_GZIP_B64);
-      const raw = await gunzipBytes(compressed);
-      const decoded = decodeAzs4Blob(raw, WEIGHTS_4P_META);
-      cachedWeights4p = decoded;
-      return decoded;
-    })().catch((err) => {
-      pendingWeights4p = null;
-      throw err;
-    });
-  }
-  return pendingWeights4p;
+export function loadWeights4p() {
+  return loadWeights(4);
 }

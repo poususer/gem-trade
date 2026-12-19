@@ -86,6 +86,10 @@ export function noticesForRoom(previous: Room | null, next: Room, resumed: boole
   const away = currentSeat?.kind === "human" && !!currentSeat.away;
   const wasAway = previousSeat?.kind === "human" && !!previousSeat.away;
   if (!sameGame && before) messages.push(notices.restarted);
+  if (!sameGame && !game.done && game.seq === 0 &&
+      game.startingSeat != null && game.startingSeat !== next.me) {
+    messages.push(notices.firstSeat(formatSeatName(next.seats[game.startingSeat])));
+  }
   if (sameGame && away !== wasAway && previousSeat?.kind === "human" && currentSeat?.kind === "human") {
     messages.push(away ? notices.away : notices.back);
   }

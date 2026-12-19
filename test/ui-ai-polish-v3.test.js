@@ -27,8 +27,8 @@ test("参谋面板固定两行：模型与策略并排，建议卡片绝对定�
   assert.match(ai, />执行<\/button>/);
   assert.match(ai, />看思考<\/button>/);
   assert.match(ai, /@click="dismissed = advice\.id"/);
-  assert.match(app, /layout="rail"/);
   assert.match(app, /layout="menu"/);
+  assert.doesNotMatch(app, /layout="rail"/);
 });
 
 test("一键执行复用出牌链路，并在轮次、序号或当前席位变化后拒绝旧建议", async () => {

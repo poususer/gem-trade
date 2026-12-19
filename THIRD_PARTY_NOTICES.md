@@ -4,11 +4,13 @@ This repository includes model weights and network architecture implementations 
 
 ---
 
-## 1. cestpasphoto/alpha-zero-general (`splendor/pretrained_4players.pt` & V80 Network Architecture)
+## 1. cestpasphoto/alpha-zero-general (`splendor/pretrained_{2,3,4}players.pt` & V80 Network Architecture)
 
 - **Source repository**: <https://github.com/cestpasphoto/alpha-zero-general>
-- **Included asset**: Folded 4-player Splendor V80 weights in `server/alphazero/weights-4p.js`, exported by `scripts/export-alphazero-weights.py` from `splendor/pretrained_4players.pt`
-- **Source checkpoint SHA-256**: `E4ECDA252B016550B843E8249A9C7150C99C403CF1B9C81C9ED374B8F8EEC8F2`
+- **Included assets** (exported by `scripts/export-alphazero-weights.py` as folded FP16 AZS4 modules):
+  - 2-player Splendor V80 weights in `server/alphazero/weights-2p.js` from `splendor/pretrained_2players.pt` — SHA-256: `62732A15D49F37B80846017B0ABF458BAA15BD7A0E21EC72C1B5A7C6A888BC08`
+  - 3-player Splendor V80 weights in `server/alphazero/weights-3p.js` from `splendor/pretrained_3players.pt` — SHA-256: `100D586DD1BF07ABBBBE7A33ECFBC2B1346BE3ABFCEC292952FB3D1878111654`
+  - 4-player Splendor V80 weights in `server/alphazero/weights-4p.js` from `splendor/pretrained_4players.pt` — SHA-256: `E4ECDA252B016550B843E8249A9C7150C99C403CF1B9C81C9ED374B8F8EEC8F2`
 - **License**: **PolyForm Noncommercial License 1.0.0** (for original contributions, multi-player support, `splendor/` model architecture, and pretrained weights)
 
 Required Notice: Copyright (c) 2026 cestpasphoto

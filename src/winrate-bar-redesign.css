@@ -1,0 +1,283 @@
+/* 横版 AlphaZero 胜率分析 · 怀表徽章样式
+   顶栏 .dl-head 内可用高度约 50px，固定 42px 高，宽度由 .dl-head-winrate 槽位给出（≤600px），
+   用容器查询随槽位宽度收敛，不依赖视口。 */
+
+@property --wrb-p {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+/* ---------- 公共底座 ---------- */
+.az-wrh {
+  --wrh-num: Bahnschrift, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --wrh-en: Georgia, "Times New Roman", serif;
+  container-type: inline-size;
+  container-name: wrh;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  min-width: 0;
+  color: #3b2d1d;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+@media (min-width: 761px) {
+  .dl-table .dl-head-winrate.az-wrh {
+    flex: 0 1 600px;
+    max-width: 600px;
+    margin-left: 6px;
+    transform: none;
+  }
+}
+
+.az-wrh .tone-0 { --tc: #a53c4b; --tl: #f08a96; --g1: #ee8a97; --g2: #b84a5a; --g3: #7c2634; }
+.az-wrh .tone-1 { --tc: #2f66ad; --tl: #86b8f2; --g1: #7db3f1; --g2: #3b74bd; --g3: #1f4a86; }
+.az-wrh .tone-2 { --tc: #227e62; --tl: #62d4ac; --g1: #5cd0a8; --g2: #2a9072; --g3: #175c47; }
+.az-wrh .tone-3 { --tc: #784996; --tl: #c79ae6; --g1: #c295e2; --g2: #8656a6; --g3: #58306f; }
+
+/* 整块可点区域：复位 .dl-table button 的全局底色/边框，并压过其 :hover 规则 */
+.az-wrh .wrh-hit {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: none;
+}
+.az-wrh .wrh-hit:hover:enabled { background: none; }
+.az-wrh .wrh-hit:focus-visible { outline: 2px solid #167664; outline-offset: 2px; }
+
+/* 复用顶栏 dl-head-btn 铜牌按钮，仅压缩尺寸 */
+.az-wrh .dl-head-btn.is-mini {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 10.5px;
+  line-height: 20px;
+}
+.az-wrh .dl-head-btn.is-primary {
+  border-color: #23594a;
+  background: linear-gradient(180deg, #2f7160, #275f51);
+  color: #fff8ea;
+  box-shadow: inset 0 1px 0 #7fc2a8aa, 0 1px 2px #14302755;
+}
+.az-wrh .dl-head-btn.is-primary:hover:enabled {
+  background: linear-gradient(180deg, #2a6a59, #1d4c40);
+}
+
+.wrh-num { display: inline-flex; align-items: baseline; font-variant-numeric: tabular-nums; }
+.wrh-num-i { font-weight: 800; }
+.wrh-num-d { margin-left: 0.5px; font-size: 0.64em; font-weight: 700; opacity: 0.8; }
+.wrh-num-u { margin-left: 1px; font-size: 0.55em; font-weight: 700; opacity: 0.8; }
+
+.wrh-dots { display: inline-flex; align-items: center; gap: 2px; margin-left: 3px; }
+.wrh-dots i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: wrh-dot 1.1s ease-in-out infinite;
+}
+.wrh-dots i:nth-child(2) { animation-delay: 0.15s; }
+.wrh-dots i:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes wrh-dot {
+  0%, 70%, 100% { opacity: 0.25; transform: translateY(0); }
+  35% { opacity: 1; transform: translateY(-1.5px); }
+}
+@keyframes wrh-ping {
+  0% { box-shadow: 0 0 0 0 #27a07a99; }
+  75%, 100% { box-shadow: 0 0 0 6px #27a07a00; }
+}
+
+/* ---------- 怀表徽章 ---------- */
+.wrb { gap: 10px; }
+
+.wrb-title { position: relative; flex: none; display: grid; gap: 3px; padding: 0 13px 0 2px; }
+.wrb-title::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 0;
+  bottom: 3px;
+  width: 1px;
+  background: linear-gradient(transparent, #b68b49, transparent);
+}
+.wrb-sub {
+  display: flex;
+  align-items: center;
+  height: 11px;
+  color: #8a6420;
+  font: italic 10.5px/1 var(--wrh-en);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.wrb.is-thinking .wrb-sub { color: #176a52; font-style: normal; font-weight: 700; }
+.wrb.is-degraded .wrb-sub { color: #8a4b12; font-style: normal; font-weight: 700; }
+.wrb-name-t { color: #4a3820; font: 800 14px/1 var(--dl-serif); letter-spacing: 0.12em; white-space: nowrap; }
+
+.wrb-hit { gap: 0; }
+.az-wrh .wrb-hit:hover:enabled { background: radial-gradient(70% 90% at 50% 50%, #ffffff66, transparent 80%); }
+.wrb-seats { display: flex; flex: 1 1 auto; align-items: center; justify-content: space-around; min-width: 0; height: 100%; }
+.wrb-seat { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 5px; }
+.wrb-seat + .wrb-seat::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  left: -2px;
+  width: 1px;
+  background: linear-gradient(transparent, #c5a96e88, transparent);
+}
+
+.wrb-medal {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 2px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #fdeeb8, #c9a24e 52%, #8f6a28);
+  box-shadow: inset 0 1px 0 #fff7d4, 0 2px 4px #3c2a1444;
+  transition: transform 0.55s cubic-bezier(0.3, 1.5, 0.5, 1), box-shadow 0.4s;
+}
+.wrb-seat.is-me .wrb-medal { background: linear-gradient(145deg, #bfeedb, #2c8a6c 52%, #1b5a46); }
+.wrb-seat.is-lead .wrb-medal {
+  transform: translateY(-1px) scale(1.06);
+  box-shadow: inset 0 1px 0 #fff7d4, 0 0 0 2px #f6e3a38c, 0 0 12px #ecc15aaa;
+}
+.wrb-seat.is-lead .wrb-medal::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  top: -5px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  transform: rotate(45deg);
+  border: 1px solid #8d6a2b;
+  background: linear-gradient(135deg, #fff7c9, #f0c24a 55%, #b9852a);
+  box-shadow: 0 0 4px #ffd96699;
+}
+.wrb-seat.is-turn .wrb-medal::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  right: -3px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #fff8e6;
+  border-radius: 50%;
+  background: #27a07a;
+  animation: wrh-ping 1.7s ease-out infinite;
+}
+
+.wrb-ring {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 50%;
+  background: conic-gradient(var(--g3) 0, var(--g1) calc(var(--wrb-p) * 1%), #efe3c6 calc(var(--wrb-p) * 1%));
+  box-shadow: inset 0 0 0 1px #5a3f1a40;
+  transition: --wrb-p 0.95s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.wrb.is-thinking .wrb-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 60%, #ffffffc0 92%, transparent 100%);
+  animation: wrb-spin 1.25s linear infinite;
+  animation-delay: calc(var(--i, 0) * -0.3s);
+}
+.wrb-face {
+  position: absolute;
+  inset: 7px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle at 36% 28%, #fffef6, #f3e6c4 78%);
+  box-shadow: inset 0 1px 2px #5a3f1a55, 0 0 0 1px #c9a24e;
+  color: #33271a;
+  font: 700 12px/1 var(--wrh-num);
+}
+.wrb.is-thinking .wrb-face { color: #6b5a3c; }
+.wrb-flash {
+  position: absolute;
+  inset: -2px;
+  pointer-events: none;
+  border: 2px solid #f6dc98;
+  border-radius: 50%;
+  animation: wrb-ping 0.95s ease-out 1 forwards;
+}
+
+.wrb-meta { display: grid; gap: 3px; min-width: 0; }
+.wrb-name {
+  max-width: 46px;
+  overflow: hidden;
+  color: #3e2f1b;
+  font: 700 11.5px/1 var(--dl-serif);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wrb-seat.is-me .wrb-name { color: #17594a; }
+.wrb-gap { color: #8d6a45; font: 700 10px/1 var(--wrh-num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wrb-gap.is-lead {
+  justify-self: start;
+  padding: 1px 5px;
+  border: 1px solid #b68b49;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #f8e2a2, #dcb868);
+  color: #4a3411;
+  font-family: var(--dl-serif);
+}
+
+.wrb-ctl { flex: none; display: flex; align-items: center; }
+
+@keyframes wrb-spin { to { transform: rotate(360deg); } }
+@keyframes wrb-ping {
+  from { opacity: 0.95; transform: scale(0.82); }
+  to { opacity: 0; transform: scale(1.4); }
+}
+
+@container wrh (max-width: 570px) {
+  .wrb { gap: 7px; }
+  .wrb-name { max-width: 34px; }
+  .wrb-seat { gap: 4px; padding: 0 3px; }
+  .wrb-sub { display: none; }
+}
+@container wrh (max-width: 500px) {
+  .wrb-title { display: none; }
+  .wrb-ctl > .dl-head-btn.is-primary { display: none; }
+}
+@container wrh (max-width: 420px) {
+  .wrb-meta .wrb-name { display: none; }
+  .wrb-seat.is-me .wrb-name { display: block; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .az-wrh *,
+  .az-wrh *::before,
+  .az-wrh *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

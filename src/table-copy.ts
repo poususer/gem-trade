@@ -1,6 +1,6 @@
 import { LOCAL_AI_TIERS, localAiLabel } from "../server/local-ai-catalog.js";
 import type { ModelGroup } from "./model-search";
-import { colors, labels, standaloneBuild, type AiFault, type Card, type ModelChoice, type ReserveCard, type Seat } from "./types";
+import { colors, labels, standaloneBuild, type Action, type AiFault, type Card, type FirstPlayerMode, type Game, type GoalSlot, type ModelChoice, type PlayerCount, type ReserveCard, type Seat, type WinRateAnalysis, type WinRateCandidate } from "./types";
 
 /**
  * 横竖双模牌桌共用的文案表与格式化函数。
@@ -10,14 +10,27 @@ import { colors, labels, standaloneBuild, type AiFault, type Card, type ModelCho
 
 export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 export const NOBLE_FAME_TEXT = "声望 3";
+export const NOBLE_FAME_BADGE = "★3";
 export const NOBLE_TIP = "集齐以下已购发展牌提供的永久折扣（不消耗宝石筹码），回合结束时该贵族自动来访并赠予 3 点声望。";
+export const ALPHAZERO_ANALYSIS_LABEL = "AlphaZero 胜率分析";
+export const ALPHAZERO_ASSESSMENT_REFERENCE = "胜率分析（参考）";
+export const ALPHAZERO_ASSESSMENT_NOTE =
+  "由神经网络与 MCTS 推演得到，仅供局势参考，不等同于校准后的统计胜率。";
 
 const ALPHAZERO_LICENSE_URL = "https://polyformproject.org/licenses/noncommercial/1.0.0/";
+export const ALPHAZERO_WEIGHT_SOURCES = [
+  { players: 2, file: "pretrained_2players.pt", sha256: "62732A15D49F37B80846017B0ABF458BAA15BD7A0E21EC72C1B5A7C6A888BC08" },
+  { players: 3, file: "pretrained_3players.pt", sha256: "100D586DD1BF07ABBBBE7A33ECFBC2B1346BE3ABFCEC292952FB3D1878111654" },
+  { players: 4, file: "pretrained_4players.pt", sha256: "E4ECDA252B016550B843E8249A9C7150C99C403CF1B9C81C9ED374B8F8EEC8F2" },
+] as const;
 export const ALPHAZERO_LICENSE_NOTE = [
   "内置 AlphaZero 预训练模型源自 cestpasphoto/alpha-zero-general，仅限非商业用途。",
   // 官方站点使用无尾斜杠的正文地址。
   `PolyForm Noncommercial 1.0.0 — ${ALPHAZERO_LICENSE_URL.replace(/\/$/, "")}`,
   "Required Notice: Copyright (c) 2026 cestpasphoto",
+  ...ALPHAZERO_WEIGHT_SOURCES.map(({ players, file, sha256 }) =>
+    `${players}人权重 (${file}) SHA-256: ${sha256}`,
+  ),
 ].join("\n");
 export const LOCAL_AI_GROUP: ModelGroup = {
   label: "本地 AI（难度梯度）",
@@ -106,7 +119,7 @@ export const TABLE_COPY = {
   },
   host: {
     controlsTitle: standaloneBuild ? "对局控制" : "房主控制",
-    restartTitle: "保留当前四席配置，立刻重开一局",
+    restartTitle: "保留当前席位配置，立刻重开一局",
     endTitle: "按当前声望提前结束并结算",
     confirmRestart: "确认重开新局？",
     confirmEnd: "提前结束并结算？",
@@ -190,6 +203,7 @@ export const TABLE_COPY = {
     mute: (muted: boolean) => hintNotice(muted ? "已开启静音" : "已关闭静音"),
     away: hintNotice("已交给 AI 托管"),
     restarted: hintNotice("已重开新局"),
+    firstSeat: (name: string) => hintNotice("本局先手", `由「${name}」率先行动`),
     reopenedLobby: standaloneBuild ? hintNotice("已返回单机工坊") : hintNotice("已回到候场", "房主可开始新局"),
     hostHandoff: (notice: string) => hintNotice(notice, "房主交接"),
     hostTransfer: (seconds: number) => warning("房主暂时离线", `${Math.max(0, seconds)} 秒后自动移交房主`),
@@ -203,7 +217,9 @@ export const TABLE_COPY = {
     inviteLink: "邀请链接",
     selectLink: "全选链接",
     you: "你",
-    seatTab: (name: string, score: number, own: boolean) => `${name}，声望 ${score}${own ? "，你的席位" : ""}`,
+    first: "先手",
+    seatTab: (name: string, score: number, own: boolean, first = false) =>
+      `${name}，声望 ${score}${first ? "，本局先手" : ""}${own ? "，你的席位" : ""}`,
     prestige: "声望",
     winner: "本局胜者",
     rankings: "最终排名",
@@ -256,6 +272,7 @@ export const TABLE_COPY = {
     title: "对局结算",
   },
   seatTray: {
+    firstBadge: "先手",
     inspectHint: "点击查看对手详情",
     inspectSelfHint: "点击查看我的发展牌与预留",
     fame: (score: number) => `声望 ${score}`,
@@ -542,6 +559,45 @@ export function formatNobleAriaLabel(name: string): string {
   return `${name}，${NOBLE_FAME_TEXT}，查看领取门槛`;
 }
 
+export function formatClaimedNobleLabel(ownerName: string): string {
+  return `已归 ${ownerName}`;
+}
+
+export function formatClaimedNobleAriaLabel(nobleName: string, ownerName: string): string {
+  return `${nobleName}，已由 ${ownerName} 招揽`;
+}
+
+export function formatClaimedNobleTitle(nobleName: string, ownerName: string): string {
+  return `${nobleName} · 已归 ${ownerName}`;
+}
+
+export function resolveNobleSlots(
+  game: Pick<Game, "goals" | "goalSlots" | "players">,
+): GoalSlot[] {
+  if (Array.isArray(game.goalSlots) && game.goalSlots.length > 0) {
+    return game.goalSlots;
+  }
+  const active: GoalSlot[] = (game.goals ?? []).map((goal) => ({
+    ...goal,
+    claimedBy: null,
+  }));
+  const targetCount = Math.min(10, Math.max(active.length, (game.players?.length ?? 0) + 1));
+  if (active.length >= targetCount) return active;
+  const claimed: GoalSlot[] = [];
+  (game.players ?? []).forEach((player, seat) => {
+    for (const honor of player.honors ?? []) {
+      if (active.length + claimed.length >= targetCount) break;
+      claimed.push({
+        id: `claimed-${seat}-${claimed.length}`,
+        name: honor,
+        cost: [0, 0, 0, 0, 0],
+        claimedBy: seat,
+      });
+    }
+  });
+  return [...active, ...claimed];
+}
+
 export function formatRecentAction(seatName: string, label: string): string {
   return `${seatName} · ${label}`;
 }
@@ -574,15 +630,176 @@ export function formatSeatAriaSummary(params: {
   reserveCount: number;
   statusText?: string;
   isSelf?: boolean;
+  isFirst?: boolean;
 }): string {
+  const firstPart = params.isFirst ? "，本局先手" : "";
   const statusPart = params.statusText ? `，${params.statusText}` : "";
   const actionPart = `，${params.isSelf ? TABLE_COPY.seatTray.inspectSelfHint : TABLE_COPY.seatTray.inspectHint}`;
-  return `${params.name}，声望 ${params.score}，筹码 ${params.totalChips} 枚，已购 ${params.bought} 张，预留 ${params.reserveCount} 张${statusPart}${actionPart}`;
+  return `${params.name}，声望 ${params.score}，筹码 ${params.totalChips} 枚，已购 ${params.bought} 张，预留 ${params.reserveCount} 张${firstPart}${statusPart}${actionPart}`;
 }
 
-export function formatSeatTitle(name: string, statusText?: string, isSelf?: boolean): string {
+export function formatSeatTitle(name: string, statusText?: string, isSelf?: boolean, isFirst?: boolean): string {
+  const firstPart = isFirst ? ` · ${TABLE_COPY.seatTray.firstBadge}` : "";
   if (isSelf) {
-    return `${name}${statusText ? ` · ${statusText}` : ""} · ${TABLE_COPY.seatTray.inspectSelfHint}`;
+    return `${name}${firstPart}${statusText ? ` · ${statusText}` : ""} · ${TABLE_COPY.seatTray.inspectSelfHint}`;
   }
-  return `${name} · ${TABLE_COPY.seatTray.inspectHint}`;
+  return `${name}${firstPart} · ${TABLE_COPY.seatTray.inspectHint}`;
+}
+
+export const FIRST_PLAYER_MODE_OPTIONS: ReadonlyArray<{
+  readonly value: FirstPlayerMode;
+  readonly label: string;
+  readonly hint: string;
+}> = [
+  { value: "random", label: "随机先手", hint: "每局开局或再来一局时等概率抽取先手席位" },
+  { value: "seat", label: "按座位顺序", hint: "每局固定由第 1 席率先行动" },
+];
+
+export const PLAYER_COUNT_OPTIONS: readonly PlayerCount[] = [2, 3, 4];
+
+export const PLAYER_COUNT_RULES: Record<PlayerCount, { gems: number; nobles: number }> = {
+  2: { gems: 4, nobles: 3 },
+  3: { gems: 5, nobles: 4 },
+  4: { gems: 7, nobles: 5 },
+};
+
+export function formatPlayerCountRuleHint(playerCount: number): string {
+  const count = (playerCount === 2 || playerCount === 3 || playerCount === 4 ? playerCount : 4) as PlayerCount;
+  const { gems, nobles } = PLAYER_COUNT_RULES[count];
+  return `每色 ${gems} 宝石 · ${nobles} 位贵族`;
+}
+
+export const WINRATE_ENABLED_STORAGE_KEY = "atelier-winrate-enabled";
+
+export type HorizontalWinRateStyle = "rail" | "medals";
+export const HORIZONTAL_WINRATE_STYLES: readonly { id: HorizontalWinRateStyle; label: string }[] = [
+  { id: "rail", label: "进度条" },
+  { id: "medals", label: "怀表徽章" },
+];
+export const HORIZONTAL_WINRATE_STYLE_STORAGE_KEY = "atelier-winrate-horizontal-style";
+
+export function readHorizontalWinRateStyle(): HorizontalWinRateStyle {
+  try {
+    return localStorage.getItem(HORIZONTAL_WINRATE_STYLE_STORAGE_KEY) === "medals" ? "medals" : "rail";
+  } catch {
+    return "rail";
+  }
+}
+
+export function writeHorizontalWinRateStyle(style: HorizontalWinRateStyle): void {
+  try {
+    localStorage.setItem(HORIZONTAL_WINRATE_STYLE_STORAGE_KEY, style);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readStandaloneWinRateEnabled(): boolean {
+  try {
+    return localStorage.getItem(WINRATE_ENABLED_STORAGE_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function writeStandaloneWinRateEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(WINRATE_ENABLED_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function formatWinRatePercent(value: number): string {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "--.-%";
+  const normalized = Math.abs(num) < 0.05 ? 0 : num;
+  return `${normalized.toFixed(1)}%`;
+}
+
+export function formatWinRateDelta(delta: number): string {
+  const num = Number(delta);
+  if (!Number.isFinite(num)) return "0.0%";
+  const rounded = Math.round(num * 10) / 10;
+  if (rounded > 0) return `+${rounded.toFixed(1)}%`;
+  if (rounded < 0) return `${rounded.toFixed(1)}%`;
+  return "0.0%";
+}
+
+export function formatCandidateSource(source: WinRateCandidate["source"]): string {
+  if (source === "mcts") return "树搜";
+  if (source === "terminal") return "终局";
+  return "浅评";
+}
+
+export function formatActionTypeLabel(type: string): string {
+  switch (type) {
+    case "buy": return "购买";
+    case "take": return "拿取";
+    case "reserve": return "预留";
+    case "blind": return "盲留";
+    case "return": return "归还";
+    case "goal": return "贵族";
+    case "pass": return "跳过";
+    default: return type;
+  }
+}
+
+export function formatWinRateMeta(meta: WinRateAnalysis["meta"]): string {
+  if (meta.source === "terminal") return "终局精确结算";
+  if (meta.source === "nn_only") return "神经网络快评（降级）";
+  const simsText = `${meta.sims} 次推演 · ${meta.elapsedMs} ms`;
+  return meta.degraded ? `${simsText} · 部分结果` : simsText;
+}
+
+export function isWinRateAnalysisMatching(
+  analysis: WinRateAnalysis | null | undefined,
+  game: Pick<Game, "gameId" | "seq"> | null | undefined,
+  viewerSeat: number,
+): boolean {
+  return Boolean(
+    analysis &&
+    game &&
+    analysis.gameId === game.gameId &&
+    analysis.seq === game.seq &&
+    analysis.viewerSeat === viewerSeat,
+  );
+}
+
+export function groupLegalActionsForDropdown(actions: readonly Action[]): ModelGroup[] {
+  const buckets: Array<{ label: string; types: Set<string>; options: { value: string; label: string }[] }> = [
+    { label: "购买发展牌", types: new Set(["buy"]), options: [] },
+    { label: "拿取宝石", types: new Set(["take"]), options: [] },
+    { label: "预留 / 盲留", types: new Set(["reserve", "blind"]), options: [] },
+    { label: "其他动作", types: new Set(["return", "goal", "pass"]), options: [] },
+  ];
+  for (const action of actions) {
+    const bucket = buckets.find((entry) => entry.types.has(action.type)) ?? buckets[3];
+    bucket.options.push({ value: action.id, label: action.label || action.id });
+  }
+  return buckets.filter((entry) => entry.options.length > 0).map(({ label, options }) => ({ label, options }));
+}
+
+export function findCandidateWinRate(
+  analysis: WinRateAnalysis | null | undefined,
+  actionId: string | undefined,
+): WinRateCandidate | null {
+  if (!analysis || !actionId) return null;
+  if (analysis.queriedAction?.actionId === actionId) return analysis.queriedAction;
+  return analysis.candidates.find((cand) => cand.actionId === actionId) ?? null;
+}
+
+export function formatHoveredWinRateHint(
+  analysis: WinRateAnalysis | null | undefined,
+  entries: ReadonlyArray<{ prefix?: string; actionId?: string }>,
+): string {
+  if (!analysis) return "";
+  const parts: string[] = [];
+  for (const entry of entries) {
+    const hit = findCandidateWinRate(analysis, entry.actionId);
+    if (!hit) continue;
+    const summary = `${formatWinRatePercent(hit.winRate)} (${formatWinRateDelta(hit.delta)})`;
+    parts.push(entry.prefix ? `${entry.prefix} ${summary}` : summary);
+  }
+  return parts.length ? `AZ 评估：${parts.join(" · ")}` : "";
 }

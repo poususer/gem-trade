@@ -1,15 +1,15 @@
-// Pure JS Float32Array forward inference engine for Splendor V80 (4-player).
+// Pure JS Float32Array forward inference engine for Splendor V80 (2/3/4-player).
 // Implements the PolicyValueEvaluator contract with pre-allocated scratch buffers.
 
-import { getCachedWeights4p, loadWeights4p, loadWeights4pSync } from "./codec.js";
+import { getCachedWeights, loadWeights, loadWeightsSync } from "./codec.js";
 
-const NV = 88;
 const COLS = 7;
-const EXP_C = 264;
-const SE_C = 64;
-const FLAT_DIM = NV * COLS; // 616
 const ACTIONS = 81;
-const PLAYERS = 4;
+const V80_SPEC_BY_PLAYERS = Object.freeze({
+  2: Object.freeze({ nv: 56, se: 40 }),
+  3: Object.freeze({ nv: 71, se: 56 }),
+  4: Object.freeze({ nv: 88, se: 64 }),
+});
 
 const ACT_NONE = 0;
 const ACT_RELU = 1;
@@ -67,7 +67,7 @@ function linear7(input, inC, weight, bias, outC, output, actMode) {
   }
 }
 
-function depthwise7AndPool(input, dwW, dwScale, dwShift, output, sePool, useHs, isMaxPool) {
+function depthwise7AndPool(input, expC, dwW, dwScale, dwShift, output, sePool, useHs, isMaxPool) {
   const w00 = dwW[0], w01 = dwW[1], w02 = dwW[2], w03 = dwW[3], w04 = dwW[4], w05 = dwW[5], w06 = dwW[6];
   const w10 = dwW[7], w11 = dwW[8], w12 = dwW[9], w13 = dwW[10], w14 = dwW[11], w15 = dwW[12], w16 = dwW[13];
   const w20 = dwW[14], w21 = dwW[15], w22 = dwW[16], w23 = dwW[17], w24 = dwW[18], w25 = dwW[19], w26 = dwW[20];
@@ -76,7 +76,7 @@ function depthwise7AndPool(input, dwW, dwScale, dwShift, output, sePool, useHs, 
   const w50 = dwW[35], w51 = dwW[36], w52 = dwW[37], w53 = dwW[38], w54 = dwW[39], w55 = dwW[40], w56 = dwW[41];
   const w60 = dwW[42], w61 = dwW[43], w62 = dwW[44], w63 = dwW[45], w64 = dwW[46], w65 = dwW[47], w66 = dwW[48];
 
-  for (let c = 0; c < EXP_C; c++) {
+  for (let c = 0; c < expC; c++) {
     const base = c * 7;
     const x0 = input[base];
     const x1 = input[base + 1];
@@ -131,21 +131,21 @@ function depthwise7AndPool(input, dwW, dwScale, dwShift, output, sePool, useHs, 
   }
 }
 
-function applySeInPlace(block, sePool, seMid, dwBuf) {
+function applySeInPlace(block, expC, seC, sePool, seMid, dwBuf) {
   const { seFc1W, seFc1B, seFc2W, seFc2B } = block;
-  for (let k = 0; k < SE_C; k++) {
+  for (let k = 0; k < seC; k++) {
     let acc = seFc1B[k];
-    const row = k * EXP_C;
-    for (let c = 0; c < EXP_C; c++) {
+    const row = k * expC;
+    for (let c = 0; c < expC; c++) {
       acc += seFc1W[row + c] * sePool[c];
     }
     seMid[k] = Math.max(0, acc);
   }
 
-  for (let c = 0; c < EXP_C; c++) {
+  for (let c = 0; c < expC; c++) {
     let acc = seFc2B[c];
-    const row = c * SE_C;
-    for (let k = 0; k < SE_C; k++) {
+    const row = c * seC;
+    for (let k = 0; k < seC; k++) {
       acc += seFc2W[row + k] * seMid[k];
     }
     const scale = Math.min(1, Math.max(0, acc * (1 / 6) + 0.5));
@@ -160,8 +160,8 @@ function applySeInPlace(block, sePool, seMid, dwBuf) {
   }
 }
 
-function projectAddResidual(dwBuf, projectW, projectB, residualIn, output) {
-  for (let i = 0; i < NV; i++) {
+function projectAddResidual(dwBuf, nv, expC, projectW, projectB, residualIn, output) {
+  for (let i = 0; i < nv; i++) {
     let s0 = projectB[i];
     let s1 = s0;
     let s2 = s0;
@@ -170,8 +170,8 @@ function projectAddResidual(dwBuf, projectW, projectB, residualIn, output) {
     let s5 = s0;
     let s6 = s0;
 
-    const wBase = i * EXP_C;
-    for (let c = 0; c < EXP_C; c++) {
+    const wBase = i * expC;
+    for (let c = 0; c < expC; c++) {
       const w = projectW[wBase + c];
       const hBase = c * 7;
       s0 += w * dwBuf[hBase];
@@ -194,11 +194,13 @@ function projectAddResidual(dwBuf, projectW, projectB, residualIn, output) {
   }
 }
 
-function runInvRes(block, input, output, scratch, useHs, isMaxPool) {
+function runInvRes(block, dims, input, output, scratch, useHs, isMaxPool) {
+  const { nv, expC, seC } = dims;
   const actMode = useHs ? ACT_HARDSWISH : ACT_RELU;
-  linear7(input, NV, block.expandW, block.expandB, EXP_C, scratch.expBuf, actMode);
+  linear7(input, nv, block.expandW, block.expandB, expC, scratch.expBuf, actMode);
   depthwise7AndPool(
     scratch.expBuf,
+    expC,
     block.depthwiseW,
     block.depthwiseScale,
     block.depthwiseShift,
@@ -207,41 +209,42 @@ function runInvRes(block, input, output, scratch, useHs, isMaxPool) {
     useHs,
     isMaxPool,
   );
-  applySeInPlace(block, scratch.sePool, scratch.seMid, scratch.dwBuf);
-  projectAddResidual(scratch.dwBuf, block.projectW, block.projectB, input, output);
+  applySeInPlace(block, expC, seC, scratch.sePool, scratch.seMid, scratch.dwBuf);
+  projectAddResidual(scratch.dwBuf, nv, expC, block.projectW, block.projectB, input, output);
 }
 
-function forwardV80(weights, scratch, canonicalBoard, validMask, outPolicy, outValue) {
-  if (!canonicalBoard || canonicalBoard.length !== FLAT_DIM) {
-    throw new RangeError(`Expected canonicalBoard of length ${FLAT_DIM}, got ${canonicalBoard?.length}`);
+function forwardV80(weights, dims, scratch, canonicalBoard, validMask, outPolicy, outValue) {
+  const { nv, flatDim, players } = dims;
+  if (!canonicalBoard || canonicalBoard.length !== flatDim) {
+    throw new RangeError(`Expected canonicalBoard of length ${flatDim}, got ${canonicalBoard?.length}`);
   }
   if (!validMask || validMask.length !== ACTIONS) {
     throw new RangeError(`Expected validMask of length ${ACTIONS}, got ${validMask?.length}`);
   }
-  if (!outPolicy || outPolicy.length !== ACTIONS || !outValue || outValue.length !== PLAYERS) {
-    throw new RangeError("Output buffers must have lengths (81, 4)");
+  if (!outPolicy || outPolicy.length !== ACTIONS || !outValue || outValue.length !== players) {
+    throw new RangeError(`Output buffers must have lengths (${ACTIONS}, ${players})`);
   }
 
   const { xIn, xBuf, headBuf, piMid, piLogits, vMid } = scratch;
   if (canonicalBoard instanceof Float32Array) {
     xIn.set(canonicalBoard);
   } else {
-    for (let i = 0; i < FLAT_DIM; i++) {
+    for (let i = 0; i < flatDim; i++) {
       xIn[i] = canonicalBoard[i];
     }
   }
 
   // 1. first_layer -> trunk
-  linear7(xIn, NV, weights.firstLayerW, weights.firstLayerB, NV, headBuf, ACT_NONE);
-  runInvRes(weights.trunk, headBuf, xBuf, scratch, false, false);
+  linear7(xIn, nv, weights.firstLayerW, weights.firstLayerB, nv, headBuf, ACT_NONE);
+  runInvRes(weights.trunk, dims, headBuf, xBuf, scratch, false, false);
 
   // 2. Policy head
-  runInvRes(weights.headPiBlock, xBuf, headBuf, scratch, true, true);
+  runInvRes(weights.headPiBlock, dims, xBuf, headBuf, scratch, true, true);
   const { piFc1W, piFc1B, piFc2W, piFc2B } = weights;
   for (let i = 0; i < ACTIONS; i++) {
     let acc = piFc1B[i];
-    const row = i * FLAT_DIM;
-    for (let j = 0; j < FLAT_DIM; j++) {
+    const row = i * flatDim;
+    for (let j = 0; j < flatDim; j++) {
       acc += piFc1W[row + j] * headBuf[j];
     }
     piMid[i] = Math.max(0, acc);
@@ -288,21 +291,21 @@ function forwardV80(weights, scratch, canonicalBoard, validMask, outPolicy, outV
   }
 
   // 3. Value head
-  runInvRes(weights.headVBlock, xBuf, headBuf, scratch, true, true);
+  runInvRes(weights.headVBlock, dims, xBuf, headBuf, scratch, true, true);
   const { vFc1W, vFc1B, vFc2W, vFc2B } = weights;
-  for (let i = 0; i < PLAYERS; i++) {
+  for (let i = 0; i < players; i++) {
     let acc = vFc1B[i];
-    const row = i * FLAT_DIM;
-    for (let j = 0; j < FLAT_DIM; j++) {
+    const row = i * flatDim;
+    for (let j = 0; j < flatDim; j++) {
       acc += vFc1W[row + j] * headBuf[j];
     }
     vMid[i] = Math.max(acc, acc * 0.01);
   }
 
-  for (let i = 0; i < PLAYERS; i++) {
+  for (let i = 0; i < players; i++) {
     let acc = vFc2B[i];
-    const row = i * PLAYERS;
-    for (let j = 0; j < PLAYERS; j++) {
+    const row = i * players;
+    for (let j = 0; j < players; j++) {
       acc += vFc2W[row + j] * vMid[j];
     }
     const v = Math.tanh(acc);
@@ -318,33 +321,46 @@ function forwardV80(weights, scratch, canonicalBoard, validMask, outPolicy, outV
  * Pre-allocates all intermediate layer scratch buffers to avoid GC pressure during MCTS.
  */
 export function createV80Evaluator(weights) {
-  if (!weights || weights.meta?.nv !== NV || weights.meta?.actions !== ACTIONS || weights.meta?.players !== PLAYERS) {
+  const players = weights?.meta?.players;
+  const expected = V80_SPEC_BY_PLAYERS[players];
+  if (
+    !expected ||
+    weights.meta?.nv !== expected.nv ||
+    weights.meta?.se !== expected.se ||
+    weights.meta?.actions !== ACTIONS
+  ) {
     throw new Error("Invalid V80 weights object");
   }
 
+  const nv = expected.nv;
+  const expC = nv * 3;
+  const seC = expected.se;
+  const flatDim = nv * COLS;
+  const dims = Object.freeze({ nv, expC, seC, flatDim, players });
+
   const scratch = {
-    xIn: new Float32Array(FLAT_DIM),
-    xBuf: new Float32Array(FLAT_DIM),
-    expBuf: new Float32Array(EXP_C * COLS),
-    dwBuf: new Float32Array(EXP_C * COLS),
-    sePool: new Float32Array(EXP_C),
-    seMid: new Float32Array(SE_C),
-    headBuf: new Float32Array(FLAT_DIM),
+    xIn: new Float32Array(flatDim),
+    xBuf: new Float32Array(flatDim),
+    expBuf: new Float32Array(expC * COLS),
+    dwBuf: new Float32Array(expC * COLS),
+    sePool: new Float32Array(expC),
+    seMid: new Float32Array(seC),
+    headBuf: new Float32Array(flatDim),
     piMid: new Float32Array(ACTIONS),
     piLogits: new Float32Array(ACTIONS),
-    vMid: new Float32Array(PLAYERS),
+    vMid: new Float32Array(players),
   };
 
   /** Run forward inference into caller-supplied Float32Array buffers (zero allocations). */
   function evaluateInto(canonicalBoard, validMask, outPolicy, outValue) {
-    forwardV80(weights, scratch, canonicalBoard, validMask, outPolicy, outValue);
+    forwardV80(weights, dims, scratch, canonicalBoard, validMask, outPolicy, outValue);
   }
 
-  /** PolicyValueEvaluator contract: return fresh policy (81) and value (4) Float32Arrays. */
+  /** PolicyValueEvaluator contract: return fresh policy (81) and value (playerCount) Float32Arrays. */
   function evaluate(canonicalBoard, validMask) {
     const policy = new Float32Array(ACTIONS);
-    const value = new Float32Array(PLAYERS);
-    forwardV80(weights, scratch, canonicalBoard, validMask, policy, value);
+    const value = new Float32Array(players);
+    forwardV80(weights, dims, scratch, canonicalBoard, validMask, policy, value);
     return { policy, value };
   }
 
@@ -355,40 +371,48 @@ export function createV80Evaluator(weights) {
   };
 }
 
-let cachedEvaluator = null;
-let pendingEvaluator = null;
+const cachedEvaluatorByPlayers = new Map();
+const pendingEvaluatorByPlayers = new Map();
 
-/** Return already-initialized singleton V80 evaluator synchronously if available, else null. */
-export function getCachedV80Evaluator() {
-  if (cachedEvaluator) return cachedEvaluator;
-  const cachedWeights = getCachedWeights4p();
+/** Return already-initialized singleton V80 evaluator for `playerCount` synchronously if available, else null. */
+export function getCachedV80Evaluator(playerCount = 4) {
+  const existing = cachedEvaluatorByPlayers.get(playerCount);
+  if (existing) return existing;
+  const cachedWeights = getCachedWeights(playerCount);
   if (cachedWeights) {
-    cachedEvaluator = createV80Evaluator(cachedWeights);
-    return cachedEvaluator;
+    const evaluator = createV80Evaluator(cachedWeights);
+    cachedEvaluatorByPlayers.set(playerCount, evaluator);
+    return evaluator;
   }
   return null;
 }
 
-/** Synchronously initialize and return the singleton 4-player V80 evaluator (Node.js only). */
-export function getV80EvaluatorSync() {
-  if (cachedEvaluator) return cachedEvaluator;
-  cachedEvaluator = createV80Evaluator(loadWeights4pSync());
-  return cachedEvaluator;
+/** Synchronously initialize and return the singleton V80 evaluator for `playerCount` (Node.js only). */
+export function getV80EvaluatorSync(playerCount = 4) {
+  const existing = cachedEvaluatorByPlayers.get(playerCount);
+  if (existing) return existing;
+  const evaluator = createV80Evaluator(loadWeightsSync(playerCount));
+  cachedEvaluatorByPlayers.set(playerCount, evaluator);
+  return evaluator;
 }
 
-/** Asynchronously initialize and return the singleton 4-player V80 evaluator across Node and browsers. */
-export async function getV80Evaluator() {
-  if (cachedEvaluator) return cachedEvaluator;
-  if (!pendingEvaluator) {
-    pendingEvaluator = loadWeights4p()
+/** Asynchronously initialize and return the singleton V80 evaluator for `playerCount` across Node and browsers. */
+export async function getV80Evaluator(playerCount = 4) {
+  const existing = cachedEvaluatorByPlayers.get(playerCount);
+  if (existing) return existing;
+  let pending = pendingEvaluatorByPlayers.get(playerCount);
+  if (!pending) {
+    pending = loadWeights(playerCount)
       .then((weights) => {
-        cachedEvaluator = createV80Evaluator(weights);
-        return cachedEvaluator;
+        const evaluator = createV80Evaluator(weights);
+        cachedEvaluatorByPlayers.set(playerCount, evaluator);
+        return evaluator;
       })
       .catch((err) => {
-        pendingEvaluator = null;
+        pendingEvaluatorByPlayers.delete(playerCount);
         throw err;
       });
+    pendingEvaluatorByPlayers.set(playerCount, pending);
   }
-  return pendingEvaluator;
+  return pending;
 }

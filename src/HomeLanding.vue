@@ -112,7 +112,7 @@ function submit() {
         <p>
           <strong>SPLENDOR</strong>
           <i aria-hidden="true"></i>
-          四人策略桌游
+          2–4 人策略桌游
           <i aria-hidden="true"></i>
           真人与 AI 同桌
         </p>
@@ -196,7 +196,7 @@ function submit() {
 
         <p class="splendor-entry-footnote">
           <span aria-hidden="true">◇</span>
-          一桌四人 · 无需注册 · 开局后可补齐 AI
+          2–4 人同桌 · 无需注册 · 开局后可补齐 AI
         </p>
       </form>
 

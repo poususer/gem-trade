@@ -19,6 +19,7 @@ function setup(context) {
     assert.notEqual(events.at(-1).event, "error", events.at(-1).message);
     return latest();
   };
+  send({ type: "set_first_player_mode", mode: "seat" });
   return { send, latest, events };
 }
 
@@ -193,6 +194,14 @@ test("单机 HTML 内联全部图片和 MP3，启动脚本无需远程资源或�
   assert.ok(html.includes("cestpasphoto/alpha-zero-general"));
   assert.ok(html.includes("https://polyformproject.org/licenses/noncommercial/1.0.0/"));
   assert.ok(html.includes("Required Notice: Copyright (c) 2026 cestpasphoto"));
+  const notices = await readFile(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
+  const weightPairs = [...notices.matchAll(/(pretrained_[234]players\.pt)`\s*—\s*SHA-256:\s*`([A-F0-9]{64})`/g)];
+  assert.equal(weightPairs.length, 3);
+  for (const [, file, sha256] of weightPairs) {
+    assert.ok(html.includes(file), `单机 HTML 缺少源权重文件名 ${file}`);
+    assert.ok(html.includes(sha256), `单机 HTML 缺少源权重校验和 ${sha256}`);
+  }
+  assert.ok(Buffer.byteLength(html) <= 4.5 * 1024 * 1024);
   const styles = html.match(/<style>([\s\S]*?)<\/style>/)[1];
   for (const match of styles.matchAll(/url\(\s*["']?([^"')]+)["']?\)/g)) assert.ok(match[1].startsWith("data:"));
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -249,8 +258,8 @@ test("单机五档候场目录与老值兼容，离线 AlphaZero 参谋可执行
   const advised = await waitForLocalState(latest, (state) => state.aiThoughts[0].at(-1)?.model === "alphazero-master");
   const advice = advised.aiThoughts[0].at(-1);
   assert.equal(advice.status, "done");
-  assert.match(advice.summary, /AlphaZero · 大师.*预估胜率/);
-  assert.match(advice.thinking, /访问 .*胜率/);
+  assert.match(advice.summary, /AlphaZero · 大师.*局势评估/);
+  assert.match(advice.thinking, /访问 .*评估/);
   assert.ok(initial.game.actions.some(({ id }) => id === advice.actionId));
   const acted = send({ type: "act", seq: initial.game.seq, id: advice.actionId, adviceId: advice.id });
   assert.equal(acted.game.log[0].label, advice.actionLabel);
@@ -267,8 +276,14 @@ test("单机五档候场目录与老值兼容，离线 AlphaZero 参谋可执行
   assert.equal(final.game.done, true);
   assert.ok(final.game.winners.length > 0);
   assert.ok(final.game.players.some(({ score }) => score >= 15));
-  assert.ok(final.aiThoughts[1].filter(({ model, status, thinking }) =>
-    model === "alphazero-lite" && status === "done" && /访问 /.test(thinking)).length > 3);
+  const liteThoughts = final.aiThoughts[1];
+  assert.ok(liteThoughts.length > 3);
+  assert.ok(liteThoughts.every(({ model, status }) =>
+    model === "alphazero-lite" && status === "done"));
+  assert.ok(liteThoughts.some(({ summary }) =>
+    /AlphaZero · 轻量.*局势评估/.test(summary)));
+  assert.ok(liteThoughts.every(({ summary, thinking }) =>
+    /AlphaZero · 轻量.*局势评估/.test(summary) || (!summary && !thinking)));
   assert.ok(final.aiThoughts[2].every(({ model, status }) => model === "rule-novice" && status === "done"));
 });
 

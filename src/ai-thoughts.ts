@@ -112,6 +112,7 @@ export function mergeRoomState(prev: Room | null, incoming: Room & {
   if (next.game) {
     if (next.game.transitions) markRaw(next.game.transitions);
     if (next.game.log) markRaw(next.game.log);
+    if (next.game.goalSlots) markRaw(next.game.goalSlots);
     if (next.game.actions) markRaw(next.game.actions);
     if (next.game.market) {
       for (const row of next.game.market) {

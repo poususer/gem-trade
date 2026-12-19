@@ -54,9 +54,12 @@ if (/ollama|<script\b[^>]*\bsrc=|<link\b[^>]*href=["'](?!data:)/i.test(html))
 const notices = await readFile("THIRD_PARTY_NOTICES.md", "utf8");
 const requiredNotices = notices.match(/^Required Notice: .+$/gm) ?? [];
 const licenseUrl = notices.match(/^<(https:\/\/polyformproject\.org\/licenses\/noncommercial\/1\.0\.0)>$/m)?.[1];
+const weightPairs = [...notices.matchAll(/(pretrained_[234]players\.pt)`\s*—\s*SHA-256:\s*`([A-F0-9]{64})`/g)];
 if (!licenseUrl || !html.includes(`${licenseUrl}/`) || !requiredNotices.length ||
-    requiredNotices.some(notice => !html.includes(notice)))
-  throw Error("单机包缺少 AlphaZero 许可 URL 或 Required Notice");
+    requiredNotices.some(notice => !html.includes(notice)) ||
+    weightPairs.length !== 3 ||
+    weightPairs.some(([, file, sha256]) => !html.includes(file) || !html.includes(sha256)))
+  throw Error("单机包缺少 AlphaZero 许可 URL、Required Notice 或 2/3/4 人权重 SHA-256 声明");
 
 const target = "dist-standalone/gem-trade.html";
 await mkdir("dist-standalone", { recursive: true });

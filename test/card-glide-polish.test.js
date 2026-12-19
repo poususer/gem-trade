@@ -115,35 +115,40 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   // 顶部控制行 → 以己方为首的席位 → 贵族 → AI 参谋与托管 → 三格预留
   assert.match(tableSrc, /:is-self="entry\.seat === room\.me"/);
   assert.match(tableSrc, /class="pt-menu-bar">\s*<TableMenu[\s\S]*?TABLE_COPY\.brand\.roundLabel[\s\S]*?TABLE_COPY\.buttons\.rules[\s\S]*?TABLE_COPY\.layout\.toHorizontal/);
-  assert.match(tableSrc, /class="pt-right-rail"[^>]+>\s*<div class="pt-menu-bar">[\s\S]*?<slot name="ai-controls"[\s\S]*?<section class="dl-rivals pt-players"[\s\S]*?<section class="dl-cameos"[\s\S]*?class="dl-nobles"[\s\S]*?<section class="dl-reserves"/);
-  assert.match(tableSrc, /class="pt-left">\s*<div class="dl-brand">\s*<h1>\{\{ TABLE_COPY\.brand\.title \}\}<\/h1>\s*<small class="dl-credit">开发 · <strong>\{\{ TABLE_COPY\.brand\.developer \}\}<\/strong><\/small>\s*<\/div>/);
+  assert.match(tableSrc, /class="pt-right-rail"[^>]+>\s*<div class="pt-menu-bar">[\s\S]*?<TableMenu[\s\S]*?<template #ai-controls>[\s\S]*?<slot name="ai-controls"[\s\S]*?<\/TableMenu>[\s\S]*?<section class="dl-rivals pt-players"[\s\S]*?<section class="dl-cameos"[\s\S]*?class="dl-nobles"[\s\S]*?<section class="dl-reserves"/);
+  assert.match(tableSrc, /class="pt-left">\s*<div class="pt-brand-slot">\s*<div class="dl-brand">\s*<h1>\{\{ TABLE_COPY\.brand\.title \}\}<\/h1>\s*<small class="dl-credit">开发 · <strong>\{\{ TABLE_COPY\.brand\.developer \}\}<\/strong><\/small>\s*<\/div>\s*<\/div>/);
   assert.doesNotMatch(tableSrc, /brand\.collection|dl-collection|日光橱窗/);
-  assert.match(css, /\.pt-left \{[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\) auto;/);
-  assert.match(css, /\.pt-left > \.dl-brand \{[^}]*position:\s*static;[^}]*justify-self:\s*center;/);
-  assert.match(css, /--pt-card-h:\s*min\(\s*calc\(\(100dvh - 96px\) \/ 4\)/);
-  assert.doesNotMatch(css, /\.pt-left > \.dl-brand \{[^}]*position:\s*fixed/);
+  assert.match(css, /\.pt-left \{[^}]*grid-template-rows:\s*auto\s+minmax\(calc\(var\(--pt-card-h\)\s*\+\s*14px\),\s*1fr\);/);
+  assert.match(css, /\.pt-mid \{[^}]*align-items:\s*start;/);
+  assert.match(css, /\.pt-left > \.pt-brand-slot \{[^}]*position:\s*fixed;[^}]*inset-block-start:\s*8px;[^}]*inset-inline-start:\s*var\(--pt-brand-x\);[^}]*pointer-events:\s*none;/);
+  assert.match(css, /--pt-card-h:\s*min\(\s*calc\(\(100dvh - 88px\) \/ 4\),/s);
+  assert.doesNotMatch(css, /100dvh - 128px/);
+  assert.match(css, /--pt-left-gutter:\s*clamp\(/);
+  assert.match(css, /padding-inline-start:\s*var\(--pt-left-gutter\)/);
   assert.doesNotMatch(css, /\.pt-left \.dl-brand h1/);
   assert.doesNotMatch(sharedCss, /--dl-menu-w/);
   assert.match(sharedCss, /@media \(min-width: 761px\) \{\s*\.dl-table \.dl-head \{ padding-right: 14px; \}/);
-  assert.match(sharedCss, /\.dl-table \.dl-head \.dl-menu \{\s*flex: 0 0 calc\(var\(--dl-head-right\) - 19px\);\s*width: calc\(var\(--dl-head-right\) - 19px\);/);
+  assert.match(sharedCss, /\.dl-table \.dl-head \.dl-menu \{\s*flex: 0 0 max\(88px, calc\(var\(--dl-head-right\) - 19px\)\);\s*width: max\(88px, calc\(var\(--dl-head-right\) - 19px\)\);/);
   assert.match(sharedCss, /--dl-head-right: calc\(\(var\(--dl-head-w\) - var\(--pt-total-w\)\) \/ 2 \+ 7px\)/);
   assert.doesNotMatch(sharedCss, /\.pt-menu-bar \.dl-layout-toggle \{[^}]*position: fixed/);
   assert.match(sharedCss, /\.dl-head-btn \{[^}]*height:\s*28px;/);
   assert.match(sharedCss, /\.dl-menu-trigger \{[^}]*height:\s*28px;/);
-  assert.match(sharedCss, /\.dl-head-tools \{[^}]*transform:\s*translateY\(5px\);/);
+  assert.doesNotMatch(sharedCss, /\.dl-head-tools \{[^}]*transform:\s*translateY\(5px\)/);
   assert.match(sharedCss, /padding-right:\s*max\(6px,\s*var\(--dl-head-right\)\)/);
   assert.doesNotMatch(sharedCss, /\.dl-table \.dl-head \.dl-layout-toggle \{[^}]*top:/);
 
-  // 贵族按实际行数占高，右栏为参谋控件留出空间，同时保留底部预留区。
+  // 贵族按实际行数占高，右栏为参谋控件留出空间，同时保留底部等尺寸预留区（禁止压缩卡面）。
   assert.match(css, /\.pt-right-rail \{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/);
   assert.match(css, /\.pt-right-rail \.dl-seat \{[^}]*height:\s*clamp\(52px,\s*7\.4dvh,\s*62px\);/);
   assert.doesNotMatch(css, /\.pt-right-rail \.dl-cameos \{[^}]*flex:\s*1 1 0;/);
   assert.match(css, /\.pt-right-rail \.dl-nobles \{[^}]*grid-template-rows:\s*none;[^}]*grid-auto-rows:/);
   assert.match(css, /\.pt-right-rail \.dl-reserves \{[^}]*flex:\s*none;[^}]*align-self:\s*stretch;[^}]*margin-top:\s*auto;/);
+  assert.match(css, /\.pt-table \.pt-right-rail \.dl-stub,\s*\.pt-table \.pt-right-rail \.dl-reserve-empty \{[^}]*width:\s*var\(--pt-card-w\);\s*height:\s*var\(--pt-card-h\);/s);
+  assert.doesNotMatch(css, /width:\s*min\(100%,\s*(?:160|284)px\)/);
 
   // 底部左侧全宽拉长原版称量盘（.dl-sample），对齐上方牌阵 + 宝石池总宽
   assert.match(tableSrc, /<section class="pt-bottom"[\s\S]*<section class="dl-sample"/);
-  assert.match(css, /--pt-rail-w:\s*clamp\(340px,\s*27vw,\s*380px\)/);
+  assert.match(css, /--pt-rail-w:\s*max\(clamp\(340px,\s*27vw,\s*380px\),\s*calc\(var\(--pt-card-w\)\s*\*\s*3\s*\+\s*42px\)\)/);
   assert.match(css, /\.pt-bottom\s*\{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\);[\s\S]*width:\s*var\(--pt-stage-w\)/);
 
   // 贵族说明经共享抽屉提供紧凑说明，并保留离场期间的点击保护。
@@ -166,9 +171,9 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
     assert.doesNotMatch(face, /<strong|card\.name/);
   }
   assert.match(css, /\.dl-cost\.pt-face__cost \{\s*flex-direction: column;/);
-  assert.match(css, /\.pt-table \.pt-face \.dl-cost-chip \{\s*height: 21px;/);
-  assert.match(css, /\.pt-table \.pt-face \.dl-cost-chip img \{ width: 15px; height: 15px; \}/);
-  assert.match(css, /\.pt-table \.pt-face \.dl-cost-num \{ font-size: 13px; \}/);
+  assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-chip \{\s*height: 21px;/);
+  assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-chip img \{ width: 15px; height: 15px; \}/);
+  assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-num \{ font-size: 13px; \}/);
 
   // 手机纵向重排并禁止横向溢出
   assert.match(css, /@media \(max-width: 820px\)/);
@@ -191,7 +196,7 @@ test("横版工作台同排四席、右侧横版留牌复用市场卡面与尺�
   assert.match(dlCss, /\.dl-card\.dl-affordable:not\(\.dl-inspected-slot\)::after[\s\S]*conic-gradient[\s\S]*dl-flow/);
   assert.match(dlSrc, /const tableSeats = computed\(\(\) => player\.value \? \[\{ seat: props\.room\.me, player: player\.value \}, \.\.\.rivals\.value]/);
   assert.match(dlSrc, /class="dl-rivals"[\s\S]*?<RivalSeatTray[\s\S]*?:is-self="entry\.seat === room\.me"/);
-  assert.match(dlCss, /\.dl-rivals \{[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(dlCss, /\.dl-rivals \{[^}]*repeat\(var\(--dl-seat-count,\s*4\),\s*minmax\(0, 1fr\)\)/);
   assert.match(dlSrc, /class="dl-workbench"[\s\S]*?:style="marketCardSize"[\s\S]*?class="dl-sample"[\s\S]*?class="dl-reserves"[\s\S]*?class="dl-reserve-cards"[\s\S]*?v-for="slot in reserveSlots"[\s\S]*?class="dl-card"[\s\S]*?<DaylightCardFace/);
   assert.match(dlSrc, /ResizeObserver\([\s\S]*?slot\.getBoundingClientRect\(\)/);
   assert.match(dlCss, /\.dl-workbench \.dl-reserve-cards \{[^}]*repeat\(3, var\(--dl-market-card-w/);

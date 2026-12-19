@@ -49,6 +49,7 @@ const props = defineProps<{
   rivals: readonly { seat: number; player: MatPlayer }[];
   activeSeat: number;
   meSeat?: number;
+  startingSeat?: number;
   meScore: number;
   seatName: (seat: number) => string;
   seatStatus: (seat: number) => string;
@@ -105,6 +106,9 @@ const matTransitionName = computed(() =>
 
 const current = computed(
   () => props.rivals.find((r) => r.seat === props.activeSeat) ?? props.rivals[0],
+);
+const isFirstSeat = computed(
+  () => current.value != null && props.startingSeat === current.value.seat,
 );
 const aiSeat = computed(() => props.seat?.kind === "ai" ? props.seat : null);
 const externalProviders = computed(() =>
@@ -279,8 +283,8 @@ function boughtCardTitle(card: Card) {
             <b>{{ current.player.score }}</b>
           </div>
           <div class="pt-rival__identity">
-            <strong>{{ rivalName }}</strong>
-            <span v-if="rivalStatus">{{ rivalStatus }}</span>
+            <strong>{{ rivalName }}</strong><span v-if="isFirstSeat" class="pt-rival__first-badge">{{ TABLE_COPY.overlays.first }}</span>
+            <span v-if="rivalStatus" class="pt-rival__status">{{ rivalStatus }}</span>
           </div>
           <div class="pt-rival__flags">
             <span v-if="!isSelf" class="pt-rival__flag-me">{{ TABLE_COPY.rivalModal.selfScore(meScore) }}</span>
@@ -739,9 +743,28 @@ function boughtCardTitle(card: Card) {
 .pt-rival__score { flex: none; width: 62px; height: 62px; align-content: center; }
 .pt-rival__score small { font-size: 10px; letter-spacing: .2em; }
 .pt-rival__score b { font: 700 26px/1.2 var(--brass-num); }
-.pt-rival__identity { min-width: 0; overflow-wrap: anywhere; }
+.pt-rival__identity {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  align-items: center;
+  gap: 3px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .pt-rival__identity strong { display: block; color: #fff4d0; font-size: 22px; letter-spacing: .12em; }
-.pt-rival__identity span { color: var(--brass-soft); font-size: 12px; }
+.pt-rival__status { grid-column: 1 / -1; color: var(--brass-soft); font-size: 12px; }
+.pt-rival__first-badge {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid #d5ab5a;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #fbe8ae, #cf9d43);
+  color: #362107;
+  font: 700 10.5px/1.3 var(--brass-ui);
+  letter-spacing: 0.04em;
+  box-shadow: inset 0 1px 0 #fff9df, 0 1px 3px #0000003a;
+}
 .pt-rival__flags {
   display: flex;
   flex-wrap: wrap;

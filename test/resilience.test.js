@@ -166,7 +166,7 @@ async function connect(t, frame) {
   };
 }
 
-const create = (t) => connect(t, { type: "create", name: "房主" });
+const create = (t) => connect(t, { type: "create", name: "房主", firstPlayerMode: "seat" });
 const joinRoom = (t, room, name = "客人") => connect(t, { type: "join", code: room.code, name });
 const resume = (t, player) => connect(t, { type: "resume", code: player.code, token: player.joined.token });
 const assign = (host, seatIndex, provider = "builtin", model = "rule-bot") =>
@@ -189,7 +189,7 @@ const rescue = (frame, mode, extra = {}) => ({
 const error = (frame) => frame.event === "error";
 
 test("同屏换手刷新精简房态中的私密牌面和参谋记录，房主仍能打断与重开", async (context) => {
-  const host = await connect(context, { type: "create", name: "甲", compact: true });
+  const host = await connect(context, { type: "create", name: "甲", compact: true, firstPlayerMode: "seat" });
   const add = { type: "add_local_human", seatIndex: 1 };
   const joined = await host.command(add, frame => frame.seats?.[1].local);
   assert.deepEqual(joined.localSeats, [0, 1]);
@@ -322,7 +322,7 @@ test("候场显式区分真人、已就绪 AI 和空席，真人依空席顺序�
   assert.deepEqual(Object.keys(initial.providers).sort(), ["bailian", "builtin", "ollama"]);
   assert.equal(initial.providers.bailian.status, "error");
   assert.equal(initial.providers.bailian.available, true);
-  assert.equal((await host.command({ type: "start_game" }, error)).message, "四个席位全部入座后才能开局");
+  assert.equal((await host.command({ type: "start_game" }, error)).message, "4 个席位全部入座后才能开局");
 
   const cloud = await assign(host, 1, "bailian", "cloud-healthy");
   assert.deepEqual(cloud.seats[1], {
@@ -1354,8 +1354,8 @@ test("联机发布五档目录，兼容旧选座，三种难度分别走完实�
     (frame) => frame.aiThoughts?.[0].some((thought) => thought.status === "done"),
   );
   const advised = advice.aiThoughts[0].at(-1);
-  assert.match(advised.summary, /AlphaZero · 轻量.*预估胜率/);
-  assert.match(advised.thinking, /访问 .*胜率/);
+  assert.match(advised.summary, /AlphaZero · 轻量.*局势评估/);
+  assert.match(advised.thinking, /访问 .*评估/);
   assert.ok(started.game.actions.some(({ id }) => id === advised.actionId));
 
   const next = await host.command({
@@ -1369,8 +1369,8 @@ test("联机发布五档目录，兼容旧选座，三种难度分别走完实�
   assert.deepEqual(played.map(({ model, status }) => [model, status]), [
     ["alphazero-lite", "done"], ["rule-novice", "done"], ["alphazero-master", "done"], ["alphazero-pro", "done"],
   ]);
-  assert.match(played[2].summary, /AlphaZero · 大师.*预估胜率/);
-  assert.match(played[3].thinking, /推演.*胜率/);
+  assert.match(played[2].summary, /AlphaZero · 大师.*局势评估/);
+  assert.match(played[3].thinking, /推演.*局势评估/);
   assert.equal(round.aiFault, null);
 });
 
@@ -1425,7 +1425,7 @@ test("联机故障救援可切轻量档，盲留席的 AlphaZero 托管与参谋
   const recovered = await host.command(rescue(paused, "switch", { provider: "builtin", model: "alphazero-lite" }),
     (frame) => frame.game?.turn === 0 && frame.game.round === 2);
   assert.equal(recovered.seats[2].name, "AlphaZero · 轻量");
-  assert.match(recovered.aiThoughts[2].at(-1).summary, /预估胜率/);
+  assert.match(recovered.aiThoughts[2].at(-1).summary, /局势评估/);
   assert.equal(recovered.aiFault, null);
 
   const guestMark = guest.mark();
@@ -1439,13 +1439,13 @@ test("联机故障救援可切轻量档，盲留席的 AlphaZero 托管与参谋
     (frame) => frame.aiThoughts?.[0].at(-1)?.model === "alphazero-lite" &&
       frame.aiThoughts[0].at(-1).status === "done");
   assert.equal(advised.game.seq, recovered.game.seq);
-  assert.match(advised.aiThoughts[0].at(-1).thinking, /推演.*胜率/);
+  assert.match(advised.aiThoughts[0].at(-1).thinking, /推演.*局势评估/);
   const managed = await host.command({
     type: "away", provider: "builtin", model: "alphazero-lite",
   }, (frame) => frame.game?.turn === 1 && frame.game.round === 2);
   const observed = await guest.state((frame) => frame.game?.turn === 1 && frame.game.round === 2, guestMark);
   assert.equal(managed.seats[0].awayModel.model, "alphazero-lite");
-  assert.match(managed.aiThoughts[0].at(-1).thinking, /推演.*胜率/);
+  assert.match(managed.aiThoughts[0].at(-1).thinking, /推演.*局势评估/);
   assert.deepEqual(observed.aiThoughts[0].map(({ kind, thinking, summary }) => [kind, thinking, summary]),
     [["turn", "", ""]]);
   assert.ok(guest.since(guestMark).every((frame) => frame.event !== "ai_thought_delta" ||

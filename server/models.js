@@ -5,6 +5,13 @@ import { LOCAL_AI_MODELS, isAsyncLocalAi } from "./local-ai-catalog.js";
 import { decideLocalAi } from "./local-ai.js";
 import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
 import {
+  advanceThinkingFallback,
+  buildOpenAiBodyParams,
+  buildThinkingDirective,
+  createThinkingMode,
+  normalizeThinkingLevel,
+} from "./thinking-level.js";
+import {
   envFile,
   envIsIgnored,
   loadEnv,
@@ -106,6 +113,7 @@ function createConfigs() {
 }
 
 const configs = createConfigs();
+let thinkingLevel = normalizeThinkingLevel(env.LLM_THINKING_LEVEL ?? env.THINKING_LEVEL);
 const status = Object.fromEntries(
   Object.keys(configs).map((id) => [
     id,
@@ -208,11 +216,20 @@ export function getModelConfigView() {
     providers: externalProvidersView(),
     envIgnored: envIsIgnored(),
     strategies: STRATEGIES,
+    thinkingLevel,
   };
 }
 
 export function updateModelConfig(patch = {}) {
-  const source = patch?.providers ?? patch;
+  if (!patch || typeof patch !== "object" || Array.isArray(patch))
+    throw Error("模型配置格式无效");
+  const hasThinkingLevel = Object.hasOwn(patch, "thinkingLevel");
+  const source = Object.hasOwn(patch, "providers")
+    ? patch.providers
+    : (() => {
+        const { thinkingLevel: _ignored, ...rest } = patch;
+        return rest;
+      })();
   if (!source || typeof source !== "object" || Array.isArray(source))
     throw Error("模型配置格式无效");
   for (const [id, next] of Object.entries(source)) {
@@ -241,6 +258,7 @@ export function updateModelConfig(patch = {}) {
       setStatus(id, "unknown", "配置已更新，待检测");
     }
   }
+  if (hasThinkingLevel) thinkingLevel = normalizeThinkingLevel(patch.thinkingLevel);
   return getModelConfigView();
 }
 
@@ -253,6 +271,7 @@ export function persistModelConfig() {
     BAILIAN_BASE_URL: configs.bailian.url,
     BAILIAN_API_KEY: configs.bailian.key,
     BAILIAN_MODELS: configs.bailian.models.join(","),
+    LLM_THINKING_LEVEL: thinkingLevel,
   });
   return true;
 }
@@ -261,6 +280,7 @@ function snapshotConfigState() {
   return {
     configs: { ...configs },
     status: { ...status },
+    thinkingLevel,
   };
 }
 
@@ -269,6 +289,7 @@ function restoreConfigState(snapshot) {
     configs[id] = config;
   for (const id of Object.keys(status)) delete status[id];
   Object.assign(status, snapshot.status);
+  thinkingLevel = snapshot.thinkingLevel;
 }
 
 export function applyModelConfig(
@@ -473,7 +494,7 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
   }
   if (!Object.hasOwn(configs, profile.provider)) throw Error("未知模型供应商");
   const config = configs[profile.provider];
-  const { players, bank, market, decks, goals, turn, round, phase, log } = view(game, seat);
+  const { players, bank, market, decks, goals, startingSeat = 0, turn, round, phase, log } = view(game, seat);
   const options = profile.batchReturns === false ? actions(game) : aiActions(game);
   const model = profile.model || preferredModel(config);
   const myPlan = normalizePlan(profile.myPlan);
@@ -482,7 +503,7 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
       chips, bonus, score, bought, honors,
       reserve: reserve.map((card) => card.hidden ? card : sixColorCost(card)),
     })),
-    bank, decks, turn, round, phase,
+    bank, decks, startingSeat, turn, round, phase,
     market: market.map((row) => row.map((card) => card && sixColorCost(card))),
     goals: goals.map(sixColorCost),
     actions: options.map((action) => [action.id, action.label]),
@@ -498,22 +519,24 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
     required: ["action"],
     additionalProperties: false,
   };
+  const effectiveThinkingLevel = normalizeThinkingLevel(profile?.thinkingLevel ?? thinkingLevel);
   const messages = [
     {
       role: "system",
       content:
-        `本局有 ${players.length} 人，有玩家达到 15 声望后打完当前轮，players[turn] 是你的席位。` +
+        `本局有 ${players.length} 人，players[${startingSeat}] 为本局先手，有玩家达到 15 声望后打完当前轮（末轮至下一次回到先手前结算），players[turn] 是你的席位。` +
         "cost、玩家的 bonus、chips、bank、goals.cost 都是六元数组 [红,蓝,绿,白,紫,金]，bonus 是永久折扣，逐色实付为 max(0,cost-bonus)，第 6 位的黄金可补任意颜色的筹码缺口。" +
         "贵族按永久折扣达标自动触发领取（有领取动作时从 actions 选择），必须原样照抄 actions 中的动作 id。" +
         "若处于归还阶段，actions 中每个归还动作已包含本回合应归还的全部筹码组合，请一次选定一个完整组合，不要拆成多回合。" +
         '请全程使用简体中文进行思考分析，最后返回 JSON 对象 {"action":"动作id","plan":"30-60字下步战略计划（说明目标发展牌/贵族路线与防对手要点）"}。' +
         "myPlan 是你上一回合留给自己的战略便签，可沿用或根据最新局面修订；plan 为可选字段，但请尽量填写。" +
-        buildStrategyDirective(profile.strategy, profile.blockOpponents),
+        buildStrategyDirective(profile.strategy, profile.blockOpponents) +
+        buildThinkingDirective(effectiveThinkingLevel),
     },
     { role: "user", content: "当前局面如下，请用简体中文分析后选择最佳合法动作：" + JSON.stringify(state) },
   ];
   const local = config.kind === "ollama";
-  const request = (state) => {
+  const request = (mode) => {
     const timeout = AbortSignal.timeout(modelTimeoutMs);
     return fetch(
       local ? config.url + "/api/chat" : config.url + "/chat/completions",
@@ -526,36 +549,28 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
         },
         body: JSON.stringify(
           {
-            model, messages, stream: state.stream,
+            model, messages,
             ...(local
               ? {
-                  ...(state.thinking ? { think: true } : {}),
+                  stream: mode.stream,
+                  ...(mode.thinking ? { think: true } : {}),
                   // Ollama constrains structured output from the first token,
                   // which fights the thinking pass; parse and validate instead.
-                  ...(state.thinking ? {} : { format: schema }),
-                  ...(state.thinking ? {} : { options: { num_predict: 128 } }),
+                  ...(mode.thinking ? {} : { format: schema }),
+                  ...(mode.thinking ? {} : { options: { num_predict: 128 } }),
                 }
-              : {
-                  ...(state.thinking ? { enable_thinking: true } : {}),
-                  // Keep the action-only pass short; thinking passes get no cap.
-                  ...(state.thinking ? {} : { max_tokens: 256 }),
-                }),
+              : buildOpenAiBodyParams(mode)),
           },
         ),
       },
     );
   };
-  const mode = { stream: true, thinking: true };
+  const mode = createThinkingMode(effectiveThinkingLevel);
   let response = await request(mode);
   for (let fallback = 0; !response.ok; fallback++) {
     const error = await httpError(response);
-    if (![400, 422, 501].includes(response.status) || fallback >= 3) throw error;
-    if (mode.thinking && /think|reasoning|思考/i.test(error.message))
-      mode.thinking = false;
-    else if (mode.stream && /stream|流式/i.test(error.message)) {
-      mode.stream = false;
-      mode.thinking = false;
-    } else throw error;
+    if (fallback >= 5 || !advanceThinkingFallback(mode, response.status, error.message, { local }))
+      throw error;
     response = await request(mode);
   }
   const { content, thinking, finishReason } = await readModelOutput(response, {

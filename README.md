@@ -41,7 +41,7 @@ curl http://127.0.0.1:11435/api/tags
 
 ## 游戏
 
-每局使用原创的 75 张牌，三档分别有 30、25、20 张，各公开四张。回合从拿宝石、购买、预留中选一项。买牌先抵扣再用彩色筹码支付差额，缺少的颜色用黄金补足。牌面显示声望和永久折扣。预留上限三张，回合结束筹码上限十枚。五项公开组合先到先得，每项三分。达到 15 分后打完当轮，总分最高者胜，同分比购牌数少，再平则共享胜利。
+每局使用官方标准的 90 张发展牌（三档 40/30/20 张），各公开四张。回合从拿宝石、购买、预留中选一项。买牌先抵扣再用彩色筹码支付差额，缺少的颜色用黄金补足。牌面显示声望和永久折扣。预留上限三张，回合结束筹码上限十枚。五项公开组合先到先得，每项三分。达到 15 分后打完当轮，总分最高者胜，同分比购牌数少，再平则共享胜利。
 
 ## 开发与部署
 
@@ -53,4 +53,4 @@ curl http://127.0.0.1:11435/api/tags
 
 联机与单机均提供五档本地 AI，由易到难为规则 AI · 入门、规则 AI · 标准、AlphaZero · 轻量、AlphaZero · 专家、AlphaZero · 大师。可在候场选档，对局中可换档、参谋或托管。
 
-本项目内置的 4 人局 AlphaZero V80 预训练权重与网络结构衍生自开源项目 [cestpasphoto/alpha-zero-general](https://github.com/cestpasphoto/alpha-zero-general)（`splendor/pretrained_4players.pt`），遵循 **PolyForm Noncommercial License 1.0.0**（**仅限非商业用途**；如需商业分发或商业服务请另行联系原作者授权）；其上游 [suragnair/alpha-zero-general](https://github.com/suragnair/alpha-zero-general) 框架部分遵循 **MIT License**。完整许可条款、归属信息与源权重 SHA-256 校验值见仓库根目录 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+本项目内置的 2/3/4 人局 AlphaZero V80 预训练权重与网络结构衍生自开源项目 [cestpasphoto/alpha-zero-general](https://github.com/cestpasphoto/alpha-zero-general)（`splendor/pretrained_2players.pt`、`splendor/pretrained_3players.pt`、`splendor/pretrained_4players.pt`），遵循 **PolyForm Noncommercial License 1.0.0**（**仅限非商业用途**；如需商业分发或商业服务请另行联系原作者授权）；其上游 [suragnair/alpha-zero-general](https://github.com/suragnair/alpha-zero-general) 框架部分遵循 **MIT License**。完整许可条款、归属信息与源权重 SHA-256 校验值见仓库根目录 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
