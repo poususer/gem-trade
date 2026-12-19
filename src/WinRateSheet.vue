@@ -169,11 +169,11 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
       </ul>
     </section>
 
-    <section v-if="!game.done" class="wr-card" aria-label="指定选择局势评估">
+    <section v-if="!game.done" class="wr-card" aria-label="指定选择胜率分析">
       <div class="wr-card-head">
         <div>
           <h3>查指定选择</h3>
-          <p class="wr-meta">任选当前合法动作，查看走完该步后的局势评估与相对当前 Δ%</p>
+          <p class="wr-meta">任选当前合法动作，查看走完该步后的胜率分析与相对当前 Δ%</p>
         </div>
       </div>
 
@@ -183,7 +183,7 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
           search-placeholder="搜索合法动作（如 购买 / 红晶 / 预留）"
           empty-text="没有匹配的合法动作"
           label="选择合法动作"
-          placeholder="选择任意合法动作查看局势评估…"
+          placeholder="选择任意合法动作查看胜率分析…"
           :groups="actionGroups"
           :value="selectedQueryId"
           :disabled="!game.actions.length"
@@ -226,7 +226,7 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
       <div class="wr-card-head">
         <div>
           <h3>Top 候选选择</h3>
-          <p class="wr-meta">按 AlphaZero 根节点访问次数与局势评估排序</p>
+          <p class="wr-meta">按 AlphaZero 根节点访问次数与胜率分析排序</p>
         </div>
       </div>
 

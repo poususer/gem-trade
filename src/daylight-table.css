@@ -1225,6 +1225,22 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.dl-noble-portrait-wrap {
+  position: relative;
+  display: block;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  max-height: calc((100cqw - 44px) * 4 / 3);
+  align-self: center;
+  aspect-ratio: 3 / 4;
+}
+.dl-noble-portrait-wrap > .dl-noble-cameo {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+}
 .dl-noble-cameo {
   position: relative;
   display: block;
@@ -1256,13 +1272,17 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  justify-content: flex-start;
+  justify-content: center;
   gap: 2px;
   min-width: 0;
   min-height: 0;
   padding: 0;
 }
 .dl-noble .dl-fame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
   padding: 1px 4px;
   border-radius: 999px;
   background: #ede0ec;
@@ -1292,9 +1312,9 @@
   height: 22px;
   padding: 1px 6px 1px 3px;
   border: 1.5px solid var(--gem-ring);
-  border-radius: 999px;
-  background: radial-gradient(circle at 32% 28%, rgba(255, 253, 246, 0.98), rgba(244, 232, 206, 0.94));
-  box-shadow: 0 1px 3px rgba(24, 15, 7, 0.3), inset 0 1px 0 #fff;
+  border-radius: 4px;
+  background: linear-gradient(180deg, rgba(255, 253, 247, 0.98), rgba(242, 229, 202, 0.95));
+  box-shadow: 0 1px 2px rgba(24, 15, 7, 0.28), inset 0 1px 0 #fff, inset 0 0 0 1px rgba(180, 146, 94, 0.25);
 }
 .dl-noble .dl-cost > span[data-gem="0"] { --gem-ring: #be3f58; --gem-num: #7f1d32; }
 .dl-noble .dl-cost > span[data-gem="1"] { --gem-ring: #2f66ad; --gem-num: #1c4174; }

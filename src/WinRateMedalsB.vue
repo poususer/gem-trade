@@ -1,14 +1,10 @@
 <script setup lang="ts">
-// 方案 B · 怀表徽章：每席一枚黄铜怀表徽章，环弧即胜面，居首者戴金钻，行动者亮翡翠点。
+// 横版怀表徽章：每席一枚黄铜怀表徽章，环弧即胜面，居首者戴金钻，行动者亮翡翠点。
 import WinRateNum from "./WinRateNum.vue";
 import { signed, type HView } from "./winrate-horizon";
 
 defineProps<{ view: HView }>();
-const emit = defineEmits<{
-  "open-sheet": [];
-  "toggle-collapse": [];
-  "toggle-enabled": [];
-}>();
+const emit = defineEmits<{ "open-sheet": [] }>();
 </script>
 
 <template>
@@ -23,7 +19,7 @@ const emit = defineEmits<{
         <template v-else-if="view.degraded">快评</template>
         <template v-else>AlphaZero</template>
       </span>
-      <span class="wrb-name-t">局势评估</span>
+      <span class="wrb-name-t">胜率分析</span>
     </span>
 
     <button
@@ -60,16 +56,6 @@ const emit = defineEmits<{
 
     <span class="wrb-ctl">
       <button type="button" class="dl-head-btn is-mini is-primary" @click="emit('open-sheet')">候选分析</button>
-      <span class="wrb-ctl-row">
-        <button type="button" class="dl-head-btn is-mini" title="收起局势评估" @click="emit('toggle-collapse')">收起</button>
-        <button
-          v-if="view.standalone"
-          type="button"
-          class="dl-head-btn is-mini"
-          aria-label="关闭局势评估"
-          @click="emit('toggle-enabled')"
-        >关闭</button>
-      </span>
     </span>
   </section>
 </template>

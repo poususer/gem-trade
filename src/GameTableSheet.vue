@@ -66,7 +66,7 @@ const title = computed(() => {
     case "log": return buttons.log;
     case "rules": return rules.title;
     case "results": return results.title;
-    case "winrate": return "AlphaZero 局势评估";
+    case "winrate": return "AlphaZero 胜率分析";
     default: return "";
   }
 });

@@ -7,8 +7,6 @@ import RivalSeatTray from "./RivalSeatTray.vue";
 import TableMenu from "./TableMenu.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import WinRateBar from "./WinRateBar.vue";
-import WinRatePreviewSwitch from "./WinRatePreviewSwitch.vue";
-import { winratePreview } from "./winrate-preview";
 import GameTableSheet, { type TableSheet } from "./GameTableSheet.vue";
 import { CARD_GLIDE_EASING, glideCardBetween, prefersReducedMotion, type CardGlideHandle } from "./motion";
 import {
@@ -1067,16 +1065,7 @@ onBeforeUnmount(() => {
 });
 
 const showWinRateAccess = computed(() => props.room.allowWinRateAnalysis === true);
-const showWinRateBar = computed(() => showWinRateAccess.value && props.winrateEnabled && !props.winrateCollapsed);
-// 临时：切版演示态下，即使真实评估未开启也展示横版评估区，便于对比三套方案。
-const showWinRatePreview = computed(() => props.standalone && winratePreview.demo !== "live");
-const viewerWinRateText = computed(() => {
-  const analysis = props.winrateAnalysis;
-  const rate = analysis && analysis.viewerSeat === props.room.me
-    ? analysis.winRates?.[props.room.me]
-    : null;
-  return rate == null ? "--.-%" : formatWinRatePercent(rate);
-});
+const showWinRateBar = computed(() => showWinRateAccess.value && props.winrateEnabled);
 const hoveredWinRateHint = computed(() => {
   if (!showWinRateAccess.value || !props.winrateEnabled || !props.winrateExact || !props.winrateAnalysis ||
       !isMyTurn.value || isAway.value || game.value?.done) {
@@ -1188,7 +1177,7 @@ defineExpose({
         <small class="dl-credit">开发 · <strong>{{ TABLE_COPY.brand.developer }}</strong></small>
       </div>
       <WinRateBar
-        v-if="showWinRateBar || showWinRatePreview"
+        v-if="showWinRateBar"
         class="dl-head-winrate"
         layout="horizontal"
         :seats="tableSeats"
@@ -1199,36 +1188,12 @@ defineExpose({
         :analysis="winrateAnalysis ?? null"
         :loading="winrateLoading"
         :exact="winrateExact"
-        :collapsed="winrateCollapsed"
         :standalone="standalone"
         :enabled="winrateEnabled"
         @open-sheet="openSheet({ kind: 'winrate' })"
-        @toggle-collapse="emit('toggle-winrate-collapse')"
-        @toggle-enabled="emit('toggle-winrate')"
       />
-      <WinRatePreviewSwitch v-if="standalone" />
       <span class="dl-round">{{ TABLE_COPY.brand.roundLabel(game.round) }}</span>
       <div class="dl-head-tools">
-        <button
-          v-if="showWinRateAccess && standalone && !winrateEnabled"
-          type="button"
-          class="dl-head-btn dl-winrate-pill"
-          title="开启 AlphaZero 局势评估与候选招法分析"
-          @click="emit('toggle-winrate')"
-        >✦ 局势评估</button>
-        <template v-else-if="showWinRateAccess && winrateEnabled && winrateCollapsed">
-          <button
-            type="button"
-            class="dl-head-btn dl-winrate-pill is-active"
-            title="展开 AlphaZero 局势评估（参考）"
-            @click="emit('toggle-winrate-collapse')"
-          >✦ 评估 {{ viewerWinRateText }}</button>
-          <button
-            type="button"
-            class="dl-head-btn"
-            @click="openSheet({ kind: 'winrate' })"
-          >详析</button>
-        </template>
         <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">{{ TABLE_COPY.buttons.rules }}</button>
         <button
           type="button"
@@ -1252,12 +1217,9 @@ defineExpose({
           :is-host="isHost"
           :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
           :animation-style="animationStyle"
-          :show-winrate-toggle="showWinRateAccess && standalone"
-          :winrate-enabled="winrateEnabled"
           @log="openSheet({ kind: 'log' })"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
-          @toggle-winrate="emit('toggle-winrate')"
           @restart="emit('restartImmediate')"
           @end="emit('endGame')"
           @lobby="emit('restart')"
@@ -1403,11 +1365,13 @@ defineExpose({
                   :title="goal.name"
                   @click="openSheet({ kind: 'noble', goal })"
                 >
-                  <span class="dl-noble-cameo">
-                    <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
+                  <span class="dl-noble-portrait-wrap">
+                    <span class="dl-noble-cameo">
+                      <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
+                    </span>
+                    <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
                   </span>
                   <span class="dl-noble-side">
-                    <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
                     <span class="dl-cost">
                       <template v-for="(count, color) in goal.cost" :key="color">
                         <span v-if="count" :data-gem="color" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>

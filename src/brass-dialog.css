@@ -121,7 +121,7 @@
   text-shadow: 0 1px 0 #ffe9a8aa;
   transition: transform .08s, box-shadow .08s;
 }
-.brass-dialog button:hover:enabled { background: var(--brass-metal); filter: brightness(1.1); color: #2c1d06; }
+.brass-dialog button:not(.theme-dropdown-trigger):not(.theme-dropdown-option):hover:enabled { background: var(--brass-metal); filter: brightness(1.1); color: #2c1d06; }
 .brass-dialog button.brass-close:hover:enabled { background: var(--brass-round); }
 .brass-dialog button:active:enabled { transform: translateY(3px); box-shadow: 0 1px 3px #0007, inset 0 1px 0 #fff9; }
 .brass-dialog :is(button, input, textarea, select):focus-visible { outline: 2px solid #fff3c0; outline-offset: 3px; }

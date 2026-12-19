@@ -84,6 +84,7 @@ const ariaSummary = computed(() =>
     type="button"
     class="dl-seat"
     :class="{ 'dl-active-seat': active, 'dl-self-seat': isSelf, 'dl-first-seat': isFirst }"
+    :data-seat-tone="seat % 4"
     :data-fly-anchor="'seat:' + seat + ':collection'"
     :title="formatSeatTitle(name, statusText, isSelf, isFirst)"
     :aria-label="ariaSummary"

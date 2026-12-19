@@ -11,8 +11,8 @@ import { colors, labels, standaloneBuild, type Action, type AiFault, type Card, 
 export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 export const NOBLE_FAME_TEXT = "声望 3";
 export const NOBLE_TIP = "集齐以下已购发展牌提供的永久折扣（不消耗宝石筹码），回合结束时该贵族自动来访并赠予 3 点声望。";
-export const ALPHAZERO_ANALYSIS_LABEL = "AlphaZero 局势评估";
-export const ALPHAZERO_ASSESSMENT_REFERENCE = "局势评估（参考）";
+export const ALPHAZERO_ANALYSIS_LABEL = "AlphaZero 胜率分析";
+export const ALPHAZERO_ASSESSMENT_REFERENCE = "胜率分析（参考）";
 export const ALPHAZERO_ASSESSMENT_NOTE =
   "由神经网络与 MCTS 推演得到，仅供局势参考，不等同于校准后的统计胜率。";
 
@@ -672,9 +672,9 @@ export const WINRATE_ENABLED_STORAGE_KEY = "atelier-winrate-enabled";
 
 export function readStandaloneWinRateEnabled(): boolean {
   try {
-    return localStorage.getItem(WINRATE_ENABLED_STORAGE_KEY) === "1";
+    return localStorage.getItem(WINRATE_ENABLED_STORAGE_KEY) !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 

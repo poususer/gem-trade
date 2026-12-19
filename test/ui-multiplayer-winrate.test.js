@@ -34,7 +34,7 @@ test("2/3/4 人规则提示与胜率/涨跌/来源格式化口径正确", () => 
   assert.equal(copy.formatPlayerCountRuleHint(2), "每色 4 宝石 · 3 位贵族");
   assert.equal(copy.formatPlayerCountRuleHint(3), "每色 5 宝石 · 4 位贵族");
   assert.equal(copy.formatPlayerCountRuleHint(4), "每色 7 宝石 · 5 位贵族");
-  assert.equal(copy.ALPHAZERO_ANALYSIS_LABEL, "AlphaZero 局势评估");
+  assert.equal(copy.ALPHAZERO_ANALYSIS_LABEL, "AlphaZero 胜率分析");
   assert.match(
     copy.ALPHAZERO_ASSESSMENT_NOTE,
     /神经网络与 MCTS.*不等同于校准后的统计胜率/,
@@ -261,27 +261,15 @@ test("UI 控件一致性与隐私/零权重边界扫描", async () => {
   assert.match(byName["WinRateSheet.vue"], /ALPHAZERO_ASSESSMENT_NOTE/);
   assert.match(byName["WinRateSheet.vue"], /常规 \(200\)/);
   assert.match(byName["WinRateSheet.vue"], /深度 \(400\)/);
-  for (const name of [
-    "WinRateBar.vue",
-    "WinRateSheet.vue",
-    "LobbyView.vue",
-    "TableMenu.vue",
-    "DaylightTable.vue",
-    "GameTableSheet.vue",
-    "standalone/StandaloneApp.vue",
-  ]) {
-    assert.doesNotMatch(
-      byName[name] ?? await source(name),
-      /实时胜率|AlphaZero 胜率|胜率分析/,
-      `${name} 不应再把参考评估表述为统计胜率`,
-    );
-  }
+  assert.match(byName["WinRateBar.vue"], /WinRateMedalsB/);
+  assert.doesNotMatch(byName["WinRateBar.vue"], /收起|展开|关闭局势|关闭胜率|开启分析/);
+  assert.doesNotMatch(byName["DaylightTable.vue"], /WinRatePreviewSwitch|dl-winrate-pill/);
 
   // WinRateSheet uses ThemeDropdown and sits inside GameTableSheet's BrassDialog
   assert.match(byName["WinRateSheet.vue"], /<ThemeDropdown\b/);
   assert.match(byName["GameTableSheet.vue"], /<WinRateSheet\b/);
   assert.match(byName["GameTableSheet.vue"], /<BrassDialog\b/);
-  assert.match(byName["GameTableSheet.vue"], /AlphaZero 局势评估/);
+  assert.match(byName["GameTableSheet.vue"], /AlphaZero 胜率分析/);
 
   // Online App & views never import weights or alphazero inference code
   for (const [name, text] of Object.entries(byName)) {

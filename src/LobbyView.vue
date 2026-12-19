@@ -334,7 +334,7 @@ function commitRename(seatIndex: number) {
         </template>
       </div>
 
-      <div class="splendor-room-config" role="group" aria-label="对局人数、先手顺序与局势评估设置">
+      <div class="splendor-room-config" role="group" aria-label="对局人数、先手顺序与胜率分析设置">
         <div class="splendor-room-config-group">
           <span class="splendor-control-label">对局人数</span>
           <div class="splendor-engine-toggle splendor-player-count" role="group" aria-label="选择对局人数">
@@ -379,10 +379,10 @@ function commitRename(seatIndex: number) {
             :aria-pressed="winrateActive"
             :disabled="!canEdit"
             :title="standalone
-              ? '开启后牌桌内实时展示 AlphaZero 局势评估与候选招法分析（局内也可随时开关）'
+              ? '开启后牌桌内实时展示 AlphaZero 胜率分析与候选招法分析'
               : isHost
-                ? '房主候场开关：开启后全员局内可使用 AlphaZero 局势评估，开局后锁定'
-                : '由房主在候场控制是否允许局势评估'"
+                ? '房主候场开关：开启后全员局内可使用 AlphaZero 胜率分析，开局后锁定'
+                : '由房主在候场控制是否允许胜率分析'"
             @click="toggleWinrateAnalysis"
           >
             ✦ {{ ALPHAZERO_ANALYSIS_LABEL }} · {{ winrateActive ? (standalone || isHost ? "已开启" : "房主已开启") : "已关闭" }}

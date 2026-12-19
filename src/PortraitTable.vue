@@ -1443,12 +1443,9 @@ defineExpose({
           :is-host="isHost"
           :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
           :animation-style="animationStyle"
-          :show-winrate-toggle="showWinRateAccess && standalone"
-          :winrate-enabled="winrateEnabled"
           @log="openSheet({ kind: 'log' })"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
-          @toggle-winrate="emit('toggle-winrate')"
           @restart="emit('restartImmediate')"
           @end="emit('endGame')"
           @lobby="emit('restart')"
@@ -1473,7 +1470,7 @@ defineExpose({
         :execute-advice="executeAdvice"
       />
       <WinRateBar
-        v-if="showWinRateAccess && (standalone || winrateEnabled)"
+        v-if="showWinRateAccess && winrateEnabled"
         layout="portrait"
         :seats="tableSeats"
         :me="room.me"
@@ -1483,12 +1480,9 @@ defineExpose({
         :analysis="winrateAnalysis ?? null"
         :loading="winrateLoading"
         :exact="winrateExact"
-        :collapsed="winrateCollapsed"
         :standalone="standalone"
         :enabled="winrateEnabled"
         @open-sheet="openSheet({ kind: 'winrate' })"
-        @toggle-collapse="emit('toggle-winrate-collapse')"
-        @toggle-enabled="emit('toggle-winrate')"
       />
       <section class="dl-rivals pt-players" :data-seat-count="tableSeats.length" :aria-label="TABLE_COPY.sections.seats">
         <RivalSeatTray
@@ -1524,11 +1518,13 @@ defineExpose({
               :title="goal.name"
               @click="openSheet({ kind: 'noble', goal })"
             >
-              <span class="dl-noble-cameo">
-                <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
+              <span class="dl-noble-portrait-wrap">
+                <span class="dl-noble-cameo">
+                  <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
+                </span>
+                <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
               </span>
               <span class="dl-noble-side">
-                <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
                 <span class="dl-cost">
                   <template v-for="(count, color) in goal.cost" :key="color">
                     <span v-if="count" :data-gem="color" :title="colors[color]"><img :src="gemImages[color]" :alt="colors[color]" /><b>{{ count }}</b></span>
