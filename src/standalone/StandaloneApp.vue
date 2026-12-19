@@ -54,36 +54,63 @@ function receive(event: LocalRoomEvent) {
   const next = mergeRoomState(previous ?? null, event);
   const game = next.game;
   const before = previous?.game;
+  let deferTurn = false;
+  let flushDeferredTurn: (() => void) | null = null;
   if (!game || !before || before.gameId !== game.gameId || game.endedEarly) {
     notices.clear();
     clearStage();
   } else {
     const fresh = (game.transitions ?? []).filter(move => move.gameId === game.gameId && move.seq > before.seq);
     if (fresh.length) {
+      deferTurn = true;
       const snapshotRects = captureAnchorSnapshot(document, fresh);
       const table = activeTable.value;
       table?.stageTransitions(fresh);
       const local = table?.captureTransitionSources(fresh);
       void nextTick(() => {
         if (table !== activeTable.value || game.gameId !== room.value?.game?.gameId) return;
-        tableStage.value?.play(local?.events ?? fresh, {
+        const stage = tableStage.value;
+        if (!stage) {
+          flushDeferredTurn?.();
+          return;
+        }
+        stage.play(local?.events ?? fresh, {
           snapshotRects,
           sourceOverrides: local?.sourceOverrides,
           onEventStart: (move, context) => table?.beginTransitionEvent(move, context),
-          onClear: () => table?.clearStagedTransitions(),
+          onClear: () => {
+            table?.clearStagedTransitions();
+            flushDeferredTurn?.();
+          },
         });
       });
     }
   }
   configureSeats(next.me, next.seats.length);
-  for (const notice of noticesForRoom(previous ?? null, next, false)) notices.push(notice);
+  const incomingNotices = noticesForRoom(previous ?? null, next, false);
+  const deferredTurns = deferTurn ? incomingNotices.filter(notice => notice.kind === "turn") : [];
+  for (const notice of incomingNotices) {
+    if (!deferTurn || notice.kind !== "turn") notices.push(notice);
+  }
+  const playTurnMineCue = Boolean(game && !game.done && game.turn === next.me && before?.gameId === game.gameId && before?.turn !== next.me);
+  if (deferTurn && (deferredTurns.length || playTurnMineCue)) {
+    let flushed = false;
+    flushDeferredTurn = () => {
+      if (flushed) return;
+      flushed = true;
+      const cur = room.value?.game;
+      if (!cur || cur.gameId !== game?.gameId || cur.seq !== game.seq || cur.done) return;
+      for (const notice of deferredTurns) notices.push(notice);
+      if (playTurnMineCue) playCue("turn-mine");
+    };
+  }
   room.value = next;
   if (!game) return;
   if (before?.gameId !== game.gameId) {
     void nextTick(() => tableStage.value?.syncState(game.gameId, game.seq));
   } else if (game.done && !before?.done) {
     playCue(game.winners.includes(next.me) ? "victory-fanfare" : "game-end");
-  } else if (!game.done && game.turn === next.me && game.turn !== before?.turn) {
+  } else if (playTurnMineCue && !deferTurn) {
     playCue("turn-mine");
   }
 }
@@ -245,7 +272,7 @@ function fly(input: Flight | Flight[]) {
       </template>
       <template #ai-controls="{ inspect, executeAdvice }">
         <AiTableControls v-model="engine" v-model:strategy="strategy" v-model:block-opponents="blockOpponents"
-          :layout="portrait ? 'rail' : 'menu'" :room="room" standalone online :pending="false" :requesting-advice="false"
+          layout="menu" :room="room" standalone online :pending="false" :requesting-advice="false"
           @send="control" @inspect="inspect" @execute="executeAdvice" />
       </template>
     </component>

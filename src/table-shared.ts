@@ -77,6 +77,12 @@ export function cloneCardNodeForGlide(source: HTMLElement): HTMLElement {
   clone.removeAttribute("aria-pressed");
   clone.removeAttribute("style");
   clone.querySelector(".dl-slot-label")?.remove();
+  if (clone.classList.contains("dl-blind-peek")) {
+    const face = clone.querySelector(".dl-blind-flip-back > *");
+    const flip = clone.querySelector(".dl-blind-flip");
+    if (face && flip) flip.replaceWith(face);
+    clone.classList.remove("dl-blind-peek");
+  }
   return clone;
 }
 

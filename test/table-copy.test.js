@@ -124,9 +124,14 @@ test("横竖版共用菜单、房主二次确认及对手详情，并移除可�
   const [horizontal, portrait, menu, css, sheet] = await Promise.all(
     ["DaylightTable.vue", "PortraitTable.vue", "TableMenu.vue", "style.css", "GameTableSheet.vue"].map(fromSource),
   );
-  const menuBinding = (source) => source.match(/<TableMenu\b([\s\S]*?)\s*\/?>/)?.[1].replace(/\r?\n\s+/g, "\n");
+  const menuBinding = (source) => source
+    .match(/<TableMenu\b([\s\S]*?)\s*\/?>/)?.[1]
+    .replace(/\r?\n\s+/g, "\n")
+    .replace(/\n(?::show-winrate-style-toggle|:winrate-style|@set-winrate-style)="[^"]*"/g, "");
   assert.ok(menuBinding(horizontal));
   assert.equal(menuBinding(horizontal), menuBinding(portrait));
+  assert.match(horizontal, /:show-winrate-style-toggle="showWinRateBar"/);
+  assert.doesNotMatch(portrait, /show-winrate-style-toggle/);
   for (const table of [horizontal, portrait]) {
     assert.match(table, /<GameTableSheet\s/);
     assert.doesNotMatch(table, /青边可购买|affordableLegend|dl-affordable-legend/);

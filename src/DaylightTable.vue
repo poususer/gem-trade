@@ -30,8 +30,12 @@ import { StagedMarketTracker } from "./anim/queue";
 import type { AnchorBox, PlaybackContext, TransitionEvent } from "./anim/types";
 import {
   GRADES,
+  NOBLE_FAME_BADGE,
   NOBLE_FAME_TEXT,
   TABLE_COPY,
+  readHorizontalWinRateStyle,
+  writeHorizontalWinRateStyle,
+  type HorizontalWinRateStyle,
   type TableNotice,
   formatBankStoneAria,
   formatBankStoneLabel,
@@ -1066,6 +1070,11 @@ onBeforeUnmount(() => {
 
 const showWinRateAccess = computed(() => props.room.allowWinRateAnalysis === true);
 const showWinRateBar = computed(() => showWinRateAccess.value && props.winrateEnabled);
+const winrateStyle = ref<HorizontalWinRateStyle>(readHorizontalWinRateStyle());
+function setWinRateStyle(style: HorizontalWinRateStyle) {
+  winrateStyle.value = style;
+  writeHorizontalWinRateStyle(style);
+}
 const hoveredWinRateHint = computed(() => {
   if (!showWinRateAccess.value || !props.winrateEnabled || !props.winrateExact || !props.winrateAnalysis ||
       !isMyTurn.value || isAway.value || game.value?.done) {
@@ -1180,6 +1189,7 @@ defineExpose({
         v-if="showWinRateBar"
         class="dl-head-winrate"
         layout="horizontal"
+        :winrate-style="winrateStyle"
         :seats="tableSeats"
         :me="room.me"
         :turn="game.turn"
@@ -1217,9 +1227,12 @@ defineExpose({
           :is-host="isHost"
           :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
           :animation-style="animationStyle"
+          :show-winrate-style-toggle="showWinRateBar"
+          :winrate-style="winrateStyle"
           @log="openSheet({ kind: 'log' })"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
+          @set-winrate-style="setWinRateStyle"
           @restart="emit('restartImmediate')"
           @end="emit('endGame')"
           @lobby="emit('restart')"
@@ -1369,7 +1382,7 @@ defineExpose({
                     <span class="dl-noble-cameo">
                       <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
                     </span>
-                    <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
+                    <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_BADGE }}</span>
                   </span>
                   <span class="dl-noble-side">
                     <span class="dl-cost">

@@ -123,8 +123,6 @@
   flex: none;
   align-items: center;
   gap: 5px;
-  /* 与竖版右栏顶部工具栏的 16px 基线对齐。 */
-  transform: translateY(5px);
 }
 :is(.dl-table, .pt-table) .dl-head-btn {
   height: 28px;
@@ -149,12 +147,10 @@
 }
 @media (min-width: 761px) {
   .dl-table .dl-head { padding-right: 14px; }
-  .dl-table .dl-head-winrate { transform: translateY(4px); }
   .dl-table .dl-head > .dl-round {
     display: flex;
     align-items: center;
     height: 28px;
-    transform: translateY(5px);
   }
   .dl-table .dl-head .dl-menu {
     flex: 0 0 calc(var(--dl-head-right) - 19px);
@@ -289,7 +285,7 @@
   background: #f7e3b0;
   color: #5b3b14;
 }
-.ai-table-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.ai-table-actions { display: grid; grid-template-columns: minmax(0, 62fr) minmax(0, 38fr); gap: 4px; }
 :is(.dl-table, .pt-table) .ai-table-controls button { min-height: 25px; padding: 3px 6px; font-size: 11px; }
 :is(.dl-table, .pt-table) .ai-table-controls .theme-dropdown-trigger { width: 100%; }
 .ai-advice {
@@ -1280,15 +1276,19 @@
 }
 .dl-noble .dl-fame {
   position: absolute;
-  top: 0;
-  left: 0;
+  top: auto;
+  bottom: -2px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 2;
-  padding: 1px 4px;
+  padding: 1px 6px;
+  border: 1px solid #d7b16a;
   border-radius: 999px;
-  background: #ede0ec;
-  color: #653c68;
-  box-shadow: inset 0 0 0 1px #c7a6c4, 0 1px 2px #3a261233;
-  font: 700 9px/1.1 Georgia, var(--dl-serif);
+  background: linear-gradient(180deg, #6e3d75, #47224d);
+  color: #fff3cf;
+  box-shadow: 0 1px 3px #23110966, inset 0 1px 0 #ffffff44;
+  font: 800 9.5px/1.15 Georgia, var(--dl-serif);
+  letter-spacing: 0.02em;
   white-space: nowrap;
   pointer-events: none;
 }
@@ -1296,13 +1296,14 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 3px;
   min-height: 0;
   font-size: 0;
 }
 .dl-noble .dl-cost > span {
-  --gem-ring: #b4925e;
-  --gem-num: #2d2318;
+  --card-top: #b4925e;
+  --card-bot: #7d6138;
+  --card-rim: #f3dfb8;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -1310,27 +1311,31 @@
   gap: 3px;
   min-width: 38px;
   height: 22px;
-  padding: 1px 6px 1px 3px;
-  border: 1.5px solid var(--gem-ring);
-  border-radius: 4px;
-  background: linear-gradient(180deg, rgba(255, 253, 247, 0.98), rgba(242, 229, 202, 0.95));
-  box-shadow: 0 1px 2px rgba(24, 15, 7, 0.28), inset 0 1px 0 #fff, inset 0 0 0 1px rgba(180, 146, 94, 0.25);
+  padding: 1px 6px 1px 4px;
+  border: 1px solid var(--card-rim);
+  border-radius: 3px;
+  background: linear-gradient(155deg, var(--card-top), var(--card-bot));
+  box-shadow:
+    2px 2px 0 rgba(36, 22, 10, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 0 0 1px rgba(255, 245, 214, 0.24);
 }
-.dl-noble .dl-cost > span[data-gem="0"] { --gem-ring: #be3f58; --gem-num: #7f1d32; }
-.dl-noble .dl-cost > span[data-gem="1"] { --gem-ring: #2f66ad; --gem-num: #1c4174; }
-.dl-noble .dl-cost > span[data-gem="2"] { --gem-ring: #227e62; --gem-num: #145340; }
-.dl-noble .dl-cost > span[data-gem="3"] { --gem-ring: #6d85a6; --gem-num: #364a63; }
-.dl-noble .dl-cost > span[data-gem="4"] { --gem-ring: #834da3; --gem-num: #532a6d; }
+.dl-noble .dl-cost > span[data-gem="0"] { --card-top: #c93b55; --card-bot: #8b1c32; --card-rim: #f6b7c2; }
+.dl-noble .dl-cost > span[data-gem="1"] { --card-top: #3c79c7; --card-bot: #1c447c; --card-rim: #b7d3f6; }
+.dl-noble .dl-cost > span[data-gem="2"] { --card-top: #2d9a77; --card-bot: #155c46; --card-rim: #a9e5cf; }
+.dl-noble .dl-cost > span[data-gem="3"] { --card-top: #748dae; --card-bot: #455c7a; --card-rim: #d7e3f0; }
+.dl-noble .dl-cost > span[data-gem="4"] { --card-top: #985ec0; --card-bot: #5c2e7c; --card-rim: #dfbdef; }
 .dl-noble .dl-cost img {
   width: 16px;
   height: 16px;
   flex: none;
   object-fit: contain;
-  filter: drop-shadow(0 1px 1px rgba(28, 18, 8, 0.25));
+  filter: drop-shadow(0 1px 1px rgba(18, 10, 4, 0.55));
 }
 .dl-noble .dl-cost b {
   position: static;
-  color: var(--gem-num);
+  color: #fffaf0;
+  text-shadow: 0 1px 2px rgba(15, 8, 2, 0.65);
   font: 800 14px/1 Georgia, serif;
   text-align: center;
 }

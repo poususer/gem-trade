@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import WinRateMedalsB from "./WinRateMedalsB.vue";
+import WinRateRailA from "./WinRateRailA.vue";
 import {
   ALPHAZERO_ANALYSIS_LABEL,
   formatWinRatePercent,
+  type HorizontalWinRateStyle,
 } from "./table-copy";
 import type { Player, WinRateAnalysis } from "./types";
 import { makeHorizontalView, type HEntry } from "./winrate-horizon";
@@ -21,12 +23,14 @@ const props = withDefaults(defineProps<{
   standalone?: boolean;
   enabled?: boolean;
   layout?: "horizontal" | "portrait";
+  winrateStyle?: HorizontalWinRateStyle;
 }>(), {
   loading: false,
   exact: false,
   standalone: false,
   enabled: true,
   layout: "horizontal",
+  winrateStyle: "rail",
 });
 
 const emit = defineEmits<{ "open-sheet": [] }>();
@@ -97,7 +101,8 @@ const summaryAria = computed(() => {
 </script>
 
 <template>
-  <WinRateMedalsB
+  <component
+    :is="winrateStyle === 'medals' ? WinRateMedalsB : WinRateRailA"
     v-if="isHorizontal"
     :view="horizontalView"
     @open-sheet="emit('open-sheet')"

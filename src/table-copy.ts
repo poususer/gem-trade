@@ -10,6 +10,7 @@ import { colors, labels, standaloneBuild, type Action, type AiFault, type Card, 
 
 export const GRADES = ["Ⅰ", "Ⅱ", "Ⅲ"] as const;
 export const NOBLE_FAME_TEXT = "声望 3";
+export const NOBLE_FAME_BADGE = "★3";
 export const NOBLE_TIP = "集齐以下已购发展牌提供的永久折扣（不消耗宝石筹码），回合结束时该贵族自动来访并赠予 3 点声望。";
 export const ALPHAZERO_ANALYSIS_LABEL = "AlphaZero 胜率分析";
 export const ALPHAZERO_ASSESSMENT_REFERENCE = "胜率分析（参考）";
@@ -669,6 +670,29 @@ export function formatPlayerCountRuleHint(playerCount: number): string {
 }
 
 export const WINRATE_ENABLED_STORAGE_KEY = "atelier-winrate-enabled";
+
+export type HorizontalWinRateStyle = "rail" | "medals";
+export const HORIZONTAL_WINRATE_STYLES: readonly { id: HorizontalWinRateStyle; label: string }[] = [
+  { id: "rail", label: "进度条" },
+  { id: "medals", label: "怀表徽章" },
+];
+export const HORIZONTAL_WINRATE_STYLE_STORAGE_KEY = "atelier-winrate-horizontal-style";
+
+export function readHorizontalWinRateStyle(): HorizontalWinRateStyle {
+  try {
+    return localStorage.getItem(HORIZONTAL_WINRATE_STYLE_STORAGE_KEY) === "medals" ? "medals" : "rail";
+  } catch {
+    return "rail";
+  }
+}
+
+export function writeHorizontalWinRateStyle(style: HorizontalWinRateStyle): void {
+  try {
+    localStorage.setItem(HORIZONTAL_WINRATE_STYLE_STORAGE_KEY, style);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function readStandaloneWinRateEnabled(): boolean {
   try {

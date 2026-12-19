@@ -284,8 +284,27 @@ function connect(frame: Record<string, unknown>) {
         tableStage.value?.clear();
       }
       if (g.value && g.value.gameId !== nextGame?.gameId) notices.clear();
-      for (const notice of noticesForRoom(room.value, nextRoom, firstState && frame.type === "resume")) {
-        notices.push(notice);
+      const incomingNotices = noticesForRoom(room.value, nextRoom, firstState && frame.type === "resume");
+      const deferredTurns = playback ? incomingNotices.filter((notice) => notice.kind === "turn") : [];
+      for (const notice of incomingNotices) {
+        if (!playback || notice.kind !== "turn") notices.push(notice);
+      }
+      if (playback && deferredTurns.length && nextGame) {
+        let flushed = false;
+        const origOnClear = playback.options.onClear;
+        const targetSeq = nextGame.seq;
+        const targetId = nextGame.gameId;
+        const flushTurns = () => {
+          if (flushed) return;
+          flushed = true;
+          const cur = room.value?.game;
+          if (!cur || cur.gameId !== targetId || cur.seq !== targetSeq || cur.done) return;
+          for (const notice of deferredTurns) notices.push(notice);
+        };
+        playback.options.onClear = () => {
+          origOnClear?.();
+          flushTurns();
+        };
       }
       firstState = false;
       room.value = nextRoom;
@@ -303,7 +322,7 @@ function connect(frame: Record<string, unknown>) {
         const targetGameId = queued.events[0]?.gameId ?? null;
         void nextTick(() => {
           if (!tableStage.value || (targetGameId && animationGameId !== targetGameId)) {
-            activeTable.value?.clearStagedTransitions();
+            queued.options.onClear?.();
             return;
           }
           tableStage.value.play(
@@ -893,7 +912,7 @@ function flyClear(flights: {
       <template #ai-controls="{ inspect, executeAdvice }">
         <AiTableControls v-model="tableEngine" v-model:strategy="tableStrategy"
           v-model:block-opponents="tableBlockOpponents"
-          layout="rail" :room="room" :online="online"
+          layout="menu" :room="room" :online="online"
           :pending="pending" :requesting-advice="requestingAdvice"
           @send="sendAiControl" @inspect="inspect" @execute="executeAdvice" />
       </template>

@@ -30,6 +30,7 @@ import { StagedMarketTracker } from "./anim/queue";
 import type { AnchorBox, PlaybackContext, TransitionEvent } from "./anim/types";
 import {
   GRADES,
+  NOBLE_FAME_BADGE,
   NOBLE_FAME_TEXT,
   TABLE_COPY,
   type TableNotice,
@@ -1449,7 +1450,14 @@ defineExpose({
           @restart="emit('restartImmediate')"
           @end="emit('endGame')"
           @lobby="emit('restart')"
-        />
+        >
+          <template #ai-controls>
+            <slot name="ai-controls"
+              :inspect="() => openSheet({ kind: 'compare', seat: room.me })"
+              :execute-advice="executeAdvice"
+            />
+          </template>
+        </TableMenu>
         <span class="dl-round">{{ TABLE_COPY.brand.roundLabel(game.round) }}</span>
         <button type="button" class="dl-head-btn" @click="openSheet({ kind: 'rules' })">{{ TABLE_COPY.buttons.rules }}</button>
         <button
@@ -1465,10 +1473,6 @@ defineExpose({
           @click="emit('toggle-layout')"
         >{{ TABLE_COPY.layout.toHorizontal }}</button>
       </div>
-      <slot name="ai-controls"
-        :inspect="() => openSheet({ kind: 'compare', seat: room.me })"
-        :execute-advice="executeAdvice"
-      />
       <WinRateBar
         v-if="showWinRateAccess && winrateEnabled"
         layout="portrait"
@@ -1522,7 +1526,7 @@ defineExpose({
                 <span class="dl-noble-cameo">
                   <img class="dl-portrait" :src="nobleArtUrl(goal.id)" alt="" />
                 </span>
-                <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_TEXT }}</span>
+                <span class="dl-fame" aria-hidden="true">{{ NOBLE_FAME_BADGE }}</span>
               </span>
               <span class="dl-noble-side">
                 <span class="dl-cost">
