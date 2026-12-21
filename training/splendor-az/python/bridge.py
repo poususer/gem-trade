@@ -89,7 +89,7 @@ class SelfPlayConfig(Structure):
         full_prob: float = 0.25,
         max_considered: int = 16,
         c_visit: float = 50.0,
-        c_scale: float = 1.0,
+        c_scale: float = 0.1,
         gumbel_scale: float = 1.0,
         temp_threshold_ply: int = 24,
         high_temp: float = 1.0,
@@ -208,7 +208,7 @@ class ArenaConfig(Structure):
         model_sims: int = 128,
         max_considered: int = 16,
         c_visit: float = 50.0,
-        c_scale: float = 1.0,
+        c_scale: float = 0.1,
         gumbel_scale: float = 0.0,
         seed: int = 12345,
     ) -> None:

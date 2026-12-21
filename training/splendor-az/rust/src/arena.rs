@@ -38,7 +38,7 @@ impl Default for ArenaConfig {
             model_sims: 128,
             max_considered: 16,
             c_visit: 50.0,
-            c_scale: 1.0,
+            c_scale: 0.1,
             gumbel_scale: 0.0,
             seed: 12345,
         }
@@ -485,7 +485,7 @@ pub fn run_pure_bot_arena(
         model_sims: 1,
         max_considered: 2,
         c_visit: 50.0,
-        c_scale: 1.0,
+        c_scale: 0.1,
         gumbel_scale: 0.0,
         seed,
     };
@@ -517,7 +517,7 @@ mod tests {
             model_sims: 2,
             max_considered: 2,
             c_visit: 50.0,
-            c_scale: 1.0,
+            c_scale: 0.1,
             gumbel_scale: 0.0,
             seed: 123,
         };

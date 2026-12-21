@@ -95,7 +95,7 @@ def detect_hardware_profile(requested: str = "auto") -> HardwareProfile:
             full_sims=192,
             fast_sims=32,
             eval_parallel=64,
-            lr=8e-4,
+            lr=6e-4,
         )
     if req == "l4" or (req == "auto" and ("L4" in name_upper or "4090" in name_upper or vram_gb >= 20.0)):
         return HardwareProfile(
@@ -109,7 +109,7 @@ def detect_hardware_profile(requested: str = "auto") -> HardwareProfile:
             full_sims=192,
             fast_sims=32,
             eval_parallel=64,
-            lr=6e-4,
+            lr=5e-4,
         )
     return HardwareProfile(
         name="t4",
@@ -122,8 +122,26 @@ def detect_hardware_profile(requested: str = "auto") -> HardwareProfile:
         full_sims=128,
         fast_sims=32,
         eval_parallel=48,
-        lr=5e-4,
+        lr=3.5e-4,
     )
+
+
+def compute_scheduled_lr(
+    base_lr: float,
+    total_games: int,
+    target_games: int,
+    warmup_games: int = 3000,
+    min_lr_ratio: float = 0.1,
+) -> float:
+    """Linear warmup followed by cosine decay, recomputed safely across GPU switches."""
+    base = max(float(base_lr), 1e-6)
+    if warmup_games > 0 and total_games < warmup_games:
+        frac = max(0.2, float(total_games) / float(warmup_games))
+        return base * frac
+    denom = max(int(target_games) - max(int(warmup_games), 0), 1)
+    progress = min(max(float(total_games - warmup_games) / float(denom), 0.0), 1.0)
+    cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
+    return base * (min_lr_ratio + (1.0 - min_lr_ratio) * cosine)
 
 
 class ReplayBuffer:
@@ -763,7 +781,10 @@ def compute_az_losses(
     player_mask = (tm[:, 18:22] > 0.5).float()
     log_probs_val = F.log_softmax(val_logits, dim=-1)
     safe_wd = target_wd * player_mask
-    loss_val = -(safe_wd * log_probs_val).sum(dim=-1).mean()
+    active_cnt = player_mask.sum(dim=-1, keepdim=True).clamp(min=1.0)
+    label_smooth = 0.03
+    smooth_wd = (1.0 - label_smooth) * safe_wd + label_smooth * (player_mask / active_cnt)
+    loss_val = -(smooth_wd * log_probs_val).sum(dim=-1).mean()
 
     sd_err = F.smooth_l1_loss(sd_pred / 15.0, target_sd / 15.0, reduction="none")
     loss_sd = (sd_err * player_mask).sum() / player_mask.sum().clamp(min=1.0)
@@ -1015,7 +1036,7 @@ def run_training(args: argparse.Namespace) -> None:
             full_prob=0.25,
             max_considered=16,
             c_visit=50.0,
-            c_scale=1.0,
+            c_scale=0.1,
             gumbel_scale=1.0,
             temp_threshold_ply=24,
             high_temp=1.0,
@@ -1026,19 +1047,17 @@ def run_training(args: argparse.Namespace) -> None:
             seed=args.seed + iteration * 9973,
         )
 
-        # Sample PFSP historical opponent if pool is non-empty
+        # Sample PFSP historical opponent if pool is non-empty (always T=1.0 during search)
         opp_entry = pfsp_pool.sample_opponent(rng)
         opp_eval_fn = None
         if opp_entry is not None:
             opp_ckpt = torch.load(opp_entry["path"], map_location=hw.device, weights_only=False)
             opp_model.load_state_dict(opp_ckpt["model_state_dict"])
             opp_model.eval()
-            opp_eval_fn = make_eval_fn(
-                opp_model, hw.device, hw.amp_dtype, float(opp_ckpt.get("temperature", 1.0))
-            )
+            opp_eval_fn = make_eval_fn(opp_model, hw.device, hw.amp_dtype, 1.0)
 
         model.eval()
-        learner_eval_fn = make_eval_fn(model, hw.device, hw.amp_dtype, temperature)
+        learner_eval_fn = make_eval_fn(model, hw.device, hw.amp_dtype, 1.0)
 
         sp_stats = collect_selfplay_games(
             bridge=bridge,
@@ -1052,9 +1071,19 @@ def run_training(args: argparse.Namespace) -> None:
         )
         total_games += int(sp_stats["games"])
 
-        # Train gradient steps (roughly 1 step per ~4 new samples or configured minimum)
+        # Update learning rate with warmup + cosine schedule (safe across A100/L4/T4 switches)
+        cur_lr = compute_scheduled_lr(
+            base_lr=lr,
+            total_games=total_games,
+            target_games=args.total_games,
+            warmup_games=min(3000, max(args.games_per_iter * 3, 1)),
+        )
+        for pg in optimizer.param_groups:
+            pg["lr"] = cur_lr
+
+        # Train gradient steps (~1.5x replay ratio over fresh samples to prevent overfitting)
         n_steps = args.steps_per_iter or max(
-            min(int(sp_stats["samples"] // max(batch_size // 2, 1)), 400), 16
+            min(int(sp_stats["samples"] * 1.5 // max(batch_size, 1)), 400), 32
         )
         loss_stats = train_steps(
             model=model,
@@ -1074,7 +1103,7 @@ def run_training(args: argparse.Namespace) -> None:
         # Update PFSP win-rate estimate quickly via mini-arena against sampled opponent
         if opp_entry is not None and not args.smoke_test and iteration % 2 == 0:
             model.eval()
-            learner_eval_fn = make_eval_fn(model, hw.device, hw.amp_dtype, temperature)
+            learner_eval_fn = make_eval_fn(model, hw.device, hw.amp_dtype, 1.0)
             pfsp_spec = ExaminerSpec(
                 name="pfsp_probe",
                 label_zh="PFSP 历史抽检",
@@ -1112,9 +1141,7 @@ def run_training(args: argparse.Namespace) -> None:
                 b_ckpt = torch.load(best_path, map_location=hw.device, weights_only=False)
                 opp_model.load_state_dict(b_ckpt["model_state_dict"])
                 opp_model.eval()
-                best_eval_fn = make_eval_fn(
-                    opp_model, hw.device, hw.amp_dtype, float(b_ckpt.get("temperature", 1.0))
-                )
+                best_eval_fn = make_eval_fn(opp_model, hw.device, hw.amp_dtype, 1.0)
 
             # Measure raw probabilities (T=1.0) so temperature fitting reflects true network calibration
             raw_eval_fn = make_eval_fn(model, hw.device, hw.amp_dtype, 1.0)
@@ -1204,10 +1231,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--mode", choices=["4p", "mixed"], default="4p")
     p.add_argument("--profile", choices=["auto", "a100", "l4", "t4", "cpu"], default="auto")
     p.add_argument("--total-games", type=int, default=250_000)
-    p.add_argument("--games-per-iter", type=int, default=2000)
+    p.add_argument("--games-per-iter", type=int, default=600)
     p.add_argument("--eval-every", type=int, default=5)
     p.add_argument("--eval-games", type=int, default=120)
-    p.add_argument("--buffer-capacity", type=int, default=120_000)
+    p.add_argument("--buffer-capacity", type=int, default=500_000)
     p.add_argument("--pfsp-pool-size", type=int, default=12)
     p.add_argument("--pfsp-snapshot-every", type=int, default=5)
     p.add_argument("--pfsp-fraction", type=float, default=0.35)

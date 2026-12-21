@@ -37,7 +37,7 @@ impl Default for SelfPlayConfig {
             full_prob: 0.25,
             max_considered: 16,
             c_visit: 50.0,
-            c_scale: 1.0,
+            c_scale: 0.1,
             gumbel_scale: 1.0,
             temp_threshold_ply: 24,
             high_temp: 1.0,
@@ -438,9 +438,14 @@ fn start_turn_search(cfg: &SelfPlayConfig, slot: &mut EnvSlot) {
         cfg.low_temp
     };
     let det_state = slot.real_state.determinize(slot.real_state.turn as usize, &mut slot.rng);
+    let sims_clamped = sims.max(1);
+    let adaptive_considered = cfg
+        .max_considered
+        .min((sims_clamped / 4).max(4))
+        .max(2);
     let params = MctsParams {
-        num_sims: sims.max(1),
-        max_considered: cfg.max_considered.max(2),
+        num_sims: sims_clamped,
+        max_considered: adaptive_considered,
         c_visit: cfg.c_visit,
         c_scale: cfg.c_scale,
         gumbel_scale: cfg.gumbel_scale * temp,

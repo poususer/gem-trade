@@ -490,6 +490,24 @@ class SplendorPipelineTests(unittest.TestCase):
             status_missing, _ = reconcile_buffer_generation(loaded_ckpt, ReplayBuffer(capacity=64), False)
             self.assertEqual(status_missing, "missing")
 
+    def test_10_training_stability_defaults_and_lr_schedule(self) -> None:
+        from train import build_arg_parser, compute_scheduled_lr
+
+        args = build_arg_parser().parse_args([])
+        self.assertEqual(args.games_per_iter, 600)
+        self.assertEqual(args.buffer_capacity, 500_000)
+        self.assertAlmostEqual(SelfPlayConfig().c_scale, 0.1, places=6)
+
+        # Warmup -> peak -> cosine decay to 0.1 * base_lr
+        lr0 = compute_scheduled_lr(5e-4, total_games=0, target_games=250_000, warmup_games=3000)
+        lr_mid = compute_scheduled_lr(5e-4, total_games=1500, target_games=250_000, warmup_games=3000)
+        lr_peak = compute_scheduled_lr(5e-4, total_games=3000, target_games=250_000, warmup_games=3000)
+        lr_end = compute_scheduled_lr(5e-4, total_games=250_000, target_games=250_000, warmup_games=3000)
+        self.assertAlmostEqual(lr0, 1e-4, places=7)
+        self.assertAlmostEqual(lr_mid, 2.5e-4, places=7)
+        self.assertAlmostEqual(lr_peak, 5e-4, places=7)
+        self.assertAlmostEqual(lr_end, 5e-5, places=7)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
