@@ -288,7 +288,10 @@ class SplendorHybridNet(nn.Module):
         )
         seat_out = self.seat_value_fc2(F.gelu(self.seat_value_fc1(seat_ctx))).float()
         active_seats = player_mask > 0.5
-        value_logits = seat_out[:, :, 0].masked_fill(~active_seats, -1e9)
+        # Soft-cap value logits to [-12, 12] (Gemma2/AZ style) so value loss & calibration
+        # temperature can never explode during long self-play runs.
+        raw_val = 12.0 * torch.tanh(seat_out[:, :, 0] / 12.0)
+        value_logits = raw_val.masked_fill(~active_seats, -1e9)
         score_diff = seat_out[:, :, 1] * player_mask.float()
 
         # Remaining turns head (non-negative)

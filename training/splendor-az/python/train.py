@@ -80,7 +80,9 @@ def detect_hardware_profile(requested: str = "auto") -> HardwareProfile:
     gpu_name = props.name
     vram_gb = props.total_memory / (1024.0 ** 3)
     bf16_ok = bool(torch.cuda.is_bf16_supported())
-    amp_pref = "bf16" if bf16_ok else "fp16"
+    # Use bf16 on Ampere+ (A100/L4/4090) and pure fp32 on Turing/T4:
+    # this ~1.6M Transformer fits in <1 GB VRAM in fp32 and avoids fp16 overflow / GradScaler blowups.
+    amp_pref = "bf16" if bf16_ok else "none"
 
     name_upper = gpu_name.upper()
     if req == "a100" or (req == "auto" and ("A100" in name_upper or vram_gb >= 35.0)):
@@ -971,6 +973,26 @@ def run_training(args: argparse.Namespace) -> None:
         print(
             f"🔄 从断点续训: {latest_path} | 已练 {iteration} 轮, {total_games} 局, "
             f"最优考官均胜率 {best_score*100:.1f}%, AMP {prev_amp}->{hw.amp_dtype} (Scaler={scaler_note})\n   回放池: {buf_msg}"
+        )
+    elif best_path.is_file() and not args.fresh:
+        b_ckpt = torch.load(best_path, map_location=hw.device, weights_only=False)
+        model.load_state_dict(b_ckpt["model_state_dict"])
+        iteration = int(b_ckpt.get("iteration", 0))
+        total_games = int(b_ckpt.get("total_games", 0))
+        total_steps = int(b_ckpt.get("total_steps", 0))
+        best_score = float(b_ckpt.get("best_score", -1.0))
+        temperature = float(b_ckpt.get("temperature", 1.0))
+        last_eval = b_ckpt.get("last_eval", {})
+        rng = np.random.default_rng(args.seed + iteration * 131)
+        loaded_buf = replay_buffer.load_if_exists(buf_path)
+        buf_note = (
+            f"已加载现有回放池 ({replay_buffer.size} 样本, gen={replay_buffer.generation})"
+            if loaded_buf
+            else "回放池为空，将从头收集"
+        )
+        print(
+            f"🏆 从最佳模型 best.pt 干净恢复续训（全新优化器）: {best_path} | "
+            f"回到第 {iteration} 轮, {total_games} 局, 最优考官均胜率 {best_score*100:.1f}%\n   回放池: {buf_note}"
         )
     else:
         print(f"🆕 全新初始化训练 | 保存目录: {save_dir}")
