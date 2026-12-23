@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use crate::bots::{choose_bot_action, BotKind};
+use crate::bots::{choose_bot_action_with_target, BotKind};
 use crate::mcts::{MctsParams, MctsSearch, SearchStep};
 use crate::rng::Rng;
 use crate::rules::{ActionOutcome, GameState};
@@ -238,7 +238,8 @@ impl ArenaManager {
                 if kind != BotKind::ExternalModel {
                     let act = {
                         let slot = &mut self.slots[slot_idx];
-                        choose_bot_action(kind, &slot.state, &mut slot.rng)
+                        let target_abs = Some(slot.seat_offset);
+                        choose_bot_action_with_target(kind, &slot.state, &mut slot.rng, target_abs)
                     };
                     self.apply_action_and_advance(slot_idx, role, act, false);
                     continue;

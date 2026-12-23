@@ -172,11 +172,26 @@ class SplendorPipelineTests(unittest.TestCase):
             seed=999,
             current_temperature=1.0,
         )
-        self.assertEqual(len(eval_out["results"]), 6)
+        self.assertEqual(len(eval_out["results"]), 9)
+        by_name = {r["name"]: r for r in eval_out["results"]}
+        for ff_name in ("focus_fire_4p", "focus_fire_3p", "focus_fire_2p"):
+            self.assertIn(ff_name, by_name)
+            self.assertTrue(by_name[ff_name]["is_stress_test"])
+        # Composite 4p win rate must strictly average the 4 regular 4p examiners (excluding stress tests)
+        expected_comp = float(
+            np.mean(
+                [
+                    by_name[k]["win_rate"]
+                    for k in ("big_card_rush_4p", "hate_draft_4p", "strong_rule_4p", "mixed_examiners_4p")
+                ]
+            )
+        )
+        self.assertAlmostEqual(eval_out["composite_4p_win_rate"], expected_comp, places=7)
         self.assertGreater(eval_out["calib_samples"], 20)
         report_text = format_examiner_report(eval_out, iteration=1)
         self.assertIn("考官评测战报", report_text)
         self.assertIn("BigCardRush" if "BigCardRush" in report_text else "大牌直冲", report_text)
+        self.assertIn("集火针对加试", report_text)
         self.assertIn("ECE", report_text)
 
     def test_04_calibrator_temperature_reduces_overconfident_ece(self) -> None:

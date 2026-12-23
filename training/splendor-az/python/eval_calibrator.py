@@ -218,6 +218,7 @@ class ExaminerSpec:
     player_count: int
     seat_kinds: Tuple[int, int, int, int]
     vs_best_model: bool = False
+    is_stress_test: bool = False
 
 
 def default_examiner_specs(include_2p: bool = False, include_best: bool = False) -> List[ExaminerSpec]:
@@ -246,15 +247,38 @@ def default_examiner_specs(include_2p: bool = False, include_best: bool = False)
             player_count=4,
             seat_kinds=(0, int(BotKind.BIG_CARD_RUSH), int(BotKind.HATE_DRAFT), int(BotKind.STRONG_RULE)),
         ),
+        ExaminerSpec(
+            name="focus_fire_4p",
+            label_zh="4p 集火针对加试 (1v3围剿)",
+            player_count=4,
+            seat_kinds=(0, int(BotKind.FOCUS_FIRE), int(BotKind.FOCUS_FIRE), int(BotKind.FOCUS_FIRE)),
+            is_stress_test=True,
+        ),
     ]
     if include_2p:
-        specs.append(
-            ExaminerSpec(
-                name="big_card_rush_2p",
-                label_zh="2p 大牌直冲考官 (1v1)",
-                player_count=2,
-                seat_kinds=(0, int(BotKind.BIG_CARD_RUSH), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
-            )
+        specs.extend(
+            [
+                ExaminerSpec(
+                    name="big_card_rush_2p",
+                    label_zh="2p 大牌直冲考官 (1v1)",
+                    player_count=2,
+                    seat_kinds=(0, int(BotKind.BIG_CARD_RUSH), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
+                ),
+                ExaminerSpec(
+                    name="focus_fire_2p",
+                    label_zh="2p 贴身针对加试 (1v1)",
+                    player_count=2,
+                    seat_kinds=(0, int(BotKind.FOCUS_FIRE), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
+                    is_stress_test=True,
+                ),
+                ExaminerSpec(
+                    name="focus_fire_3p",
+                    label_zh="3p 双人集火加试 (1v2围剿)",
+                    player_count=3,
+                    seat_kinds=(0, int(BotKind.FOCUS_FIRE), int(BotKind.FOCUS_FIRE), int(BotKind.STRONG_RULE)),
+                    is_stress_test=True,
+                ),
+            ]
         )
     if include_best:
         specs.append(
@@ -363,7 +387,7 @@ def run_examiner_suite(
     all_calib: List[np.ndarray] = []
 
     for idx, spec in enumerate(specs):
-        g = max(num_games // 2, 40) if spec.vs_best_model else num_games
+        g = max(num_games // 2, 40) if (spec.vs_best_model or spec.is_stress_test) else num_games
         summary, calib = run_single_arena(
             bridge=bridge,
             spec=spec,
@@ -375,17 +399,21 @@ def run_examiner_suite(
             seed=seed + idx * 1009,
         )
         cand = summary["seats"][0]
-        # When vs_best_model, only keep role 0 calib samples for candidate calibration
-        if spec.vs_best_model and len(calib) > 0:
-            calib = calib[calib["role_idx"] == 0]
-        if len(calib) > 0:
-            all_calib.append(calib)
+        # When vs_best_model, only keep role 0 calib samples for candidate calibration.
+        # Stress tests (e.g. FocusFire 1v3 collusion) are excluded from calibration so normal win-rate
+        # temperature scaling is not skewed by adversarial collusion.
+        if not spec.is_stress_test:
+            if spec.vs_best_model and len(calib) > 0:
+                calib = calib[calib["role_idx"] == 0]
+            if len(calib) > 0:
+                all_calib.append(calib)
 
         results.append(
             {
                 "name": spec.name,
                 "label_zh": spec.label_zh,
                 "player_count": spec.player_count,
+                "is_stress_test": spec.is_stress_test,
                 "games": summary["games_completed"],
                 "avg_rounds": summary["avg_rounds"],
                 "win_rate": cand["win_rate"],
@@ -414,11 +442,13 @@ def run_examiner_suite(
     else:
         cur_ece = calib_metrics["before"]
 
-    # Composite 4p examiner score for best-model selection
+    # Composite 4p examiner score for best-model selection (excludes stress-test collusion & best_checkpoint)
     examiner_4p_wrs = [
         r["win_rate"]
         for r in results
-        if r["player_count"] == 4 and r["name"] != "best_checkpoint_4p"
+        if r["player_count"] == 4
+        and r["name"] != "best_checkpoint_4p"
+        and not r.get("is_stress_test", False)
     ]
     composite_wr = float(np.mean(examiner_4p_wrs)) if examiner_4p_wrs else 0.0
 

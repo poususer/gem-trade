@@ -40,6 +40,7 @@ class BotKind(IntEnum):
     HATE_DRAFT = 2
     STRONG_RULE = 3
     RANDOM = 4
+    FOCUS_FIRE = 5
 
 
 BOT_KIND_NAMES = {
@@ -48,6 +49,7 @@ BOT_KIND_NAMES = {
     BotKind.HATE_DRAFT: "HateDraft",
     BotKind.STRONG_RULE: "StrongRule",
     BotKind.RANDOM: "Random",
+    BotKind.FOCUS_FIRE: "FocusFire",
 }
 
 

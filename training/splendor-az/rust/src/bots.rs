@@ -15,6 +15,7 @@ pub enum BotKind {
     HateDraft = 2,
     StrongRule = 3,
     Random = 4,
+    FocusFire = 5,
 }
 
 impl BotKind {
@@ -25,6 +26,7 @@ impl BotKind {
             2 => Some(Self::HateDraft),
             3 => Some(Self::StrongRule),
             4 => Some(Self::Random),
+            5 => Some(Self::FocusFire),
             _ => None,
         }
     }
@@ -146,6 +148,15 @@ fn take_count(action: usize) -> f32 {
 }
 
 pub fn choose_bot_action(bot: BotKind, state: &GameState, rng: &mut Rng) -> usize {
+    choose_bot_action_with_target(bot, state, rng, None)
+}
+
+pub fn choose_bot_action_with_target(
+    bot: BotKind,
+    state: &GameState,
+    rng: &mut Rng,
+    target_seat: Option<usize>,
+) -> usize {
     let mut mask = [0u8; ACTION_SIZE];
     let legal_cnt = state.legal_mask(&mut mask);
     debug_assert!(legal_cnt > 0);
@@ -170,6 +181,7 @@ pub fn choose_bot_action(bot: BotKind, state: &GameState, rng: &mut Rng) -> usiz
         BotKind::BigCardRush => decide_big_card_rush(state, &mask),
         BotKind::HateDraft => decide_hate_draft(state, &mask),
         BotKind::StrongRule | BotKind::ExternalModel => decide_strong_rule(state, &mask),
+        BotKind::FocusFire => decide_focus_fire(state, &mask, target_seat),
     }
 }
 
@@ -747,4 +759,232 @@ fn decide_strong_rule(state: &GameState, mask: &[u8; ACTION_SIZE]) -> usize {
         }
     }
     best_act
+}
+
+// ============================================================================
+// Examiner 4 (Stress Test): FocusFireBot (全员集火针对考官 — 2p/3p/4p 围剿)
+// ============================================================================
+
+fn decide_focus_fire(
+    state: &GameState,
+    mask: &[u8; ACTION_SIZE],
+    target_seat: Option<usize>,
+) -> usize {
+    let seat = state.turn as usize;
+    let n = state.player_count as usize;
+    let p = &state.players[seat];
+
+    if state.phase == Phase::Goal {
+        return mask.iter().position(|&m| m == 1).unwrap();
+    }
+
+    // Lock onto the designated target seat (role 0 = candidate AI).
+    let tgt = match target_seat {
+        Some(t) if t < n && t != seat => t,
+        _ => {
+            if seat == 0 {
+                1 % n
+            } else {
+                0
+            }
+        }
+    };
+    let target = &state.players[tgt];
+
+    // 1. Evaluate how valuable/urgent each market card is to `target`
+    let mut target_card_threat = [0.0f32; 12];
+    let mut target_card_urgent = [false; 12];
+    let mut color_denial = [0.0f32; 5];
+
+    let mut noble_color_need = [0.0f32; 5];
+    for ni in 0..(state.noble_count as usize) {
+        let nob = &state.nobles[ni];
+        if nob.claimed_by >= 0 {
+            continue;
+        }
+        let mut total_miss = 0u8;
+        for c in 0..5 {
+            total_miss = total_miss.saturating_add(nob.cost[c].saturating_sub(target.bonus[c]));
+        }
+        if total_miss > 0 && total_miss <= 3 {
+            let w = (4 - total_miss) as f32 * 4.5;
+            for c in 0..5 {
+                if nob.cost[c] > target.bonus[c] {
+                    noble_color_need[c] += w;
+                }
+            }
+        }
+    }
+
+    for t in 0..3 {
+        for s in 0..4 {
+            if let Some(card) = state.market[t][s] {
+                let (rem, _) = card_shortage(&card.cost, &target.bonus, &target.chips);
+                let t_def = card_deficit(&card.cost, &target.bonus, &target.chips);
+                let t_nob = triggers_noble(state, target, card.bonus);
+                let t_wins =
+                    target.score + card.points as u16 + if t_nob { 3 } else { 0 } >= 15;
+                let idx = t * 4 + s;
+                let nob_bonus = noble_color_need[card.bonus as usize];
+
+                let is_urgent = (t_wins && t_def <= 2)
+                    || (t_def == 0 && (card.points >= 2 || t_nob || nob_bonus >= 9.0))
+                    || (t_def == 1 && (card.points >= 3 || t_nob));
+                let is_relevant = is_urgent
+                    || t_def == 0
+                    || (t_def == 1 && (card.points >= 1 || nob_bonus > 0.0))
+                    || (t_def == 2 && (card.points >= 3 || t_nob));
+
+                if is_relevant {
+                    let base = match t_def {
+                        0 => 28.0,
+                        1 => 16.0,
+                        _ => 8.0,
+                    };
+                    let threat = base
+                        + (card.points as f32) * 6.5
+                        + if t_nob { 18.0 } else { 0.0 }
+                        + nob_bonus * 0.65
+                        + if t_wins { 65.0 } else { 0.0 };
+                    target_card_threat[idx] = threat;
+                    target_card_urgent[idx] = is_urgent;
+
+                    if t_def > 0 {
+                        for c in 0..5 {
+                            if rem[c] > 0 {
+                                let scarcity = match state.bank[c] {
+                                    0 => 0.0,
+                                    1 => 1.8,
+                                    2 => 1.35,
+                                    3 => 0.9,
+                                    _ => 0.45,
+                                };
+                                let d_val = (threat * 0.22 * scarcity).min(11.0);
+                                if d_val > color_denial[c] {
+                                    color_denial[c] = d_val;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Own development progress (so FocusFire teammates also threaten to win 15 pts!)
+    let (vis_cards, _) = collect_visible_cards(state, seat);
+    let mut own_val = [0.0f32; 15];
+    let mut own_def = [0u16; 15];
+    for i in 0..15 {
+        if let Some(c) = vis_cards[i] {
+            own_def[i] = card_deficit(&c.cost, &p.bonus, &p.chips);
+            own_val[i] = strong_card_value(state, p, &c, i >= 12) * 0.85;
+        }
+    }
+
+    let chip_progress = |chips: &[u8; 6]| -> f32 {
+        let mut gains = [0.0f32; 15];
+        let mut g_len = 0usize;
+        for i in 0..15 {
+            if let Some(c) = vis_cards[i] {
+                let next_d = card_deficit(&c.cost, &p.bonus, chips);
+                gains[g_len] = own_val[i].max(1.0)
+                    * (1.0 / (1.0 + next_d as f32) - 1.0 / (1.0 + own_def[i] as f32));
+                g_len += 1;
+            }
+        }
+        if state.phase == Phase::Return {
+            return gains[..g_len].iter().sum();
+        }
+        let total_next: u16 = chips.iter().map(|&x| x as u16).sum();
+        let overflow_pen = if total_next > 10 {
+            (total_next - 10) as f32 * 1.6
+        } else {
+            0.0
+        };
+        gains[..g_len].sort_by(|a, b| b.total_cmp(a));
+        let top0 = if g_len > 0 { gains[0] } else { 0.0 };
+        let top1 = if g_len > 1 { gains[1] } else { 0.0 };
+        top0 + 0.3 * top1 - overflow_pen
+    };
+
+    let mut best_act = 0usize;
+    let mut best_score = f32::NEG_INFINITY;
+
+    for a in 0..ACTION_SIZE {
+        if mask[a] == 0 {
+            continue;
+        }
+        let s = match state.phase {
+            Phase::Return => {
+                let c = a - 60;
+                let mut next = p.chips;
+                next[c] -= 1;
+                let gold_pen = if c == 5 { -220.0 } else { 0.0 };
+                let deny_keep = if c < 5 { -color_denial[c] * 1.4 } else { 0.0 };
+                chip_progress(&next) + gold_pen + deny_keep
+            }
+            Phase::Act => {
+                if a < 12 || (27..30).contains(&a) {
+                    let card = action_card(state, seat, a).unwrap();
+                    let nob = triggers_noble(state, p, card.bonus);
+                    let gained = card.points as u16 + if nob { 3 } else { 0 };
+                    if p.score + gained >= 15 {
+                        10_000.0 + (gained as f32) * 20.0
+                    } else {
+                        let idx = if a < 12 { a } else { 12 + (a - 27) };
+                        let th = if a < 12 { target_card_threat[a] } else { 0.0 };
+                        30.0 + own_val[idx] + th * 1.15 + if a >= 27 { 5.0 } else { 0.0 }
+                    }
+                } else if (12..24).contains(&a) {
+                    let idx = a - 12;
+                    if mask[idx] == 1 {
+                        -15.0
+                    } else {
+                        let th = target_card_threat[idx];
+                        let urgent = target_card_urgent[idx];
+                        let can_gold = state.bank[5] > 0 && p.total_chips() < 10;
+                        let gold_bonus = if can_gold { 14.0 } else { 0.0 };
+                        let slot_pen = (p.reserve_len as f32) * 9.0;
+                        if urgent {
+                            th * 1.25 + gold_bonus - slot_pen - (own_def[idx] as f32) * 1.2
+                        } else if th > 16.0 && p.reserve_len < 2 && can_gold {
+                            th * 0.95 + gold_bonus - slot_pen - (own_def[idx] as f32) * 1.5
+                        } else {
+                            -10.0
+                        }
+                    }
+                } else if (24..27).contains(&a) {
+                    -30.0
+                } else if let Some(next_chips) = apply_take_to_chips(&p.chips, a) {
+                    let deny_sum = sum_take_block(&color_denial, a);
+                    5.0 + chip_progress(&next_chips) + take_count(a) * 0.6 + deny_sum
+                } else {
+                    -100.0
+                }
+            }
+            Phase::Goal => 0.0,
+        };
+        if s > best_score {
+            best_score = s;
+            best_act = a;
+        }
+    }
+    best_act
+}
+
+fn sum_take_block(color_block: &[f32; 5], action: usize) -> f32 {
+    if (30..35).contains(&action) {
+        color_block[action - 30]
+    } else if (35..45).contains(&action) {
+        let (a, b) = PAIR_LIST[action - 35];
+        color_block[a as usize] + color_block[b as usize]
+    } else if (45..55).contains(&action) {
+        let (a, b, c) = TRIPLE_LIST[action - 45];
+        color_block[a as usize] + color_block[b as usize] + color_block[c as usize]
+    } else if (55..60).contains(&action) {
+        color_block[action - 55] * 1.65
+    } else {
+        0.0
+    }
 }
