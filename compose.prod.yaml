@@ -1,0 +1,22 @@
+# 生产 / 沙盒部署专用编排（不构建镜像，直接拉取 CI 推送的成品镜像，适合 2G 内存服务器）
+services:
+  game:
+    image: ${IMAGE_REF:?请通过环境变量 IMAGE_REF 指定镜像地址}
+    container_name: ${CONTAINER_NAME:-gem-trade}
+    restart: unless-stopped
+    ports:
+      - "${GAME_BIND:-127.0.0.1}:${GAME_PORT:-8080}:8080"
+    environment:
+      PORT: "8080"
+      INVITE_ORIGIN: ${INVITE_ORIGIN:-}
+      # 面向朋友小圈子公网部署时默认不配置高额大模型密钥，直接使用内置 5 档本地 AI / AlphaZero
+      BAILIAN_API_KEY: ${BAILIAN_API_KEY:-}
+      BAILIAN_BASE_URL: ${BAILIAN_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      BAILIAN_MODEL: ${BAILIAN_MODEL:-qwen4-max}
+    mem_limit: ${GAME_MEM_LIMIT:-512m}
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
