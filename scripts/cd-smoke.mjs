@@ -83,6 +83,14 @@ async function checkWsRoomFlow(baseUrl) {
     }, 8000);
     const ws = new WebSocket(wsUrl, { headers: { Origin: origin } });
     let joinedCode = "";
+    let stateSeats = 0;
+    const maybeFinish = () => {
+      if (joinedCode && stateSeats === 4) {
+        clearTimeout(timer);
+        ws.close();
+        resolve({ code: joinedCode, seats: stateSeats });
+      }
+    };
     ws.on("open", () => {
       ws.send(JSON.stringify({ type: "create", name: "CD冒烟测试" }));
     });
@@ -91,10 +99,16 @@ async function checkWsRoomFlow(baseUrl) {
         const msg = JSON.parse(String(raw));
         if (msg.event === "joined" && typeof msg.code === "string" && msg.code) {
           joinedCode = msg.code;
+          maybeFinish();
         } else if (msg.event === "state" && Array.isArray(msg.seats)) {
-          clearTimeout(timer);
-          ws.close();
-          resolve({ code: joinedCode || msg.code || "", seats: msg.seats.length });
+          stateSeats = msg.seats.length;
+          if (stateSeats !== 4) {
+            clearTimeout(timer);
+            ws.close();
+            reject(new Error(`默认房间席位数异常：期望 4，实际 ${stateSeats}`));
+            return;
+          }
+          maybeFinish();
         } else if (msg.event === "error") {
           clearTimeout(timer);
           ws.close();
