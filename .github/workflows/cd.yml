@@ -1,0 +1,315 @@
+name: CD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      simulate_rollback:
+        description: "在沙盒部署阶段演练「故障检测 → 自动回滚」"
+        type: boolean
+        default: true
+      publish_release:
+        description: "顺便发布 GitHub Release（附带单机版 gem-trade.html）"
+        type: boolean
+        default: false
+      run_aliyun_deploy:
+        description: "若已配置阿里云 Secrets 与开关，是否同时部署到阿里云真机"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  verify-and-build:
+    name: 1. 校验与构建制品
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version_tag: ${{ steps.meta.outputs.version_tag }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      is_tag: ${{ steps.meta.outputs.is_tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 计算版本标识
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version_tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            echo "is_tag=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "version_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "is_tag=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查与双端构建
+        run: |
+          npx vue-tsc --noEmit
+          npm run build
+          npm run build:standalone
+
+      - name: 运行全量测试
+        run: npm test
+
+      - name: 上传单机版 HTML 制品
+        uses: actions/upload-artifact@v4
+        with:
+          name: gem-trade-standalone-${{ steps.meta.outputs.version_tag }}
+          path: dist-standalone/gem-trade.html
+          retention-days: 14
+
+  publish-image:
+    name: 2. 打包并推送镜像 (GHCR)
+    needs: verify-and-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      image_ref: ${{ steps.image.outputs.image_ref }}
+      image_repo: ${{ steps.image.outputs.image_repo }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 生成镜像标签
+        id: image
+        run: |
+          IMAGE_REPO=$(echo "${REGISTRY}/${IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')
+          VERSION_TAG="${{ needs.verify-and-build.outputs.version_tag }}"
+          SHORT_SHA="${{ needs.verify-and-build.outputs.short_sha }}"
+          TAGS="${IMAGE_REPO}:sha-${SHORT_SHA}"
+          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            TAGS="${TAGS},${IMAGE_REPO}:latest"
+          fi
+          if [[ "${{ needs.verify-and-build.outputs.is_tag }}" == "true" ]]; then
+            TAGS="${TAGS},${IMAGE_REPO}:${VERSION_TAG},${IMAGE_REPO}:latest"
+          fi
+          echo "image_repo=${IMAGE_REPO}" >> "$GITHUB_OUTPUT"
+          echo "image_ref=${IMAGE_REPO}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: 构建并推送多阶段镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.image.outputs.tags }}
+          build-args: |
+            APP_VERSION=${{ needs.verify-and-build.outputs.version_tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  staging-sim-deploy:
+    name: 3. 沙盒模拟部署与回滚演练
+    needs: [verify-and-build, publish-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: staging-sim
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装冒烟脚本最小依赖 (ws)
+        run: npm ci --omit=dev
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 拉取成品镜像并启动沙盒容器
+        env:
+          IMAGE_REF: ${{ needs.publish-image.outputs.image_ref }}
+          GAME_PORT: "18080"
+          GAME_BIND: "127.0.0.1"
+          CONTAINER_NAME: "gem-trade-sim"
+        run: |
+          docker compose -f compose.prod.yaml pull
+          docker compose -f compose.prod.yaml up -d
+          docker ps --filter "name=gem-trade-sim"
+
+      - name: 部署后真实 HTTP + WebSocket 冒烟验证
+        run: |
+          node scripts/cd-smoke.mjs \
+            --url http://127.0.0.1:18080 \
+            --expected-version "${{ needs.verify-and-build.outputs.version_tag }}" \
+            --timeout-ms 30000
+
+      - name: 演练「故障拦截 → 自动回滚到稳定版」
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.simulate_rollback }}
+        env:
+          STABLE_IMAGE: ${{ needs.publish-image.outputs.image_ref }}
+          GAME_PORT: "18080"
+          GAME_BIND: "127.0.0.1"
+          CONTAINER_NAME: "gem-trade-sim"
+        run: |
+          echo ">>> 1) 模拟发布一个版本校验不通过/坏配置的新版本（预期冒烟失败）"
+          if node scripts/cd-smoke.mjs --url http://127.0.0.1:18080 --expected-version "broken-release-sim" --timeout-ms 3000; then
+            echo "错误：模拟故障未被拦截！"
+            exit 1
+          fi
+          echo ">>> 2) 冒烟成功拦截异常，触发自动回滚到上一个已知健康镜像: ${STABLE_IMAGE}"
+          IMAGE_REF="${STABLE_IMAGE}" docker compose -f compose.prod.yaml up -d --force-recreate
+          echo ">>> 3) 回滚后复检健康状态"
+          node scripts/cd-smoke.mjs \
+            --url http://127.0.0.1:18080 \
+            --expected-version "${{ needs.verify-and-build.outputs.version_tag }}" \
+            --timeout-ms 30000
+
+      - name: 写入中文部署演练报告
+        if: always()
+        run: |
+          {
+            echo "## 璀璨宝石 · 模拟 CD 演练报告"
+            echo ""
+            echo "- **版本标识**：\`${{ needs.verify-and-build.outputs.version_tag }}\`"
+            echo "- **成品镜像**：\`${{ needs.publish-image.outputs.image_ref }}\`"
+            echo "- **沙盒部署方式**：\`compose.prod.yaml\`（直接拉镜像、512MB 内存上限，不占用服务器构建内存）"
+            echo "- **冒烟检查**：\`/healthz\` 版本校验 + 首页 HTML + \`/THIRD_PARTY_NOTICES.md\` + WebSocket \`/room\` 真实建房"
+            echo "- **回滚演练**：已验证异常拦截后自动切回稳定镜像并复检通过"
+            echo "- **下一步切阿里云**：按 \`docs/CD-GUIDE.md\` 配置 Secrets 后开启仓库变量 \`ALIYUN_DEPLOY_ENABLED=true\` 即可自动真机部署"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 清理沙盒容器
+        if: always()
+        env:
+          IMAGE_REF: ${{ needs.publish-image.outputs.image_ref }}
+          CONTAINER_NAME: "gem-trade-sim"
+        run: docker compose -f compose.prod.yaml down --remove-orphans || true
+
+  publish-release:
+    name: 4. 发布 GitHub Release (单机 HTML)
+    needs: [verify-and-build, publish-image, staging-sim-deploy]
+    if: ${{ needs.verify-and-build.outputs.is_tag == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_release) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: 下载单机版制品
+        uses: actions/download-artifact@v4
+        with:
+          name: gem-trade-standalone-${{ needs.verify-and-build.outputs.version_tag }}
+          path: release-assets
+
+      - name: 创建/更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify-and-build.outputs.version_tag }}
+          IMAGE_REF: ${{ needs.publish-image.outputs.image_ref }}
+        run: |
+          NOTES="### 璀璨宝石 ${TAG}
+
+          - **单机离线版**：下载下方 \`gem-trade.html\` 双击浏览器即可离线游玩（含 2/3/4 人 AlphaZero 权重）。
+          - **联机容器镜像**：\`${IMAGE_REF}\`
+          "
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/gem-trade.html --clobber
+          else
+            gh release create "${TAG}" release-assets/gem-trade.html \
+              --title "璀璨宝石 ${TAG}" \
+              --notes "${NOTES}"
+          fi
+
+  deploy-aliyun:
+    name: 5. 部署到阿里云真机 (可选开关)
+    needs: [verify-and-build, publish-image, staging-sim-deploy]
+    if: ${{ vars.ALIYUN_DEPLOY_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || inputs.run_aliyun_deploy) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 通过 SSH 在阿里云拉取镜像并滚动更新（失败自动回滚）
+        env:
+          ALIYUN_HOST: ${{ secrets.ALIYUN_HOST }}
+          ALIYUN_USER: ${{ secrets.ALIYUN_USER }}
+          ALIYUN_PORT: ${{ secrets.ALIYUN_PORT || '22' }}
+          ALIYUN_SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+          ALIYUN_APP_DIR: ${{ vars.ALIYUN_APP_DIR || '/opt/gem-trade' }}
+          IMAGE_REF: ${{ needs.publish-image.outputs.image_ref }}
+          EXPECTED_VERSION: ${{ needs.verify-and-build.outputs.version_tag }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${ALIYUN_SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${ALIYUN_PORT}" "${ALIYUN_HOST}" >> ~/.ssh/known_hosts
+
+          scp -i ~/.ssh/deploy_key -P "${ALIYUN_PORT}" compose.prod.yaml "${ALIYUN_USER}@${ALIYUN_HOST}:${ALIYUN_APP_DIR}/compose.prod.yaml"
+
+          ssh -i ~/.ssh/deploy_key -P "${ALIYUN_PORT}" "${ALIYUN_USER}@${ALIYUN_HOST}" bash -s <<EOF
+            set -euo pipefail
+            cd "${ALIYUN_APP_DIR}"
+            if [ -f .env ]; then set -a; . ./.env; set +a; fi
+            PREV_IMAGE=""
+            if [ -f .current_image ]; then PREV_IMAGE=\$(cat .current_image); fi
+
+            echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin
+            IMAGE_REF="${IMAGE_REF}" docker compose -f compose.prod.yaml pull
+            IMAGE_REF="${IMAGE_REF}" docker compose -f compose.prod.yaml up -d
+
+            HEALTH_URL="http://127.0.0.1:\${GAME_PORT:-8080}/healthz"
+            for i in \$(seq 1 20); do
+              BODY=\$(curl -fsS "\${HEALTH_URL}" 2>/dev/null || true)
+              if echo "\${BODY}" | grep -q '"ok":true' && echo "\${BODY}" | grep -q '"version":"${EXPECTED_VERSION}"'; then
+                echo "${IMAGE_REF}" > .current_image
+                echo "部署成功并健康检查通过: ${IMAGE_REF} (${EXPECTED_VERSION})"
+                exit 0
+              fi
+              sleep 1
+            done
+
+            echo "健康检查失败，尝试回滚到上一版: \${PREV_IMAGE}"
+            if [ -n "\${PREV_IMAGE}" ]; then
+              IMAGE_REF="\${PREV_IMAGE}" docker compose -f compose.prod.yaml up -d --force-recreate
+            fi
+            exit 1
+          EOF

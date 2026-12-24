@@ -306,6 +306,28 @@ async function readStaticEntry(file, ext, fileStat) {
 const server = http.createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(new URL(req.url, "http://game").pathname);
+    if (path === "/healthz") {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        res.writeHead(405, { Allow: "GET, HEAD" });
+        res.end();
+        return;
+      }
+      const payload = Buffer.from(
+        JSON.stringify({
+          ok: true,
+          version: String(process.env.APP_VERSION || "dev"),
+          uptimeSec: Math.floor(process.uptime()),
+          rooms: rooms.size,
+        }),
+      );
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": payload.length,
+        "Cache-Control": "no-store",
+      });
+      res.end(req.method === "HEAD" ? undefined : payload);
+      return;
+    }
     if (path.startsWith("/api/")) {
       await handleModelConfigApi(req, res, path, {
         getModelConfigView,
