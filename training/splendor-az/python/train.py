@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import json
 import math
 import os
 import random
 import signal
+import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass
@@ -867,6 +869,51 @@ def train_steps(
     return {k: v / denom for k, v in sums.items()}
 
 
+def format_code_version(repo_hint: Optional[Path] = None) -> str:
+    """Return short git commit hash, commit date and subject if available."""
+    cwd = repo_hint or Path(__file__).resolve().parent
+    try:
+        out = subprocess.check_output(
+            ["git", "log", "-1", "--format=%h (%ci) %s"],
+            cwd=str(cwd),
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+        ).strip()
+        return out or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def format_last_train_summary(save_dir: Path) -> str:
+    """Read metrics.jsonl to report last training timestamp (UTC+8) and progress."""
+    metrics_path = save_dir / "metrics.jsonl"
+    if not metrics_path.is_file():
+        return "尚无历史训练记录（将从第 1 轮全新开始）"
+    try:
+        lines = [ln.strip() for ln in metrics_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if not lines:
+            return "尚无历史训练记录（metrics.jsonl 为空）"
+        last = json.loads(lines[-1])
+        ts = last.get("timestamp")
+        if not isinstance(ts, (int, float)) or ts <= 0:
+            ts = metrics_path.stat().st_mtime
+        tz_bj = datetime.timezone(datetime.timedelta(hours=8))
+        dt_bj = datetime.datetime.fromtimestamp(float(ts), tz=tz_bj)
+        age_sec = max(0.0, time.time() - float(ts))
+        if age_sec < 3600:
+            age_str = f"{age_sec / 60.0:.0f} 分钟前"
+        else:
+            age_str = f"{age_sec / 3600.0:.1f} 小时前"
+        it = last.get("iteration", "?")
+        games = last.get("total_games", "?")
+        best = last.get("best_score")
+        best_str = f" | 历史最佳 {best * 100:.1f}%" if isinstance(best, (int, float)) and best >= 0 else ""
+        return f"{dt_bj.strftime('%Y-%m-%d %H:%M:%S')} (北京时间，{age_str}) | 第 {it} 轮 / {games} 局{best_str}"
+    except Exception as exc:
+        return f"读取历史记录失败: {exc}"
+
+
 def run_training(args: argparse.Namespace) -> None:
     import torch
     from model import ModelConfig, SplendorHybridNet
@@ -898,6 +945,8 @@ def run_training(args: argparse.Namespace) -> None:
         args.steps_per_iter = 4
 
     save_dir = Path(args.save_dir).expanduser().resolve()
+    code_ver = format_code_version()
+    last_train_info = format_last_train_summary(save_dir)
     print("=" * 64, flush=True)
     print(
         f"🚀 璀璨宝石 AlphaZero 训练启动 | GPU: {hw.gpu_name} ({hw.vram_gb:.1f} GB) | "
@@ -905,6 +954,8 @@ def run_training(args: argparse.Namespace) -> None:
         f"存档目录: {save_dir}",
         flush=True,
     )
+    print(f"🔖 当前代码版本: {code_ver}", flush=True)
+    print(f"📅 上次最后训练: {last_train_info}", flush=True)
     print("=" * 64, flush=True)
 
     bridge = SplendorBridge(args.lib_path)
