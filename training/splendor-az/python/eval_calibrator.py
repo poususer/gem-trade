@@ -301,6 +301,7 @@ def run_single_arena(
     num_games: int = 120,
     max_parallel: int = 48,
     model_sims: int = 96,
+    c_scale: float = 0.15,
     seed: int = 12345,
 ) -> Tuple[Dict[str, object], np.ndarray]:
     """Run one seat-rotated Arena match and return `(summary_dict, calib_samples)`."""
@@ -314,7 +315,7 @@ def run_single_arena(
         model_sims=model_sims,
         max_considered=16,
         c_visit=50.0,
-        c_scale=0.1,
+        c_scale=c_scale,
         gumbel_scale=0.0,
         seed=seed,
     )
@@ -369,9 +370,10 @@ def run_examiner_suite(
     candidate_eval_fn: EvalFn,
     best_eval_fn: Optional[EvalFn] = None,
     include_2p: bool = False,
-    num_games: int = 120,
+    num_games: int = 160,
     max_parallel: int = 48,
     model_sims: int = 96,
+    c_scale: float = 0.15,
     seed: int = 2026,
     current_temperature: float = 1.0,
 ) -> Dict[str, object]:
@@ -396,6 +398,7 @@ def run_examiner_suite(
             num_games=g,
             max_parallel=max_parallel,
             model_sims=model_sims,
+            c_scale=c_scale,
             seed=seed + idx * 1009,
         )
         cand = summary["seats"][0]

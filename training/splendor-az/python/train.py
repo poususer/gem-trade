@@ -35,6 +35,7 @@ from bridge import (
 )
 from eval_calibrator import (
     ExaminerSpec,
+    fit_temperature_from_logits_np,
     format_examiner_report,
     run_examiner_suite,
     run_single_arena,
@@ -81,9 +82,12 @@ def detect_hardware_profile(requested: str = "auto") -> HardwareProfile:
     props = torch.cuda.get_device_properties(0)
     gpu_name = props.name
     vram_gb = props.total_memory / (1024.0 ** 3)
-    bf16_ok = bool(torch.cuda.is_bf16_supported())
-    # Use bf16 on Ampere+ (A100/L4/4090) and pure fp32 on Turing/T4:
-    # this ~1.6M Transformer fits in <1 GB VRAM in fp32 and avoids fp16 overflow / GradScaler blowups.
+    try:
+        bf16_ok = bool(torch.cuda.is_bf16_supported(including_emulation=False))
+    except TypeError:
+        bf16_ok = bool(torch.cuda.is_bf16_supported()) and props.major >= 8
+    # Use native bf16 on Ampere+ (A100/L4/4090) and pure fp32 on Turing/T4:
+    # this ~1.6M Transformer fits in <1 GB VRAM in fp32 and avoids fp16 overflow / emulated bf16 noise.
     amp_pref = "bf16" if bf16_ok else "none"
 
     name_upper = gpu_name.upper()
@@ -122,7 +126,7 @@ def detect_hardware_profile(requested: str = "auto") -> HardwareProfile:
         vram_gb=vram_gb,
         amp_dtype=amp_pref,
         num_envs=256,
-        batch_size=256,
+        batch_size=384,
         full_sims=128,
         fast_sims=32,
         eval_parallel=48,
@@ -545,6 +549,123 @@ def reconcile_buffer_generation(
     )
 
 
+def build_adamw_param_groups(model: Any, lr: float, weight_decay: float = 0.03) -> List[Dict[str, Any]]:
+    """Split parameters into weight-decayed matrix weights vs no-decay norms/biases/embeddings."""
+    decay_params = []
+    no_decay_params = []
+    for name, param in model.named_parameters():
+        if not param.requires_grad:
+            continue
+        lower = name.lower()
+        if (
+            param.ndim < 2
+            or lower.endswith(".bias")
+            or "norm" in lower
+            or "emb" in lower
+            or "cls_token" in lower
+        ):
+            no_decay_params.append(param)
+        else:
+            decay_params.append(param)
+    return [
+        {"params": decay_params, "lr": float(lr), "weight_decay": float(weight_decay)},
+        {"params": no_decay_params, "lr": float(lr), "weight_decay": 0.0},
+    ]
+
+
+def load_optimizer_state_compat(
+    optimizer: Any,
+    ckpt_opt_state: Any,
+    model: Any,
+    lr: float,
+    weight_decay: float,
+) -> Tuple[bool, str]:
+    """
+    Restore AdamW state across single-group (legacy) -> two-group (decay/no-decay) upgrades
+    without losing momentum buffers, then enforce the new `lr` and `weight_decay`.
+    """
+    if not isinstance(ckpt_opt_state, dict):
+        return False, "断点无优化器状态，启用全新优化器+短预热"
+    old_groups = ckpt_opt_state.get("param_groups")
+    old_state = ckpt_opt_state.get("state")
+    if not isinstance(old_groups, list) or not isinstance(old_state, dict):
+        return False, "优化器状态格式无效，启用全新优化器+短预热"
+
+    new_groups = optimizer.param_groups
+    same_layout = len(old_groups) == len(new_groups) and all(
+        len(og.get("params", [])) == len(ng.get("params", []))
+        for og, ng in zip(old_groups, new_groups)
+    )
+    try:
+        if same_layout:
+            optimizer.load_state_dict(ckpt_opt_state)
+            msg = "已完整恢复优化器动量并应用新正则配置"
+        elif len(old_groups) == 1:
+            model_params = [p for p in model.parameters() if p.requires_grad]
+            old_param_ids = old_groups[0].get("params", [])
+            if len(old_param_ids) != len(model_params):
+                return False, "参数数量变化，启用全新优化器+短预热"
+            ptr_to_old_id = {id(p): old_pid for p, old_pid in zip(model_params, old_param_ids)}
+            remapped_groups = []
+            remapped_state: Dict[int, Any] = {}
+            next_id = 0
+            for ng in new_groups:
+                new_ids = []
+                for p in ng["params"]:
+                    old_pid = ptr_to_old_id.get(id(p))
+                    if old_pid is not None and old_pid in old_state:
+                        remapped_state[next_id] = old_state[old_pid]
+                    new_ids.append(next_id)
+                    next_id += 1
+                g_copy = {k: v for k, v in ng.items() if k != "params"}
+                g_copy["params"] = new_ids
+                remapped_groups.append(g_copy)
+            optimizer.load_state_dict({"state": remapped_state, "param_groups": remapped_groups})
+            msg = "已无损迁移旧单组 AdamW 动量至分组正则优化器"
+        else:
+            return False, "优化器分组结构不匹配，启用全新优化器+短预热"
+    except Exception as exc:
+        return False, f"优化器状态加载回退 ({exc})，启用全新优化器+短预热"
+
+    # Enforce active lr and decoupled weight_decay
+    if len(optimizer.param_groups) >= 2:
+        optimizer.param_groups[0]["weight_decay"] = float(weight_decay)
+        optimizer.param_groups[1]["weight_decay"] = 0.0
+    for pg in optimizer.param_groups:
+        pg["lr"] = float(lr)
+    return True, msg
+
+
+class ModelEMA:
+    """Exponential Moving Average copy of model weights for low-variance self-play & eval."""
+
+    def __init__(self, model: Any, decay: float = 0.999) -> None:
+        import copy
+
+        self.decay = float(np.clip(decay, 0.0, 0.99999))
+        self.ema_model = copy.deepcopy(model)
+        self.ema_model.eval()
+        for p in self.ema_model.parameters():
+            p.requires_grad_(False)
+
+    def update(self, model: Any) -> None:
+        import torch
+
+        d = self.decay
+        with torch.no_grad():
+            for ema_p, src_p in zip(self.ema_model.parameters(), model.parameters()):
+                ema_p.data.mul_(d).add_(src_p.data, alpha=1.0 - d)
+            for ema_b, src_b in zip(self.ema_model.buffers(), model.buffers()):
+                ema_b.copy_(src_b)
+
+    def state_dict(self) -> Dict[str, Any]:
+        return self.ema_model.state_dict()
+
+    def load_state_dict(self, state_dict: Dict[str, Any]) -> None:
+        self.ema_model.load_state_dict(state_dict)
+        self.ema_model.eval()
+
+
 def make_eval_fn(
     model: Any,
     device: str,
@@ -583,9 +704,11 @@ def collect_selfplay_games(
     opp_eval_fn,
     replay_buffer: ReplayBuffer,
     target_games: int,
-    pfsp_fraction: float = 0.35,
+    pfsp_fraction: float = 0.20,
     max_batch: Optional[int] = None,
     iteration: int = 0,
+    fresh_collector: Optional[List[Dict[str, np.ndarray]]] = None,
+    fresh_cap: int = 4096,
 ) -> Dict[str, Any]:
     """Run batched Rust self-play (pure + PFSP opponent split) until `target_games` finish."""
     t0 = time.perf_counter()
@@ -620,6 +743,34 @@ def collect_selfplay_games(
     total_leaves = 0
     rounds_4p_sum = 0.0
     games_4p = 0
+    fresh_collected = 0
+
+    def _record_fresh(
+        s_obs: np.ndarray,
+        s_tm: np.ndarray,
+        s_lm: np.ndarray,
+        s_pol: np.ndarray,
+        s_meta: np.ndarray,
+        s_learner: np.ndarray,
+    ) -> None:
+        nonlocal fresh_collected
+        if fresh_collector is None or fresh_collected >= fresh_cap or s_obs.shape[0] == 0:
+            return
+        take = min(int(s_obs.shape[0]), fresh_cap - fresh_collected)
+        fresh_collector.append(
+            {
+                "obs": s_obs[:take].astype(np.float32, copy=True),
+                "token_mask": (s_tm[:take] > 0.5).astype(np.float32, copy=True),
+                "legal_mask": s_lm[:take].copy(),
+                "policy": s_pol[:take].astype(np.float32, copy=True),
+                "is_full": s_meta["is_full_search"][:take].copy(),
+                "is_learner": s_learner[:take].copy(),
+                "winners_dist": s_meta["winners_dist"][:take].astype(np.float32, copy=True),
+                "score_diff": s_meta["score_diff"][:take].astype(np.float32, copy=True),
+                "turns_left": s_meta["turns_left"][:take].astype(np.float32, copy=True),
+            }
+        )
+        fresh_collected += take
 
     progress_interval_sec = 15.0
     progress_frac_step = 0.2
@@ -655,15 +806,19 @@ def collect_selfplay_games(
             sp.apply_evals(logits, vals)
             if sp.pending_samples() >= 2048:
                 s_obs, s_tm, s_lm, s_pol, s_meta = sp.pop_samples(4096)
+                ones = np.ones((s_obs.shape[0],), dtype=np.uint8)
+                _record_fresh(s_obs, s_tm, s_lm, s_pol, s_meta, ones)
                 total_samples += replay_buffer.add_batch(
-                    s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=np.ones((s_obs.shape[0],), dtype=np.uint8)
+                    s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=ones
                 )
             _print_selfplay_progress(total_games + int(sp.stats().games_finished), "纯自博弈")
 
         while sp.pending_samples() > 0:
             s_obs, s_tm, s_lm, s_pol, s_meta = sp.pop_samples(4096)
+            ones = np.ones((s_obs.shape[0],), dtype=np.uint8)
+            _record_fresh(s_obs, s_tm, s_lm, s_pol, s_meta, ones)
             total_samples += replay_buffer.add_batch(
-                s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=np.ones((s_obs.shape[0],), dtype=np.uint8)
+                s_obs, s_tm, s_lm, s_pol, s_meta, is_learner=ones
             )
         st = sp.stats()
         total_games += int(st.games_finished)
@@ -766,36 +921,156 @@ def compute_az_losses(
     target_wd: Any,
     target_sd: Any,
     target_tl: Any,
+    fast_pol_weight: float = 0.3,
+    val_label_smooth: float = 0.10,
+    val_weight: float = 1.0,
+    sd_weight: float = 1.0,
+    rt_weight: float = 0.4,
+    return_diag: bool = False,
 ):
-    """Compute multi-head AZ loss, strictly masking `policy_loss` to full-search LEARNER turns."""
+    """
+    Compute multi-head AZ loss:
+    - Policy loss excludes forced single-action turns (`legal_count <= 1`) and uses weighted
+      learner turns (`1.0` for full search, `fast_pol_weight` for fast search).
+    - Value loss uses stronger label smoothing (`0.10`) and balanced weight (`1.0`) to curb
+      in-game memorization; score-diff head scaled by `/8.0` for real auxiliary regularization.
+    """
     import torch
     import torch.nn.functional as F
 
     log_probs_pol = F.log_softmax(pol_logits, dim=-1)
     safe_pol = torch.where(lm > 0.5, target_pol, torch.zeros_like(target_pol))
     pol_ce = -(safe_pol * log_probs_pol).sum(dim=-1)
-    policy_mask = (is_full > 0.5) & (is_learner > 0.5)
-    policy_mask_f = policy_mask.float()
-    pol_denom = policy_mask_f.sum()
+    non_forced = lm.sum(dim=-1) > 1.5
+    learner_ok = (is_learner > 0.5) & non_forced
+    pol_weights = torch.where(
+        is_full > 0.5,
+        torch.ones_like(is_full, dtype=torch.float32),
+        torch.full_like(is_full, float(fast_pol_weight), dtype=torch.float32),
+    ) * learner_ok.float()
+    pol_denom = pol_weights.sum()
     if float(pol_denom.item()) > 0.0:
-        loss_pol = (pol_ce * policy_mask_f).sum() / pol_denom
+        loss_pol = (pol_ce * pol_weights).sum() / pol_denom
+        with torch.no_grad():
+            pol_target_ent = -(safe_pol * torch.log(safe_pol.clamp(min=1e-8))).sum(dim=-1)
+            mean_pol_ent = float(((pol_target_ent * pol_weights).sum() / pol_denom).item())
+            mean_pol_kl = max(0.0, float(loss_pol.item()) - mean_pol_ent)
     else:
         loss_pol = pol_logits.sum() * 0.0
+        mean_pol_ent = 0.0
+        mean_pol_kl = 0.0
 
     player_mask = (tm[:, 18:22] > 0.5).float()
     log_probs_val = F.log_softmax(val_logits, dim=-1)
     safe_wd = target_wd * player_mask
     active_cnt = player_mask.sum(dim=-1, keepdim=True).clamp(min=1.0)
-    label_smooth = 0.03
-    smooth_wd = (1.0 - label_smooth) * safe_wd + label_smooth * (player_mask / active_cnt)
+    smooth_wd = (1.0 - float(val_label_smooth)) * safe_wd + float(val_label_smooth) * (
+        player_mask / active_cnt
+    )
     loss_val = -(smooth_wd * log_probs_val).sum(dim=-1).mean()
 
-    sd_err = F.smooth_l1_loss(sd_pred / 15.0, target_sd / 15.0, reduction="none")
+    sd_err = F.smooth_l1_loss(sd_pred / 8.0, target_sd / 8.0, reduction="none")
     loss_sd = (sd_err * player_mask).sum() / player_mask.sum().clamp(min=1.0)
     loss_rt = F.smooth_l1_loss(rt_pred.squeeze(-1) / 10.0, target_tl / 10.0)
 
-    loss = loss_pol + 1.5 * loss_val + 0.5 * loss_sd + 0.4 * loss_rt
+    loss = loss_pol + float(val_weight) * loss_val + float(sd_weight) * loss_sd + float(rt_weight) * loss_rt
+    if return_diag:
+        diag = {
+            "pol_ent": mean_pol_ent,
+            "pol_kl": mean_pol_kl,
+            "pol_valid_frac": float(learner_ok.float().mean().item()),
+        }
+        return loss, loss_pol, loss_val, loss_sd, loss_rt, diag
     return loss, loss_pol, loss_val, loss_sd, loss_rt
+
+
+def evaluate_fresh_holdout(
+    model: Any,
+    fresh_chunks: List[Dict[str, np.ndarray]],
+    device: str,
+    amp_dtype: str,
+    batch_size: int = 512,
+    fast_pol_weight: float = 0.3,
+    val_label_smooth: float = 0.10,
+) -> Dict[str, float]:
+    """
+    Evaluate model BEFORE gradient steps on newly generated self-play games (unseen holdout)
+    to measure genuine out-of-sample `val_fresh`, `pol_fresh_kl`, and in-distribution `T_fit`/`ECE`.
+    """
+    import torch
+
+    if not fresh_chunks:
+        return {}
+    keys = list(fresh_chunks[0].keys())
+    merged = {k: np.concatenate([c[k] for c in fresh_chunks], axis=0) for k in keys}
+    n_total = int(merged["obs"].shape[0])
+    if n_total == 0:
+        return {}
+
+    model.eval()
+    val_logits_all: List[np.ndarray] = []
+    wd_all: List[np.ndarray] = []
+    pm_all: List[np.ndarray] = []
+    sums = {"val_fresh": 0.0, "pol_fresh": 0.0, "pol_fresh_ent": 0.0, "pol_fresh_kl": 0.0}
+    weight_sum = 0.0
+
+    with torch.no_grad():
+        for start in range(0, n_total, batch_size):
+            end = min(start + batch_size, n_total)
+            bs = float(end - start)
+            obs = torch.from_numpy(merged["obs"][start:end]).to(device=device, dtype=torch.float32)
+            tm = torch.from_numpy(merged["token_mask"][start:end]).to(device=device, dtype=torch.float32)
+            lm = torch.from_numpy(merged["legal_mask"][start:end]).to(device=device, dtype=torch.float32)
+            target_pol = torch.from_numpy(merged["policy"][start:end]).to(device=device, dtype=torch.float32)
+            is_full = torch.from_numpy(merged["is_full"][start:end]).to(device=device, dtype=torch.float32)
+            is_learner = torch.from_numpy(merged["is_learner"][start:end]).to(device=device, dtype=torch.float32)
+            target_wd = torch.from_numpy(merged["winners_dist"][start:end]).to(device=device, dtype=torch.float32)
+            target_sd = torch.from_numpy(merged["score_diff"][start:end]).to(device=device, dtype=torch.float32)
+            target_tl = torch.from_numpy(merged["turns_left"][start:end]).to(device=device, dtype=torch.float32)
+
+            with autocast_ctx(device, amp_dtype):
+                pol_logits, val_logits, sd_pred, rt_pred = model(obs, tm, lm)
+                _, loss_pol, loss_val, _, _, diag = compute_az_losses(
+                    pol_logits=pol_logits,
+                    val_logits=val_logits,
+                    sd_pred=sd_pred,
+                    rt_pred=rt_pred,
+                    tm=tm,
+                    lm=lm,
+                    target_pol=target_pol,
+                    is_full=is_full,
+                    is_learner=is_learner,
+                    target_wd=target_wd,
+                    target_sd=target_sd,
+                    target_tl=target_tl,
+                    fast_pol_weight=fast_pol_weight,
+                    val_label_smooth=val_label_smooth,
+                    return_diag=True,
+                )
+
+            sums["val_fresh"] += float(loss_val.item()) * bs
+            sums["pol_fresh"] += float(loss_pol.item()) * bs
+            sums["pol_fresh_ent"] += float(diag["pol_ent"]) * bs
+            sums["pol_fresh_kl"] += float(diag["pol_kl"]) * bs
+            weight_sum += bs
+
+            val_logits_all.append(val_logits.detach().cpu().numpy().astype(np.float32, copy=False))
+            wd_all.append(merged["winners_dist"][start:end])
+            pm_all.append((merged["token_mask"][start:end, 18:22] > 0.5).astype(np.float32))
+
+    out = {k: v / max(weight_sum, 1.0) for k, v in sums.items()}
+    out["samples"] = int(n_total)
+    t_fit, cal = fit_temperature_from_logits_np(
+        np.concatenate(val_logits_all, axis=0),
+        np.concatenate(wd_all, axis=0),
+        np.concatenate(pm_all, axis=0),
+    )
+    out["t_fit"] = float(t_fit)
+    out["ece_raw"] = float(cal["before"]["ece"])
+    out["ece_fit"] = float(cal["after"]["ece"])
+    out["brier_raw"] = float(cal["before"]["brier"])
+    out["brier_fit"] = float(cal["after"]["brier"])
+    return out
 
 
 def train_steps(
@@ -810,14 +1085,38 @@ def train_steps(
     batch_size: int,
     num_steps: int,
     augment_120x: bool = True,
-) -> Dict[str, float]:
+    ema: Optional[ModelEMA] = None,
+    fast_pol_weight: float = 0.3,
+    val_label_smooth: float = 0.10,
+    grad_clip: float = 2.0,
+    base_lr: Optional[float] = None,
+    warmup_steps_remaining: int = 0,
+    warmup_steps_total: int = 150,
+) -> Tuple[Dict[str, float], int]:
     import torch
 
     model.train()
-    sums = {"loss": 0.0, "pol": 0.0, "val": 0.0, "sd": 0.0, "rt": 0.0}
+    sums = {
+        "loss": 0.0,
+        "pol": 0.0,
+        "val": 0.0,
+        "sd": 0.0,
+        "rt": 0.0,
+        "pol_ent": 0.0,
+        "pol_kl": 0.0,
+        "grad_norm": 0.0,
+    }
     actual_steps = 0
+    rem_warmup = max(int(warmup_steps_remaining), 0)
 
     for _ in range(num_steps):
+        if rem_warmup > 0 and base_lr is not None:
+            done_w = max(warmup_steps_total - rem_warmup + 1, 1)
+            step_lr = float(base_lr) * min(1.0, max(0.1, done_w / max(float(warmup_steps_total), 1.0)))
+            for pg in optimizer.param_groups:
+                pg["lr"] = step_lr
+            rem_warmup -= 1
+
         batch = replay_buffer.sample_batch(batch_size, rng, bridge=bridge, augment_120x=augment_120x)
         obs = torch.from_numpy(batch["obs"]).to(device=device, dtype=torch.float32, non_blocking=True)
         tm = torch.from_numpy(batch["token_mask"]).to(device=device, dtype=torch.float32, non_blocking=True)
@@ -832,7 +1131,7 @@ def train_steps(
         optimizer.zero_grad(set_to_none=True)
         with autocast_ctx(device, amp_dtype):
             pol_logits, val_logits, sd_pred, rt_pred = model(obs, tm, lm)
-            loss, loss_pol, loss_val, loss_sd, loss_rt = compute_az_losses(
+            loss, loss_pol, loss_val, loss_sd, loss_rt, diag = compute_az_losses(
                 pol_logits=pol_logits,
                 val_logits=val_logits,
                 sd_pred=sd_pred,
@@ -845,28 +1144,41 @@ def train_steps(
                 target_wd=target_wd,
                 target_sd=target_sd,
                 target_tl=target_tl,
+                fast_pol_weight=fast_pol_weight,
+                val_label_smooth=val_label_smooth,
+                return_diag=True,
             )
 
         if scaler is not None and scaler.is_enabled():
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), float(grad_clip))
             scaler.step(optimizer)
             scaler.update()
         else:
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), float(grad_clip))
             optimizer.step()
+
+        if ema is not None:
+            ema.update(model)
 
         sums["loss"] += float(loss.item())
         sums["pol"] += float(loss_pol.item())
         sums["val"] += float(loss_val.item())
         sums["sd"] += float(loss_sd.item())
         sums["rt"] += float(loss_rt.item())
+        sums["pol_ent"] += float(diag["pol_ent"])
+        sums["pol_kl"] += float(diag["pol_kl"])
+        sums["grad_norm"] += float(gnorm.item()) if hasattr(gnorm, "item") else float(gnorm)
         actual_steps += 1
 
+    if rem_warmup == 0 and base_lr is not None:
+        for pg in optimizer.param_groups:
+            pg["lr"] = float(base_lr)
+
     denom = max(actual_steps, 1)
-    return {k: v / denom for k, v in sums.items()}
+    return {k: v / denom for k, v in sums.items()}, rem_warmup
 
 
 def format_code_version(repo_hint: Optional[Path] = None) -> str:
@@ -895,7 +1207,7 @@ def format_last_train_summary(save_dir: Path) -> str:
         if not lines:
             return "尚无历史训练记录（metrics.jsonl 为空）"
         last = json.loads(lines[-1])
-        ts = last.get("timestamp")
+        ts = last.get("ts") or last.get("timestamp")
         if not isinstance(ts, (int, float)) or ts <= 0:
             ts = metrics_path.stat().st_mtime
         tz_bj = datetime.timezone(datetime.timedelta(hours=8))
@@ -971,7 +1283,9 @@ def run_training(args: argparse.Namespace) -> None:
     model_cfg = ModelConfig()
     model = SplendorHybridNet(model_cfg).to(hw.device)
     param_count = model.count_parameters()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    param_groups = build_adamw_param_groups(model, lr=lr, weight_decay=args.weight_decay)
+    optimizer = torch.optim.AdamW(param_groups)
+    ema = ModelEMA(model, decay=args.ema_decay)
     use_scaler = hw.device.startswith("cuda") and hw.amp_dtype == "fp16"
     scaler = create_grad_scaler(enabled=use_scaler)
 
@@ -985,11 +1299,26 @@ def run_training(args: argparse.Namespace) -> None:
     temperature = 1.0
     last_eval: Dict[str, Any] = {}
     rng = np.random.default_rng(args.seed)
+    resume_warmup_steps = 0
 
     if latest_path.is_file() and not args.fresh:
         ckpt = torch.load(latest_path, map_location=hw.device, weights_only=False)
         model.load_state_dict(ckpt["model_state_dict"])
-        optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+        if isinstance(ckpt.get("ema_state_dict"), dict):
+            ema.load_state_dict(ckpt["ema_state_dict"])
+            ema_note = "已恢复 EMA 权重"
+        else:
+            ema.load_state_dict(model.state_dict())
+            ema_note = "由当前权重初始化 EMA"
+        opt_ok, opt_note = load_optimizer_state_compat(
+            optimizer=optimizer,
+            ckpt_opt_state=ckpt.get("optimizer_state_dict"),
+            model=model,
+            lr=lr,
+            weight_decay=args.weight_decay,
+        )
+        if not opt_ok:
+            resume_warmup_steps = 150
         scaler_restored = load_scaler_state_safely(scaler, ckpt)
         iteration = int(ckpt.get("iteration", 0))
         total_games = int(ckpt.get("total_games", 0))
@@ -1023,11 +1352,15 @@ def run_training(args: argparse.Namespace) -> None:
         scaler_note = "已恢复" if scaler_restored else ("全新初始化(跨AMP迁移)" if use_scaler else "未启用")
         print(
             f"🔄 从断点续训: {latest_path} | 已练 {iteration} 轮, {total_games} 局, "
-            f"最优考官均胜率 {best_score*100:.1f}%, AMP {prev_amp}->{hw.amp_dtype} (Scaler={scaler_note})\n   回放池: {buf_msg}"
+            f"最优考官均胜率 {best_score*100:.1f}%, AMP {prev_amp}->{hw.amp_dtype} (Scaler={scaler_note})\n"
+            f"   优化器: {opt_note} (wd={args.weight_decay}) | EMA: {ema_note}\n"
+            f"   回放池: {buf_msg}"
         )
     elif best_path.is_file() and not args.fresh:
         b_ckpt = torch.load(best_path, map_location=hw.device, weights_only=False)
         model.load_state_dict(b_ckpt["model_state_dict"])
+        ema.load_state_dict(b_ckpt.get("ema_state_dict", b_ckpt["model_state_dict"]))
+        resume_warmup_steps = 150
         iteration = int(b_ckpt.get("iteration", 0))
         total_games = int(b_ckpt.get("total_games", 0))
         total_steps = int(b_ckpt.get("total_steps", 0))
@@ -1042,7 +1375,7 @@ def run_training(args: argparse.Namespace) -> None:
             else "回放池为空，将从头收集"
         )
         print(
-            f"🏆 从最佳模型 best.pt 干净恢复续训（全新优化器）: {best_path} | "
+            f"🏆 从最佳模型 best.pt 干净恢复续训（全新优化器+150步预热）: {best_path} | "
             f"回到第 {iteration} 轮, {total_games} 局, 最优考官均胜率 {best_score*100:.1f}%\n   回放池: {buf_note}"
         )
     else:
@@ -1051,7 +1384,8 @@ def run_training(args: argparse.Namespace) -> None:
     print(
         f"硬件配置 [{hw.name.upper()}]: {hw.gpu_name} ({hw.vram_gb:.1f} GB) | "
         f"AMP={hw.amp_dtype} | 参数量={param_count:,} | "
-        f"Envs={num_envs}, Batch={batch_size}, Sims={full_sims}/{fast_sims}, 模式={args.mode}"
+        f"Envs={num_envs}, Batch={batch_size}, Sims={full_sims}/{fast_sims}, "
+        f"c_scale={args.c_scale}, wd={args.weight_decay}, pfsp={args.pfsp_fraction:.2f}, 模式={args.mode}"
     )
 
     if args.mode == "mixed":
@@ -1080,6 +1414,7 @@ def run_training(args: argparse.Namespace) -> None:
         }
         state = {
             "model_state_dict": model.state_dict(),
+            "ema_state_dict": ema.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
             "scaler_state_dict": scaler.state_dict() if use_scaler else {},
             "amp_dtype": hw.amp_dtype,
@@ -1109,11 +1444,11 @@ def run_training(args: argparse.Namespace) -> None:
             full_prob=0.25,
             max_considered=16,
             c_visit=50.0,
-            c_scale=0.1,
+            c_scale=args.c_scale,
             gumbel_scale=1.0,
-            temp_threshold_ply=24,
+            temp_threshold_ply=36,
             high_temp=1.0,
-            low_temp=0.25,
+            low_temp=0.40,
             prob_2p=prob_2p,
             prob_3p=prob_3p,
             prob_4p=prob_4p,
@@ -1129,9 +1464,10 @@ def run_training(args: argparse.Namespace) -> None:
             opp_model.eval()
             opp_eval_fn = make_eval_fn(opp_model, hw.device, hw.amp_dtype, 1.0)
 
-        model.eval()
-        learner_eval_fn = make_eval_fn(model, hw.device, hw.amp_dtype, 1.0)
+        ema.ema_model.eval()
+        learner_eval_fn = make_eval_fn(ema.ema_model, hw.device, hw.amp_dtype, 1.0)
 
+        fresh_chunks: List[Dict[str, np.ndarray]] = []
         sp_stats = collect_selfplay_games(
             bridge=bridge,
             sp_cfg=sp_cfg,
@@ -1141,8 +1477,25 @@ def run_training(args: argparse.Namespace) -> None:
             target_games=args.games_per_iter,
             pfsp_fraction=args.pfsp_fraction,
             iteration=iteration,
+            fresh_collector=fresh_chunks,
+            fresh_cap=4096,
         )
         total_games += int(sp_stats["games"])
+
+        # Pre-train out-of-sample holdout check on newly generated games (true memorization & calibration gauge)
+        fresh_stats = evaluate_fresh_holdout(
+            model=ema.ema_model,
+            fresh_chunks=fresh_chunks,
+            device=hw.device,
+            amp_dtype=hw.amp_dtype,
+            batch_size=max(batch_size, 256),
+            fast_pol_weight=args.fast_pol_weight,
+            val_label_smooth=args.val_label_smooth,
+        )
+        if fresh_stats.get("samples", 0) >= 200:
+            temperature = float(0.5 * temperature + 0.5 * fresh_stats["t_fit"])
+        elif fresh_stats.get("samples", 0) > 0 and args.smoke_test:
+            temperature = float(fresh_stats["t_fit"])
 
         # Update learning rate with warmup + cosine schedule (safe across A100/L4/T4 switches)
         cur_lr = compute_scheduled_lr(
@@ -1158,7 +1511,7 @@ def run_training(args: argparse.Namespace) -> None:
         n_steps = args.steps_per_iter or max(
             min(int(sp_stats["samples"] * 1.5 // max(batch_size, 1)), 400), 32
         )
-        loss_stats = train_steps(
+        loss_stats, resume_warmup_steps = train_steps(
             model=model,
             optimizer=optimizer,
             scaler=scaler,
@@ -1170,13 +1523,19 @@ def run_training(args: argparse.Namespace) -> None:
             batch_size=batch_size,
             num_steps=n_steps,
             augment_120x=True,
+            ema=ema,
+            fast_pol_weight=args.fast_pol_weight,
+            val_label_smooth=args.val_label_smooth,
+            grad_clip=2.0,
+            base_lr=cur_lr,
+            warmup_steps_remaining=resume_warmup_steps,
         )
         total_steps += n_steps
 
         # Update PFSP win-rate estimate quickly via mini-arena against sampled opponent
         if opp_entry is not None and not args.smoke_test and iteration % 2 == 0:
-            model.eval()
-            learner_eval_fn = make_eval_fn(model, hw.device, hw.amp_dtype, 1.0)
+            ema.ema_model.eval()
+            learner_eval_fn = make_eval_fn(ema.ema_model, hw.device, hw.amp_dtype, 1.0)
             pfsp_spec = ExaminerSpec(
                 name="pfsp_probe",
                 label_zh="PFSP 历史抽检",
@@ -1189,26 +1548,36 @@ def run_training(args: argparse.Namespace) -> None:
                 spec=pfsp_spec,
                 candidate_eval_fn=learner_eval_fn,
                 best_eval_fn=opp_eval_fn,
-                num_games=24,
-                max_parallel=min(eval_parallel, 24),
+                num_games=48,
+                max_parallel=min(eval_parallel, 48),
                 model_sims=max(fast_sims, 32),
+                c_scale=args.c_scale,
                 seed=args.seed + iteration * 31,
             )
             pfsp_pool.update_win_rate(opp_entry["path"], pfsp_sum["seats"][0]["win_rate"])
 
+        fresh_note = ""
+        if fresh_stats:
+            val_gap = fresh_stats["val_fresh"] - loss_stats["val"]
+            fresh_note = (
+                f" | Fresh V={fresh_stats['val_fresh']:.3f}(gap {val_gap:+.3f}) "
+                f"P_kl={fresh_stats['pol_fresh_kl']:.3f} "
+                f"T_fresh={fresh_stats['t_fit']:.2f} ECE={fresh_stats['ece_raw']:.3f}"
+            )
         print(
             f"[Iter {iteration:04d} | 累计 {total_games} 局] "
             f"产局 {sp_stats['games_per_sec']:.1f} 局/s ({sp_stats['evals_per_sec']:.0f} eval/s) | "
             f"均回合 {sp_stats['avg_rounds_4p']:.1f} | "
-            f"Loss={loss_stats['loss']:.4f} (P={loss_stats['pol']:.3f}, V={loss_stats['val']:.3f}, "
-            f"SD={loss_stats['sd']:.3f}, RT={loss_stats['rt']:.3f})",
+            f"Loss={loss_stats['loss']:.4f} (P={loss_stats['pol']:.3f}/KL={loss_stats['pol_kl']:.3f}, "
+            f"V={loss_stats['val']:.3f}, SD={loss_stats['sd']:.3f}, RT={loss_stats['rt']:.3f}) | "
+            f"lr={cur_lr:.2e} gn={loss_stats['grad_norm']:.2f}{fresh_note}",
             flush=True,
         )
 
-        # Periodic Examiner Arena Evaluation + Temperature Scaling Calibration
+        # Periodic Examiner Arena Evaluation (using smoothed EMA weights)
         eval_out: Optional[Dict[str, Any]] = None
         if iteration % args.eval_every == 0 or total_games >= args.total_games:
-            model.eval()
+            ema.ema_model.eval()
             best_eval_fn = None
             if best_path.is_file():
                 b_ckpt = torch.load(best_path, map_location=hw.device, weights_only=False)
@@ -1216,8 +1585,9 @@ def run_training(args: argparse.Namespace) -> None:
                 opp_model.eval()
                 best_eval_fn = make_eval_fn(opp_model, hw.device, hw.amp_dtype, 1.0)
 
-            # Measure raw probabilities (T=1.0) so temperature fitting reflects true network calibration
-            raw_eval_fn = make_eval_fn(model, hw.device, hw.amp_dtype, 1.0)
+            # Measure raw probabilities (T=1.0); arena T/ECE is logged as OOD reference while
+            # primary calibration `temperature` is tracked on in-distribution fresh self-play holdout.
+            raw_eval_fn = make_eval_fn(ema.ema_model, hw.device, hw.amp_dtype, 1.0)
             eval_out = run_examiner_suite(
                 bridge=bridge,
                 candidate_eval_fn=raw_eval_fn,
@@ -1225,26 +1595,24 @@ def run_training(args: argparse.Namespace) -> None:
                 include_2p=(args.mode == "mixed"),
                 num_games=args.eval_games,
                 max_parallel=eval_parallel,
-                model_sims=max(fast_sims * 2, 64) if not args.smoke_test else 8,
+                model_sims=max(fast_sims * 3, 96) if not args.smoke_test else 8,
+                c_scale=args.c_scale,
                 seed=args.seed + iteration * 17,
                 current_temperature=temperature,
             )
-            # Smoothly update calibration temperature `T`
-            if eval_out["calib_samples"] >= 200:
-                temperature = float(0.5 * temperature + 0.5 * eval_out["fitted_temperature"])
-            elif eval_out["calib_samples"] > 0 and args.smoke_test:
-                temperature = float(eval_out["fitted_temperature"])
 
             last_eval = eval_out
             print(format_examiner_report(eval_out, iteration=iteration), flush=True)
             atomic_write_text(eval_json_path, json.dumps(eval_out, indent=2, ensure_ascii=False))
 
             comp_wr = float(eval_out["composite_4p_win_rate"])
-            if comp_wr >= best_score:
+            if comp_wr > best_score:
                 best_score = comp_wr
                 atomic_torch_save(
                     {
-                        "model_state_dict": model.state_dict(),
+                        "model_state_dict": ema.state_dict(),
+                        "raw_model_state_dict": model.state_dict(),
+                        "ema_state_dict": ema.state_dict(),
                         "model_config": model_cfg.to_dict(),
                         "iteration": iteration,
                         "total_games": total_games,
@@ -1255,12 +1623,12 @@ def run_training(args: argparse.Namespace) -> None:
                     },
                     best_path,
                 )
-                print(f"🏆 刷新最佳模型 best.pt! 4p考官均胜率={best_score*100:.2f}%", flush=True)
+                print(f"🏆 刷新最佳模型 best.pt (EMA)! 4p考官均胜率={best_score*100:.2f}%", flush=True)
 
-        # Snapshot into PFSP Pool periodically
+        # Snapshot EMA weights into PFSP Pool periodically
         if iteration % args.pfsp_snapshot_every == 0 or (args.smoke_test and iteration == 1):
             pfsp_pool.add_snapshot(
-                model.state_dict(),
+                ema.state_dict(),
                 model_cfg.to_dict(),
                 iteration=iteration,
                 total_games=total_games,
@@ -1273,8 +1641,17 @@ def run_training(args: argparse.Namespace) -> None:
             "iteration": iteration,
             "total_games": total_games,
             "total_steps": total_steps,
+            "best_score": best_score,
             "temperature": temperature,
+            "lr": cur_lr,
+            "batch_size": batch_size,
+            "n_steps": n_steps,
+            "hw_profile": hw.name,
+            "amp_dtype": hw.amp_dtype,
+            "buffer_size": replay_buffer.size,
+            "c_scale": args.c_scale,
             "selfplay": sp_stats,
+            "fresh": fresh_stats,
             "train": loss_stats,
             "eval": eval_out,
         }
@@ -1306,11 +1683,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--total-games", type=int, default=250_000)
     p.add_argument("--games-per-iter", type=int, default=600)
     p.add_argument("--eval-every", type=int, default=5)
-    p.add_argument("--eval-games", type=int, default=120)
+    p.add_argument("--eval-games", type=int, default=160)
     p.add_argument("--buffer-capacity", type=int, default=500_000)
     p.add_argument("--pfsp-pool-size", type=int, default=12)
     p.add_argument("--pfsp-snapshot-every", type=int, default=5)
-    p.add_argument("--pfsp-fraction", type=float, default=0.35)
+    p.add_argument("--pfsp-fraction", type=float, default=0.20)
+    p.add_argument("--weight-decay", type=float, default=0.03)
+    p.add_argument("--ema-decay", type=float, default=0.999)
+    p.add_argument("--c-scale", type=float, default=0.15)
+    p.add_argument("--fast-pol-weight", type=float, default=0.30)
+    p.add_argument("--val-label-smooth", type=float, default=0.10)
     p.add_argument("--num-envs", type=int, default=0)
     p.add_argument("--batch-size", type=int, default=0)
     p.add_argument("--full-sims", type=int, default=0)

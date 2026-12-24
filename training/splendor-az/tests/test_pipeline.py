@@ -523,6 +523,111 @@ class SplendorPipelineTests(unittest.TestCase):
         self.assertAlmostEqual(lr_peak, 5e-4, places=7)
         self.assertAlmostEqual(lr_end, 5e-5, places=7)
 
+    def test_11_hot_resume_patches_and_fresh_holdout(self) -> None:
+        from train import (
+            build_arg_parser,
+            collect_selfplay_games,
+            format_last_train_summary,
+            load_optimizer_state_compat,
+        )
+
+        # 1. Verify hot-resume anti-memorization & policy defaults
+        args = build_arg_parser().parse_args([])
+        self.assertAlmostEqual(args.weight_decay, 0.03, places=6)
+        self.assertAlmostEqual(args.ema_decay, 0.999, places=6)
+        self.assertAlmostEqual(args.c_scale, 0.15, places=6)
+        self.assertAlmostEqual(args.pfsp_fraction, 0.20, places=6)
+        self.assertAlmostEqual(args.fast_pol_weight, 0.30, places=6)
+        self.assertAlmostEqual(args.val_label_smooth, 0.10, places=6)
+        self.assertEqual(args.eval_games, 160)
+
+        # 2. Verify fresh_collector captures capped unseen pure self-play samples
+        buf = ReplayBuffer(capacity=512)
+        fresh_chunks = []
+        sp_cfg = SelfPlayConfig(
+            num_envs=4,
+            full_sims=8,
+            fast_sims=4,
+            full_prob=0.5,
+            c_scale=0.15,
+            prob_2p=0.0,
+            prob_3p=0.0,
+            prob_4p=1.0,
+            seed=2026,
+        )
+        sp_stats = collect_selfplay_games(
+            bridge=self.bridge,
+            sp_cfg=sp_cfg,
+            learner_eval_fn=_dummy_eval_fn,
+            opp_eval_fn=None,
+            replay_buffer=buf,
+            target_games=4,
+            pfsp_fraction=0.0,
+            iteration=1,
+            fresh_collector=fresh_chunks,
+            fresh_cap=64,
+        )
+        self.assertGreaterEqual(sp_stats["games"], 4)
+        total_fresh = sum(int(c["obs"].shape[0]) for c in fresh_chunks)
+        self.assertGreater(total_fresh, 0)
+        self.assertLessEqual(total_fresh, 64)
+
+        # 3. Verify legacy single-group AdamW -> two-group (decay/no-decay) momentum migration
+        class _FakeParam:
+            def __init__(self, name: str) -> None:
+                self.name = name
+                self.requires_grad = True
+
+        p_w1, p_b1, p_w2, p_norm = _FakeParam("w1"), _FakeParam("b1"), _FakeParam("w2"), _FakeParam("norm")
+
+        class _FakeModel:
+            def parameters(self):
+                return [p_w1, p_b1, p_w2, p_norm]
+
+        class _FakeOptimizer:
+            def __init__(self) -> None:
+                self.param_groups = [
+                    {"params": [p_w1, p_w2], "lr": 3.5e-4, "weight_decay": 0.03},
+                    {"params": [p_b1, p_norm], "lr": 3.5e-4, "weight_decay": 0.0},
+                ]
+                self.loaded_sd = None
+
+            def load_state_dict(self, sd) -> None:
+                self.loaded_sd = sd
+
+        legacy_opt_sd = {
+            "param_groups": [{"params": [0, 1, 2, 3], "lr": 3.5e-4, "weight_decay": 1e-4}],
+            "state": {
+                0: {"exp_avg": "m_w1"},
+                1: {"exp_avg": "m_b1"},
+                2: {"exp_avg": "m_w2"},
+                3: {"exp_avg": "m_norm"},
+            },
+        }
+        fake_opt = _FakeOptimizer()
+        ok, _ = load_optimizer_state_compat(fake_opt, legacy_opt_sd, _FakeModel(), lr=3.2e-4, weight_decay=0.03)
+        self.assertTrue(ok)
+        self.assertIsNotNone(fake_opt.loaded_sd)
+        # New group 0 has [p_w1 (id 0), p_w2 (id 1)]; group 1 has [p_b1 (id 2), p_norm (id 3)]
+        self.assertEqual(fake_opt.loaded_sd["state"][0]["exp_avg"], "m_w1")
+        self.assertEqual(fake_opt.loaded_sd["state"][1]["exp_avg"], "m_w2")
+        self.assertEqual(fake_opt.loaded_sd["state"][2]["exp_avg"], "m_b1")
+        self.assertEqual(fake_opt.loaded_sd["state"][3]["exp_avg"], "m_norm")
+        self.assertAlmostEqual(fake_opt.param_groups[0]["weight_decay"], 0.03, places=6)
+        self.assertAlmostEqual(fake_opt.param_groups[1]["weight_decay"], 0.0, places=6)
+        self.assertAlmostEqual(fake_opt.param_groups[0]["lr"], 3.2e-4, places=7)
+
+        # 4. Verify format_last_train_summary reads `ts` key from metrics.jsonl
+        with tempfile.TemporaryDirectory() as td:
+            mpath = Path(td) / "metrics.jsonl"
+            mpath.write_text(
+                json.dumps({"ts": 1798113300.0, "iteration": 64, "total_games": 38405, "best_score": 0.499}) + "\n",
+                encoding="utf-8",
+            )
+            summary = format_last_train_summary(Path(td))
+            self.assertIn("第 64 轮 / 38405 局", summary)
+            self.assertIn("49.9%", summary)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

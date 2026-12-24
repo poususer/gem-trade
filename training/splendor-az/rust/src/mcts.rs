@@ -471,7 +471,8 @@ impl MctsSearch {
         }
 
         let (v_mix, max_n) = self.compute_v_mix_and_max_n(node_idx);
-        let sigma_scale = (self.params.c_visit + max_n as f32) * self.params.c_scale;
+        let pc_scale = (node.state.player_count as f32) * 0.5;
+        let sigma_scale = (self.params.c_visit + max_n as f32) * self.params.c_scale * pc_scale;
 
         let mut total_n = 0u32;
         let mut max_score = f32::NEG_INFINITY;
@@ -540,7 +541,8 @@ impl MctsSearch {
     fn halve_active_candidates(&mut self) {
         let seat = self.nodes[0].state.turn as usize;
         let (v_mix, max_n) = self.compute_v_mix_and_max_n(0);
-        let sigma_scale = (self.params.c_visit + max_n as f32) * self.params.c_scale;
+        let pc_scale = (self.nodes[0].state.player_count as f32) * 0.5;
+        let sigma_scale = (self.params.c_visit + max_n as f32) * self.params.c_scale * pc_scale;
 
         self.active.sort_by(|a, b| {
             let ea = &self.edges[a.edge_idx];
@@ -564,7 +566,8 @@ impl MctsSearch {
         let len = root.edge_len as usize;
 
         let (v_mix, max_n) = self.compute_v_mix_and_max_n(0);
-        let sigma_scale = (self.params.c_visit + max_n as f32) * self.params.c_scale;
+        let pc_scale = (root.state.player_count as f32) * 0.5;
+        let sigma_scale = (self.params.c_visit + max_n as f32) * self.params.c_scale * pc_scale;
 
         let mut max_logit = f32::NEG_INFINITY;
         for e in &self.edges[start..start + len] {
