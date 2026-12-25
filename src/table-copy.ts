@@ -17,23 +17,22 @@ export const ALPHAZERO_ASSESSMENT_REFERENCE = "胜率分析（参考）";
 export const ALPHAZERO_ASSESSMENT_NOTE =
   "由神经网络与 MCTS 推演得到，仅供局势参考，不等同于校准后的统计胜率。";
 
-const ALPHAZERO_LICENSE_URL = "https://polyformproject.org/licenses/noncommercial/1.0.0/";
-export const ALPHAZERO_WEIGHT_SOURCES = [
-  { players: 2, file: "pretrained_2players.pt", sha256: "62732A15D49F37B80846017B0ABF458BAA15BD7A0E21EC72C1B5A7C6A888BC08" },
-  { players: 3, file: "pretrained_3players.pt", sha256: "100D586DD1BF07ABBBBE7A33ECFBC2B1346BE3ABFCEC292952FB3D1878111654" },
-  { players: 4, file: "pretrained_4players.pt", sha256: "E4ECDA252B016550B843E8249A9C7150C99C403CF1B9C81C9ED374B8F8EEC8F2" },
-] as const;
-export const ALPHAZERO_LICENSE_NOTE = [
-  "内置 AlphaZero 预训练模型源自 cestpasphoto/alpha-zero-general，仅限非商业用途。",
-  // 官方站点使用无尾斜杠的正文地址。
-  `PolyForm Noncommercial 1.0.0 — ${ALPHAZERO_LICENSE_URL.replace(/\/$/, "")}`,
-  "Required Notice: Copyright (c) 2026 cestpasphoto",
-  ...ALPHAZERO_WEIGHT_SOURCES.map(({ players, file, sha256 }) =>
-    `${players}人权重 (${file}) SHA-256: ${sha256}`,
-  ),
-].join("\n");
+export const RULE_STRATEGY_GROUP: ModelGroup = {
+  label: "内置策略（规则脚本）",
+  options: LOCAL_AI_TIERS.filter(({ engine }) => engine === "rule").map(({ id, label }) => ({
+    value: `builtin:${id}`,
+    label,
+  })),
+};
+export const ALPHAZERO_GROUP: ModelGroup = {
+  label: "AlphaZero（按搜索步数）",
+  options: LOCAL_AI_TIERS.filter(({ engine }) => engine === "alphazero").map(({ id, label }) => ({
+    value: `builtin:${id}`,
+    label,
+  })),
+};
 export const LOCAL_AI_GROUP: ModelGroup = {
-  label: "本地 AI（难度梯度）",
+  label: "本地对手（内置策略 / AlphaZero）",
   options: LOCAL_AI_TIERS.map(({ id, label }) => ({ value: `builtin:${id}`, label })),
 };
 export const LOCAL_AI_LADDER = LOCAL_AI_TIERS.map(({ label }) => label).join(" → ");
@@ -191,7 +190,7 @@ export const TABLE_COPY = {
     waitHostRestart: hintNotice("等待房主开始新一局"),
     configDenied: (detail?: string) => warning("模型配置不可用", detail || "仅本机回环地址可查看或修改模型配置"),
     configRemote: "模型密钥配置仅支持在宿主机本机（127.0.0.1）打开修改",
-    configNeedModel: "外部大模型尚未配置，请由房主在宿主机本机（127.0.0.1）打开模型配置。内置规则 AI 随时可用",
+    configNeedModel: "外部大模型尚未配置，请由房主在宿主机本机（127.0.0.1）打开模型配置。内置策略与 AlphaZero 随时可用",
     lowStock: (gem: string): TableNotice => ({
       kind: "hint", title: "该色库存不足 4 枚", detail: "只能取 ", mark: "1", suffix: " 枚", gem,
     }),
@@ -265,8 +264,8 @@ export const TABLE_COPY = {
     healthyModelsAria: "可切换的健康模型",
     selectModel: "选择可用模型",
     switchModel: "切换模型并继续",
-    ruleTurn: "规则 AI 代打本回合",
-    ruleGame: "规则 AI 托管剩余对局",
+    ruleTurn: "内置策略代打本回合",
+    ruleGame: "内置策略托管剩余对局",
   },
   results: {
     title: "对局结算",
@@ -286,9 +285,9 @@ export const TABLE_COPY = {
     mobileTopBonus: (color: number, count: number) => `最强折扣：${colors[color]} ${count}`,
     mobileNoBonus: "暂无折扣",
     mobileReserve: (count: number) => `预留 ${count}/3`,
-    interruptAria: "打断思考并改由规则 AI 行动",
-    interruptTitle: "打断当前模型思考，立即改由规则 AI 替代行动",
-    interruptModalLabel: "打断并改由规则 AI",
+    interruptAria: "打断思考并改由内置策略行动",
+    interruptTitle: "打断当前模型思考，立即改由内置策略替代行动",
+    interruptModalLabel: "打断并改由内置策略",
   },
   rivalModal: {
     tabsAria: "切换席位",

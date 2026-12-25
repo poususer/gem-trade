@@ -135,6 +135,11 @@ function start(empty: number[]) {
   send({ type: empty.length ? "quick_start_rule_ai" : "start_game" });
 }
 
+function startReady() {
+  unlock();
+  send({ type: "start_ready_game" });
+}
+
 function act(action: Action, adviceId?: string) {
   winrate.cancelInFlight();
   send({ type: "act", seq: room.value?.game?.seq, id: action.id, adviceId });
@@ -247,7 +252,7 @@ function fly(input: Flight | Flight[]) {
   <div v-if="room" class="shell">
     <LobbyView v-if="!room.game" :room="room" standalone is-host can-configure online :starting="false" copy-hint=""
       :winrate-enabled="winrateEnabled" @toggle-winrate="toggleWinrate"
-      @open-config="configOpen = true" @send="send" @start="start"
+      @open-config="configOpen = true" @send="send" @start="start" @start-ready="startReady"
       @set-seat-blocking="(seatIndex, blockOpponents) => send({ type: 'set_seat_blocking', seatIndex, blockOpponents })" />
     <component :is="portrait ? PortraitTable : DaylightTable" v-else ref="activeTable"
       :room="room" standalone online is-host can-configure :muted="muted" :animate-picks="false" :animation-style="animationStyle"

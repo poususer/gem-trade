@@ -57,8 +57,9 @@ test("local-ai-catalog 保持极薄零权重并正确规范化 5 档本地 AI", 
     "alphazero-lite",
     "alphazero-pro",
     "alphazero-master",
+    "alphazero-superhuman",
   ]);
-  assert.equal(LOCAL_AI_TIERS.length, 5);
+  assert.equal(LOCAL_AI_TIERS.length, 6);
   assert.equal(DEFAULT_LOCAL_AI_MODEL, "rule-bot");
 
   assert.equal(normalizeBuiltinModel(undefined), "rule-bot");
@@ -77,20 +78,25 @@ test("local-ai-catalog 保持极薄零权重并正确规范化 5 档本地 AI", 
   assert.equal(isAsyncLocalAi("alphazero-lite"), true);
   assert.equal(isAsyncLocalAi("rule-bot"), false);
 
-  assert.equal(localAiLabel("alphazero-master"), "AlphaZero · 大师");
+  assert.equal(localAiLabel("alphazero-master"), "AlphaZero · 64 步");
   assert.equal(getLocalAiTier("unknown").id, "rule-bot");
   const lite = getLocalAiTier("alphazero-lite");
   const pro = getLocalAiTier("alphazero-pro");
   const master = getLocalAiTier("alphazero-master");
-  assert.ok(lite.sims < pro.sims && pro.sims < master.sims);
+  const superhuman = getLocalAiTier("alphazero-superhuman");
+  assert.ok(lite.sims < pro.sims && pro.sims < master.sims && master.sims < superhuman.sims);
   assert.ok(lite.cpuct <= pro.cpuct && pro.cpuct < master.cpuct);
   assert.ok(lite.fpuRoot >= pro.fpuRoot && pro.fpuRoot >= master.fpuRoot);
-  assert.equal(pro.sims, 320);
-  assert.equal(pro.cpuct, 0.9);
-  assert.equal(master.sims, 1400);
+  assert.equal(lite.backend, "hybrid");
+  assert.equal(pro.backend, "hybrid");
+  assert.equal(master.backend, "hybrid");
+  assert.equal(superhuman.backend, "hybrid");
+  assert.equal(lite.sims, 8);
+  assert.equal(pro.sims, 24);
+  assert.equal(master.sims, 64);
   assert.equal(master.cpuct, 1.25);
   assert.equal(master.fpuRoot, 0);
-  assert.equal(master.universes, 2);
+  assert.equal(superhuman.sims, 128);
 });
 
 test("SimGame 状态转移与 server/game.js 在 2/3/4 人随机 500+ 步动作序列上逐字段完全等价", () => {
@@ -637,7 +643,7 @@ test("AbortController 立即中断搜索抛 AbortError，2/3人原生支持 Alph
     });
     assert.equal(res.engine, "alphazero");
     assert.equal(res.degraded, false);
-    assert.equal(res.stats.sims, 1400);
+    assert.equal(res.stats.sims, 64);
     assert.ok(actions(gMulti).some((a) => a.id === res.actionId));
   }
 
@@ -655,11 +661,13 @@ test("AbortController 立即中断搜索抛 AbortError，2/3人原生支持 Alph
   }
 });
 
-test("1400 sims 大师档时间片让出事件循环（单次阻塞 <= 15 ms，总耗时 < 3000 ms）", async () => {
+test("V80 1400 sims 双宇宙时间片让出事件循环（单次阻塞 <= 15 ms，总耗时 < 3000 ms）", async () => {
   const game = createGame(makeRng(2026), 4);
   await getV80Evaluator();
   await decideLocalAi(game, 0, { model: "alphazero-master" }, undefined, {
+    backend: "v80",
     sims: 8,
+    universes: 2,
     rng: makeRng(87),
   });
 
@@ -680,6 +688,9 @@ test("1400 sims 大师档时间片让出事件循环（单次阻塞 <= 15 ms，�
 
   const wallStart = performance.now();
   const decision = await decideLocalAi(game, 0, { model: "alphazero-master" }, undefined, {
+    backend: "v80",
+    sims: 1400,
+    universes: 2,
     rng: makeRng(88),
   });
   const wallMs = performance.now() - wallStart;

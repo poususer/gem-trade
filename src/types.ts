@@ -312,11 +312,11 @@ declare const __STANDALONE__: boolean;
 export const standaloneBuild = typeof __STANDALONE__ !== "undefined" && __STANDALONE__;
 export const labels: Record<string, string> = standaloneBuild ? {
   bailian: "自定义 API",
-  builtin: "内置规则 AI",
+  builtin: "内置策略",
   "": "等待真人",
 } : {
   ollama: "Docker Ollama",
   bailian: "百炼 API",
-  builtin: "内置规则 AI",
+  builtin: "内置策略",
   "": "等待真人",
 };

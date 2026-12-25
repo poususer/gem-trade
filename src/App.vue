@@ -551,7 +551,7 @@ function openConfig(reason?: string) {
   configDenied.value = false;
   configGuide.value =
     reason === "need-model"
-      ? "外部大模型尚未就绪：请配置阿里云百炼 API Key 或启动本机 Ollama 服务；内置规则 AI 随时可用。"
+      ? "外部大模型尚未就绪：请配置阿里云百炼 API Key 或启动本机 Ollama 服务；内置策略与 AlphaZero 随时可用。"
       : "";
   configOpen.value = true;
 }
@@ -575,6 +575,12 @@ function startGame(expectedEmptySeats: number[]) {
   msg(expectedEmptySeats.length
     ? { type: "quick_start_rule_ai", expectedEmptySeats }
     : { type: "start_game" });
+}
+function startReadyGame() {
+  if (!room.value || g.value || !isHost.value || !online.value || pending.value || starting.value) return;
+  unlock();
+  starting.value = true;
+  msg({ type: "start_ready_game" });
 }
 function act(a?: Action, adviceId?: string) {
   if (a && online.value && !pending.value) {
@@ -864,6 +870,7 @@ function flyClear(flights: {
       @send="sendLobby"
       @set-seat-blocking="setSeatBlocking"
       @start="startGame"
+      @start-ready="startReadyGame"
     />
     <PortraitTable
       v-else-if="tableLayout === 'portrait'"

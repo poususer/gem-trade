@@ -5,7 +5,13 @@ import vue from "@vitejs/plugin-vue";
 export default defineConfig({
   plugins: [vue()],
   define: { __STANDALONE__: true },
-  resolve: { alias: { "node:crypto": resolve("src/standalone/crypto-shim.ts") } },
+  resolve: {
+    alias: [
+      { find: "node:crypto", replacement: resolve("src/standalone/crypto-shim.ts") },
+      { find: /^\.\/vnet80\.js$/, replacement: resolve("src/standalone/vnet80-stub.ts") },
+      { find: /[/\\]server[/\\]alphazero[/\\]vnet80\.js$/, replacement: resolve("src/standalone/vnet80-stub.ts") },
+    ],
+  },
   build: {
     write: false,
     copyPublicDir: false,

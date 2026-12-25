@@ -9,7 +9,8 @@ import { honorArtUrl } from "./table-art";
 import PortraitCardFace from "./PortraitCardFace.vue";
 import {
   GRADES,
-  LOCAL_AI_GROUP,
+  ALPHAZERO_GROUP,
+  RULE_STRATEGY_GROUP,
   NOBLE_FAME_TEXT,
   TABLE_COPY,
   formatBoughtCardTitle,
@@ -127,7 +128,7 @@ const currentTier = computed(() =>
   aiSeat.value?.provider === "builtin" ? getLocalAiTier(aiSeat.value.model) : null,
 );
 const modelGroups = computed<ModelGroup[]>(() => {
-  const groups: ModelGroup[] = [LOCAL_AI_GROUP];
+  const groups: ModelGroup[] = [RULE_STRATEGY_GROUP, ALPHAZERO_GROUP];
   for (const provider of externalProviders.value) {
     const info = props.providers[provider];
     const models = new Set(info?.models ?? []);

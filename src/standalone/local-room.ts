@@ -269,6 +269,7 @@ export function createLocalRoomSession(
       viewSnapshot,
       task.viewerSeat,
       {
+        backend: "hybrid",
         depth: task.depth,
         queryActionId: task.queryActionId,
       },
@@ -881,6 +882,18 @@ export function createLocalRoomSession(
           broadcast();
           scheduleOpeningTick();
           return;
+        case "start_ready_game": {
+          const compact = seats.filter((s) => s.kind !== "empty");
+          if (compact.length < 2 || compact.length > 4) {
+            throw Error("至少需要 2 位玩家就位才能直接开局");
+          }
+          seats.length = 0;
+          seats.push(...compact);
+          openGame();
+          broadcast();
+          scheduleOpeningTick();
+          return;
+        }
         default:
           throw Error("当前无法执行该操作");
       }

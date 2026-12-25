@@ -117,7 +117,7 @@ export async function decideLocalAi(game, seat, profile = {}, signal, testOption
       actionId: chosen.id,
       engine: "rule",
       degraded: true,
-      summary: `${tier.label}（${reason}，已降级为规则 AI · 标准）建议：${chosen.label}`,
+      summary: `${tier.label}（${reason}，已降级为内置策略 · 标准）建议：${chosen.label}`,
     };
   };
 
@@ -133,13 +133,14 @@ export async function decideLocalAi(game, seat, profile = {}, signal, testOption
       seat,
       {
         sims: testOptions.sims ?? tier.sims,
+        backend: testOptions.backend ?? tier.backend,
         cpuct: tier.cpuct,
         fpu: tier.fpu,
         fpuRoot: tier.fpuRoot,
         temp: testOptions.temp ?? tier.temp,
         universes: testOptions.universes ?? tier.universes,
         batchReturns,
-        timeoutMs: testOptions.timeoutMs ?? LOCAL_ALPHAZERO_TIMEOUT_MS,
+        timeoutMs: testOptions.timeoutMs ?? tier.timeoutMs ?? LOCAL_ALPHAZERO_TIMEOUT_MS,
         yieldEverySims: testOptions.yieldEverySims,
         yieldSliceMs: testOptions.yieldSliceMs,
         evaluator: testOptions.evaluator,

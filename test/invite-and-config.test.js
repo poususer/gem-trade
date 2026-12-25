@@ -419,7 +419,7 @@ test("openConfig 非本机提示 Toast、本机再次点击重置 configDenied �
   remote.dispose();
   remote.ctx.openConfig("need-model");
   assert.equal(remote.ctx.configOpen.value, false);
-  assert.match(remote.ctx.activeNotice.value.detail, /内置规则 AI 随时可用/);
+  assert.match(remote.ctx.activeNotice.value.detail, /内置策略与 AlphaZero 随时可用/);
 
   const local = await runAppSetup({
     hostname: "127.0.0.1",
@@ -435,7 +435,7 @@ test("openConfig 非本机提示 Toast、本机再次点击重置 configDenied �
   local.ctx.openConfig("need-model");
   assert.equal(local.ctx.configDenied.value, false);
   assert.equal(local.ctx.configOpen.value, true);
-  assert.match(local.ctx.configGuide.value, /内置规则 AI 随时可用/);
+  assert.match(local.ctx.configGuide.value, /内置策略与 AlphaZero 随时可用/);
 });
 
 test("copyText 与 copy 移除 localhost 拦截，支持可见区域 execCommand 降级及手动复制弹窗兜底", async (t) => {
@@ -516,10 +516,10 @@ test("LobbyView 与 ModelConfigModal 在无可用外部模型时不静默禁用�
   const lobbySrc = readFileSync(new URL("../src/LobbyView.vue", import.meta.url), "utf8");
   assert.doesNotMatch(lobbySrc, /:disabled="!canEdit \|\| !canAddModel"/);
   assert.match(lobbySrc, /emit\("open-config",\s*"need-model"\)/);
-  assert.match(lobbySrc, /规则 AI 随时可用/);
+  assert.match(lobbySrc, /内置策略 \/ AlphaZero 随时可用/);
 
   const modalSrc = readFileSync(new URL("../src/ModelConfigModal.vue", import.meta.url), "utf8");
   assert.match(modalSrc, /notice\?:\s*string/);
-  assert.match(modalSrc, /内置规则 AI 随时可用/);
+  assert.match(modalSrc, /内置策略与 AlphaZero 随时可用/);
   assert.match(modalSrc, /未检测到 Ollama 对话模型/);
 });

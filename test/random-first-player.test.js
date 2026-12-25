@@ -572,7 +572,6 @@ test("候场先手切换控件与双端牌桌/结算/席位详情先手徽标接
     "./types": types,
     "./table-copy": copy,
     "../server/local-ai-catalog.js": catalog,
-    "./AlphaZeroNotice.vue": { __esModule: true, default: { template: "<div />" } },
     "./ThemeDropdown.vue": { __esModule: true, default: { props: ["label"], template: "<div />" } },
     "./lobby-redesign.css": {},
   });

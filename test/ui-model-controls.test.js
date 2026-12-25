@@ -134,11 +134,12 @@ test("自定义下拉浮层挂到 body 顶层并随视口翻转、同步滚动�
 test("大厅决策引擎按当前模式只渲染一个主题下拉", async () => {
   const lobby = await source("LobbyView.vue");
   assert.match(lobby, /class="splendor-engine-toggle"/);
-  assert.match(lobby, /switchSeatEngine\(seat, 'builtin'\)/);
+  assert.match(lobby, /switchSeatEngine\(seat, 'rule'\)/);
+  assert.match(lobby, /switchSeatEngine\(seat, 'alphazero'\)/);
   assert.match(lobby, /switchSeatEngine\(seat, 'model'\)/);
   assert.match(
     lobby,
-    /class="splendor-engine-switch">\s*<ThemeDropdown[\s\S]*?:groups="seat\.provider === 'builtin' \? \[LOCAL_AI_GROUP\] : modelGroups"/s,
+    /class="splendor-engine-switch">\s*<ThemeDropdown[\s\S]*?:groups="modelGroups"/s,
   );
   const engine = lobby.slice(lobby.indexOf('class="splendor-engine-switch"'));
   const row = engine.slice(0, engine.indexOf("</div>"));
