@@ -105,19 +105,21 @@ test("候场、参谋、席位详情、单机配置及横竖牌桌连接同一�
   }
 });
 
-test("候场与配置页已移除第三方开源声明，且策略提示使用固定槽位防撑大、支持直接开当前人数局", async () => {
-  const [lobby, lobbyCss, online, standalone] = await Promise.all([
-    "LobbyView.vue", "lobby-redesign.css", "ModelConfigModal.vue", "standalone/StandaloneConfigModal.vue",
+test("候场与配置页已移除第三方开源声明，且 AZ/内置策略改用直选药丸、底部双按钮横排、支持直接开当前人数局", async () => {
+  const [lobby, lobbyCss, online, standalone, standaloneApp] = await Promise.all([
+    "LobbyView.vue", "lobby-redesign.css", "ModelConfigModal.vue", "standalone/StandaloneConfigModal.vue", "standalone/StandaloneApp.vue",
   ].map(source));
   for (const view of [lobby, online, standalone]) {
     assert.doesNotMatch(view, /AlphaZeroNotice|ALPHAZERO_LICENSE_NOTE/);
   }
-  // 策略提示不得使用 v-if 动态插入撑大父容器，须保持固定占位高度与溢出裁剪
-  assert.doesNotMatch(lobby, /<small[^>]*v-if="strategyHint\(seat\)"[^>]*class="splendor-strategy-hint"/);
-  assert.match(lobby, /class="splendor-strategy-hint"[\s\S]*?:class="\{ 'is-empty': !strategyHint\(seat\) \}"/);
-  assert.match(lobbyCss, /\.splendor-strategy-hint\s*\{[\s\S]*?min-height:\s*1\.4em;[\s\S]*?overflow:\s*hidden;/);
+  // 席位控制区严格 2 行对齐，禁止再挂第 3 行动态提示撑高卡片
+  assert.doesNotMatch(lobby, /splendor-strategy-hint/);
+  assert.match(lobby, /ALPHAZERO_STEP_PILLS/);
+  assert.match(lobby, /splendor-autonomous-badge/);
   assert.match(lobbyCss, /\.splendor-seat-ready-copy p\s*\{[\s\S]*?min-height:\s*calc\(1\.4em \* 2\);/);
-  // 有空席且已就位 >=2 人时提供直接开始 N 人局入口
+  assert.match(lobbyCss, /\.splendor-launch-action\s*\{[\s\S]*?flex-wrap:\s*nowrap;/);
+  // 双端均支持按非空席位数直接开始 N 人局
   assert.match(lobby, /emit\('start-ready'\)/);
-  assert.match(lobby, /直接开始 \{\{ readyCount \}\} 人局/);
+  assert.match(lobby, /直接开始 \{\{ occupiedCount \}\} 人局/);
+  assert.match(standaloneApp, /@start-ready="startReady"/);
 });

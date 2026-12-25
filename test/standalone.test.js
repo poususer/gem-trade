@@ -193,7 +193,9 @@ test("单机 HTML 内联全部图片和 MP3，启动脚本无需远程资源或�
   assert.doesNotMatch(html, /\bwss?:\/\/|<(?:img|link)\b[^>]*\b(?:src|href)\s*=\s*["'](?!data:)/i);
   assert.equal(html.includes("cestpasphoto/alpha-zero-general"), false);
   assert.equal(html.includes("Required Notice: Copyright (c) 2026 cestpasphoto"), false);
-  assert.ok(Buffer.byteLength(html) <= 6.8 * 1024 * 1024);
+  assert.equal(html.includes("V80_WEIGHTS_B64"), false);
+  assert.equal(html.includes("pretrained_4players.pt"), false);
+  assert.ok(Buffer.byteLength(html) <= 5.0 * 1024 * 1024);
   const styles = html.match(/<style>([\s\S]*?)<\/style>/)[1];
   for (const match of styles.matchAll(/url\(\s*["']?([^"')]+)["']?\)/g)) assert.ok(match[1].startsWith("data:"));
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];

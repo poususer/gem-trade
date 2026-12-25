@@ -498,7 +498,7 @@ function toWinRate(qVal) {
   return Math.max(0, Math.min(1, (qVal + 1) / 2));
 }
 
-function findImmediateSoloWinBuy(rootState, rootLegal) {
+function findImmediateSoloWinBuy(rootState, rootLegal, sanitizedView = null) {
   const playerCount = rootState.players.length;
   const startingSeat = Number.isInteger(rootState.startingSeat)
     ? ((rootState.startingSeat % playerCount) + playerCount) % playerCount
@@ -509,6 +509,7 @@ function findImmediateSoloWinBuy(rootState, rootLegal) {
   }
   const seat = rootState.turn;
   const player = rootState.players[seat];
+  const rawReserve = sanitizedView?.players?.[seat]?.reserve ?? null;
   let bestAction = null;
   let bestMargin = -Infinity;
 
@@ -519,6 +520,11 @@ function findImmediateSoloWinBuy(rootState, rootLegal) {
       card = rootState.market[t]?.find((c) => c?.id === action.target) ?? null;
     }
     if (!card) {
+      // Never trigger deterministic solo-win shortcut on a determinized hidden opponent reserve.
+      if (rawReserve) {
+        const visibleRes = rawReserve.find((c) => c && !c.hidden && c.id === action.target);
+        if (!visibleRes) continue;
+      }
       card = player.reserve.find((c) => c?.id === action.target) ?? null;
     }
     if (!card) continue;
@@ -699,7 +705,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
 
     // Single legal action or guaranteed final-turn solo-win fast path after root eval.
     const lethalWinAction = rootLegal.length > 1
-      ? findImmediateSoloWinBuy(rootState, rootLegal)
+      ? findImmediateSoloWinBuy(rootState, rootLegal, sanitized)
       : null;
     if (rootLegal.length === 1 || lethalWinAction) {
       const targetEdge = lethalWinAction

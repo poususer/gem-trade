@@ -56,30 +56,45 @@ function canAffordCard(player, card) {
  * Sound, privacy-safe upper bound on a remaining opponent's score after their single
  * remaining turn in the final round. Never inspects hidden reserve cards or deck order.
  */
-function conservativeFinalTurnMaxScore(sim, sanitized, oppSeat, isImmediateNext) {
-  const opp = sim.players[oppSeat];
-  const rawOpp = sanitized?.players?.[oppSeat];
-  const hasGoals = Array.isArray(sim.goals) && sim.goals.length > 0;
+/**
+ * Sound, privacy-safe upper bound on a remaining opponent's score after their single
+ * remaining turn in the final round. Strictly uses public `sanitized` state plus
+ * worst-case upper bounds for any newly flipped deck card or hidden blind reserve.
+ */
+function conservativeFinalTurnMaxScore(
+  sanitized,
+  oppSeat,
+  isImmediateNext,
+  removedMarketCardId,
+  flippedDeckTier,
+) {
+  const opp = sanitized.players[oppSeat];
+  const hasGoals = Array.isArray(sanitized.goals) && sanitized.goals.length > 0;
   const maxNoblePts = hasGoals ? 3 : 0;
 
-  // If this player acts immediately next, the public market is fixed for them.
+  // If this player acts immediately next, the public market is fixed except for
+  // at most one newly flipped replacement card from `flippedDeckTier`.
   if (isImmediateNext) {
     let maxBuyPts = 0;
     for (let t = 0; t < 3; t++) {
-      const row = sim.market?.[t] ?? [];
+      const row = sanitized.market?.[t] ?? [];
       for (let i = 0; i < row.length; i++) {
         const card = row[i];
-        if (card && canAffordCard(opp, card) && (card.points ?? 0) > maxBuyPts) {
+        if (!card || card.id === removedMarketCardId) continue;
+        if (canAffordCard(opp, card) && (card.points ?? 0) > maxBuyPts) {
           maxBuyPts = card.points;
         }
       }
     }
-    const rawReserves = Array.isArray(rawOpp?.reserve) ? rawOpp.reserve : [];
+    if (flippedDeckTier >= 0 && (sanitized.decks?.[flippedDeckTier] ?? 0) > 0) {
+      const tierMaxPts = flippedDeckTier === 2 ? 5 : flippedDeckTier === 1 ? 3 : 1;
+      if (tierMaxPts > maxBuyPts) maxBuyPts = tierMaxPts;
+    }
+    const rawReserves = Array.isArray(opp?.reserve) ? opp.reserve : [];
     for (let i = 0; i < rawReserves.length; i++) {
       const card = rawReserves[i];
       if (!card) continue;
       if (card.hidden) {
-        // Hidden blind reserve could be a 5-pt Tier 3 card.
         if (5 > maxBuyPts) maxBuyPts = 5;
       } else if (canAffordCard(opp, card) && (card.points ?? 0) > maxBuyPts) {
         maxBuyPts = card.points;
@@ -93,55 +108,106 @@ function conservativeFinalTurnMaxScore(sim, sanitized, oppSeat, isImmediateNext)
 }
 
 /**
- * Detect deterministic 1-move forced solo wins for `turn` (either immediate game end
- * or triggering/continuing the final round with a mathematically insurmountable lead).
+ * Detect deterministic 1-move forced solo wins for `turn` using ONLY public `sanitized`
+ * information (zero dependence on RNG determinization, hidden reserves, or deck order).
  * Returns a Set of action IDs that guarantee a 100.0% solo win.
  */
-function findDeterministicForcedWins(sampleState, sanitized, legal) {
+function findDeterministicForcedWins(sanitized, legal) {
   const forcedWinIds = new Set();
-  if (!sampleState || sampleState.done || !Array.isArray(legal) || legal.length === 0) {
+  if (!sanitized || sanitized.done || !Array.isArray(legal) || legal.length === 0) {
     return forcedWinIds;
   }
 
-  const playerCount = sampleState.players?.length ?? 0;
+  const playerCount = sanitized.players?.length ?? 0;
   if (playerCount < 2) return forcedWinIds;
 
-  const turn = sampleState.turn ?? 0;
-  const startingSeat = Number.isInteger(sampleState.startingSeat)
-    ? ((sampleState.startingSeat % playerCount) + playerCount) % playerCount
+  const turn = sanitized.turn ?? 0;
+  const player = sanitized.players[turn];
+  if (!player) return forcedWinIds;
+
+  const startingSeat = Number.isInteger(sanitized.startingSeat)
+    ? ((sanitized.startingSeat % playerCount) + playerCount) % playerCount
     : 0;
+  const nextTurn = (turn + 1) % playerCount;
+  const closesRound = nextTurn === startingSeat;
 
   for (let i = 0; i < legal.length; i++) {
     const action = legal[i];
     if (action.type !== "buy" && action.type !== "goal") continue;
 
-    let nextState;
-    try {
-      nextState = cloneSimState(sampleState);
-      simPlay(nextState, action);
-    } catch {
-      continue;
-    }
+    let myScore = player.score ?? 0;
+    let myBought = player.bought ?? 0;
+    let removedMarketCardId = null;
+    let flippedDeckTier = -1;
 
-    if (nextState.done) {
-      if (Array.isArray(nextState.winners) && nextState.winners.length === 1 && nextState.winners[0] === turn) {
-        forcedWinIds.add(action.id);
+    if (action.type === "buy") {
+      if (sanitized.phase !== "act") continue;
+      let card = null;
+      let marketTier = -1;
+      for (let t = 0; t < 3 && !card; t++) {
+        const hit = (sanitized.market?.[t] ?? []).find((c) => c?.id === action.target);
+        if (hit) {
+          card = hit;
+          marketTier = t;
+        }
       }
-      continue;
+      if (!card) {
+        const resHit = (player.reserve ?? []).find((c) => c && !c.hidden && c.id === action.target);
+        if (resHit) card = resHit;
+      }
+      // Never assume outcome for a hidden opponent reserve card.
+      if (!card) continue;
+
+      const nextBonus = [...(player.bonus ?? [0, 0, 0, 0, 0])];
+      if (card.bonus >= 0 && card.bonus < 5) nextBonus[card.bonus]++;
+      const eligibleGoals = (sanitized.goals ?? []).filter((goal) =>
+        goal.cost.every((need, color) => nextBonus[color] >= need),
+      );
+      const nobleGain = eligibleGoals.length > 0 ? 3 : 0;
+      myScore += (card.points ?? 0) + nobleGain;
+      myBought += 1;
+      if (marketTier >= 0) {
+        removedMarketCardId = card.id;
+        flippedDeckTier = marketTier;
+      }
+    } else if (action.type === "goal") {
+      if (sanitized.phase !== "goal") continue;
+      const targetId =
+        action.target ??
+        (typeof action.id === "string" && action.id.startsWith("goal:")
+          ? action.id.slice("goal:".length)
+          : action.id);
+      const goal = (sanitized.goals ?? []).find((g) => g.id === targetId || g.id === action.id);
+      if (!goal) continue;
+      myScore += goal.points ?? 3;
     }
 
-    // If this action puts us in the final round (>=15 pts) and our turn is complete:
-    if (nextState.phase !== "act") continue;
-    const anyReached15 = nextState.players.some((p) => (p.score ?? 0) >= 15);
+    const anyReached15 =
+      myScore >= 15 ||
+      sanitized.players.some((p, idx) => idx !== turn && (p.score ?? 0) >= 15);
     if (!anyReached15) continue;
 
-    const myScore = nextState.players[turn].score ?? 0;
-    const myBought = nextState.players[turn].bought ?? 0;
+    if (closesRound) {
+      let soloWin = true;
+      for (let seatIdx = 0; seatIdx < playerCount; seatIdx++) {
+        if (seatIdx === turn) continue;
+        const opp = sanitized.players[seatIdx];
+        const oppScore = opp.score ?? 0;
+        const oppBought = opp.bought ?? 0;
+        if (oppScore > myScore || (oppScore === myScore && oppBought <= myBought)) {
+          soloWin = false;
+          break;
+        }
+      }
+      if (soloWin) forcedWinIds.add(action.id);
+      continue;
+    }
+
     if (myScore < 15) continue;
 
     // Determine remaining seats that still have a turn before the round closes at startingSeat.
     const remainingSeats = new Set();
-    let cursor = nextState.turn;
+    let cursor = nextTurn;
     while (cursor !== startingSeat) {
       remainingSeats.add(cursor);
       cursor = (cursor + 1) % playerCount;
@@ -151,8 +217,7 @@ function findDeterministicForcedWins(sampleState, sanitized, legal) {
     for (let seatIdx = 0; seatIdx < playerCount; seatIdx++) {
       if (seatIdx === turn) continue;
       if (!remainingSeats.has(seatIdx)) {
-        // Already finished their final turn.
-        const opp = nextState.players[seatIdx];
+        const opp = sanitized.players[seatIdx];
         const oppScore = opp.score ?? 0;
         const oppBought = opp.bought ?? 0;
         if (oppScore > myScore || (oppScore === myScore && oppBought <= myBought)) {
@@ -160,12 +225,12 @@ function findDeterministicForcedWins(sampleState, sanitized, legal) {
           break;
         }
       } else {
-        // Still has 1 final turn left: require strict lead even against conservative upper bound.
         const maxOppScore = conservativeFinalTurnMaxScore(
-          nextState,
           sanitized,
           seatIdx,
-          seatIdx === nextState.turn,
+          seatIdx === nextTurn,
+          removedMarketCardId,
+          flippedDeckTier,
         );
         if (maxOppScore >= myScore) {
           guaranteedSoloWin = false;
@@ -597,13 +662,9 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
       rootActions.push(entry.action);
     }
 
-    // 1. Check for mathematically guaranteed 1-move solo wins (e.g. buying to >=15 with
-    //    no opponent able to catch up). This guarantees 100.0% instead of being diluted by exploration.
-    const forcedWinIds = findDeterministicForcedWins(
-      mctsRes.sampleStates?.[0],
-      sanitized,
-      rootActions,
-    );
+    // 1. Check for mathematically guaranteed 1-move solo wins using ONLY public `sanitized` info
+    //    (zero dependence on RNG determinization or hidden deck/reserve sampling).
+    const forcedWinIds = findDeterministicForcedWins(sanitized, rootActions);
 
     let winRates;
     if (forcedWinIds.size > 0) {

@@ -79,6 +79,9 @@ const emptySeats = computed(() =>
     .filter((seat) => seat.kind === "empty")
     .map((seat) => seat.seatIndex),
 );
+const occupiedCount = computed(() =>
+  props.room.seats.filter((seat) => seat.kind !== "empty").length,
+);
 const readyCount = computed(() =>
   props.room.seats.filter(
     (seat) =>
@@ -193,6 +196,25 @@ function assignAi(
 
 const seatRuleMemory = new Map<number, string>();
 const seatAzMemory = new Map<number, string>();
+
+const RULE_TIER_PILLS = [
+  { id: "rule-novice", label: "入门" },
+  { id: "rule-bot", label: "标准" },
+] as const;
+
+const ALPHAZERO_STEP_PILLS = [
+  { id: "alphazero-lite", label: "8 步" },
+  { id: "alphazero-pro", label: "24 步" },
+  { id: "alphazero-master", label: "64 步" },
+  { id: "alphazero-superhuman", label: "128 步" },
+] as const;
+
+function chooseBuiltinTier(seat: Extract<Seat, { kind: "ai" }>, id: string) {
+  if (!canEdit.value || (seat.provider === "builtin" && normalizeBuiltinModel(seat.model) === id)) return;
+  if (isAlphaZeroModel(id)) seatAzMemory.set(seat.seatIndex, id);
+  else seatRuleMemory.set(seat.seatIndex, id);
+  assignAi(seat.seatIndex, "builtin", id);
+}
 
 function seatEngineMode(seat: Extract<Seat, { kind: "ai" }>): "rule" | "alphazero" | "model" {
   if (seat.provider !== "builtin") return "model";
@@ -582,59 +604,100 @@ function commitRename(seatIndex: number) {
 
           <div class="splendor-ai-controls">
             <div class="splendor-control-row">
-              <span class="splendor-control-label">决策引擎</span>
-              <div class="splendor-engine-switch">
+              <span class="splendor-control-label">
+                {{ seatEngineMode(seat) === "alphazero" ? "搜索步数" : seatEngineMode(seat) === "rule" ? "难度档位" : "决策引擎" }}
+              </span>
+              <div
+                v-if="seatEngineMode(seat) === 'alphazero'"
+                class="splendor-strategy-pills"
+                role="group"
+                :aria-label="`第 ${seat.seatIndex + 1} 席 AlphaZero 搜索步数`"
+              >
+                <button
+                  v-for="step in ALPHAZERO_STEP_PILLS"
+                  :key="step.id"
+                  type="button"
+                  :class="{ active: normalizeBuiltinModel(seat.model) === step.id }"
+                  :aria-pressed="normalizeBuiltinModel(seat.model) === step.id"
+                  :disabled="!canEdit"
+                  @click="chooseBuiltinTier(seat, step.id)"
+                >
+                  {{ step.label }}
+                </button>
+              </div>
+              <div
+                v-else-if="seatEngineMode(seat) === 'rule'"
+                class="splendor-strategy-pills"
+                role="group"
+                :aria-label="`第 ${seat.seatIndex + 1} 席内置策略难度`"
+              >
+                <button
+                  v-for="tier in RULE_TIER_PILLS"
+                  :key="tier.id"
+                  type="button"
+                  :class="{ active: normalizeBuiltinModel(seat.model) === tier.id }"
+                  :aria-pressed="normalizeBuiltinModel(seat.model) === tier.id"
+                  :disabled="!canEdit"
+                  @click="chooseBuiltinTier(seat, tier.id)"
+                >
+                  {{ tier.label }}
+                </button>
+              </div>
+              <div v-else class="splendor-engine-switch">
                 <ThemeDropdown
-                  :searchable="seat.provider !== 'builtin'"
+                  searchable
                   class="splendor-model-select"
-                  :label="seatEngineMode(seat) === 'rule' ? '选择内置策略难度' : seatEngineMode(seat) === 'alphazero' ? '选择 AlphaZero 搜索步数' : '选择大模型'"
-                  :placeholder="seatEngineMode(seat) === 'rule' ? '选择内置策略难度' : seatEngineMode(seat) === 'alphazero' ? '选择 AlphaZero 搜索步数' : '选择大模型'"
+                  label="选择大模型"
+                  placeholder="选择大模型"
                   :value="modelValue(seat)"
-                  :groups="seatEngineMode(seat) === 'rule' ? [RULE_STRATEGY_GROUP] : seatEngineMode(seat) === 'alphazero' ? [ALPHAZERO_GROUP] : modelGroups"
+                  :groups="modelGroups"
                   :disabled="!canEdit"
                   @choose="changeSeatModel(seat, $event)"
                 />
               </div>
             </div>
 
-            <div class="splendor-strategy-row" :class="{ 'is-autonomous': seat.provider === 'builtin' && isAlphaZeroModel(seat.model) }">
+            <div class="splendor-strategy-row">
               <span class="splendor-control-label">风格策略</span>
-              <div
-                v-if="isHost"
-                class="splendor-strategy-pills"
-                role="group"
-                :aria-label="`第 ${seat.seatIndex + 1} 席风格策略`"
+              <span
+                v-if="strategyHint(seat)"
+                class="splendor-autonomous-badge"
+                :title="strategyHint(seat)"
               >
-                <button
-                  v-for="strategy in room.strategies"
-                  :key="strategy"
-                  type="button"
-                  :class="{ active: seat.strategy === strategy }"
-                  :aria-pressed="seat.strategy === strategy"
-                  :disabled="!canEdit || (seat.provider === 'builtin' && isAlphaZeroModel(seat.model))"
-                  @click="setStrategy(seat, strategy)"
+                ✦ {{ strategyHint(seat) }}
+              </span>
+              <div v-else class="splendor-strategy-controls">
+                <div
+                  v-if="isHost"
+                  class="splendor-strategy-pills"
+                  role="group"
+                  :aria-label="`第 ${seat.seatIndex + 1} 席风格策略`"
                 >
-                  {{ strategy }}
+                  <button
+                    v-for="strategy in room.strategies"
+                    :key="strategy"
+                    type="button"
+                    :class="{ active: seat.strategy === strategy }"
+                    :aria-pressed="seat.strategy === strategy"
+                    :disabled="!canEdit"
+                    @click="setStrategy(seat, strategy)"
+                  >
+                    {{ strategy }}
+                  </button>
+                </div>
+                <span v-else class="splendor-strategy-current">{{ seat.strategy }}</span>
+                <button
+                  type="button"
+                  class="splendor-blocking-toggle"
+                  :class="{ active: seat.blockOpponents && supportsBlocking(seat) }"
+                  :aria-pressed="seat.blockOpponents && supportsBlocking(seat)"
+                  :disabled="!canEdit || !supportsBlocking(seat)"
+                  title="开启后，AI 会主动拦截对手即将拿到的高分牌或贵族。关闭时专注自己的路线。"
+                  @click="emit('set-seat-blocking', seat.seatIndex, !seat.blockOpponents)"
+                >
+                  🛡 防守卡人
                 </button>
               </div>
-              <span v-else class="splendor-strategy-current">{{ seat.strategy }}</span>
-              <button
-                type="button"
-                class="splendor-blocking-toggle"
-                :class="{ active: seat.blockOpponents && supportsBlocking(seat) }"
-                :aria-pressed="seat.blockOpponents && supportsBlocking(seat)"
-                :disabled="!canEdit || !supportsBlocking(seat)"
-                title="开启后，AI 会主动拦截对手即将拿到的高分牌或贵族。关闭时专注自己的路线。"
-                @click="emit('set-seat-blocking', seat.seatIndex, !seat.blockOpponents)"
-              >
-                🛡 防守卡人
-              </button>
-              <small
-                class="splendor-strategy-hint"
-                :class="{ 'is-empty': !strategyHint(seat) }"
-                :aria-hidden="!strategyHint(seat)"
-                :title="strategyHint(seat) || undefined"
-              >{{ strategyHint(seat) || "\u00A0" }}</small>
             </div>
           </div>
         </template>
@@ -790,7 +853,7 @@ function commitRename(seatIndex: number) {
 
       <div class="splendor-launch-action">
         <button
-          v-if="isHost && online && emptySeats.length > 0 && readyCount >= 2"
+          v-if="isHost && online && emptySeats.length > 0 && occupiedCount >= 2"
           type="button"
           class="splendor-start-button is-ready"
           :disabled="!canEdit"
@@ -799,7 +862,7 @@ function commitRename(seatIndex: number) {
         >
           <span v-if="starting" class="splendor-busy-seal" aria-hidden="true"></span>
           <span v-if="starting">正在铺开牌桌…</span>
-          <span v-else>✨ 直接开始 {{ readyCount }} 人局</span>
+          <span v-else>✨ 直接开始 {{ occupiedCount }} 人局</span>
         </button>
 
         <button
@@ -808,7 +871,7 @@ function commitRename(seatIndex: number) {
           class="splendor-start-button"
           :class="{
             'is-ready': emptySeats.length === 0,
-            'is-secondary': emptySeats.length > 0 && readyCount >= 2,
+            'is-secondary': emptySeats.length > 0 && occupiedCount >= 2,
           }"
           :disabled="!canEdit"
           :aria-busy="starting"
@@ -816,7 +879,7 @@ function commitRename(seatIndex: number) {
         >
           <span v-if="starting" class="splendor-busy-seal" aria-hidden="true"></span>
           <span v-if="starting">正在铺开牌桌…</span>
-          <span v-else-if="emptySeats.length && readyCount >= 2">
+          <span v-else-if="emptySeats.length && occupiedCount >= 2">
             ⚡ 补满 {{ seatTotal }} 人并开局
           </span>
           <span v-else-if="emptySeats.length">

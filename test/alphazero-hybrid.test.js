@@ -136,4 +136,32 @@ test("Hybrid 胜率分析：1 步绝杀（末轮直接胜 / 先手不可反超�
 
   const res3 = await analyzePosition(g3, 0, { backend: "hybrid", sims: 6 });
   assert.ok(res3.winRates[0] < 100, `对手可反超时不应误报 100%，实际 ${res3.winRates[0]}`);
+
+  // 4. 隐私与确定性回归：买牌后牌堆有未知补牌、或非己方视角存在对手暗留牌时，不同 RNG 种子绝不漏出采样信息或误报 100%
+  const g4 = createGame(undefined, 2);
+  g4.turn = 0;
+  g4.startingSeat = 0;
+  g4.players[0].score = 13;
+  g4.players[0].chips = [1, 0, 0, 0, 0, 0];
+  g4.players[1].score = 10; // 若 3 阶新翻出 5 分牌 + 3 分贵族 = 18 >= 16，不得误判 100%
+  g4.players[1].chips = [5, 5, 5, 5, 5, 5];
+  g4.market[2][0] = { id: "t3-flip", t: 2, bonus: 0, points: 3, cost: [1, 0, 0, 0, 0] };
+  const v4 = view(g4, 0);
+  const r4a = await analyzePosition(v4, 0, { backend: "hybrid", sims: 4, rng: () => 0.11 });
+  const r4b = await analyzePosition(v4, 0, { backend: "hybrid", sims: 4, rng: () => 0.89 });
+  assert.ok(r4a.winRates[0] < 100 && r4b.winRates[0] < 100, "牌堆未知补牌存在反超可能时不得误报 100%");
+});
+
+test("Hybrid 编码器 goal 阶段贵族选择动作在 2/3/4 人下全部命中 66..70 槽位", () => {
+  for (const pc of [2, 3, 4]) {
+    const g = createGame(undefined, pc);
+    g.players[0].bonus = [4, 4, 4, 4, 4, 0];
+    g.phase = "goal";
+    const legal = actions(g);
+    assert.ok(legal.length >= 2);
+    for (const a of legal) {
+      const idx = mapActionToHybridIndex(g, a);
+      assert.ok(idx >= 66 && idx <= 70, `${pc}p goal action ${a.id} 应命中 66..70，实际 ${idx}`);
+    }
+  }
 });

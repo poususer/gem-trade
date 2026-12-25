@@ -301,10 +301,37 @@ export function mapActionToHybridIndex(state, action) {
       return action.c >= 0 && action.c < 6 ? 60 + action.c : -1;
     }
     case "goal": {
+      const targetId =
+        action.target ??
+        (typeof action.id === "string" && action.id.startsWith("goal:")
+          ? action.id.slice("goal:".length)
+          : action.id);
       const nobleSlots = state.nobleSlots ?? [];
-      for (let ni = 0; ni < Math.min(5, nobleSlots.length); ni++) {
-        const slot = nobleSlots[ni];
-        if (slot.ownerSeat < 0 && (slot.noble.id === action.id || slot.noble.name === action.name)) {
+      if (nobleSlots.length > 0) {
+        for (let ni = 0; ni < Math.min(5, nobleSlots.length); ni++) {
+          const slot = nobleSlots[ni];
+          if (
+            slot.ownerSeat < 0 &&
+            (slot.noble.id === targetId ||
+              slot.noble.id === action.id ||
+              (action.name != null && slot.noble.name === action.name) ||
+              slot.noble.name === targetId)
+          ) {
+            return 66 + ni;
+          }
+        }
+        return -1;
+      }
+      const goals = state.goals ?? [];
+      for (let ni = 0; ni < Math.min(5, goals.length); ni++) {
+        const g = goals[ni];
+        if (
+          g &&
+          (g.id === targetId ||
+            g.id === action.id ||
+            (action.name != null && g.name === action.name) ||
+            g.name === targetId)
+        ) {
           return 66 + ni;
         }
       }

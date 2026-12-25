@@ -139,7 +139,7 @@ test("大厅决策引擎按当前模式只渲染一个主题下拉", async () =>
   assert.match(lobby, /switchSeatEngine\(seat, 'model'\)/);
   assert.match(
     lobby,
-    /class="splendor-engine-switch">\s*<ThemeDropdown[\s\S]*?:groups="seatEngineMode\(seat\) === 'rule' \? \[RULE_STRATEGY_GROUP\] : seatEngineMode\(seat\) === 'alphazero' \? \[ALPHAZERO_GROUP\] : modelGroups"/s,
+    /class="splendor-engine-switch">\s*<ThemeDropdown[\s\S]*?:groups="modelGroups"/s,
   );
   const engine = lobby.slice(lobby.indexOf('class="splendor-engine-switch"'));
   const row = engine.slice(0, engine.indexOf("</div>"));
