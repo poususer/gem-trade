@@ -309,7 +309,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: 通过 SSH 在阿里云拉取镜像并滚动更新（失败自动回滚）
+      - name: 通过 SSH 推送镜像到阿里云并滚动更新（失败自动回滚）
         env:
           ALIYUN_HOST: ${{ secrets.ALIYUN_HOST }}
           ALIYUN_USER: ${{ secrets.ALIYUN_USER }}
@@ -327,11 +327,13 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -p "${ALIYUN_PORT}" "${ALIYUN_HOST}" >> ~/.ssh/known_hosts
 
-          scp -i ~/.ssh/deploy_key -P "${ALIYUN_PORT}" compose.prod.yaml "${ALIYUN_USER}@${ALIYUN_HOST}:${ALIYUN_APP_DIR}/compose.prod.yaml"
+          # 在海外 Runner 侧拉取镜像并通过 SSH 压缩流式传输至阿里云，彻底规避国内直连 ghcr.io 慢速/超时，且不在远端留存 GHCR 凭据
+          printf '%s\n' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin
+          docker pull "${IMAGE_REF}"
+          docker logout ghcr.io || true
 
-          # 先通过 stdin 安全登录 GHCR，避免把 token 拼进远端命令或脚本
-          printf '%s\n' "${GHCR_TOKEN}" | ssh -i ~/.ssh/deploy_key -p "${ALIYUN_PORT}" "${ALIYUN_USER}@${ALIYUN_HOST}" \
-            "docker login ghcr.io -u $(printf '%q' "${GHCR_USER}") --password-stdin"
+          scp -i ~/.ssh/deploy_key -P "${ALIYUN_PORT}" compose.prod.yaml "${ALIYUN_USER}@${ALIYUN_HOST}:${ALIYUN_APP_DIR}/compose.prod.yaml"
+          docker save "${IMAGE_REF}" | gzip -1 | ssh -i ~/.ssh/deploy_key -p "${ALIYUN_PORT}" "${ALIYUN_USER}@${ALIYUN_HOST}" "gunzip | docker load"
 
           # 使用单引号 heredoc + printf %q 转义位置参数，杜绝远端 shell 展开注入；up 失败与健康检查失败均触发回滚并复检
           ssh -i ~/.ssh/deploy_key -p "${ALIYUN_PORT}" "${ALIYUN_USER}@${ALIYUN_HOST}" \
@@ -364,7 +366,7 @@ jobs:
           rollback() {
             echo "部署或健康检查失败，尝试回滚到上一稳定版: ${PREV_IMAGE}"
             if [ -n "${PREV_IMAGE}" ]; then
-              IMAGE_REF="${PREV_IMAGE}" docker compose -f compose.prod.yaml up -d --force-recreate || true
+              IMAGE_REF="${PREV_IMAGE}" docker compose -f compose.prod.yaml up -d --pull never --force-recreate || true
               if check_health ""; then
                 echo "回滚后健康检查通过: ${PREV_IMAGE}"
               else
@@ -374,8 +376,7 @@ jobs:
             exit 1
           }
 
-          IMAGE_REF="${NEW_IMAGE}" docker compose -f compose.prod.yaml pull || exit 1
-          if ! IMAGE_REF="${NEW_IMAGE}" docker compose -f compose.prod.yaml up -d; then
+          if ! IMAGE_REF="${NEW_IMAGE}" docker compose -f compose.prod.yaml up -d --pull never; then
             rollback
           fi
           if check_health "${EXPECTED_VER}"; then
