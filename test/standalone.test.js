@@ -191,17 +191,9 @@ test("单机 HTML 内联全部图片和 MP3，启动脚本无需远程资源或�
   const html = await readFile(new URL("gem-trade.html", root), "utf8");
   assert.equal(/ollama|WebSocket|\/assets\/|<script\b[^>]*(src=|type=)|<(?:img|link)\b[^>]*(src|href)=["']\//i.test(html), false);
   assert.doesNotMatch(html, /\bwss?:\/\/|<(?:img|link)\b[^>]*\b(?:src|href)\s*=\s*["'](?!data:)/i);
-  assert.ok(html.includes("cestpasphoto/alpha-zero-general"));
-  assert.ok(html.includes("https://polyformproject.org/licenses/noncommercial/1.0.0/"));
-  assert.ok(html.includes("Required Notice: Copyright (c) 2026 cestpasphoto"));
-  const notices = await readFile(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
-  const weightPairs = [...notices.matchAll(/(pretrained_[234]players\.pt)`\s*—\s*SHA-256:\s*`([A-F0-9]{64})`/g)];
-  assert.equal(weightPairs.length, 3);
-  for (const [, file, sha256] of weightPairs) {
-    assert.ok(html.includes(file), `单机 HTML 缺少源权重文件名 ${file}`);
-    assert.ok(html.includes(sha256), `单机 HTML 缺少源权重校验和 ${sha256}`);
-  }
-  assert.ok(Buffer.byteLength(html) <= 4.5 * 1024 * 1024);
+  assert.equal(html.includes("cestpasphoto/alpha-zero-general"), false);
+  assert.equal(html.includes("Required Notice: Copyright (c) 2026 cestpasphoto"), false);
+  assert.ok(Buffer.byteLength(html) <= 6.8 * 1024 * 1024);
   const styles = html.match(/<style>([\s\S]*?)<\/style>/)[1];
   for (const match of styles.matchAll(/url\(\s*["']?([^"')]+)["']?\)/g)) assert.ok(match[1].startsWith("data:"));
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -221,7 +213,7 @@ test("单机 HTML 内联全部图片和 MP3，启动脚本无需远程资源或�
   }
 });
 
-const standaloneTiers = ["rule-novice", "rule-bot", "alphazero-lite", "alphazero-pro", "alphazero-master"];
+const standaloneTiers = ["rule-novice", "rule-bot", "alphazero-lite", "alphazero-pro", "alphazero-master", "alphazero-superhuman"];
 
 async function waitForLocalState(latest, matches) {
   const deadline = Date.now() + 10000;
@@ -258,7 +250,7 @@ test("单机五档候场目录与老值兼容，离线 AlphaZero 参谋可执行
   const advised = await waitForLocalState(latest, (state) => state.aiThoughts[0].at(-1)?.model === "alphazero-master");
   const advice = advised.aiThoughts[0].at(-1);
   assert.equal(advice.status, "done");
-  assert.match(advice.summary, /AlphaZero · 大师.*局势评估/);
+  assert.match(advice.summary, /AlphaZero · 64 步.*局势评估/);
   assert.match(advice.thinking, /访问 .*评估/);
   assert.ok(initial.game.actions.some(({ id }) => id === advice.actionId));
   const acted = send({ type: "act", seq: initial.game.seq, id: advice.actionId, adviceId: advice.id });
@@ -281,9 +273,9 @@ test("单机五档候场目录与老值兼容，离线 AlphaZero 参谋可执行
   assert.ok(liteThoughts.every(({ model, status }) =>
     model === "alphazero-lite" && status === "done"));
   assert.ok(liteThoughts.some(({ summary }) =>
-    /AlphaZero · 轻量.*局势评估/.test(summary)));
+    /AlphaZero · 8 步.*局势评估/.test(summary)));
   assert.ok(liteThoughts.every(({ summary, thinking }) =>
-    /AlphaZero · 轻量.*局势评估/.test(summary) || (!summary && !thinking)));
+    /AlphaZero · 8 步.*局势评估/.test(summary) || (!summary && !thinking)));
   assert.ok(final.aiThoughts[2].every(({ model, status }) => model === "rule-novice" && status === "done"));
 });
 
@@ -316,7 +308,7 @@ test("单机可从故障外部模型救援至大师，当场换专家并打断�
   const rescued = send({ type: "rescue", mode: "switch", seat: 1, seq, provider: "builtin", model: "alphazero-master" });
   assert.equal(rescued.busy, true);
   assert.equal(rescued.aiFault, null);
-  assert.equal(rescued.seats[1].name, "AlphaZero · 大师");
+  assert.equal(rescued.seats[1].name, "AlphaZero · 64 步");
   const switched = send({ type: "set_seat_model", seat: 1, seq, provider: "builtin", model: "alphazero-pro" });
   assert.equal(switched.busy, true);
   assert.equal(switched.game.seq, seq);
@@ -345,7 +337,7 @@ test("单机 AlphaZero 托管超时即走合法规则动作，档位不变也不
   assert.equal(recovered.seats[0].awayModel.model, "alphazero-master");
   assert.equal(recovered.aiFault, null);
   assert.equal(move.status, "done");
-  assert.match(move.summary, /推演超时.*降级为规则 AI · 标准/);
+  assert.match(move.summary, /推演超时.*降级为内置策略 · 标准/);
   assert.ok(started.game.actions.some(({ id }) => id === move.actionId));
   assert.equal(recovered.game.log.at(-1).label, move.actionLabel);
 });

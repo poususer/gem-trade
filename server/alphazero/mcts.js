@@ -7,6 +7,8 @@ const grades = ["Ⅰ", "Ⅱ", "Ⅲ"];
 const cardLabel = (card) =>
   `${grades[card.tier] ?? grades[0]}级 ${card.points}分 ${cardColors[card.bonus] ?? "发展"}牌`;
 import { getV80Evaluator } from "./vnet80.js";
+import { getHybridEvaluator } from "./hybrid-net.js";
+import { evaluateHybridNodePriors, makeHybridScratch } from "./hybrid-encode.js";
 import {
   ACTION_SIZE,
   boardSizeForPlayers,
@@ -570,21 +572,29 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
   const fpuRoot = options.fpuRoot ?? 0;
   const batchReturns = options.batchReturns !== false;
   const timeoutMs = options.timeoutMs ?? 5000;
-  const yieldEverySims = Math.max(1, options.yieldEverySims ?? 3);
   const yieldSliceMs = Math.max(1, options.yieldSliceMs ?? 5);
   const rng = typeof options.rng === "function" ? options.rng : Math.random;
 
-  const evaluator = options.evaluator ?? (await getV80Evaluator(playerCount));
+  const evaluator =
+    options.evaluator ??
+    (options.backend === "hybrid"
+      ? await getHybridEvaluator()
+      : await getV80Evaluator(playerCount));
+  const isHybrid = evaluator?.kind === "hybrid";
+  const evalPriorsFn = isHybrid ? evaluateHybridNodePriors : evaluateNodePriors;
+  const yieldEverySims = Math.max(1, options.yieldEverySims ?? (isHybrid ? 1 : 3));
   if (signal?.aborted) throw createAbortError();
   await yieldToEventLoop();
   if (signal?.aborted) throw createAbortError();
 
-  const scratch = {
-    board: new Float32Array(boardSizeForPlayers(playerCount)),
-    validMask: new Uint8Array(ACTION_SIZE),
-    policy: new Float32Array(ACTION_SIZE),
-    value: new Float32Array(playerCount),
-  };
+  const scratch = isHybrid
+    ? makeHybridScratch(playerCount)
+    : {
+        board: new Float32Array(boardSizeForPlayers(playerCount)),
+        validMask: new Uint8Array(ACTION_SIZE),
+        policy: new Float32Array(ACTION_SIZE),
+        value: new Float32Array(playerCount),
+      };
 
   const searchStart = performance.now();
   let sliceStart = searchStart;
@@ -654,7 +664,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
       throw new Error("No legal actions available in MCTS root");
     }
 
-    const { priors, value: rootVal } = evaluateNodePriors(
+    const { priors, value: rootVal } = evalPriorsFn(
       rootState,
       rootLegal,
       evaluator,
@@ -779,7 +789,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
         leafValue = cur.vTerminal;
       } else {
         const legal = playableSimActions(cur.state, true);
-        const evalRes = evaluateNodePriors(cur.state, legal, evaluator, scratch);
+        const evalRes = evalPriorsFn(cur.state, legal, evaluator, scratch);
         if (!cur.expanded) {
           cur.expanded = true;
           cur.qSelf = evalRes.value[0];

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { DEFAULT_LOCAL_AI_MODEL, getLocalAiTier, isAlphaZeroModel, normalizeBuiltinModel } from "../server/local-ai-catalog.js";
-import AlphaZeroNotice from "./AlphaZeroNotice.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import {
   ALPHAZERO_ANALYSIS_LABEL,
+  ALPHAZERO_GROUP,
   FIRST_PLAYER_MODE_OPTIONS,
   LOCAL_AI_GROUP,
   PLAYER_COUNT_OPTIONS,
+  RULE_STRATEGY_GROUP,
   formatPlayerCountRuleHint,
 } from "./table-copy";
 import { standaloneBuild, type ExternalProvider, type FirstPlayerMode, type ModelProvider, type PlayerCount, type Room, type Seat, type SeatStrategyMessage } from "./types";
@@ -32,6 +33,7 @@ const emit = defineEmits<{
   "set-seat-blocking": [seatIndex: number, blockOpponents: boolean];
   "toggle-winrate": [];
   start: [expectedEmptySeats: number[]];
+  "start-ready": [];
 }>();
 
 const providerLabels = computed<Partial<Record<ModelProvider, string>>>(() => ({
@@ -91,10 +93,10 @@ const emptyModelHint = computed(() => {
   if (choice) {
     return `默认 ${providerLabels.value[choice.provider]} · ${choice.model}`;
   }
-  if (standaloneBuild || props.standalone) return "填写 API Key 启用大模型（规则 AI 随时可用）";
+  if (standaloneBuild || props.standalone) return "填写 API Key 启用大模型（内置策略 / AlphaZero 随时可用）";
   return props.canConfigure
-    ? "点击配置百炼 / Ollama（规则 AI 随时可用）"
-    : "需宿主机配置 · 规则 AI 随时可用";
+    ? "点击配置百炼 / Ollama（内置策略 / AlphaZero 随时可用）"
+    : "需宿主机配置 · 内置策略 / AlphaZero 随时可用";
 });
 
 watch(
@@ -189,6 +191,20 @@ function assignAi(
   emit("send", { type: "assign_seat_ai", seatIndex, provider, model });
 }
 
+const seatRuleMemory = new Map<number, string>();
+const seatAzMemory = new Map<number, string>();
+
+function seatEngineMode(seat: Extract<Seat, { kind: "ai" }>): "rule" | "alphazero" | "model" {
+  if (seat.provider !== "builtin") return "model";
+  return isAlphaZeroModel(seat.model) ? "alphazero" : "rule";
+}
+
+function addAlphaZero(seatIndex: number) {
+  if (!canEdit.value) return;
+  const saved = seatAzMemory.get(seatIndex) ?? "alphazero-master";
+  assignAi(seatIndex, "builtin", saved);
+}
+
 function addModelAi(seatIndex: number) {
   const choice = defaultModelChoice();
   if (choice) {
@@ -202,7 +218,10 @@ function changeSeatModel(seat: Seat, value: string) {
   if (!canEdit.value || seat.kind !== "ai" || modelValue(seat) === value) return;
   if (seat.provider === "builtin") {
     if (LOCAL_AI_GROUP.options.some((option) => option.value === value)) {
-      assignAi(seat.seatIndex, "builtin", value.slice("builtin:".length));
+      const id = value.slice("builtin:".length);
+      if (isAlphaZeroModel(id)) seatAzMemory.set(seat.seatIndex, id);
+      else seatRuleMemory.set(seat.seatIndex, id);
+      assignAi(seat.seatIndex, "builtin", id);
     }
     return;
   }
@@ -219,10 +238,18 @@ function changeSeatModel(seat: Seat, value: string) {
   }
 }
 
-function switchSeatEngine(seat: Extract<Seat, { kind: "ai" }>, mode: "builtin" | "model") {
+function switchSeatEngine(seat: Extract<Seat, { kind: "ai" }>, mode: "rule" | "alphazero" | "model") {
   if (!canEdit.value) return;
-  if (mode === "builtin") {
-    if (seat.provider !== "builtin") assignAi(seat.seatIndex, "builtin", DEFAULT_LOCAL_AI_MODEL);
+  if (mode === "rule") {
+    if (seatEngineMode(seat) !== "rule") {
+      assignAi(seat.seatIndex, "builtin", seatRuleMemory.get(seat.seatIndex) ?? DEFAULT_LOCAL_AI_MODEL);
+    }
+    return;
+  }
+  if (mode === "alphazero") {
+    if (seatEngineMode(seat) !== "alphazero") {
+      assignAi(seat.seatIndex, "builtin", seatAzMemory.get(seat.seatIndex) ?? "alphazero-master");
+    }
     return;
   }
   const saved = seatModelMemory.get(seat.seatIndex);
@@ -257,7 +284,7 @@ function offlineSummary(seat: Extract<Seat, { kind: "human" }>): string {
   if (seat.offlinePolicy.mode === "wait") {
     return seat.online ? "断线后保留席位，等待重连" : "等待玩家重新连接";
   }
-  return "掉线后由规则 AI 托管";
+  return "掉线后由内置策略托管";
 }
 
 function humanStatus(seat: Extract<Seat, { kind: "human" }>): string {
@@ -299,7 +326,7 @@ function commitRename(seatIndex: number) {
         </div>
         <span class="splendor-room-note">
           {{ standalone
-            ? "五档本地 AI 离线可玩 · 支持同屏热座"
+            ? "内置策略 · AlphaZero 离线可玩 · 支持同屏热座"
             : isHost ? `房主 · 可直接安排 ${seatTotal} 席` : "已入席 · 等待房主开局" }}
         </span>
       </div>
@@ -423,12 +450,24 @@ function commitRename(seatIndex: number) {
                 type="button"
                 class="splendor-seat-ai-button is-rule"
                 :disabled="!canEdit"
-                @click="emit('send', { type: 'add_rule_ai', seatIndex: seat.seatIndex })"
+                @click="addAlphaZero(seat.seatIndex)"
               >
                 <span class="splendor-action-glyph" aria-hidden="true">✦</span>
                 <span>
-                  <strong>+ 规则 AI</strong>
-                  <small>入座后可选 5 档本地 AI</small>
+                  <strong>+ AlphaZero</strong>
+                  <small>自研神经搜索 · 4 档步数</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="splendor-seat-ai-button is-rule"
+                :disabled="!canEdit"
+                @click="emit('send', { type: 'add_rule_ai', seatIndex: seat.seatIndex })"
+              >
+                <span class="splendor-action-glyph" aria-hidden="true">✧</span>
+                <span>
+                  <strong>+ 内置策略</strong>
+                  <small>规则脚本 · 入门 / 标准</small>
                 </span>
               </button>
               <button
@@ -440,7 +479,7 @@ function commitRename(seatIndex: number) {
               >
                 <span class="splendor-action-glyph" aria-hidden="true">◈</span>
                 <span>
-                  <strong>+ 大模型 AI</strong>
+                  <strong>+ 大模型</strong>
                   <small>{{ emptyModelHint }}</small>
                 </span>
               </button>
@@ -492,17 +531,26 @@ function commitRename(seatIndex: number) {
                 <div class="splendor-engine-toggle" role="group" aria-label="决策引擎模式">
                   <button
                     type="button"
-                    :class="{ active: seat.provider === 'builtin' }"
-                    :aria-pressed="seat.provider === 'builtin'"
+                    :class="{ active: seatEngineMode(seat) === 'rule' }"
+                    :aria-pressed="seatEngineMode(seat) === 'rule'"
                     :disabled="!canEdit"
-                    @click="switchSeatEngine(seat, 'builtin')"
+                    @click="switchSeatEngine(seat, 'rule')"
                   >
-                    本地 AI
+                    内置策略
                   </button>
                   <button
                     type="button"
-                    :class="{ active: seat.provider !== 'builtin' }"
-                    :aria-pressed="seat.provider !== 'builtin'"
+                    :class="{ active: seatEngineMode(seat) === 'alphazero' }"
+                    :aria-pressed="seatEngineMode(seat) === 'alphazero'"
+                    :disabled="!canEdit"
+                    @click="switchSeatEngine(seat, 'alphazero')"
+                  >
+                    AlphaZero
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: seatEngineMode(seat) === 'model' }"
+                    :aria-pressed="seatEngineMode(seat) === 'model'"
                     :disabled="!canEdit"
                     @click="switchSeatEngine(seat, 'model')"
                   >
@@ -527,7 +575,7 @@ function commitRename(seatIndex: number) {
           <div class="splendor-seat-ready-note">
             <span class="splendor-seat-ready-sigil" aria-hidden="true">✦</span>
             <div class="splendor-seat-ready-copy">
-              <strong>{{ seat.provider === "builtin" ? "本地引擎待命" : "大模型待命" }}</strong>
+              <strong>{{ seatEngineMode(seat) === "rule" ? "内置策略待命" : seatEngineMode(seat) === "alphazero" ? "AlphaZero 待命" : "大模型待命" }}</strong>
               <p>{{ seat.provider === "builtin" ? getLocalAiTier(seat.model)?.hint : "开局后按选定模型与风格策略自动推理。" }}</p>
             </div>
           </div>
@@ -539,10 +587,10 @@ function commitRename(seatIndex: number) {
                 <ThemeDropdown
                   :searchable="seat.provider !== 'builtin'"
                   class="splendor-model-select"
-                  :label="seat.provider === 'builtin' ? '选择本地 AI 难度' : '选择大模型'"
-                  :placeholder="seat.provider === 'builtin' ? '选择本地 AI 难度' : '选择大模型'"
+                  :label="seatEngineMode(seat) === 'rule' ? '选择内置策略难度' : seatEngineMode(seat) === 'alphazero' ? '选择 AlphaZero 搜索步数' : '选择大模型'"
+                  :placeholder="seatEngineMode(seat) === 'rule' ? '选择内置策略难度' : seatEngineMode(seat) === 'alphazero' ? '选择 AlphaZero 搜索步数' : '选择大模型'"
                   :value="modelValue(seat)"
-                  :groups="seat.provider === 'builtin' ? [LOCAL_AI_GROUP] : modelGroups"
+                  :groups="seatEngineMode(seat) === 'rule' ? [RULE_STRATEGY_GROUP] : seatEngineMode(seat) === 'alphazero' ? [ALPHAZERO_GROUP] : modelGroups"
                   :disabled="!canEdit"
                   @choose="changeSeatModel(seat, $event)"
                 />
@@ -581,7 +629,12 @@ function commitRename(seatIndex: number) {
               >
                 🛡 防守卡人
               </button>
-              <small v-if="strategyHint(seat)" class="splendor-strategy-hint">{{ strategyHint(seat) }}</small>
+              <small
+                class="splendor-strategy-hint"
+                :class="{ 'is-empty': !strategyHint(seat) }"
+                :aria-hidden="!strategyHint(seat)"
+                :title="strategyHint(seat) || undefined"
+              >{{ strategyHint(seat) || "\u00A0" }}</small>
             </div>
           </div>
         </template>
@@ -737,16 +790,35 @@ function commitRename(seatIndex: number) {
 
       <div class="splendor-launch-action">
         <button
+          v-if="isHost && online && emptySeats.length > 0 && readyCount >= 2"
+          type="button"
+          class="splendor-start-button is-ready"
+          :disabled="!canEdit"
+          :aria-busy="starting"
+          @click="emit('start-ready')"
+        >
+          <span v-if="starting" class="splendor-busy-seal" aria-hidden="true"></span>
+          <span v-if="starting">正在铺开牌桌…</span>
+          <span v-else>✨ 直接开始 {{ readyCount }} 人局</span>
+        </button>
+
+        <button
           v-if="isHost && online"
           type="button"
           class="splendor-start-button"
-          :class="{ 'is-ready': emptySeats.length === 0 }"
+          :class="{
+            'is-ready': emptySeats.length === 0,
+            'is-secondary': emptySeats.length > 0 && readyCount >= 2,
+          }"
           :disabled="!canEdit"
           :aria-busy="starting"
           @click="emit('start', emptySeats)"
         >
           <span v-if="starting" class="splendor-busy-seal" aria-hidden="true"></span>
           <span v-if="starting">正在铺开牌桌…</span>
+          <span v-else-if="emptySeats.length && readyCount >= 2">
+            ⚡ 补满 {{ seatTotal }} 人并开局
+          </span>
           <span v-else-if="emptySeats.length">
             ⚡ 一键补满 AI 并立即开局
           </span>
@@ -755,6 +827,5 @@ function commitRename(seatIndex: number) {
 
       </div>
     </section>
-    <AlphaZeroNotice class="splendor-ai-license" />
   </main>
 </template>

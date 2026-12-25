@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { DEFAULT_LOCAL_AI_MODEL, getLocalAiTier, normalizeBuiltinModel } from "../server/local-ai-catalog.js";
 import ThemeDropdown from "./ThemeDropdown.vue";
-import { LOCAL_AI_GROUP, TABLE_COPY, formatThoughtModel } from "./table-copy";
+import { ALPHAZERO_GROUP, RULE_STRATEGY_GROUP, TABLE_COPY, formatThoughtModel } from "./table-copy";
 import { standaloneBuild, type AiThought, type ExternalProvider, type ModelChoice, type ModelProvider, type Room } from "./types";
 
 const props = withDefaults(defineProps<{
@@ -28,7 +28,8 @@ const providers: { id: ExternalProvider; label: string }[] = standaloneBuild ? [
   { id: "ollama", label: "Docker Ollama" },
 ];
 const groups = computed(() => [
-  LOCAL_AI_GROUP,
+  RULE_STRATEGY_GROUP,
+  ALPHAZERO_GROUP,
   ...(props.standalone
     ? [{ id: "bailian" as ExternalProvider, label: "自定义 API 模型" }]
     : providers

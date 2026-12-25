@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import AlphaZeroNotice from "./AlphaZeroNotice.vue";
 import BrassDialog from "./BrassDialog.vue";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import { TABLE_COPY, type TableNotice } from "./table-copy";
@@ -102,7 +101,7 @@ async function loadConfig() {
     applyConfig(data);
     if (providerIds.every((id) => !data.providers[id].available)) {
       feedback("外部大模型暂未就绪",
-        props.notice || "请配置阿里云百炼 API Key 或启动本机 Ollama 服务。内置规则 AI 随时可用。");
+        props.notice || "请配置阿里云百炼 API Key 或启动本机 Ollama 服务。内置策略与 AlphaZero 随时可用。");
     }
   } catch (e) {
     showError(e, "读取模型配置失败");
@@ -262,7 +261,6 @@ watch(() => props.open, (isOpen) => { if (isOpen) void loadConfig(); }, { immedi
           </div>
         </div>
       </template>
-      <AlphaZeroNotice class="configHint" />
     </form>
   </BrassDialog>
 </template>

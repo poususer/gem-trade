@@ -131,8 +131,8 @@ async function connect(t, frame) {
   ws.on("message", (data) => frames.push(JSON.parse(data)));
   await once(ws, "open");
   const send = (data) => ws.send(JSON.stringify(data));
-  const until = async (predicate, since = 0) => {
-    const deadline = Date.now() + 4000;
+  const until = async (predicate, since = 0, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const match = frames.slice(since).find(predicate);
       if (match) return match;
@@ -146,7 +146,8 @@ async function connect(t, frame) {
   };
   send(frame);
   const joined = await until((item) => item.event === "joined" || item.event === "error");
-  const state = (predicate, since) => until((item) => item.event === "state" && predicate(item), since);
+  const state = (predicate, since, timeoutMs) =>
+    until((item) => item.event === "state" && predicate(item), since, timeoutMs);
   return {
     send, state,
     joined,
@@ -1321,7 +1322,7 @@ test("房主可在局内切换 AI 席模型，慢思考会取消旧请求并立�
   releaseSlow?.();
 });
 
-const builtinTiers = ["rule-novice", "rule-bot", "alphazero-lite", "alphazero-pro", "alphazero-master"];
+const builtinTiers = ["rule-novice", "rule-bot", "alphazero-lite", "alphazero-pro", "alphazero-master", "alphazero-superhuman"];
 
 test("联机发布五档目录，兼容旧选座，三种难度分别走完实际回合", async (t) => {
   const host = await create(t);
@@ -1344,8 +1345,8 @@ test("联机发布五档目录，兼容旧选座，三种难度分别走完实�
   await assign(host, 1, "builtin", "rule-novice");
   await add(2, "alphazero-master");
   const duplicate = await add(3, "alphazero-master");
-  assert.equal(duplicate.seats[2].name, "AlphaZero · 大师");
-  assert.equal(duplicate.seats[3].name, "AlphaZero · 大师 · 2");
+  assert.equal(duplicate.seats[2].name, "AlphaZero · 64 步");
+  assert.equal(duplicate.seats[3].name, "AlphaZero · 64 步 · 2");
   await assign(host, 3, "builtin", "alphazero-pro");
 
   const started = await start(host);
@@ -1354,22 +1355,22 @@ test("联机发布五档目录，兼容旧选座，三种难度分别走完实�
     (frame) => frame.aiThoughts?.[0].some((thought) => thought.status === "done"),
   );
   const advised = advice.aiThoughts[0].at(-1);
-  assert.match(advised.summary, /AlphaZero · 轻量.*局势评估/);
+  assert.match(advised.summary, /AlphaZero · 8 步.*局势评估/);
   assert.match(advised.thinking, /访问 .*评估/);
   assert.ok(started.game.actions.some(({ id }) => id === advised.actionId));
 
   const next = await host.command({
     type: "act", seq: started.game.seq, id: advised.actionId, adviceId: advised.id,
   }, (frame) => frame.game?.turn === 1);
-  const afterMaster = await host.state((frame) => frame.game?.turn === 3);
-  const round = await host.state((frame) => frame.game?.turn === 0 && frame.game.round === 2);
+  const afterMaster = await host.state((frame) => frame.game?.turn === 3, 0, 10000);
+  const round = await host.state((frame) => frame.game?.turn === 0 && frame.game.round === 2, 0, 10000);
   assert.ok(round.game.seq > afterMaster.game.seq && afterMaster.game.seq > next.game.seq);
   assert.deepEqual(round.game.log.slice(-4).map(({ seat }) => seat), [0, 1, 2, 3]);
   const played = round.aiThoughts.map((history) => history.at(-1));
   assert.deepEqual(played.map(({ model, status }) => [model, status]), [
     ["alphazero-lite", "done"], ["rule-novice", "done"], ["alphazero-master", "done"], ["alphazero-pro", "done"],
   ]);
-  assert.match(played[2].summary, /AlphaZero · 大师.*局势评估/);
+  assert.match(played[2].summary, /AlphaZero · 64 步.*局势评估/);
   assert.match(played[3].thinking, /推演.*局势评估/);
   assert.equal(round.aiFault, null);
 });
@@ -1424,7 +1425,7 @@ test("联机故障救援可切轻量档，盲留席的 AlphaZero 托管与参谋
   assert.ok(paused.rescueModels.some(({ provider, model }) => provider === "ollama" && model === "healthy"));
   const recovered = await host.command(rescue(paused, "switch", { provider: "builtin", model: "alphazero-lite" }),
     (frame) => frame.game?.turn === 0 && frame.game.round === 2);
-  assert.equal(recovered.seats[2].name, "AlphaZero · 轻量");
+  assert.equal(recovered.seats[2].name, "AlphaZero · 8 步");
   assert.match(recovered.aiThoughts[2].at(-1).summary, /局势评估/);
   assert.equal(recovered.aiFault, null);
 

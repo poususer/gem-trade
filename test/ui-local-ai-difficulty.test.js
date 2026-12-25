@@ -16,11 +16,12 @@ const { outputText } = ts.transpileModule(await source("table-copy.ts"), {
 new Function("require", "exports", outputText)((name) => name === "./types" ? types : require(name), copy);
 
 const tierLabels = [
-  "规则 AI · 入门",
-  "规则 AI · 标准",
-  "AlphaZero · 轻量",
-  "AlphaZero · 专家",
-  "AlphaZero · 大师",
+  "内置策略 · 入门",
+  "内置策略 · 标准",
+  "AlphaZero · 8 步",
+  "AlphaZero · 24 步",
+  "AlphaZero · 64 步",
+  "AlphaZero · 128 步",
 ];
 
 test("主题选项由入门排到大师，协议值与显示名分别对应同一档", () => {
@@ -44,21 +45,24 @@ test("救援先展示外部模型再展示五档本地 AI，并排除当前故�
   assert.deepEqual(localGroup, copy.LOCAL_AI_GROUP);
   assert.deepEqual(copy.rescueModelGroups(choices, external), [localGroup]);
   const [, remaining] = copy.rescueModelGroups(choices, local[4]);
-  assert.deepEqual(remaining.options.map(({ label }) => label), tierLabels.slice(0, 4));
+  assert.deepEqual(
+    remaining.options.map(({ label }) => label),
+    tierLabels.filter((_, idx) => idx !== 4),
+  );
 });
 
 test("席位和结算保留昵称号次，旧值回退标准档，推演状态显示实际模型", () => {
   const seat = { kind: "ai", provider: "builtin", name: "珠宝匠" };
-  assert.equal(copy.formatSeatName({ ...seat, model: "rule-novice" }), "珠宝匠（规则 AI · 入门）");
-  assert.equal(copy.formatSeatName({ ...seat, model: "default" }), "珠宝匠（规则 AI · 标准）");
-  const master = "AlphaZero · 大师 2";
+  assert.equal(copy.formatSeatName({ ...seat, model: "rule-novice" }), "珠宝匠（内置策略 · 入门）");
+  assert.equal(copy.formatSeatName({ ...seat, model: "default" }), "珠宝匠（内置策略 · 标准）");
+  const master = "AlphaZero · 64 步 2";
   assert.equal(copy.formatSeatName({ ...seat, name: master, model: "alphazero-master" }), master);
   const thinking = { online: true, busy: true, hasGame: true, turnSeatName: master, thinkingModel: tierLabels[4] };
   assert.equal(copy.formatTurnStatus(thinking), `${master} 正在思考…`);
-  assert.equal(copy.formatTurnStatus({ ...thinking, turnSeatName: "玩家" }), "玩家（AlphaZero · 大师） 正在思考…");
+  assert.equal(copy.formatTurnStatus({ ...thinking, turnSeatName: "玩家" }), "玩家（AlphaZero · 64 步） 正在思考…");
   assert.equal(copy.formatSeatStatus({
     kind: "human", away: true, awayModel: { provider: "builtin", model: "alphazero-lite" },
-  }), "AlphaZero · 轻量托管");
+  }), "AlphaZero · 8 步托管");
 });
 
 test("联机参谋从同一个原始思考对象更新为已完成建议", async () => {
@@ -80,12 +84,15 @@ test("候场、参谋、席位详情、单机配置及横竖牌桌连接同一�
     "LobbyView.vue", "AiTableControls.vue", "RivalPortraitModal.vue", "standalone/StandaloneConfigModal.vue",
     "DaylightTable.vue", "PortraitTable.vue", "GameTableSheet.vue",
   ].map(source));
-  assert.match(lobby, /assignAi\(seat\.seatIndex, "builtin", value\.slice\("builtin:"\.length\)\)/);
-  assert.match(controls, /const groups = computed\(\(\) => \[\s*LOCAL_AI_GROUP,/);
-  assert.match(rival, /const groups: ModelGroup\[\] = \[LOCAL_AI_GROUP\];/);
+  assert.match(lobby, /assignAi\(seat\.seatIndex, "builtin", id\)/);
+  assert.match(lobby, /switchSeatEngine\(seat, 'rule'\)/);
+  assert.match(lobby, /switchSeatEngine\(seat, 'alphazero'\)/);
+  assert.match(lobby, /switchSeatEngine\(seat, 'model'\)/);
+  assert.match(controls, /const groups = computed\(\(\) => \[\s*RULE_STRATEGY_GROUP,\s*ALPHAZERO_GROUP,/);
+  assert.match(rival, /const groups: ModelGroup\[\] = \[RULE_STRATEGY_GROUP, ALPHAZERO_GROUP\];/);
   assert.match(rival, /const showThoughts = computed\([\s\S]*?isAlphaZeroModel\(aiSeat\.value\.model\)/);
   assert.match(rival, /\{\{ formatThoughtModel\(thought\.model\) \}\}/);
-  assert.match(config, /本地 AI 无需联网或 API Key[^<]*\{\{ LOCAL_AI_LADDER \}\}/);
+  assert.match(config, /内置策略与 AlphaZero 无需联网或 API Key[^<]*\{\{ LOCAL_AI_LADDER \}\}/);
   for (const view of [horizontal, portrait]) {
     assert.match(view, /rescueModelGroups\(props\.room\.rescueModels, fault\.value\)/);
     assert.match(view, /mode, \.\.\.selectedModel\.value/);
@@ -98,17 +105,19 @@ test("候场、参谋、席位详情、单机配置及横竖牌桌连接同一�
   }
 });
 
-test("候场和双端配置读取同一份可见的 AlphaZero 许可声明", async () => {
-  const [notice, lobby, online, standalone] = await Promise.all([
-    "AlphaZeroNotice.vue", "LobbyView.vue", "ModelConfigModal.vue", "standalone/StandaloneConfigModal.vue",
+test("候场与配置页已移除第三方开源声明，且策略提示使用固定槽位防撑大、支持直接开当前人数局", async () => {
+  const [lobby, lobbyCss, online, standalone] = await Promise.all([
+    "LobbyView.vue", "lobby-redesign.css", "ModelConfigModal.vue", "standalone/StandaloneConfigModal.vue",
   ].map(source));
-  const reference = await readFile(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
-  const [attribution, license, required] = copy.ALPHAZERO_LICENSE_NOTE.split("\n");
-  assert.match(attribution, /cestpasphoto\/alpha-zero-general/);
-  assert.match(license, /^PolyForm Noncommercial 1\.0\.0 .*https:\/\/polyformproject\.org\/licenses\/noncommercial\/1\.0\.0$/);
-  assert.match(required, /^Required Notice: Copyright \(c\) 2026 cestpasphoto$/);
-  assert.ok(reference.includes(license.split(" — ")[1]));
-  assert.ok(reference.includes(required));
-  assert.match(notice, /<p[^>]*>\{\{ ALPHAZERO_LICENSE_NOTE \}\}<\/p>/);
-  for (const view of [lobby, online, standalone]) assert.match(view, /<AlphaZeroNotice\b/);
+  for (const view of [lobby, online, standalone]) {
+    assert.doesNotMatch(view, /AlphaZeroNotice|ALPHAZERO_LICENSE_NOTE/);
+  }
+  // 策略提示不得使用 v-if 动态插入撑大父容器，须保持固定占位高度与溢出裁剪
+  assert.doesNotMatch(lobby, /<small[^>]*v-if="strategyHint\(seat\)"[^>]*class="splendor-strategy-hint"/);
+  assert.match(lobby, /class="splendor-strategy-hint"[\s\S]*?:class="\{ 'is-empty': !strategyHint\(seat\) \}"/);
+  assert.match(lobbyCss, /\.splendor-strategy-hint\s*\{[\s\S]*?min-height:\s*1\.4em;[\s\S]*?overflow:\s*hidden;/);
+  assert.match(lobbyCss, /\.splendor-seat-ready-copy p\s*\{[\s\S]*?min-height:\s*calc\(1\.4em \* 2\);/);
+  // 有空席且已就位 >=2 人时提供直接开始 N 人局入口
+  assert.match(lobby, /emit\('start-ready'\)/);
+  assert.match(lobby, /直接开始 \{\{ readyCount \}\} 人局/);
 });

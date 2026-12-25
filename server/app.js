@@ -176,6 +176,7 @@ function pumpWinrateQueue(r) {
     sanitizedView,
     nextEntry.viewerSeat,
     {
+      backend: "hybrid",
       depth: nextEntry.depth,
       queryActionId: nextEntry.queryActionId,
     },
@@ -1114,7 +1115,7 @@ const lobbyCommands = new Set([
   "add_local_human", "clear_local_human", "rename_local_human",
   "set_human_offline_policy", "set_seat_strategy", "set_seat_blocking",
   "set_player_count", "set_first_player_mode", "set_winrate_analysis",
-  "start_game", "restart_game", "end_game", "quick_start_rule_ai",
+  "start_game", "start_ready_game", "restart_game", "end_game", "quick_start_rule_ai",
 ]);
 
 function lobbyCommand(r, i, m) {
@@ -1271,6 +1272,27 @@ function lobbyCommand(r, i, m) {
       }
       openGame(r);
       break;
+    case "start_ready_game": {
+      const compact = [];
+      let nextHost = 0;
+      r.seats.forEach((seat, oldIdx) => {
+        if (seat.kind === "empty") return;
+        const newIdx = compact.length;
+        if (oldIdx === r.host) nextHost = newIdx;
+        if (seat.kind === "human" && seat.ws) {
+          seat.ws.seat = newIdx;
+        }
+        compact.push(seat);
+      });
+      if (compact.length < 2 || compact.length > 4) {
+        throw Error("至少需要 2 位玩家就位才能直接开局");
+      }
+      r.seats = compact;
+      r.host = nextHost;
+      refreshAiNames(r.seats);
+      openGame(r);
+      break;
+    }
   }
 }
 function bind(ws, r, i) {

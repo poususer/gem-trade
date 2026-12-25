@@ -5,6 +5,7 @@ import { performance } from "node:perf_hooks";
 import { aiActions, createGame, playAiAction } from "../server/game.js";
 import { LOCAL_AI_MODELS } from "../server/local-ai-catalog.js";
 import { getV80Evaluator } from "../server/alphazero/vnet80.js";
+import { getHybridEvaluator } from "../server/alphazero/hybrid-net.js";
 import { decideLocalAi } from "../server/local-ai.js";
 
 function makeRng(seed) {
@@ -15,7 +16,7 @@ function makeRng(seed) {
   };
 }
 
-async function runSeededGame(seed, seatModels) {
+async function runSeededGame(seed, seatModels, overrideByModel = null) {
   const playerCount = seatModels.length;
   const deckRng = makeRng(seed);
   const seatRngs = Array.from({ length: playerCount }, (_, s) => makeRng(seed * 97 + s * 13 + 7));
@@ -33,7 +34,10 @@ async function runSeededGame(seed, seatModels) {
       seat,
       { model, strategy: "均衡自适应", blockOpponents: false },
       undefined,
-      { rng: seatRngs[seat] },
+      {
+        rng: seatRngs[seat],
+        ...(overrideByModel?.[model] ?? {}),
+      },
     );
     const dt = performance.now() - t0;
     turns[model].count += 1;
@@ -89,7 +93,13 @@ test("规则 AI 标准档在 4 人局中稳定强于入门档", async () => {
   assert.ok(botAvg > noviceAvg);
 });
 
-test("5 档本地 AI 完整对局与 8 局梯度评测：AlphaZero 专家/大师显著领先入门 AI", async () => {
+const V80_LADDER_OVERRIDES = {
+  "alphazero-lite": { backend: "v80", sims: 240, universes: 1 },
+  "alphazero-pro": { backend: "v80", sims: 320, universes: 1 },
+  "alphazero-master": { backend: "v80", sims: 1400, universes: 2 },
+};
+
+test("5 档本地 AI 完整对局与 8 局梯度评测（V80 基准）：AlphaZero 专家/大师显著领先入门 AI", async () => {
   await getV80Evaluator();
 
   const tiers = ["rule-novice", "rule-bot", "alphazero-lite", "alphazero-pro", "alphazero-master"];
@@ -113,7 +123,7 @@ test("5 档本地 AI 完整对局与 8 局梯度评测：AlphaZero 专家/大师
   ];
 
   for (const { seed, lineups } of schedules) {
-    const { game, turns } = await runSeededGame(seed, lineups);
+    const { game, turns } = await runSeededGame(seed, lineups, V80_LADDER_OVERRIDES);
     assert.ok(game.players.some((p) => p.score >= 15));
     const winShare = 1 / game.winners.length;
     for (let seat = 0; seat < 4; seat++) {
@@ -165,8 +175,13 @@ test("5 档本地 AI 完整对局与 8 局梯度评测：AlphaZero 专家/大师
   );
 });
 
-test("2 人与 3 人局 AlphaZero 完整自弈到终局且稳定领先规则 AI", async () => {
-  await Promise.all([getV80Evaluator(2), getV80Evaluator(3)]);
+test("2 人与 3 人局 AlphaZero（自研 Hybrid）完整自弈到终局且稳定领先内置策略", async () => {
+  await getHybridEvaluator();
+  const hybrid23Overrides = {
+    "alphazero-lite": { sims: 8 },
+    "alphazero-pro": { sims: 24 },
+    "alphazero-master": { sims: 32 },
+  };
 
   // 2-player evaluation: 4 seeded games (AlphaZero pro/master vs rule novice/bot)
   let azWins2p = 0;
@@ -180,7 +195,7 @@ test("2 人与 3 人局 AlphaZero 完整自弈到终局且稳定领先规则 AI"
     { seed: 4104, lineups: ["rule-bot", "alphazero-master"] },
   ];
   for (const { seed, lineups } of schedules2p) {
-    const { game } = await runSeededGame(seed, lineups);
+    const { game } = await runSeededGame(seed, lineups, hybrid23Overrides);
     assert.ok(game.players.some((p) => p.score >= 15));
     const winShare = 1 / game.winners.length;
     for (let seat = 0; seat < 2; seat++) {
@@ -212,7 +227,7 @@ test("2 人与 3 人局 AlphaZero 完整自弈到终局且稳定领先规则 AI"
     { seed: 5103, lineups: ["alphazero-lite", "rule-novice", "alphazero-pro"] },
   ];
   for (const { seed, lineups } of schedules3p) {
-    const { game } = await runSeededGame(seed, lineups);
+    const { game } = await runSeededGame(seed, lineups, hybrid23Overrides);
     assert.ok(game.players.some((p) => p.score >= 15));
     const winShare = 1 / game.winners.length;
     for (let seat = 0; seat < 3; seat++) {
