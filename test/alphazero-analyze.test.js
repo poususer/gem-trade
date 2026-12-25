@@ -236,23 +236,32 @@ test("queryActionId 命中已搜边返回 mcts，未搜边执行 <10ms 1-ply 浅
       "topK candidates should never require fewer evals than topK=0",
     );
 
-    // Measure pure 1-ply shallow overhead via direct time delta across 10 runs
-    const tMcts0 = performance.now();
+    // Measure pure 1-ply shallow overhead via interleaved paired samples (median cancels GC/scheduler spikes)
+    await analyzePosition(game, 0, { sims: 20, topK: 0, rng: makeRng(66) });
+    await analyzePosition(game, 0, {
+      sims: 20,
+      topK: 0,
+      queryActionId: unvisited.actionId,
+      rng: makeRng(66),
+    });
+    const pairDeltas = [];
     for (let i = 0; i < 5; i++) {
+      const tM0 = performance.now();
       await analyzePosition(game, 0, { sims: 20, topK: 0, rng: makeRng(66) });
-    }
-    const avgMctsMs = (performance.now() - tMcts0) / 5;
-    const tShallow0 = performance.now();
-    for (let i = 0; i < 5; i++) {
+      const mctsMs = performance.now() - tM0;
+
+      const tS0 = performance.now();
       await analyzePosition(game, 0, {
         sims: 20,
         topK: 0,
         queryActionId: unvisited.actionId,
         rng: makeRng(66),
       });
+      const withShallowMs = performance.now() - tS0;
+      pairDeltas.push(Math.max(0, withShallowMs - mctsMs));
     }
-    const avgWithShallowMs = (performance.now() - tShallow0) / 5;
-    const onePlyOverheadMs = Math.max(0, avgWithShallowMs - avgMctsMs);
+    pairDeltas.sort((a, b) => a - b);
+    const onePlyOverheadMs = pairDeltas[Math.floor(pairDeltas.length / 2)];
     console.log(
       `[alphazero-analyze:${playerCount}p] 1-ply shallow overhead=${onePlyOverheadMs.toFixed(2)}ms (total20=${shallowTotalMs.toFixed(1)}ms)`,
     );
