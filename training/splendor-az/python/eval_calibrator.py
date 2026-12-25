@@ -265,6 +265,36 @@ def default_examiner_specs(include_2p: bool = False, include_best: bool = False)
                     seat_kinds=(0, int(BotKind.BIG_CARD_RUSH), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
                 ),
                 ExaminerSpec(
+                    name="hate_draft_2p",
+                    label_zh="2p 卡位预留考官 (1v1)",
+                    player_count=2,
+                    seat_kinds=(0, int(BotKind.HATE_DRAFT), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
+                ),
+                ExaminerSpec(
+                    name="strong_rule_2p",
+                    label_zh="2p 均衡规则考官 (1v1)",
+                    player_count=2,
+                    seat_kinds=(0, int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
+                ),
+                ExaminerSpec(
+                    name="big_card_rush_3p",
+                    label_zh="3p 大牌直冲考官 (1v2)",
+                    player_count=3,
+                    seat_kinds=(0, int(BotKind.BIG_CARD_RUSH), int(BotKind.BIG_CARD_RUSH), int(BotKind.STRONG_RULE)),
+                ),
+                ExaminerSpec(
+                    name="hate_draft_3p",
+                    label_zh="3p 卡位预留考官 (1v2)",
+                    player_count=3,
+                    seat_kinds=(0, int(BotKind.HATE_DRAFT), int(BotKind.HATE_DRAFT), int(BotKind.STRONG_RULE)),
+                ),
+                ExaminerSpec(
+                    name="strong_rule_3p",
+                    label_zh="3p 均衡规则考官 (1v2)",
+                    player_count=3,
+                    seat_kinds=(0, int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
+                ),
+                ExaminerSpec(
                     name="focus_fire_2p",
                     label_zh="2p 贴身针对加试 (1v1)",
                     player_count=2,
@@ -389,7 +419,12 @@ def run_examiner_suite(
     all_calib: List[np.ndarray] = []
 
     for idx, spec in enumerate(specs):
-        g = max(num_games // 2, 40) if (spec.vs_best_model or spec.is_stress_test) else num_games
+        if spec.vs_best_model or spec.is_stress_test:
+            g = min(num_games, max(num_games // 2, 40))
+        elif spec.player_count < 4:
+            g = min(num_games, max(num_games // 2, 60))
+        else:
+            g = num_games
         summary, calib = run_single_arena(
             bridge=bridge,
             spec=spec,
@@ -445,19 +480,56 @@ def run_examiner_suite(
     else:
         cur_ece = calib_metrics["before"]
 
-    # Composite 4p examiner score for best-model selection (excludes stress-test collusion & best_checkpoint)
-    examiner_4p_wrs = [
-        r["win_rate"]
-        for r in results
-        if r["player_count"] == 4
-        and r["name"] != "best_checkpoint_4p"
-        and not r.get("is_stress_test", False)
-    ]
-    composite_wr = float(np.mean(examiner_4p_wrs)) if examiner_4p_wrs else 0.0
+    # Composite per-player-count examiner scores (excludes stress-test collusion & best_checkpoint)
+    def _pc_composite(pc: int) -> Optional[float]:
+        wrs = [
+            r["win_rate"]
+            for r in results
+            if r["player_count"] == pc
+            and not r["name"].startswith("best_checkpoint_")
+            and not r.get("is_stress_test", False)
+        ]
+        return float(np.mean(wrs)) if wrs else None
+
+    comp_4p = _pc_composite(4)
+    comp_3p = _pc_composite(3)
+    comp_2p = _pc_composite(2)
+    composite_wr = comp_4p if comp_4p is not None else 0.0
+
+    # Mixed composite score weights 4p (0.50) + 3p (0.25) + 2p (0.25) when multi-pc is enabled
+    weighted_terms = []
+    if comp_4p is not None:
+        weighted_terms.append((0.50, comp_4p))
+    if comp_3p is not None:
+        weighted_terms.append((0.25, comp_3p))
+    if comp_2p is not None:
+        weighted_terms.append((0.25, comp_2p))
+    if weighted_terms:
+        w_total = sum(w for w, _ in weighted_terms)
+        composite_mixed = float(sum(w * v for w, v in weighted_terms) / w_total)
+    else:
+        composite_mixed = composite_wr
+
+    # Per-player-count calibration breakdown so 2p (50% base) / 3p (33% base) / 4p (25% base) stay observable
+    per_pc_calib: Dict[str, Dict[str, float]] = {}
+    if len(calib_all) > 0:
+        for pc in (2, 3, 4):
+            sub = calib_all[calib_all["player_count"] == pc]
+            if len(sub) > 0:
+                t_pc, m_pc = fit_temperature_from_calib_samples(sub)
+                per_pc_calib[str(pc)] = {
+                    "samples": int(len(sub)),
+                    "fitted_temperature": float(t_pc),
+                    "ece_raw": float(m_pc["before"]["ece"]),
+                    "ece_fitted": float(m_pc["after"]["ece"]),
+                }
 
     return {
         "results": results,
         "composite_4p_win_rate": composite_wr,
+        "composite_3p_win_rate": comp_3p,
+        "composite_2p_win_rate": comp_2p,
+        "composite_mixed_score": composite_mixed,
         "calib_samples": int(len(calib_all)),
         "current_temperature": float(current_temperature),
         "fitted_temperature": float(fitted_t),
@@ -466,6 +538,7 @@ def run_examiner_suite(
         "ece_fitted": float(calib_metrics["after"]["ece"]),
         "brier_raw": float(calib_metrics["before"]["brier"]),
         "brier_fitted": float(calib_metrics["after"]["brier"]),
+        "per_pc_calib": per_pc_calib,
     }
 
 
@@ -489,6 +562,17 @@ def format_examiner_report(eval_out: Dict[str, object], iteration: Optional[int]
             f"{r['avg_rounds']:>6.2f}"
         )
     lines.append("-" * 88)
+    comp_2p = eval_out.get("composite_2p_win_rate")
+    comp_3p = eval_out.get("composite_3p_win_rate")
+    comp_mix = eval_out.get("composite_mixed_score")
+    if comp_2p is not None or comp_3p is not None:
+        p2_s = f"{float(comp_2p)*100:.2f}%" if comp_2p is not None else "-"
+        p3_s = f"{float(comp_3p)*100:.2f}%" if comp_3p is not None else "-"
+        mix_s = f"{float(comp_mix)*100:.2f}%" if comp_mix is not None else "-"
+        lines.append(
+            f"多人数综合均胜率: 2p={p2_s} | 3p={p3_s} | 4p={eval_out['composite_4p_win_rate']*100:.2f}% | "
+            f"混合加权分={mix_s}"
+        )
     lines.append(
         f"4p考官综合均胜率: {eval_out['composite_4p_win_rate']*100:.2f}% | "
         f"校准样本: {eval_out['calib_samples']} | "

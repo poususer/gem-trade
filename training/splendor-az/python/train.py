@@ -16,6 +16,7 @@ import json
 import math
 import os
 import random
+import shutil
 import signal
 import subprocess
 import sys
@@ -253,16 +254,46 @@ class ReplayBuffer:
         self.turns_left[idx] = meta["turns_left"]
         self.player_count[idx] = meta["player_count"]
 
+    def build_pc_indices(self) -> Dict[int, np.ndarray]:
+        """Precompute per-player-count index arrays once per iter for O(batch_size) stratified sampling."""
+        if self.size == 0:
+            return {}
+        pcs = self.player_count[: self.size]
+        out: Dict[int, np.ndarray] = {}
+        for pc in (2, 3, 4):
+            arr = np.flatnonzero(pcs == pc)
+            if len(arr) > 0:
+                out[pc] = arr
+        return out
+
     def sample_batch(
         self,
         batch_size: int,
         rng: np.random.Generator,
         bridge: Optional[SplendorBridge] = None,
         augment_120x: bool = True,
+        pc_sample_weights: Optional[Dict[int, float]] = None,
+        pc_indices: Optional[Dict[int, np.ndarray]] = None,
     ) -> Dict[str, np.ndarray]:
         if self.size == 0:
             raise RuntimeError("Cannot sample from an empty ReplayBuffer")
-        idx = rng.integers(0, self.size, size=batch_size, dtype=np.int64)
+        idx: Optional[np.ndarray] = None
+        if pc_sample_weights:
+            pools = pc_indices if pc_indices is not None else self.build_pc_indices()
+            active = [(pc, float(pc_sample_weights.get(pc, 0.0)), pools[pc]) for pc in (2, 3, 4) if pc in pools and float(pc_sample_weights.get(pc, 0.0)) > 0.0]
+            if len(active) >= 2:
+                w_sum = sum(w for _, w, _ in active)
+                probs = np.array([w / w_sum for _, w, _ in active], dtype=np.float64)
+                counts = rng.multinomial(batch_size, probs)
+                parts = []
+                for (_, _, pool), cnt in zip(active, counts):
+                    if cnt > 0:
+                        sel = rng.integers(0, len(pool), size=int(cnt), dtype=np.int64)
+                        parts.append(pool[sel])
+                idx = np.concatenate(parts, axis=0)
+                rng.shuffle(idx)
+        if idx is None:
+            idx = rng.integers(0, self.size, size=batch_size, dtype=np.int64)
         obs = self.obs[idx].astype(np.float32, copy=True)
         tm = self.token_mask[idx].astype(np.float32, copy=True)
         lm = self.legal_mask[idx].copy()
@@ -1060,17 +1091,44 @@ def evaluate_fresh_holdout(
 
     out = {k: v / max(weight_sum, 1.0) for k, v in sums.items()}
     out["samples"] = int(n_total)
-    t_fit, cal = fit_temperature_from_logits_np(
-        np.concatenate(val_logits_all, axis=0),
-        np.concatenate(wd_all, axis=0),
-        np.concatenate(pm_all, axis=0),
-    )
+    all_logits = np.concatenate(val_logits_all, axis=0)
+    all_wd = np.concatenate(wd_all, axis=0)
+    all_pm = np.concatenate(pm_all, axis=0)
+    t_fit, cal = fit_temperature_from_logits_np(all_logits, all_wd, all_pm)
     out["t_fit"] = float(t_fit)
     out["ece_raw"] = float(cal["before"]["ece"])
     out["ece_fit"] = float(cal["after"]["ece"])
     out["brier_raw"] = float(cal["before"]["brier"])
     out["brier_fit"] = float(cal["after"]["brier"])
+    # Per-player-count fresh holdout breakdown for mixed 2p/3p/4p monitoring
+    pcs_arr = np.rint(np.sum(all_pm, axis=1)).astype(np.int32)
+    per_pc: Dict[str, Dict[str, float]] = {}
+    for pc in (2, 3, 4):
+        m_pc = pcs_arr == pc
+        cnt = int(np.sum(m_pc))
+        if cnt > 0:
+            t_pc, cal_pc = fit_temperature_from_logits_np(all_logits[m_pc], all_wd[m_pc], all_pm[m_pc])
+            per_pc[str(pc)] = {
+                "samples": cnt,
+                "t_fit": float(t_pc),
+                "ece_raw": float(cal_pc["before"]["ece"]),
+                "ece_fit": float(cal_pc["after"]["ece"]),
+            }
+    if per_pc:
+        out["per_pc"] = per_pc
     return out
+
+
+def parse_mixed_probs(spec: str) -> Tuple[float, float, float]:
+    """Parse 'p2,p3,p4' into normalized (prob_2p, prob_3p, prob_4p) tuple."""
+    parts = [s.strip() for s in str(spec).split(",") if s.strip()]
+    if len(parts) != 3:
+        raise ValueError(f"--mixed-probs must have 3 comma-separated numbers, got: {spec!r}")
+    vals = [float(x) for x in parts]
+    if any((not np.isfinite(v)) or v < 0.0 for v in vals) or sum(vals) <= 0.0:
+        raise ValueError(f"--mixed-probs values must be finite, non-negative and sum > 0, got: {spec!r}")
+    total = sum(vals)
+    return (vals[0] / total, vals[1] / total, vals[2] / total)
 
 
 def train_steps(
@@ -1092,10 +1150,12 @@ def train_steps(
     base_lr: Optional[float] = None,
     warmup_steps_remaining: int = 0,
     warmup_steps_total: int = 150,
+    pc_sample_weights: Optional[Dict[int, float]] = None,
 ) -> Tuple[Dict[str, float], int]:
     import torch
 
     model.train()
+    pc_indices = replay_buffer.build_pc_indices() if pc_sample_weights else None
     sums = {
         "loss": 0.0,
         "pol": 0.0,
@@ -1117,7 +1177,14 @@ def train_steps(
                 pg["lr"] = step_lr
             rem_warmup -= 1
 
-        batch = replay_buffer.sample_batch(batch_size, rng, bridge=bridge, augment_120x=augment_120x)
+        batch = replay_buffer.sample_batch(
+            batch_size,
+            rng,
+            bridge=bridge,
+            augment_120x=augment_120x,
+            pc_sample_weights=pc_sample_weights,
+            pc_indices=pc_indices,
+        )
         obs = torch.from_numpy(batch["obs"]).to(device=device, dtype=torch.float32, non_blocking=True)
         tm = torch.from_numpy(batch["token_mask"]).to(device=device, dtype=torch.float32, non_blocking=True)
         lm = torch.from_numpy(batch["legal_mask"]).to(device=device, dtype=torch.float32, non_blocking=True)
@@ -1296,6 +1363,7 @@ def run_training(args: argparse.Namespace) -> None:
     total_games = 0
     total_steps = 0
     best_score = -1.0
+    best_mode = str(args.mode)
     temperature = 1.0
     last_eval: Dict[str, Any] = {}
     rng = np.random.default_rng(args.seed)
@@ -1324,6 +1392,7 @@ def run_training(args: argparse.Namespace) -> None:
         total_games = int(ckpt.get("total_games", 0))
         total_steps = int(ckpt.get("total_steps", 0))
         best_score = float(ckpt.get("best_score", -1.0))
+        best_mode = str(ckpt.get("best_mode", "4p"))
         temperature = float(ckpt.get("temperature", 1.0))
         last_eval = ckpt.get("last_eval", {})
 
@@ -1365,6 +1434,7 @@ def run_training(args: argparse.Namespace) -> None:
         total_games = int(b_ckpt.get("total_games", 0))
         total_steps = int(b_ckpt.get("total_steps", 0))
         best_score = float(b_ckpt.get("best_score", -1.0))
+        best_mode = str(b_ckpt.get("best_mode", "4p"))
         temperature = float(b_ckpt.get("temperature", 1.0))
         last_eval = b_ckpt.get("last_eval", {})
         rng = np.random.default_rng(args.seed + iteration * 131)
@@ -1389,9 +1459,30 @@ def run_training(args: argparse.Namespace) -> None:
     )
 
     if args.mode == "mixed":
-        prob_2p, prob_3p, prob_4p = 0.20, 0.10, 0.70
+        prob_2p, prob_3p, prob_4p = parse_mixed_probs(args.mixed_probs)
+        pc_sample_weights: Optional[Dict[int, float]] = {2: 0.22, 3: 0.20, 4: 0.58}
+        if best_mode != "mixed":
+            backup_4p = ckpt_dir / "best_4p_backup.pt"
+            if best_path.is_file() and not backup_4p.is_file():
+                shutil.copy2(best_path, backup_4p)
+                print(
+                    f"📦 首次热接切入 mixed 模式：已自动备份原 4p 最佳权重至 {backup_4p.name} "
+                    f"(原 4p 均胜率 {best_score*100:.2f}%)，按 2/3/4p 混合口径重新择优！",
+                    flush=True,
+                )
+            best_mode = "mixed"
+            best_score = -1.0
+        print(
+            f"🎯 混合联训配比: 自博弈 2p/3p/4p = {prob_2p*100:.0f}%/{prob_3p*100:.0f}%/{prob_4p*100:.0f}% | "
+            f"回放分层采样权重 = 22%/20%/58% (4p 防遗忘硬底线 >=55%)",
+            flush=True,
+        )
     else:
         prob_2p, prob_3p, prob_4p = 0.0, 0.0, 1.0
+        pc_sample_weights = None
+        if best_mode != "4p":
+            best_mode = "4p"
+            best_score = -1.0
 
     opp_model = SplendorHybridNet(model_cfg).to(hw.device)
     opp_model.eval()
@@ -1423,6 +1514,7 @@ def run_training(args: argparse.Namespace) -> None:
             "total_games": total_games,
             "total_steps": total_steps,
             "best_score": best_score,
+            "best_mode": best_mode,
             "temperature": temperature,
             "last_eval": last_eval,
             "rng_states": rng_states,
@@ -1529,6 +1621,7 @@ def run_training(args: argparse.Namespace) -> None:
             grad_clip=2.0,
             base_lr=cur_lr,
             warmup_steps_remaining=resume_warmup_steps,
+            pc_sample_weights=pc_sample_weights,
         )
         total_steps += n_steps
 
@@ -1605,9 +1698,16 @@ def run_training(args: argparse.Namespace) -> None:
             print(format_examiner_report(eval_out, iteration=iteration), flush=True)
             atomic_write_text(eval_json_path, json.dumps(eval_out, indent=2, ensure_ascii=False))
 
-            comp_wr = float(eval_out["composite_4p_win_rate"])
-            if comp_wr > best_score:
-                best_score = comp_wr
+            comp_4p = float(eval_out["composite_4p_win_rate"])
+            if args.mode == "mixed":
+                cand_score = float(eval_out.get("composite_mixed_score", comp_4p))
+                guard_ok = True if args.smoke_test else (comp_4p >= 0.55 or (best_score < 0 and comp_4p >= 0.50))
+            else:
+                cand_score = comp_4p
+                guard_ok = True
+
+            if guard_ok and cand_score > best_score:
+                best_score = cand_score
                 atomic_torch_save(
                     {
                         "model_state_dict": ema.state_dict(),
@@ -1618,12 +1718,29 @@ def run_training(args: argparse.Namespace) -> None:
                         "total_games": total_games,
                         "total_steps": total_steps,
                         "best_score": best_score,
+                        "best_mode": best_mode,
                         "temperature": temperature,
                         "last_eval": last_eval,
                     },
                     best_path,
                 )
-                print(f"🏆 刷新最佳模型 best.pt (EMA)! 4p考官均胜率={best_score*100:.2f}%", flush=True)
+                if args.mode == "mixed":
+                    p2 = eval_out.get("composite_2p_win_rate")
+                    p3 = eval_out.get("composite_3p_win_rate")
+                    p2_s = f"{float(p2)*100:.1f}%" if p2 is not None else "-"
+                    p3_s = f"{float(p3)*100:.1f}%" if p3 is not None else "-"
+                    print(
+                        f"🏆 刷新最佳模型 best.pt (EMA·mixed)! 混合加权分={best_score*100:.2f}% "
+                        f"(2p={p2_s} / 3p={p3_s} / 4p={comp_4p*100:.2f}%)",
+                        flush=True,
+                    )
+                else:
+                    print(f"🏆 刷新最佳模型 best.pt (EMA)! 4p考官均胜率={best_score*100:.2f}%", flush=True)
+            elif args.mode == "mixed" and not guard_ok:
+                print(
+                    f"⚠️ 本轮 4p 均胜率 {comp_4p*100:.2f}% 低于防遗忘保护线 (55%)，暂不覆盖 best.pt",
+                    flush=True,
+                )
 
         # Snapshot EMA weights into PFSP Pool periodically
         if iteration % args.pfsp_snapshot_every == 0 or (args.smoke_test and iteration == 1):
@@ -1641,6 +1758,8 @@ def run_training(args: argparse.Namespace) -> None:
             "iteration": iteration,
             "total_games": total_games,
             "total_steps": total_steps,
+            "mode": args.mode,
+            "best_mode": best_mode,
             "best_score": best_score,
             "temperature": temperature,
             "lr": cur_lr,
@@ -1679,6 +1798,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--save-dir", type=Path, default=Path("./runs/splendor-az"))
     p.add_argument("--lib-path", type=Path, default=None)
     p.add_argument("--mode", choices=["4p", "mixed"], default="4p")
+    p.add_argument("--mixed-probs", type=str, default="0.30,0.20,0.50")
     p.add_argument("--profile", choices=["auto", "a100", "l4", "t4", "cpu"], default="auto")
     p.add_argument("--total-games", type=int, default=250_000)
     p.add_argument("--games-per-iter", type=int, default=600)

@@ -172,7 +172,7 @@ class SplendorPipelineTests(unittest.TestCase):
             seed=999,
             current_temperature=1.0,
         )
-        self.assertEqual(len(eval_out["results"]), 9)
+        self.assertEqual(len(eval_out["results"]), 14)
         by_name = {r["name"]: r for r in eval_out["results"]}
         for ff_name in ("focus_fire_4p", "focus_fire_3p", "focus_fire_2p"):
             self.assertIn(ff_name, by_name)
@@ -627,6 +627,84 @@ class SplendorPipelineTests(unittest.TestCase):
             summary = format_last_train_summary(Path(td))
             self.assertIn("第 64 轮 / 38405 局", summary)
             self.assertIn("49.9%", summary)
+
+    def test_12_mixed_mode_examiners_and_stratified_sampling(self) -> None:
+        from eval_calibrator import default_examiner_specs, format_examiner_report, run_examiner_suite
+        from train import parse_mixed_probs
+
+        # 1. Verify mixed-mode examiner specs cover 2p/3p/4p regular + stress examiners
+        specs = default_examiner_specs(include_2p=True, include_best=False)
+        names = {s.name for s in specs}
+        for req in [
+            "big_card_rush_2p", "hate_draft_2p", "strong_rule_2p", "focus_fire_2p",
+            "big_card_rush_3p", "hate_draft_3p", "strong_rule_3p", "focus_fire_3p",
+            "big_card_rush_4p", "hate_draft_4p", "strong_rule_4p", "mixed_examiners_4p", "focus_fire_4p",
+        ]:
+            self.assertIn(req, names)
+
+        # 2. Verify parse_mixed_probs normalization & validation
+        p2, p3, p4 = parse_mixed_probs("0.30,0.20,0.50")
+        self.assertAlmostEqual(p2 + p3 + p4, 1.0, places=6)
+        self.assertAlmostEqual(p2, 0.30, places=6)
+        self.assertAlmostEqual(p3, 0.20, places=6)
+        self.assertAlmostEqual(p4, 0.50, places=6)
+        with self.assertRaises(ValueError):
+            parse_mixed_probs("0.5,0.5")
+        with self.assertRaises(ValueError):
+            parse_mixed_probs("-0.1,0.5,0.6")
+
+        # 3. Verify ReplayBuffer stratified sampling lifts minority 2p/3p samples from 95%-4p buffer
+        buf = ReplayBuffer(capacity=1000)
+        from bridge import SAMPLE_META_DTYPE
+        for pc, cnt in [(4, 950), (3, 25), (2, 25)]:
+            obs = np.zeros((cnt, OBS_TOKENS, OBS_DIM), dtype=np.float32)
+            tm = np.ones((cnt, OBS_TOKENS), dtype=np.float32)
+            lm = np.ones((cnt, ACTION_SIZE), dtype=np.uint8)
+            pol = np.full((cnt, ACTION_SIZE), 1.0 / ACTION_SIZE, dtype=np.float32)
+            meta = np.zeros((cnt,), dtype=SAMPLE_META_DTYPE)
+            meta["player_count"] = pc
+            meta["is_full_search"] = 1
+            meta["winners_dist"][:, :pc] = 1.0 / pc
+            buf.add_batch(obs, tm, lm, pol, meta)
+
+        rng = np.random.default_rng(7)
+        pc_indices = buf.build_pc_indices()
+        weights = {2: 0.22, 3: 0.20, 4: 0.58}
+        # Re-check via player_count stored in buffer by verifying sampled indices distribution
+        # Use direct sampling over 10 batches of 400 = 4000 draws
+        counts = {2: 0, 3: 0, 4: 0}
+        for _ in range(10):
+            batch = buf.sample_batch(400, rng, bridge=None, augment_120x=False, pc_sample_weights=weights, pc_indices=pc_indices)
+            # winners_dist has 1/pc on active seats -> sum(wd > 0) == pc
+            pcs = np.sum(batch["winners_dist"] > 0.0, axis=1)
+            for pc in (2, 3, 4):
+                counts[pc] += int(np.sum(pcs == pc))
+        self.assertAlmostEqual(counts[2] / 4000.0, 0.22, delta=0.03)
+        self.assertAlmostEqual(counts[3] / 4000.0, 0.20, delta=0.03)
+        self.assertAlmostEqual(counts[4] / 4000.0, 0.58, delta=0.03)
+
+        # 4. Run real fast multi-pc examiner suite via Rust bridge & verify composite scores + report
+        eval_out = run_examiner_suite(
+            bridge=self.bridge,
+            candidate_eval_fn=_dummy_eval_fn,
+            best_eval_fn=None,
+            include_2p=True,
+            num_games=4,
+            max_parallel=4,
+            model_sims=4,
+            c_scale=0.15,
+            seed=99,
+        )
+        self.assertIsNotNone(eval_out["composite_2p_win_rate"])
+        self.assertIsNotNone(eval_out["composite_3p_win_rate"])
+        self.assertIn("composite_mixed_score", eval_out)
+        self.assertIn("per_pc_calib", eval_out)
+        self.assertIn("2", eval_out["per_pc_calib"])
+        self.assertIn("3", eval_out["per_pc_calib"])
+        self.assertIn("4", eval_out["per_pc_calib"])
+        report = format_examiner_report(eval_out, iteration=80)
+        self.assertIn("多人数综合均胜率", report)
+        self.assertIn("混合加权分", report)
 
 
 if __name__ == "__main__":
