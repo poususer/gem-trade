@@ -188,7 +188,7 @@ describe("Slice 1 管理口隔离与改 URL 清 Key", () => {
     }
   });
 
-  test("未设或过短 ADMIN_TOKEN 时管理监听器默认不启动", async () => {
+  test("未设或过短 ADMIN_TOKEN 时管理监听器默认不启动（仅设 ADMIN_TOKEN_PREV 也不启动）", async () => {
     const noToken = await startAdminServer({ env: {}, operations: {} });
     assert.equal(noToken, null);
     const shortToken = await startAdminServer({
@@ -196,6 +196,11 @@ describe("Slice 1 管理口隔离与改 URL 清 Key", () => {
       operations: {},
     });
     assert.equal(shortToken, null);
+    const prevOnly = await startAdminServer({
+      env: { ADMIN_TOKEN_PREV: TOKEN_PREV },
+      operations: {},
+    });
+    assert.equal(prevOnly, null);
   });
 
   test("管理口 401/403/双轨 PREV、公网档 SEC_URL_LOCKED 与 persist 拒绝、无凭据泄露", async () => {

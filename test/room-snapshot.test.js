@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import net from "node:net";
 import WebSocket from "ws";
 import { createGame } from "../server/game.js";
 import {
@@ -24,6 +25,18 @@ function withTempDir(fn) {
         // ignore cleanup errors on Windows
       }
     });
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
 }
 
 function startServerProcess(port, envExtra = {}) {
@@ -206,7 +219,7 @@ test("快照保存与恢复会将残留 streaming 思考归一为 cancelled，�
 test("重启后原房主未回归时，非房主客人 resume 并在宽限到期后自动接任房主；空 BAILIAN_MODELS 回退默认列表", async () => {
   await withTempDir(async (dir) => {
     const snapPath = join(dir, "host-handoff.json");
-    const port = 28000 + Math.floor(Math.random() * 10000);
+    const port = await getFreePort();
 
     let child = await startServerProcess(port, {
       ROOM_SNAPSHOT_FILE: snapPath,
@@ -272,7 +285,7 @@ test("重启后原房主未回归时，非房主客人 resume 并在宽限到期
 test("端到端重启恢复：真实服务端重启后，旧 token 自动 resume 回到原对局并可继续出招", async () => {
   await withTempDir(async (dir) => {
     const snapPath = join(dir, "live-rooms.json");
-    const port = 28000 + Math.floor(Math.random() * 10000);
+    const port = await getFreePort();
 
     let child = await startServerProcess(port, { ROOM_SNAPSHOT_FILE: snapPath });
     let code = "";

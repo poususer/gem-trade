@@ -11,11 +11,9 @@ function tokenDigest(value) {
 }
 
 function parseAdminTokens(env = process.env) {
-  const tokens = [];
   const current = String(env.ADMIN_TOKEN ?? "").trim();
-  if (current.length >= MIN_ADMIN_TOKEN_LEN) {
-    tokens.push(tokenDigest(current));
-  }
+  if (current.length < MIN_ADMIN_TOKEN_LEN) return [];
+  const tokens = [tokenDigest(current)];
   const prev = String(env.ADMIN_TOKEN_PREV ?? "").trim();
   if (prev.length >= MIN_ADMIN_TOKEN_LEN) {
     tokens.push(tokenDigest(prev));

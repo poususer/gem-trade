@@ -6,7 +6,7 @@
     "build": "vue-tsc --noEmit && vite build",
     "build:standalone": "vue-tsc --noEmit && node scripts/build-standalone.mjs",
     "start": "node server/app.js",
-    "test": "node --test"
+    "test": "node scripts/run-tests.mjs"
   },
   "dependencies": {
     "vue": "^3.5.0",
