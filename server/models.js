@@ -671,7 +671,24 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
     }
 
     if (guard && lease && typeof guard.markSent === "function") {
-      await guard.markSent(lease);
+      const marked = await guard.markSent(lease);
+      if (!marked) {
+        if (typeof guard.afterOutbound === "function") {
+          await guard.afterOutbound(lease, {
+            preSendCancel: true,
+            invalidInput: true,
+            emittedOutput: false,
+          });
+        }
+        const fallback = guard.fallbackPolicy?.choose?.({
+          reason: "budget",
+          emittedOutput: false,
+          aborted: false,
+          remainingMs: effectiveTimeoutMs,
+          kind: profile.guardKind || "turn",
+        });
+        throw makeDegradedError("budget", fallback);
+      }
     }
 
     const timeout = AbortSignal.timeout(effectiveTimeoutMs);

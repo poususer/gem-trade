@@ -700,8 +700,11 @@ export function createSecurityAdapter(options = {}) {
     };
   }
 
-  function getCaps() {
-    const canUsePaidAi = kernel.aiGuard.canUsePaidAi();
+  function getCaps(ctx = {}) {
+    const canUsePaidAi = kernel.aiGuard.canUsePaidAi({
+      accessMode: config.accessMode,
+      ...ctx,
+    });
     const canCompute = heavyQueue.length < maxHeavyQueue || heavyActive < maxHeavy;
     return {
       canUsePaidAi,
@@ -729,7 +732,7 @@ export function createSecurityAdapter(options = {}) {
     auditEvent,
     runHeavy,
     heavyStats,
-    canUsePaidAi: () => kernel.aiGuard.canUsePaidAi(),
+    canUsePaidAi: (ctx) => kernel.aiGuard.canUsePaidAi({ accessMode: config.accessMode, ...(ctx || {}) }),
     getCaps,
     getLedgerSummary: () => kernel.aiGuard.ledgerSummary(),
     setDailyBudget: (micros) => kernel.aiGuard.setDailyBudget(micros),

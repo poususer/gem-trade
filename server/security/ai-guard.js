@@ -28,7 +28,7 @@ export const DEFAULT_AI_GUARD_OPTIONS = Object.freeze({
 export function estimateTokensFromChars(chars) {
   const n = Number(chars);
   if (!Number.isFinite(n) || n <= 0) return 0;
-  return Math.ceil(n / 2);
+  return Math.ceil(n);
 }
 
 /**
@@ -191,6 +191,7 @@ export function createAiGuard(options = {}) {
   const profile = options.profile || "dev";
   const isPublic = profile === "public";
   const mode = isPublic ? (options.mode || "enforce") : "enforce";
+  const defaultAccessMode = options.accessMode || "invite";
   const store = options.store;
   const audit = options.audit;
   const now = createMonotonicClock(options.clock);
@@ -432,6 +433,21 @@ export function createAiGuard(options = {}) {
     return res;
   }
 
+  function hasValidPayer(value) {
+    return typeof value === "string" && value.trim().length > 0;
+  }
+
+  function checkPaidPolicy(ctx = {}) {
+    const effectiveAccessMode = ctx.accessMode ?? defaultAccessMode;
+    if (effectiveAccessMode === "open" || ctx.paidAllowed === false) {
+      return { ok: false, reason: "paid_forbidden_open_mode" };
+    }
+    if (!hasValidPayer(ctx.payer)) {
+      return { ok: false, reason: "missing_payer" };
+    }
+    return { ok: true };
+  }
+
   function computeGlobalRemaining(day) {
     const ledgerState = store?.budget?.getLedgerState?.();
     const debt = ledgerState?.debtMicros ?? 0;
@@ -444,20 +460,24 @@ export function createAiGuard(options = {}) {
         if (item.keys.includes(globalKey)) reserved += item.micro;
       }
     }
+    // `settled` already includes the full actual cost (including any overpaid
+    // portion recorded in `debtMicros`), so do NOT subtract `debt` a second time.
     return {
       settled,
       reserved,
       debt,
-      remaining: Math.max(0, dailyBudgetMicros - debt - settled - reserved),
+      remaining: Math.max(0, dailyBudgetMicros - settled - reserved),
     };
   }
 
-  function canUsePaidAi() {
+  function canUsePaidAi(ctx = {}) {
     if (safeMode) return false;
     if (!isPublic) return true;
     if (isLedgerCorrupted()) return false;
     if (dailyBudgetMicros <= 0) return false;
     if (!pricingCatalog.hasEntries()) return false;
+    const policy = checkPaidPolicy(ctx);
+    if (!policy.ok) return false;
     const { remaining } = computeGlobalRemaining(currentDay());
     return remaining > 0;
   }
@@ -502,6 +522,8 @@ export function createAiGuard(options = {}) {
     let maxMicro = 0;
     let inputTokens = 0;
     let maxOutputTokens = 0;
+    let breaker = null;
+    let claimedProbe = false;
     const day = currentDay();
 
     // Paid guardrails in public profile never degrade under observe mode.
@@ -509,8 +531,9 @@ export function createAiGuard(options = {}) {
       if (isLedgerCorrupted()) {
         return deny("budget", { ...ctx, requestId }, undefined, "ledger_corrupted");
       }
-      if (ctx.accessMode === "open" || ctx.paidAllowed === false) {
-        return deny("budget", { ...ctx, requestId }, undefined, "paid_forbidden_open_mode");
+      const policy = checkPaidPolicy(ctx);
+      if (!policy.ok) {
+        return deny("budget", { ...ctx, requestId }, undefined, policy.reason);
       }
       if (dailyBudgetMicros <= 0) {
         return deny("budget", { ...ctx, requestId });
@@ -520,7 +543,7 @@ export function createAiGuard(options = {}) {
         return deny("budget", { ...ctx, requestId }, undefined, "price_missing");
       }
 
-      const breaker = getBreaker(providerKey);
+      breaker = getBreaker(providerKey);
       const currentMs = now();
       if (breaker.authLocked) {
         return deny("breaker", { ...ctx, requestId }, undefined, "auth_locked");
@@ -532,8 +555,13 @@ export function createAiGuard(options = {}) {
         breaker.state = "HALF_OPEN";
         breaker.probeInFlight = false;
       }
-      if (breaker.state === "HALF_OPEN" && breaker.probeInFlight) {
-        return deny("breaker", { ...ctx, requestId }, 1000, "probe_busy");
+      if (breaker.state === "HALF_OPEN") {
+        if (breaker.probeInFlight) {
+          return deny("breaker", { ...ctx, requestId }, 1000, "probe_busy");
+        }
+        // Claim single probe slot synchronously BEFORE any await to eliminate concurrency races.
+        breaker.probeInFlight = true;
+        claimedProbe = true;
       }
 
       inputTokens = Number.isFinite(ctx.inputTokens)
@@ -547,126 +575,157 @@ export function createAiGuard(options = {}) {
         : computeCostMicros(quote, inputTokens, maxOutputTokens);
     }
 
-    // Every real outbound attempt (including compatibility retries) consumes RPM.
-    if (store && typeof store.take === "function") {
-      const rateRes = await store.take(`egress:rpm:${provider}`, {
-        ratePerSec: rpmLimit / 60,
-        burst: rpmLimit,
-        cost: 1,
-      });
-      if (!rateRes.ok) {
-        if (mode !== "observe") {
-          return deny("rate", { ...ctx, requestId }, rateRes.retryAfterMs);
-        }
-        recordAudit("outbound", "observe_deny", "rate_exceeded", {
-          requestId,
-          subject: provider,
-          status: 429,
-        });
+    const releaseClaimedProbe = () => {
+      if (claimedProbe && breaker) {
+        breaker.probeInFlight = false;
+        claimedProbe = false;
       }
+    };
 
-      if (ctx.networkKey) {
-        const ipRateRes = await store.take(`egress:ip:rpm:${ctx.networkKey}`, {
-          ratePerSec: ipRpmLimit / 60,
-          burst: ipRpmLimit,
+    let leaseId = null;
+    let attemptId = null;
+
+    try {
+      // Every real outbound attempt (including compatibility retries) consumes RPM.
+      if (store && typeof store.take === "function") {
+        const rateRes = await store.take(`egress:rpm:${provider}`, {
+          ratePerSec: rpmLimit / 60,
+          burst: rpmLimit,
           cost: 1,
         });
-        if (!ipRateRes.ok) {
+        if (!rateRes.ok) {
           if (mode !== "observe") {
-            return deny("rate", { ...ctx, requestId }, ipRateRes.retryAfterMs, "ip_rpm_exceeded");
+            releaseClaimedProbe();
+            return deny("rate", { ...ctx, requestId }, rateRes.retryAfterMs);
           }
-          recordAudit("outbound", "observe_deny", "ip_rpm_exceeded", {
+          recordAudit("outbound", "observe_deny", "rate_exceeded", {
             requestId,
-            subject: ctx.networkKey,
+            subject: provider,
             status: 429,
           });
         }
-        if (isPaid && tpmLimit > 0) {
-          const estimatedTotalTokens = Math.max(1, inputTokens + maxOutputTokens);
-          const tpmCost = Math.min(tpmLimit, estimatedTotalTokens);
-          const ipTpmRes = await store.take(`egress:ip:tpm:${ctx.networkKey}`, {
-            ratePerSec: tpmLimit / 60,
-            burst: tpmLimit,
-            cost: tpmCost,
+
+        if (ctx.networkKey) {
+          const ipRateRes = await store.take(`egress:ip:rpm:${ctx.networkKey}`, {
+            ratePerSec: ipRpmLimit / 60,
+            burst: ipRpmLimit,
+            cost: 1,
           });
-          if (!ipTpmRes.ok) {
+          if (!ipRateRes.ok) {
             if (mode !== "observe") {
-              return deny("rate", { ...ctx, requestId }, ipTpmRes.retryAfterMs, "ip_tpm_exceeded");
+              releaseClaimedProbe();
+              return deny("rate", { ...ctx, requestId }, ipRateRes.retryAfterMs, "ip_rpm_exceeded");
             }
-            recordAudit("outbound", "observe_deny", "ip_tpm_exceeded", {
+            recordAudit("outbound", "observe_deny", "ip_rpm_exceeded", {
               requestId,
               subject: ctx.networkKey,
               status: 429,
             });
           }
+          if (isPaid && tpmLimit > 0) {
+            const estimatedTotalTokens = Math.max(1, inputTokens + maxOutputTokens);
+            const tpmCost = Math.min(tpmLimit, estimatedTotalTokens);
+            const ipTpmRes = await store.take(`egress:ip:tpm:${ctx.networkKey}`, {
+              ratePerSec: tpmLimit / 60,
+              burst: tpmLimit,
+              cost: tpmCost,
+            });
+            if (!ipTpmRes.ok) {
+              if (mode !== "observe") {
+                releaseClaimedProbe();
+                return deny("rate", { ...ctx, requestId }, ipTpmRes.retryAfterMs, "ip_tpm_exceeded");
+              }
+              recordAudit("outbound", "observe_deny", "ip_tpm_exceeded", {
+                requestId,
+                subject: ctx.networkKey,
+                status: 429,
+              });
+            }
+          }
         }
       }
-    }
-    rpmCount += 1;
+      rpmCount += 1;
 
-    // Acquire egress concurrency lease.
-    let leaseId = null;
-    if (store?.lease?.acquire) {
-      const attemptLeaseId = randomUUID();
-      const leaseRes = await store.lease.acquire("egress", attemptLeaseId, {
-        limit: maxConcurrency,
-        ttlMs: leaseTtlMs,
-      });
-      if (!leaseRes.ok) {
-        if (mode !== "observe") {
-          return deny("rate", { ...ctx, requestId }, 1000, "egress_concurrency");
-        }
-        recordAudit("outbound", "observe_deny", "egress_concurrency", {
-          requestId,
-          subject: provider,
-          status: 429,
+      // Acquire egress concurrency lease.
+      if (store?.lease?.acquire) {
+        const attemptLeaseId = randomUUID();
+        const leaseRes = await store.lease.acquire("egress", attemptLeaseId, {
+          limit: maxConcurrency,
+          ttlMs: leaseTtlMs,
         });
-      } else {
-        leaseId = leaseRes.leaseId;
+        if (!leaseRes.ok) {
+          if (mode !== "observe") {
+            releaseClaimedProbe();
+            return deny("rate", { ...ctx, requestId }, 1000, "egress_concurrency");
+          }
+          recordAudit("outbound", "observe_deny", "egress_concurrency", {
+            requestId,
+            subject: provider,
+            status: 429,
+          });
+        } else {
+          leaseId = leaseRes.leaseId;
+        }
       }
-    }
 
-    // Reserve 4-dim budget atomically for paid requests (never downgraded in observe mode).
-    let attemptId = null;
-    if (isPaid && store?.budget?.reserve) {
-      attemptId = `att-${requestId}`;
-      const tenantId = String(ctx.tenantId || "default");
-      const subjectId = String(ctx.subject || ctx.payer || "default");
-      const resourceId = String(ctx.resourceId || ctx.roomCode || "default");
-      const debt = store.budget.getLedgerState?.()?.debtMicros ?? 0;
-      const globalKey = `global:day:${day}`;
-      const tenantKey = `tenant:${tenantId}:day:${day}`;
-      const subjectKey = `subject:${subjectId}:day:${day}`;
-      const resourceKey = `resource:${resourceId}:day:${day}`;
-      const keys = [globalKey, tenantKey, subjectKey, resourceKey];
-      const capLimits = {
-        [globalKey]: { maxMicro: Math.max(0, dailyBudgetMicros - debt) },
-        [tenantKey]: { maxMicro: tenantDailyBudgetMicros ?? dailyBudgetMicros },
-        [subjectKey]: { maxMicro: subjectDailyBudgetMicros ?? dailyBudgetMicros },
-        [resourceKey]: { maxMicro: resourceDailyBudgetMicros ?? dailyBudgetMicros },
-      };
+      // Reserve 4-dim budget atomically for paid requests (never downgraded in observe mode).
+      if (isPaid && store?.budget?.reserve) {
+        attemptId = `att-${requestId}`;
+        const tenantId = String(ctx.tenantId || "default");
+        const subjectId = String(ctx.subject || ctx.payer || "default");
+        const resourceId = String(ctx.resourceId || ctx.roomCode || "default");
+        const globalKey = `global:day:${day}`;
+        const tenantKey = `tenant:${tenantId}:day:${day}`;
+        const subjectKey = `subject:${subjectId}:day:${day}`;
+        const resourceKey = `resource:${resourceId}:day:${day}`;
+        const keys = [globalKey, tenantKey, subjectKey, resourceKey];
+        // `settledMicro` already accounts for overpaid actuals recorded in `debtMicros`.
+        const capLimits = {
+          [globalKey]: { maxMicro: dailyBudgetMicros },
+          [tenantKey]: { maxMicro: tenantDailyBudgetMicros ?? dailyBudgetMicros },
+          [subjectKey]: { maxMicro: subjectDailyBudgetMicros ?? dailyBudgetMicros },
+          [resourceKey]: { maxMicro: resourceDailyBudgetMicros ?? dailyBudgetMicros },
+        };
 
-      const res = await store.budget.reserve(attemptId, keys, {
-        day,
-        limits: capLimits,
-        amount: { micro: maxMicro, reqCount: 1, tokensIn: inputTokens, tokensOut: maxOutputTokens },
-        meta: { providerKey },
-      });
-      if (!res.ok) {
+        const res = await store.budget.reserve(attemptId, keys, {
+          day,
+          limits: capLimits,
+          amount: { micro: maxMicro, reqCount: 1, tokensIn: inputTokens, tokensOut: maxOutputTokens },
+          meta: { providerKey },
+        });
+        if (!res.ok) {
+          attemptId = null;
+          if (leaseId && store?.lease?.release) {
+            await store.lease.release(leaseId).catch(() => {});
+            leaseId = null;
+          }
+          releaseClaimedProbe();
+          return deny("budget", { ...ctx, requestId }, undefined, res.reason || "budget_exceeded");
+        }
+      }
+
+      // Recheck breaker state after async awaits so requests never slip past a re-opened breaker.
+      if (isPaid && breaker && (breaker.authLocked || breaker.state === "OPEN")) {
+        if (attemptId && store?.budget?.release) {
+          await store.budget.release(attemptId).catch(() => {});
+          attemptId = null;
+        }
         if (leaseId && store?.lease?.release) {
           await store.lease.release(leaseId).catch(() => {});
+          leaseId = null;
         }
-        return deny("budget", { ...ctx, requestId }, undefined, res.reason || "budget_exceeded");
+        releaseClaimedProbe();
+        return deny("breaker", { ...ctx, requestId }, undefined, "breaker_reopened");
       }
-    }
-
-    let isProbe = false;
-    if (isPaid && isPublic) {
-      const breaker = getBreaker(providerKey);
-      if (breaker.state === "HALF_OPEN") {
-        breaker.probeInFlight = true;
-        isProbe = true;
+    } catch (err) {
+      if (attemptId && store?.budget?.release) {
+        await store.budget.release(attemptId).catch(() => {});
       }
+      if (leaseId && store?.lease?.release) {
+        await store.lease.release(leaseId).catch(() => {});
+      }
+      releaseClaimedProbe();
+      throw err;
     }
 
     totalAllowed += 1;
@@ -677,7 +736,7 @@ export function createAiGuard(options = {}) {
         attemptId,
         providerKey,
         isPaid,
-        isProbe,
+        isProbe: claimedProbe,
         released: false,
         markedSent: false,
         settled: false,
@@ -691,8 +750,8 @@ export function createAiGuard(options = {}) {
   }
 
   async function markSent(lease) {
-    if (!lease || lease.markedSent || lease.settled) return Boolean(lease?.markedSent);
-    lease.markedSent = true;
+    if (!lease || lease.settled) return false;
+    if (lease.markedSent) return true;
     if (lease.attemptId && store?.budget?.markSent) {
       const ok = await store.budget.markSent(lease.attemptId);
       if (!ok) {
@@ -703,6 +762,7 @@ export function createAiGuard(options = {}) {
         return false;
       }
     }
+    lease.markedSent = true;
     return true;
   }
 

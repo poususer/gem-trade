@@ -60,6 +60,8 @@ function normalizeConfig(rawConfig = {}) {
     throw new RangeError(`Invalid security mode: ${String(mode)}`);
   }
 
+  const accessMode = rawConfig.accessMode ?? "invite";
+
   const rawOrigins = Array.isArray(rawConfig.allowedOrigins)
     ? rawConfig.allowedOrigins
     : [];
@@ -182,6 +184,7 @@ function normalizeConfig(rawConfig = {}) {
   return Object.freeze({
     profile,
     mode: profile === "public" ? mode : "enforce",
+    accessMode,
     allowedOrigins: Object.freeze(allowedOrigins),
     exemptPaths: Object.freeze(
       Array.isArray(rawConfig.exemptPaths) ? [...rawConfig.exemptPaths] : ["/healthz"],
@@ -258,6 +261,7 @@ export function createSecurityKernel(rawConfig = {}, ports = {}) {
     createAiGuard({
       profile: config.profile,
       mode: config.mode,
+      accessMode: config.accessMode,
       store,
       audit,
       clock: ports.clock,

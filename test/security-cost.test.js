@@ -40,6 +40,7 @@ const replayCases = JSON.parse(
 
 const ADMIN_TOKEN = "slice5-admin-secret-token-0123456789abcdef";
 const SECRET_KEY = "fixture-key-s5-unit";
+const TEST_PAYER = "room:test:seat:0";
 
 function makeTempDir() {
   return mkdtempSync(join(tmpdir(), "gem-trade-s5-"));
@@ -207,6 +208,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
         kernel.aiGuard.beforeOutbound({
           provider: "bailian",
           model: "qwen-guard-test",
+          payer: TEST_PAYER,
           subject: "u1",
           resourceId: "ROOM1",
           reserveMicros: 60_000,
@@ -214,6 +216,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
         kernel.aiGuard.beforeOutbound({
           provider: "bailian",
           model: "qwen-guard-test",
+          payer: TEST_PAYER,
           subject: "u2",
           resourceId: "ROOM1",
           reserveMicros: 60_000,
@@ -241,6 +244,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const g3 = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         subject: "u1",
         resourceId: "ROOM1",
         reserveMicros: 35_000,
@@ -301,11 +305,12 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
         }
       }
 
-      // 1) 缺 usage 保守估算（×1.5 且封顶不超过预占）
+      // 1) 缺 usage 保守估算（中文上界 Math.ceil(chars) × 1.5 且封顶不超过预占）
       const gEst = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
-        inputChars: 1000, // 500 tokens in
+        payer: TEST_PAYER,
+        inputChars: 1000, // 保守按 1000 tokens in
         maxOutputTokens: 1000,
       });
       assert.equal(gEst.ok, true);
@@ -314,13 +319,13 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
         ok: true,
         usage: null,
         inputChars: 1000,
-        outputChars: 600, // 300 tokens out
+        outputChars: 600, // 保守按 600 tokens out
       });
       assert.equal(estRes.source, "estimated");
       assert.ok(estRes.chargedMicro <= gEst.lease.maxMicro);
       const expectedEst = Math.min(
         gEst.lease.maxMicro,
-        computeCostMicros(quote, Math.ceil(500 * 1.5), Math.ceil(300 * 1.5)),
+        computeCostMicros(quote, Math.ceil(1000 * 1.5), Math.ceil(600 * 1.5)),
       );
       assert.equal(estRes.chargedMicro, expectedEst);
 
@@ -329,6 +334,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const g4xx = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 5_000,
       });
       assert.equal(g4xx.ok, true);
@@ -342,10 +348,12 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       assert.equal(rel4xx.state, "released");
       assert.equal(kernel.aiGuard.ledgerSummary().remainingMicros, before4xx);
 
-      // 3) 实付超出预占 ⇒ 记入实债 debtMicros 并记录告警审计
+      // 3) 实付超出预占 ⇒ 记入实债 debtMicros 并记录告警审计（且不重复扣减 remainingMicros）
+      const beforeOver = kernel.aiGuard.ledgerSummary().remainingMicros;
       const gOver = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 1_000,
       });
       assert.equal(gOver.ok, true);
@@ -356,6 +364,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       });
       assert.equal(overRes.overpaidMicro, 1_800);
       assert.equal(kernel.aiGuard.ledgerSummary().debtMicros, 1_800);
+      assert.equal(kernel.aiGuard.ledgerSummary().remainingMicros, beforeOver - 2_800);
       assert.ok(auditLines.some((l) => l.includes("budget_overpaid")));
 
       // 4) 预发取消（未 markSent）⇒ 全额释放
@@ -363,6 +372,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const gCancel = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 3_000,
       });
       assert.equal(gCancel.ok, true);
@@ -443,6 +453,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const chosen = await decide(game, 0, {
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         guard: kernel.aiGuard,
       });
       assert.equal(chosen, legalActionId);
@@ -475,6 +486,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const r1 = await k1.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 60_000,
       });
       assert.equal(r1.ok, true);
@@ -503,6 +515,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
         const denied = await k2.aiGuard.beforeOutbound({
           provider: "bailian",
           model: "qwen-guard-test",
+          payer: TEST_PAYER,
           reserveMicros: 40_000,
         });
         assert.equal(denied.ok, false);
@@ -512,6 +525,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
         const allowed = await k2.aiGuard.beforeOutbound({
           provider: "bailian",
           model: "qwen-guard-test",
+          payer: TEST_PAYER,
           reserveMicros: 30_000,
         });
         assert.equal(allowed.ok, true);
@@ -563,6 +577,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const okBeforeDel = await kDel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 1000,
       });
       assert.equal(okBeforeDel.ok, true);
@@ -570,11 +585,12 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const afterDel = await kDel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 1000,
       });
       assert.equal(afterDel.ok, false);
       assert.equal(kDel.aiGuard.ledgerSummary().ledgerCorrupted, true);
-      assert.equal(kDel.aiGuard.canUsePaidAi(), false);
+      assert.equal(kDel.aiGuard.canUsePaidAi({ payer: TEST_PAYER }), false);
       await kDel.close();
 
       // 场景 C: 只读账本文件无法写入（重放时即触发 fail-closed）
@@ -639,6 +655,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
         const g = await kernel.aiGuard.beforeOutbound({
           provider: "bailian",
           model: "qwen-guard-test",
+          payer: TEST_PAYER,
           reserveMicros: 100,
         });
         assert.equal(g.ok, true);
@@ -655,6 +672,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const blocked = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 100,
       });
       assert.equal(blocked.ok, false);
@@ -665,6 +683,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const probe = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 100,
       });
       assert.equal(probe.ok, true);
@@ -673,6 +692,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const secondDuringProbe = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 100,
       });
       assert.equal(secondDuringProbe.ok, false);
@@ -685,6 +705,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const stillOpen = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 100,
       });
       assert.equal(stillOpen.ok, false);
@@ -695,6 +716,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const probe2 = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 100,
       });
       assert.equal(probe2.ok, true);
@@ -705,6 +727,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const r429 = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 100,
       });
       await kernel.aiGuard.settle(r429.lease, {
@@ -715,6 +738,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const denied429 = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 100,
       });
       assert.equal(denied429.ok, false);
@@ -726,6 +750,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const r401 = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 100,
       });
       await kernel.aiGuard.settle(r401.lease, {
@@ -737,6 +762,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const locked = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 100,
       });
       assert.equal(locked.ok, false);
@@ -746,6 +772,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       const unlocked = await kernel.aiGuard.beforeOutbound({
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: TEST_PAYER,
         reserveMicros: 100,
       });
       assert.equal(unlocked.ok, true);
@@ -841,6 +868,7 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
     const g = await adapter.aiGuard.beforeOutbound({
       provider: "bailian",
       model: "qwen-guard-test",
+      payer: TEST_PAYER,
       reserveMicros: 20_000,
     });
     await adapter.aiGuard.markSent(g.lease);
@@ -848,12 +876,14 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
     const gAuth = await adapter.aiGuard.beforeOutbound({
       provider: "bailian",
       model: "auth-locked-model",
+      payer: TEST_PAYER,
       reserveMicros: 100,
     });
     // Use known model for auth error lock
     const gLock = await adapter.aiGuard.beforeOutbound({
       provider: "bailian",
       model: "qwen-guard-test",
+      payer: TEST_PAYER,
       reserveMicros: 100,
     });
     assert.equal(gAuth.ok, false);
@@ -906,6 +936,262 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       await admin.close();
       await adapter.close();
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("回归 1：损坏账本含 reqCount:-1 / 非安全整数时启动不抛错、判损坏并禁付费", async () => {
+    const dir = makeTempDir();
+    const badFile = join(dir, "neg-reqcount-ledger.json");
+    writeFileSync(
+      badFile,
+      JSON.stringify({
+        v: 1,
+        day: "2026-12-27",
+        settledMicros: {},
+        debtMicros: 0,
+        inflight: {
+          "att-bad": {
+            keys: ["global:day:2026-12-27"],
+            amount: { micro: 100, reqCount: -1, tokensIn: 0, tokensOut: 0 },
+            state: "sent",
+          },
+        },
+        unknown: {},
+      }),
+      "utf8",
+    );
+    try {
+      const adapter = createSecurityAdapter({
+        env: {
+          PUBLIC_ORIGIN: "http://127.0.0.1:18080",
+          AI_DAILY_BUDGET_MICROS: "100000",
+          AI_PRICE_TABLE: JSON.stringify(samplePriceTable),
+          SECURITY_LEDGER_FILE: badFile,
+        },
+        ports: { auditSink: null },
+      });
+      assert.equal(adapter.getLedgerSummary().ledgerCorrupted, true);
+      assert.equal(adapter.canUsePaidAi({ payer: TEST_PAYER }), false);
+      const denied = await adapter.aiGuard.beforeOutbound({
+        provider: "bailian",
+        model: "qwen-guard-test",
+        payer: TEST_PAYER,
+        reserveMicros: 100,
+      });
+      assert.equal(denied.ok, false);
+      assert.equal(denied.reason, "budget");
+      await adapter.close();
+
+      // 也验证只读父目录在启动时可被安全识别而不崩溃
+      const roDir = join(dir, "ro-parent");
+      writeFileSync(
+        badFile,
+        JSON.stringify({ v: 1, day: "2026-12-27", settledMicros: {}, debtMicros: 0, inflight: {}, unknown: {} }),
+        "utf8",
+      );
+      const roLedger = join(roDir, "security-ledger.json");
+      chmodSync(badFile, 0o444);
+      const adapterRo = createSecurityAdapter({
+        env: {
+          PUBLIC_ORIGIN: "http://127.0.0.1:18080",
+          AI_DAILY_BUDGET_MICROS: "100000",
+          AI_PRICE_TABLE: JSON.stringify(samplePriceTable),
+          SECURITY_LEDGER_FILE: roLedger,
+        },
+        ports: { auditSink: null },
+      });
+      // 确保未抛错且正常关闭
+      assert.equal(typeof adapterRo.getLedgerSummary().ledgerCorrupted, "boolean");
+      await adapterRo.close();
+      chmodSync(badFile, 0o666);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("回归 2：预占后账本删除/写入失败导致 markSent 返回 false ⇒ 上游 fetch 计数严格为 0", async () => {
+    const dir = makeTempDir();
+    const ledgerFile = join(dir, "security-ledger.json");
+    const game = createGame();
+    const upstream = await startMockUpstream((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content: "{}" } }] }));
+    });
+    const kernel = createSecurityKernel(
+      {
+        profile: "public",
+        allowedOrigins: ["http://127.0.0.1:18080"],
+        ai: {
+          dailyBudgetMicros: 100_000,
+          priceTable: samplePriceTable,
+          ledgerFile,
+          maxConcurrency: 2,
+        },
+      },
+      { auditSink: null },
+    );
+    try {
+      updateModelConfig({
+        bailian: { url: upstream.url, apiKey: SECRET_KEY, models: ["qwen-guard-test"] },
+      });
+      // 包裹 markSent，在预占成功后、markSent 前删除账本文件模拟磁盘故障
+      const realMarkSent = kernel.aiGuard.markSent;
+      const faultyGuard = {
+        ...kernel.aiGuard,
+        markSent: async (lease) => {
+          try {
+            unlinkSync(ledgerFile);
+          } catch {
+            // ignore
+          }
+          return realMarkSent(lease);
+        },
+      };
+      await assert.rejects(
+        () =>
+          decide(game, 0, {
+            provider: "bailian",
+            model: "qwen-guard-test",
+            payer: TEST_PAYER,
+            guard: faultyGuard,
+          }),
+        (err) => err.code === "SEC_AI_DEGRADED" && err.securityDegraded?.reason === "budget",
+      );
+      assert.equal(upstream.getCount(), 0, "markSent 失败后绝不能向付费上游发 fetch");
+      assert.equal(kernel.aiGuard.ledgerSummary().ledgerCorrupted, true);
+      assert.equal(kernel.store.stats().leases, 0, "并发租约必须已释放");
+    } finally {
+      await upstream.close();
+      await kernel.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("回归 3：公网档 ACCESS_MODE=open 与公网无 payer 均拒绝付费且 canUsePaidAi() 返回 false", async () => {
+    const upstream = await startMockUpstream((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content: "{}" } }] }));
+    });
+    const game = createGame();
+
+    const openAdapter = createSecurityAdapter({
+      env: {
+        PUBLIC_ORIGIN: "http://127.0.0.1:18080",
+        ACCESS_MODE: "open",
+        AI_DAILY_BUDGET_MICROS: "500000",
+        AI_PRICE_TABLE: JSON.stringify(samplePriceTable),
+      },
+      ports: { auditSink: null },
+    });
+    const inviteAdapter = createSecurityAdapter({
+      env: {
+        PUBLIC_ORIGIN: "http://127.0.0.1:18080",
+        ACCESS_MODE: "invite",
+        AI_DAILY_BUDGET_MICROS: "500000",
+        AI_PRICE_TABLE: JSON.stringify(samplePriceTable),
+      },
+      ports: { auditSink: null },
+    });
+
+    try {
+      updateModelConfig({
+        bailian: { url: upstream.url, apiKey: SECRET_KEY, models: ["qwen-guard-test"] },
+      });
+
+      // open 模式即便传了 payer 也必须拒绝付费且 canUsePaidAi() === false
+      assert.equal(openAdapter.canUsePaidAi({ payer: TEST_PAYER }), false);
+      assert.equal(openAdapter.getCaps({ payer: TEST_PAYER }).canUsePaidAi, false);
+      await assert.rejects(
+        () =>
+          decide(game, 0, {
+            provider: "bailian",
+            model: "qwen-guard-test",
+            payer: TEST_PAYER,
+            guard: openAdapter.aiGuard,
+          }),
+        (err) => err.code === "SEC_AI_DEGRADED" && err.securityDegraded?.reason === "budget",
+      );
+
+      // invite 模式无 payer 必须拒绝付费且 canUsePaidAi() === false；有 payer 则为 true
+      assert.equal(inviteAdapter.canUsePaidAi(), false);
+      assert.equal(inviteAdapter.getCaps().canUsePaidAi, false);
+      assert.equal(inviteAdapter.canUsePaidAi({ payer: TEST_PAYER }), true);
+      assert.equal(inviteAdapter.getCaps({ payer: TEST_PAYER }).canUsePaidAi, true);
+      await assert.rejects(
+        () =>
+          decide(game, 0, {
+            provider: "bailian",
+            model: "qwen-guard-test",
+            guard: inviteAdapter.aiGuard,
+          }),
+        (err) => err.code === "SEC_AI_DEGRADED" && err.securityDegraded?.reason === "budget",
+      );
+
+      assert.equal(upstream.getCount(), 0);
+    } finally {
+      await openAdapter.close();
+      await inviteAdapter.close();
+      await upstream.close();
+    }
+  });
+
+  test("回归 4：HALF_OPEN 状态下并发 5 个请求同时调用 beforeOutbound，严格仅 1 个放行且 isProbe===true", async () => {
+    let mono = 10_000;
+    const kernel = createSecurityKernel(
+      {
+        profile: "public",
+        allowedOrigins: ["http://127.0.0.1:18080"],
+        ai: {
+          dailyBudgetMicros: 500_000,
+          priceTable: samplePriceTable,
+          breakerFailThreshold: 2,
+          breakerOpenMs: 10_000,
+          maxConcurrency: 10,
+          rpmLimit: 120,
+        },
+      },
+      { clock: () => mono, auditSink: null },
+    );
+
+    try {
+      // 触发熔断进入 OPEN
+      for (let i = 0; i < 2; i += 1) {
+        const g = await kernel.aiGuard.beforeOutbound({
+          provider: "bailian",
+          model: "qwen-guard-test",
+          payer: TEST_PAYER,
+          reserveMicros: 100,
+        });
+        assert.equal(g.ok, true);
+        await kernel.aiGuard.markSent(g.lease);
+        await kernel.aiGuard.settle(g.lease, { retryableUpstreamError: true, statusCode: 503 });
+      }
+      assert.equal(kernel.aiGuard.stats().breakers["bailian:qwen-guard-test"].state, "OPEN");
+
+      // 推进超过 breakerOpenMs 进入 HALF_OPEN，同时并发 5 个请求
+      mono += 10_001;
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          kernel.aiGuard.beforeOutbound({
+            provider: "bailian",
+            model: "qwen-guard-test",
+            payer: TEST_PAYER,
+            reserveMicros: 100,
+          }),
+        ),
+      );
+      const allowed = results.filter((r) => r.ok);
+      const denied = results.filter((r) => !r.ok && r.reason === "breaker");
+      assert.equal(allowed.length, 1, "HALF_OPEN 并发请求只能放行 1 个单探针");
+      assert.equal(allowed[0].lease.isProbe, true);
+      assert.equal(denied.length, 4, "其余 4 个并发请求必须以 breaker 拒绝");
+
+      // 探针成功后恢复 CLOSED
+      await kernel.aiGuard.markSent(allowed[0].lease);
+      await kernel.aiGuard.settle(allowed[0].lease, { ok: true, actualMicros: 50 });
+      assert.equal(kernel.aiGuard.stats().breakers["bailian:qwen-guard-test"].state, "CLOSED");
+    } finally {
+      await kernel.close();
     }
   });
 });

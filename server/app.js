@@ -900,12 +900,24 @@ function openGame(r) {
   syncHostViewSeat(r);
 }
 
+function roomPayerForSeat(r, seatIndex) {
+  if (security.config.accessMode === "open") return "";
+  const seat = r.seats[seatIndex];
+  if (seat?.kind === "human" && (seat.ws || seat.name)) {
+    return `room:${r.code}:seat:${seatIndex}`;
+  }
+  const hostSeat = r.seats[r.host];
+  if (hostSeat?.kind === "human" && (hostSeat.ws || hostSeat.name)) {
+    return `room:${r.code}:host:${r.host}`;
+  }
+  return "";
+}
+
 function broadcast(r, onlySeat) {
   scheduleRoomsSnapshot();
   syncHostViewSeat(r);
   const providers = getProvidersView();
   const providersJson = JSON.stringify(providers);
-  const caps = security.getCaps();
   const rescueModels = r.aiFault ? getRescueModels() : [];
   const seats = r.seats.map((seat, seatIndex) => seatView(r, seat, seatIndex));
   const localSeats = localHumanSeats(r);
@@ -918,6 +930,7 @@ function broadcast(r, onlySeat) {
     const ws = s.ws;
     if (!ws || ws.readyState !== 1) return;
     const me = viewSeat(r, seatIdx);
+    const caps = security.getCaps({ payer: roomPayerForSeat(r, me) });
     const myLocalSeats = seatIdx === localOwner(r) ? localSeats : [seatIdx];
 
     if (ws.compact) {
@@ -1126,6 +1139,7 @@ function runInference(r, attempts = 0) {
     r.game, seatIndex, {
       ...profile,
       myPlan: r.plans?.[seatIndex]?.plan ?? "",
+      payer: roomPayerForSeat(r, seatIndex),
       subject: `${r.code}:seat:${seatIndex}`,
       resourceId: r.code,
       roomCode: r.code,
@@ -1295,6 +1309,7 @@ function adviseTurn(r, seat, m) {
       ...profile,
       batchReturns: false,
       myPlan: r.plans?.[seat]?.plan ?? "",
+      payer: roomPayerForSeat(r, seat),
       subject: `${r.code}:seat:${seat}`,
       resourceId: r.code,
       roomCode: r.code,
@@ -1779,7 +1794,7 @@ function bind(ws, r, i) {
   } else if (r.hostGraceExpired && !r.seats[r.host]?.ws) {
     handOffHost(r);
   }
-  send(ws, { event: "joined", code: r.code, token: s.token, caps: security.getCaps() });
+  send(ws, { event: "joined", code: r.code, token: s.token, caps: security.getCaps({ payer: roomPayerForSeat(r, i) }) });
   broadcast(r);
   tick(r);
 }

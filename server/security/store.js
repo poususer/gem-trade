@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
   closeSync,
+  constants as fsConstants,
   existsSync,
   fsyncSync,
   mkdirSync,
@@ -29,7 +31,16 @@ function isPlainObject(value) {
 }
 
 function isFiniteNonNegInt(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && Math.floor(value) === value;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function assertDirWritable(filePath) {
+  const dir = dirname(filePath);
+  if (!dir) return;
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
+  }
+  accessSync(dir, fsConstants.W_OK);
 }
 
 function atomicWriteJson0600(filePath, data, seq) {
@@ -93,9 +104,20 @@ function validateLedgerPayload(parsed) {
   for (const map of [parsed.inflight ?? {}, parsed.unknown ?? {}]) {
     for (const entry of Object.values(map)) {
       if (!isPlainObject(entry)) return false;
-      if (!Array.isArray(entry.keys) || entry.keys.length === 0) return false;
+      if (
+        !Array.isArray(entry.keys) ||
+        entry.keys.length === 0 ||
+        entry.keys.some((k) => typeof k !== "string" || k.length === 0)
+      ) {
+        return false;
+      }
       if (!isPlainObject(entry.amount)) return false;
       if (!isFiniteNonNegInt(entry.amount.micro)) return false;
+      for (const field of ["reqCount", "tokensIn", "tokensOut"]) {
+        if (entry.amount[field] !== undefined && !isFiniteNonNegInt(entry.amount[field])) {
+          return false;
+        }
+      }
     }
   }
   return true;
@@ -272,6 +294,7 @@ export function createBoundedMemoryStore(options = {}) {
       return false;
     }
     try {
+      assertDirWritable(ledgerFile);
       ledgerWriteSeq += 1;
       atomicWriteJson0600(ledgerFile, snapshotLedgerPayload(), ledgerWriteSeq);
       ledgerHadFile = true;
@@ -313,71 +336,97 @@ export function createBoundedMemoryStore(options = {}) {
     return ledgerDay;
   }
 
+  function resetReplayedBudgetState() {
+    for (const bucket of budgetBuckets.values()) {
+      approxBytes -= bucket.bytes || 0;
+    }
+    budgetBuckets.clear();
+    for (const res of reservations.values()) {
+      approxBytes -= res.bytes || 0;
+    }
+    reservations.clear();
+    approxBytes = Math.max(0, approxBytes);
+    ledgerDebtMicros = 0;
+    dailyBudgetOverride = null;
+  }
+
   function replayLedgerOnBoot() {
     if (!ledgerFile) return;
-    if (!existsSync(ledgerFile)) return;
-    ledgerHadFile = true;
-    let parsed;
     try {
-      const raw = readFileSync(ledgerFile, "utf8");
-      parsed = JSON.parse(raw);
-    } catch (err) {
-      markLedgerCorrupted("ledger_parse_failed", err);
-      return;
-    }
-    if (!validateLedgerPayload(parsed)) {
-      markLedgerCorrupted("ledger_schema_invalid");
-      return;
-    }
-
-    const wallDay = formatBudgetDay(ledgerNow(), budgetTzOffsetMin);
-    ledgerDay = parsed.day >= wallDay ? parsed.day : wallDay;
-    ledgerDebtMicros = parsed.debtMicros ?? 0;
-    dailyBudgetOverride =
-      parsed.dailyBudgetOverride === undefined ? null : parsed.dailyBudgetOverride;
-
-    for (const [key, micro] of Object.entries(parsed.settledMicros ?? {})) {
-      if (micro <= 0) continue;
-      const bucket = ensureBudgetBucket(key);
-      bucket.settledMicro += micro;
-    }
-
-    // Replay both `inflight` and `unknown`: on crash recovery, NO unsettled
-    // reservation is ever refunded. Everything transitions to `unknown` and
-    // stays conservatively locked against the budget until manually reconciled.
-    const toLock = [
-      ...Object.entries(parsed.unknown ?? {}),
-      ...Object.entries(parsed.inflight ?? {}),
-    ];
-    for (const [attemptId, entry] of toLock) {
-      if (reservations.has(attemptId)) continue;
-      const keys = [...new Set(entry.keys.filter((k) => typeof k === "string" && k.length > 0))];
-      if (keys.length === 0) continue;
-      const amount = normalizeAmount(entry.amount);
-      for (const key of keys) {
-        const bucket = ensureBudgetBucket(key);
-        bucket.reservedMicro += amount.micro;
-        bucket.reservedReqCount += amount.reqCount;
-        bucket.reservedTokensIn += amount.tokensIn;
-        bucket.reservedTokensOut += amount.tokensOut;
+      if (!existsSync(ledgerFile)) {
+        // Verify parent directory is writable on boot so read-only dirs fail closed immediately.
+        assertDirWritable(ledgerFile);
+        return;
       }
-      const resBytes =
-        utf8Bytes(attemptId) +
-        keys.reduce((sum, key) => sum + utf8Bytes(key), 0) +
-        RESERVATION_ENTRY_OVERHEAD;
-      reservations.set(attemptId, {
-        attemptId,
-        keys,
-        amount,
-        state: "unknown",
-        meta: isPlainObject(entry.meta) ? { ...entry.meta, replayedFrom: entry.state } : { replayedFrom: entry.state },
-        bytes: resBytes,
-      });
-      approxBytes += resBytes;
-    }
+      ledgerHadFile = true;
+      let parsed;
+      try {
+        const raw = readFileSync(ledgerFile, "utf8");
+        parsed = JSON.parse(raw);
+      } catch (err) {
+        markLedgerCorrupted("ledger_parse_failed", err);
+        return;
+      }
+      if (!validateLedgerPayload(parsed)) {
+        markLedgerCorrupted("ledger_schema_invalid");
+        return;
+      }
 
-    // Persist normalized replayed state immediately (fails closed if read-only).
-    persistLedger();
+      const wallDay = formatBudgetDay(ledgerNow(), budgetTzOffsetMin);
+      ledgerDay = parsed.day >= wallDay ? parsed.day : wallDay;
+      ledgerDebtMicros = parsed.debtMicros ?? 0;
+      dailyBudgetOverride =
+        parsed.dailyBudgetOverride === undefined ? null : parsed.dailyBudgetOverride;
+
+      for (const [key, micro] of Object.entries(parsed.settledMicros ?? {})) {
+        if (micro <= 0) continue;
+        const bucket = ensureBudgetBucket(key);
+        bucket.settledMicro += micro;
+      }
+
+      // Replay both `inflight` and `unknown`: on crash recovery, NO unsettled
+      // reservation is ever refunded. Everything transitions to `unknown` and
+      // stays conservatively locked against the budget until manually reconciled.
+      const toLock = [
+        ...Object.entries(parsed.unknown ?? {}),
+        ...Object.entries(parsed.inflight ?? {}),
+      ];
+      for (const [attemptId, entry] of toLock) {
+        if (reservations.has(attemptId)) continue;
+        const keys = [...new Set(entry.keys.filter((k) => typeof k === "string" && k.length > 0))];
+        if (keys.length === 0) continue;
+        const amount = normalizeAmount(entry.amount);
+        for (const key of keys) {
+          const bucket = ensureBudgetBucket(key);
+          bucket.reservedMicro += amount.micro;
+          bucket.reservedReqCount += amount.reqCount;
+          bucket.reservedTokensIn += amount.tokensIn;
+          bucket.reservedTokensOut += amount.tokensOut;
+        }
+        const resBytes =
+          utf8Bytes(attemptId) +
+          keys.reduce((sum, key) => sum + utf8Bytes(key), 0) +
+          RESERVATION_ENTRY_OVERHEAD;
+        reservations.set(attemptId, {
+          attemptId,
+          keys,
+          amount,
+          state: "unknown",
+          meta: isPlainObject(entry.meta)
+            ? { ...entry.meta, replayedFrom: entry.state }
+            : { replayedFrom: entry.state },
+          bytes: resBytes,
+        });
+        approxBytes += resBytes;
+      }
+
+      // Check writability and persist normalized replayed state immediately (fails closed if read-only).
+      assertDirWritable(ledgerFile);
+      persistLedger();
+    } catch (err) {
+      resetReplayedBudgetState();
+      markLedgerCorrupted("ledger_replay_failed", err);
+    }
   }
 
   replayLedgerOnBoot();
