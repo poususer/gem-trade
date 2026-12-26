@@ -162,18 +162,20 @@ test("竖卡牌桌：复用横版玩家条/称量盘/贵族区、删除独立声
   assert.match(tableSrc, /class="pt-bottom" :class="\{ 'is-mine': isMyTurn && !game\.done && !isAway \}"/);
   assert.match(sharedCss, /\.pt-bottom\.is-mine > \.dl-sample \{[\s\S]*?animation: dl-bench-breathe/);
 
-  // 卡面不再渲染文字名称；竖版费用竖排，并复用横版筹码尺寸。
-  const [daylightFace, portraitFace] = await Promise.all([
+  // 卡面不再渲染文字名称；竖版费用单列竖排、每枚芯片强制横版横胶囊且不被横版 @container 规则压成圆点角标。
+  const [daylightFace, portraitFace, daylightCss] = await Promise.all([
     readFile(new URL("../src/DaylightCardFace.vue", import.meta.url), "utf8"),
     readFile(new URL("../src/PortraitCardFace.vue", import.meta.url), "utf8"),
+    readFile(new URL("../src/daylight-table.css", import.meta.url), "utf8"),
   ]);
   for (const face of [daylightFace, portraitFace]) {
     assert.doesNotMatch(face, /<strong|card\.name/);
   }
   assert.match(css, /\.dl-cost\.pt-face__cost \{\s*flex-direction: column;/);
-  assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-chip \{\s*height: 21px;/);
+  assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-chip \{[^}]*flex-direction: row;[^}]*width: auto;[^}]*height: 21px;/);
   assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-chip img \{ width: 15px; height: 15px; \}/);
-  assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-num \{ font-size: 13px; \}/);
+  assert.match(css, /:is\(\.pt-table, \.brass-dialog\) \.pt-face \.dl-cost-num \{[^}]*position: static;[^}]*font-size: 13px;/);
+  assert.match(daylightCss, /@container \(max-width: 102px\) \{[\s\S]*?\.dl-art:not\(\.pt-face\) \.dl-cost-chip/);
 
   // 手机纵向重排并禁止横向溢出
   assert.match(css, /@media \(max-width: 820px\)/);

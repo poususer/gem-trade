@@ -1965,21 +1965,21 @@
 }
 
 @container (max-width: 145px) {
-  .dl-art .dl-fame { top: 3px; left: 3px; padding: 1px 3px; font-size: 10px; }
-  .dl-art .dl-bonus { top: 3px; right: 3px; width: 17px; height: 17px; padding: 1px; }
-  .dl-card-footer { gap: 2px; padding: 10px 3px 4px; }
-  .dl-art .dl-cost-medallions { gap: 2px; }
-  .dl-art .dl-cost-chip { height: 15px; padding: 0 3px 0 1px; gap: 1px; border-width: 1px; }
-  .dl-art .dl-cost-chip img { width: 10px; height: 10px; }
-  .dl-art .dl-cost-num { font-size: 10px; }
+  .dl-art:not(.pt-face) .dl-fame { top: 3px; left: 3px; padding: 1px 3px; font-size: 10px; }
+  .dl-art:not(.pt-face) .dl-bonus { top: 3px; right: 3px; width: 17px; height: 17px; padding: 1px; }
+  .dl-art:not(.pt-face) .dl-card-footer { gap: 2px; padding: 10px 3px 4px; }
+  .dl-art:not(.pt-face) .dl-cost-medallions { gap: 2px; }
+  .dl-art:not(.pt-face) .dl-cost-chip { height: 15px; padding: 0 3px 0 1px; gap: 1px; border-width: 1px; }
+  .dl-art:not(.pt-face) .dl-cost-chip img { width: 10px; height: 10px; }
+  .dl-art:not(.pt-face) .dl-cost-num { font-size: 10px; }
 }
 @container (max-width: 102px) {
-  .dl-art .dl-fame { top: 2px; left: 2px; font-size: 9px; }
-  .dl-art .dl-bonus { top: 2px; right: 2px; width: 15px; height: 15px; }
-  .dl-card-footer { padding: 8px 3px 4px; }
-  .dl-art .dl-cost-medallions { gap: 5px 3px; padding-bottom: 2px; }
-  .dl-art .dl-cost-chip { position: relative; width: 14px; height: 14px; padding: 0; justify-content: center; }
-  .dl-art .dl-cost-num {
+  .dl-art:not(.pt-face) .dl-fame { top: 2px; left: 2px; font-size: 9px; }
+  .dl-art:not(.pt-face) .dl-bonus { top: 2px; right: 2px; width: 15px; height: 15px; }
+  .dl-art:not(.pt-face) .dl-card-footer { padding: 8px 3px 4px; }
+  .dl-art:not(.pt-face) .dl-cost-medallions { gap: 5px 3px; padding-bottom: 2px; }
+  .dl-art:not(.pt-face) .dl-cost-chip { position: relative; width: 14px; height: 14px; padding: 0; justify-content: center; }
+  .dl-art:not(.pt-face) .dl-cost-num {
     position: absolute;
     right: -3px;
     bottom: -3px;
