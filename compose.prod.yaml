@@ -9,10 +9,15 @@ services:
     environment:
       PORT: "8080"
       INVITE_ORIGIN: ${INVITE_ORIGIN:-}
+      ROOM_SNAPSHOT_FILE: ${ROOM_SNAPSHOT_FILE:-/app/data/rooms-snapshot.json}
       # 面向朋友小圈子公网部署时默认不配置高额大模型密钥，直接使用内置 5 档本地 AI / AlphaZero
       BAILIAN_API_KEY: ${BAILIAN_API_KEY:-}
       BAILIAN_BASE_URL: ${BAILIAN_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
       BAILIAN_MODEL: ${BAILIAN_MODEL:-qwen4-max}
+      BAILIAN_MODELS: ${BAILIAN_MODELS:-}
+      LLM_THINKING_LEVEL: ${LLM_THINKING_LEVEL:-low}
+    volumes:
+      - gem-trade-data:/app/data
     mem_limit: ${GAME_MEM_LIMIT:-512m}
     pids_limit: 128
     logging:
@@ -20,3 +25,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  gem-trade-data:

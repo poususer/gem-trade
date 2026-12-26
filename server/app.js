@@ -23,9 +23,38 @@ import { decideByRules, ruleBot, ruleBotSeatName } from "./rule-bot.js";
 import { analyzePosition } from "./local-ai.js";
 import { isAsyncLocalAi, localAiLabel, normalizeBuiltinModel } from "./local-ai-catalog.js";
 import { handleModelConfigApi } from "./config-api.js";
+import { loadRoomsSnapshot, saveRoomsSnapshot } from "./room-snapshot.js";
 const root = resolve("dist"),
   rooms = new Map(),
   port = Number(process.env.PORT || process.env.GAME_PORT || 8080);
+const snapshotFile = String(process.env.ROOM_SNAPSHOT_FILE || "").trim();
+const snapshotDebounceMs = timeoutSetting("ROOM_SNAPSHOT_DEBOUNCE_MS", 1500);
+let snapshotTimer = null;
+
+function flushRoomsSnapshot() {
+  if (!snapshotFile) return;
+  clearTimeout(snapshotTimer);
+  snapshotTimer = null;
+  try {
+    saveRoomsSnapshot(snapshotFile, rooms);
+  } catch (err) {
+    console.error("[snapshot] 保存房间快照失败:", err?.message || err);
+  }
+}
+
+function scheduleRoomsSnapshot() {
+  if (!snapshotFile) return;
+  if (snapshotTimer) return;
+  snapshotTimer = setTimeout(() => {
+    snapshotTimer = null;
+    try {
+      saveRoomsSnapshot(snapshotFile, rooms);
+    } catch (err) {
+      console.error("[snapshot] 定时保存房间快照失败:", err?.message || err);
+    }
+  }, snapshotDebounceMs);
+  snapshotTimer.unref?.();
+}
 const noticesPath = "/THIRD_PARTY_NOTICES.md";
 const noticesFile = fileURLToPath(new URL(".." + noticesPath, import.meta.url));
 
@@ -579,6 +608,7 @@ function openGame(r) {
 }
 
 function broadcast(r, onlySeat) {
+  scheduleRoomsSnapshot();
   syncHostViewSeat(r);
   const providers = getProvidersView();
   const providersJson = JSON.stringify(providers);
@@ -1412,7 +1442,10 @@ sockets.on("connection", (ws, req) => {
           if (r.hostGraceExpired) r.host = r.seats.findIndex((seat) => seat.kind === "human" && !seat.local);
         }
         broadcast(r);
-        if (r.host < 0) rooms.delete(r.code);
+        if (r.host < 0) {
+          rooms.delete(r.code);
+          scheduleRoomsSnapshot();
+        }
         ws.close();
         return;
       }
@@ -1532,8 +1565,47 @@ if (isMainModule) {
         r.inference?.controller.abort();
         r.advisor?.controller.abort();
         rooms.delete(id);
+        scheduleRoomsSnapshot();
       }
   }, 15000).unref();
+  if (snapshotFile) {
+    try {
+      const restoredRooms = loadRoomsSnapshot(snapshotFile, { awayGraceMs });
+      for (const restored of restoredRooms) {
+        rooms.set(restored.code, restored);
+      }
+      if (restoredRooms.length > 0) {
+        console.log(`SPLENDOR restored ${restoredRooms.length} room(s) from snapshot`);
+      }
+    } catch (err) {
+      console.error("[snapshot] 启动恢复房间快照失败:", err?.message || err);
+    }
+  }
+  let shuttingDown = false;
+  const gracefulShutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    flushRoomsSnapshot();
+    for (const r of rooms.values()) {
+      clearTimeout(r.timer);
+      clearHostTransfer(r);
+      invalidateWinrate(r);
+      r.inference?.controller.abort();
+      r.advisor?.controller.abort();
+    }
+    for (const ws of sockets.clients) {
+      try {
+        ws.close(1012, "server restarting");
+      } catch {
+        // ignore close error
+      }
+    }
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000).unref();
+    console.log(`SPLENDOR shutting down on ${signal}, snapshot flushed`);
+  };
+  process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+  process.on("SIGINT", () => gracefulShutdown("SIGINT"));
   await refreshModels();
   let lastProvidersSnapshot = JSON.stringify(getProvidersView());
   const refreshIfChanged = (provider) => refreshModels(provider).then(() => {
