@@ -651,4 +651,28 @@ describe("Slice 3 出站闸精简版、降级链与重算力并发闸", () => {
       await upstream.close();
     }
   });
+
+  test("dev 档开启 AI_KILLSWITCH=1 时启动刷新也对付费上游零 fetch", async () => {
+    let anyHit = 0;
+    const upstream = await startMockUpstream((_req, res) => {
+      anyHit += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "qwen-guard-test" }] }));
+    });
+    const port = await getFreePort();
+    const srv = startApp({
+      PORT: String(port),
+      PUBLIC_ORIGIN: "",
+      AI_KILLSWITCH: "1",
+      BAILIAN_BASE_URL: upstream.url,
+      BAILIAN_API_KEY: SECRET_KEY,
+    });
+    await srv.ready;
+    try {
+      assert.equal(anyHit, 0, `expected 0 outbound fetches under dev AI_KILLSWITCH=1, got ${anyHit}`);
+    } finally {
+      await srv.stop();
+      await upstream.close();
+    }
+  });
 });
