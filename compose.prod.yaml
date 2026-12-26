@@ -16,6 +16,10 @@ services:
       BAILIAN_MODEL: ${BAILIAN_MODEL:-qwen4-max}
       BAILIAN_MODELS: ${BAILIAN_MODELS:-}
       LLM_THINKING_LEVEL: ${LLM_THINKING_LEVEL:-low}
+      # 独立管理端口（仅容器内 127.0.0.1 监听，严禁对外发布端口）
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      ADMIN_TOKEN_PREV: ${ADMIN_TOKEN_PREV:-}
+      ADMIN_PORT: ${ADMIN_PORT:-9090}
     volumes:
       - gem-trade-data:/app/data
     mem_limit: ${GAME_MEM_LIMIT:-512m}

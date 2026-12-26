@@ -230,7 +230,7 @@ export function getModelConfigView() {
   };
 }
 
-export function updateModelConfig(patch = {}) {
+export function updateModelConfig(patch = {}, options = {}) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch))
     throw Error("模型配置格式无效");
   const hasThinkingLevel = Object.hasOwn(patch, "thinkingLevel");
@@ -247,14 +247,26 @@ export function updateModelConfig(patch = {}) {
     if (!next || typeof next !== "object" || Array.isArray(next))
       throw Error("模型配置格式无效");
   }
+  const lockUrl = Boolean(options?.lockUrl);
   for (const [id, next] of Object.entries(source)) {
     const previous = configs[id];
     const config = { ...previous };
-    if ("url" in next) config.url = normalizeUrl(next.url, config.kind);
+    let urlChanged = false;
+    if ("url" in next) {
+      const nextUrl = normalizeUrl(next.url, config.kind);
+      urlChanged = nextUrl !== previous.url;
+      if (urlChanged && lockUrl) {
+        const err = Error("公网档禁止修改模型接口地址");
+        err.code = "SEC_URL_LOCKED";
+        throw err;
+      }
+      config.url = nextUrl;
+    }
     if ("models" in next) {
       config.models = splitModels(next.models);
       config.autoModels = false;
     }
+    let providedKey = false;
     if ("apiKey" in next) {
       const key = String(next.apiKey || "");
       if (key.length > 2048) throw Error("API Key 不能超过 2048 字符");
@@ -262,8 +274,10 @@ export function updateModelConfig(patch = {}) {
       if (trimmed) {
         if (!isValidApiKey(trimmed)) throw Error(INVALID_API_KEY_MSG);
         config.key = trimmed;
+        providedKey = true;
       }
     }
+    if (urlChanged && !providedKey) config.key = "";
     if (next.clearKey === true) config.key = "";
     configs[id] = config;
     if (config.url !== previous.url || config.key !== previous.key) {
@@ -308,11 +322,21 @@ function restoreConfigState(snapshot) {
 
 export function applyModelConfig(
   patch = {},
-  { persist = false, persistFn = persistModelConfig } = {},
+  {
+    persist = false,
+    persistFn = persistModelConfig,
+    lockUrl = false,
+    forbidPersist = false,
+  } = {},
 ) {
   const before = snapshotConfigState();
   try {
-    const view = updateModelConfig(patch);
+    if (persist && forbidPersist) {
+      const err = Error("公网档禁止将配置写入 .env");
+      err.code = "SEC_PERSIST_FORBIDDEN";
+      throw err;
+    }
+    const view = updateModelConfig(patch, { lockUrl });
     if (persist) persistFn();
     return view;
   } catch (error) {

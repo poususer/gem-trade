@@ -24,6 +24,10 @@ import { analyzePosition } from "./local-ai.js";
 import { isAsyncLocalAi, localAiLabel, normalizeBuiltinModel } from "./local-ai-catalog.js";
 import { handleModelConfigApi } from "./config-api.js";
 import { loadRoomsSnapshot, saveRoomsSnapshot } from "./room-snapshot.js";
+import { createSecurityAdapter } from "./security-adapter.js";
+import { startAdminServer } from "./admin.js";
+const security = createSecurityAdapter();
+let safeMode = security.config.ai.killswitch;
 const root = resolve("dist"),
   rooms = new Map(),
   port = Number(process.env.PORT || process.env.GAME_PORT || 8080);
@@ -381,7 +385,7 @@ const server = http.createServer(async (req, res) => {
         applyModelConfig,
         refreshModels,
         broadcastAll,
-      });
+      }, { isPublic: security.isPublic });
       return;
     }
     const isNotices = path === noticesPath;
@@ -1601,10 +1605,29 @@ if (isMainModule) {
       console.error("[snapshot] 启动恢复房间快照失败:", err?.message || err);
     }
   }
+  const getRoomStats = () => {
+    let onlineClients = 0;
+    let activeRooms = 0;
+    let activeGames = 0;
+    for (const room of rooms.values()) {
+      const roomOnline = room.seats.reduce(
+        (count, seat) => count + (seat.ws && seat.ws.readyState === WebSocket.OPEN ? 1 : 0),
+        0,
+      );
+      if (roomOnline > 0) {
+        onlineClients += roomOnline;
+        activeRooms += 1;
+        if (room.game && !room.game.done) activeGames += 1;
+      }
+    }
+    return { rooms: rooms.size, onlineClients, activeRooms, activeGames };
+  };
+  let adminServer = null;
   let shuttingDown = false;
   const gracefulShutdown = (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    adminServer?.close().catch(() => {});
     for (const r of rooms.values()) {
       clearTimeout(r.timer);
       clearHostTransfer(r);
@@ -1641,6 +1664,19 @@ if (isMainModule) {
   }).catch(() => {});
   setInterval(() => refreshIfChanged("ollama"), 60000).unref();
   setInterval(() => refreshIfChanged("bailian"), 300000).unref();
+  adminServer = await startAdminServer({
+    env: process.env,
+    security,
+    operations: {
+      getModelConfigView,
+      applyModelConfig,
+      refreshModels,
+      broadcastAll,
+      getStats: getRoomStats,
+      getSafeMode: () => safeMode,
+      setSafeMode: (on) => { safeMode = Boolean(on); },
+    },
+  });
   server.listen(port, "0.0.0.0", () =>
     console.log("SPLENDOR listening on " + server.address().port),
   );
