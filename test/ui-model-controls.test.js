@@ -186,6 +186,7 @@ test("下拉外层不再套第二层边框，hover 只保留自身一层描边",
 test("横竖版救援浮层固定在顶栏下方避免与牌桌菜单重叠，三个操作复用确认拿取的主按钮", async () => {
   const css = await source("daylight-table.css");
   assert.match(css, /\.dl-notices,\s*\.pt-notices\s*\{[^}]*position: fixed;[^}]*top: 56px;/);
+  assert.match(css, /@media \(max-width: 760px\)\s*\{[\s\S]*?\.dl-notices,\s*\.pt-notices\s*\{[^}]*position:\s*static;/);
   for (const component of ["DaylightTable.vue", "PortraitTable.vue"]) {
     const view = await source(component);
     for (const mode of ["retry", "ruleTurn", "ruleGame"]) {
