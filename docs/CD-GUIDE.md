@@ -48,14 +48,18 @@ EOF
 
 - **Secrets**（私密项）：
   - `ALIYUN_HOST`：阿里云公网 IP
-  - `ALIYUN_USER`：登录用户名（如 `root` 或部署专用用户）
+  - `ALIYUN_USER`：登录用户名（如 `gemtrade`）
   - `ALIYUN_SSH_KEY`：部署专用 SSH 私钥（对应公钥放入服务器 `~/.ssh/authorized_keys`）
   - `ALIYUN_PORT`：SSH 端口（默认 `22`，可不填）
-- **Variables**（公开开关）：
+  - `ACR_PASSWORD`：阿里云容器镜像服务（ACR 个人版）访问凭证固定密码
+- **Variables**（公开配置与开关）：
   - `ALIYUN_DEPLOY_ENABLED`：设为 `true`（即刻开启第 5 步真机部署）
-  - `ALIYUN_APP_DIR`：可选，默认 `/opt/gem-trade`
+  - `ALIYUN_APP_DIR`：部署目录（如 `/opt/projects/gem-trade`，默认 `/opt/gem-trade`）
+  - `ACR_REGISTRY`：阿里云 ACR 实例域名（如 `crpi-xxx.cn-shenzhen.personal.cr.aliyuncs.com`）
+  - `ACR_IMAGE`：完整镜像路径（如 `crpi-xxx.cn-shenzhen.personal.cr.aliyuncs.com/<命名空间>/gem-trade`）
+  - `ACR_USERNAME`：阿里云 ACR 登录用户名
 
 > 如果想给正式环境加“人工点一下才上线”的审批，可在 **Settings → Environments → `production`** 勾选 **Required reviewers** 并选自己。
 
-### 第 3 步：国内拉 GHCR 镜像慢时的提速（可选）
-若阿里云国内机拉 `ghcr.io` 超时，可在阿里云开通免费的**容器镜像服务个人版（ACR）**，把 `cd.yml` 的 `REGISTRY` 换成对应地域的 ACR 地址（如 `registry.cn-hangzhou.aliyuncs.com`），同地域内网拉镜像只需数秒。
+### 第 3 步：工作原理说明（国内高速拉取）
+`publish-image` 阶段在配置 `ACR_*` 变量后，会一次构建并同步推送到 GHCR 与同地域阿里云 ACR；`deploy-aliyun` 阶段通知阿里云服务器直接从同地域 ACR 拉取成品镜像并滚动重启（拉完即登出，启动或 `/healthz` 失败时自动回滚至上一稳定版本）。
