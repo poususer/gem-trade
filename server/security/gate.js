@@ -111,6 +111,28 @@ export function hasProxyHeaders(headers) {
 }
 
 /**
+ * Return true if the named HTTP header appears more than once in `rawHeaders`.
+ * Protects against duplicate `Host` / `Origin` smuggling even when Node folds
+ * or keeps only one entry in `req.headers`.
+ *
+ * @param {string[] | undefined} rawHeaders
+ * @param {string} name
+ * @returns {boolean}
+ */
+export function hasDuplicateHeader(rawHeaders, name) {
+  if (!Array.isArray(rawHeaders) || rawHeaders.length < 2) return false;
+  const target = String(name || "").toLowerCase();
+  let count = 0;
+  for (let i = 0; i < rawHeaders.length; i += 2) {
+    if (String(rawHeaders[i] || "").toLowerCase() === target) {
+      count += 1;
+      if (count > 1) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Strictly parse an HTTP Host header. Rejects missing, duplicated, or
  * malformed values.
  *
@@ -220,7 +242,13 @@ export function createOriginGate(options = {}) {
     return { ok: false, ...failure, networkKey };
   }
 
-  function checkHost(headers, networkKey) {
+  function checkHost(headers, rawHeaders, networkKey) {
+    if (hasDuplicateHeader(rawHeaders, "host")) {
+      return applyMode(
+        { status: 403, code: "SEC_HOST_INVALID", reason: "host_duplicate" },
+        networkKey,
+      );
+    }
     const rawHost = getHeader(headers, "host");
     const host = parseHostHeader(rawHost);
     if (!host || !allowedHosts.has(host)) {
@@ -232,7 +260,24 @@ export function createOriginGate(options = {}) {
     return null;
   }
 
-  function checkHttp({ method = "GET", path = "/", headers = {}, remoteAddress } = {}) {
+  function checkOrigin(headers, rawHeaders, networkKey, reason) {
+    if (hasDuplicateHeader(rawHeaders, "origin")) {
+      return applyMode(
+        { status: 403, code: "SEC_ORIGIN_INVALID", reason: "origin_duplicate" },
+        networkKey,
+      );
+    }
+    const origin = normalizeOrigin(getHeader(headers, "origin"));
+    if (!origin || !allowedOrigins.has(origin)) {
+      return applyMode(
+        { status: 403, code: "SEC_ORIGIN_INVALID", reason },
+        networkKey,
+      );
+    }
+    return null;
+  }
+
+  function checkHttp({ method = "GET", path = "/", headers = {}, rawHeaders, remoteAddress } = {}) {
     const networkKey = networkKeyForIp(remoteAddress);
     if (!isPublic) {
       return { ok: true, profile: "dev", mode: "enforce", networkKey };
@@ -240,36 +285,31 @@ export function createOriginGate(options = {}) {
     if (exemptPaths.has(path)) {
       return { ok: true, exempt: true, profile: "public", mode, networkKey };
     }
-    const hostFailure = checkHost(headers, networkKey);
+    const hostFailure = checkHost(headers, rawHeaders, networkKey);
     if (hostFailure) return hostFailure;
 
     if (MUTATING_METHODS.has(String(method).toUpperCase())) {
-      const origin = normalizeOrigin(getHeader(headers, "origin"));
-      if (!origin || !allowedOrigins.has(origin)) {
-        return applyMode(
-          { status: 403, code: "SEC_ORIGIN_INVALID", reason: "origin_mismatch" },
-          networkKey,
-        );
-      }
+      const originFailure = checkOrigin(headers, rawHeaders, networkKey, "origin_mismatch");
+      if (originFailure) return originFailure;
     }
     return { ok: true, profile: "public", mode, networkKey };
   }
 
-  function checkWsUpgrade({ headers = {}, remoteAddress } = {}) {
+  function checkWsUpgrade({ headers = {}, rawHeaders, remoteAddress } = {}) {
     const networkKey = networkKeyForIp(remoteAddress);
     if (!isPublic) {
       return { ok: true, profile: "dev", mode: "enforce", networkKey };
     }
-    const hostFailure = checkHost(headers, networkKey);
+    const hostFailure = checkHost(headers, rawHeaders, networkKey);
     if (hostFailure) return hostFailure;
 
-    const origin = normalizeOrigin(getHeader(headers, "origin"));
-    if (!origin || !allowedOrigins.has(origin)) {
-      return applyMode(
-        { status: 403, code: "SEC_ORIGIN_INVALID", reason: "origin_missing_or_mismatch" },
-        networkKey,
-      );
-    }
+    const originFailure = checkOrigin(
+      headers,
+      rawHeaders,
+      networkKey,
+      "origin_missing_or_mismatch",
+    );
+    if (originFailure) return originFailure;
     return { ok: true, profile: "public", mode, networkKey };
   }
 

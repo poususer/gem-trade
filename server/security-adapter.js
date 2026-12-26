@@ -99,6 +99,32 @@ export function parseSecurityEnv(env = process.env) {
       DEFAULT_RUNTIME_LIMITS.maxUnboundWs,
       "MAX_UNBOUND_WS",
     ),
+    unboundWsTimeoutMs: parseNonNegativeInt(
+      env.UNBOUND_WS_TIMEOUT_MS,
+      DEFAULT_RUNTIME_LIMITS.unboundWsTimeoutMs,
+      "UNBOUND_WS_TIMEOUT_MS",
+    ),
+    wsMaxBufferedBytes: parseNonNegativeInt(
+      env.WS_MAX_BUFFERED_BYTES,
+      DEFAULT_RUNTIME_LIMITS.wsMaxBufferedBytes,
+      "WS_MAX_BUFFERED_BYTES",
+    ),
+    wsMsgRatePerSec: DEFAULT_RUNTIME_LIMITS.wsMsgRatePerSec,
+    wsMsgBurst: DEFAULT_RUNTIME_LIMITS.wsMsgBurst,
+    roomCreateRatePerMin: Math.max(
+      1,
+      parseNonNegativeInt(
+        env.ROOM_CREATE_RATE_PER_MIN,
+        DEFAULT_RUNTIME_LIMITS.roomCreateRatePerMin,
+        "ROOM_CREATE_RATE_PER_MIN",
+      ),
+    ),
+    healthzRatePerMin: DEFAULT_RUNTIME_LIMITS.healthzRatePerMin,
+    analyzeRatePerSec: DEFAULT_RUNTIME_LIMITS.analyzeRatePerSec,
+    analyzeBurst: DEFAULT_RUNTIME_LIMITS.analyzeBurst,
+    adviseRatePerSec: DEFAULT_RUNTIME_LIMITS.adviseRatePerSec,
+    adviseBurst: DEFAULT_RUNTIME_LIMITS.adviseBurst,
+    postMaxBodyBytes: DEFAULT_RUNTIME_LIMITS.postMaxBodyBytes,
     computeMaxConcurrency: Math.max(
       1,
       parseNonNegativeInt(
@@ -148,14 +174,266 @@ export function parseSecurityEnv(env = process.env) {
 export function createSecurityAdapter(options = {}) {
   const config = parseSecurityEnv(options.env ?? process.env);
   const kernel = createSecurityKernel(config, options.ports || {});
+  const isPublic = kernel.isPublic;
+  const isObserve = kernel.isObserve;
+  const { limits } = kernel.config;
+  const cachedSecurityHeaders = Object.freeze(kernel.gate.securityHeaders());
+
+  function auditEvent(layer, action, decision, reason, meta = {}) {
+    return kernel.audit.record({
+      layer,
+      action,
+      decision,
+      reason,
+      profile: kernel.profile,
+      mode: kernel.mode,
+      requestId: meta.requestId,
+      subjectDigest: meta.subject ? kernel.audit.digest(meta.subject) : meta.subjectDigest,
+      status: meta.status,
+    });
+  }
+
+  function checkHttp(reqMeta = {}) {
+    const result = kernel.gate.checkHttp(reqMeta);
+    if (!result.ok) {
+      auditEvent("gate", "http", "deny", result.reason, {
+        requestId: reqMeta.requestId,
+        subject: result.networkKey,
+        status: result.status,
+      });
+    } else if (result.wouldDeny) {
+      auditEvent("gate", "http", "observe_deny", result.reason, {
+        requestId: reqMeta.requestId,
+        subject: result.networkKey,
+        status: result.status,
+      });
+    }
+    return result;
+  }
+
+  function checkWsUpgrade(reqMeta = {}) {
+    const result = kernel.gate.checkWsUpgrade(reqMeta);
+    if (!result.ok) {
+      auditEvent("gate", "ws_upgrade", "deny", result.reason, {
+        requestId: reqMeta.requestId,
+        subject: result.networkKey,
+        status: result.status,
+      });
+    } else if (result.wouldDeny) {
+      auditEvent("gate", "ws_upgrade", "observe_deny", result.reason, {
+        requestId: reqMeta.requestId,
+        subject: result.networkKey,
+        status: result.status,
+      });
+    }
+    return result;
+  }
+
+  function checkRate(key, rule, meta) {
+    if (!isPublic) return Promise.resolve({ ok: true, retryAfterMs: 0 });
+    return kernel.limiter.take(key, rule).then((res) => {
+      if (res.ok) return res;
+      if (isObserve) {
+        auditEvent("limit", meta.action, "observe_deny", res.reason || "rate_exceeded", {
+          requestId: meta.requestId,
+          subject: meta.subject,
+          status: 429,
+        });
+        return { ok: true, wouldDeny: true, retryAfterMs: res.retryAfterMs, reason: res.reason };
+      }
+      auditEvent("limit", meta.action, "deny", res.reason || "rate_exceeded", {
+        requestId: meta.requestId,
+        subject: meta.subject,
+        status: 429,
+      });
+      return res;
+    });
+  }
+
+  async function acquireWsLeases(connId, networkKey, requestId) {
+    const noopLease = {
+      ok: true,
+      releaseBound() {},
+      release() {},
+      renew() {},
+    };
+    if (!isPublic) return noopLease;
+
+    const leaseTtlMs = 120_000;
+    const held = [];
+    let boundLeaseId = null;
+    let released = false;
+    let boundReleased = false;
+
+    const releaseAll = () => {
+      if (released) return;
+      released = true;
+      for (const leaseId of held) {
+        kernel.limiter.releaseLease(leaseId).catch(() => {});
+      }
+      held.length = 0;
+      boundLeaseId = null;
+    };
+
+    const releaseBound = () => {
+      if (boundReleased || !boundLeaseId) return;
+      boundReleased = true;
+      const target = boundLeaseId;
+      boundLeaseId = null;
+      const idx = held.indexOf(target);
+      if (idx >= 0) held.splice(idx, 1);
+      kernel.limiter.releaseLease(target).catch(() => {});
+    };
+
+    const renewAll = () => {
+      if (released) return;
+      for (const leaseId of held) {
+        kernel.limiter.renewLease(leaseId, leaseTtlMs).catch(() => {});
+      }
+    };
+
+    const tryAcquire = async (kind, id, limit, status, reason, message) => {
+      const res = await kernel.limiter.acquireLease(kind, id, { limit, ttlMs: leaseTtlMs });
+      if (res.ok) {
+        held.push(res.leaseId);
+        return { ok: true, leaseId: res.leaseId };
+      }
+      if (isObserve) {
+        auditEvent("limit", "ws_lease", "observe_deny", reason, {
+          requestId,
+          subject: networkKey,
+          status,
+        });
+        return { ok: true, leaseId: null, wouldDeny: true };
+      }
+      auditEvent("limit", "ws_lease", "deny", reason, {
+        requestId,
+        subject: networkKey,
+        status,
+      });
+      return {
+        ok: false,
+        status,
+        code: "SEC_CAPACITY",
+        reason,
+        message,
+        retryAfterMs: 3000,
+      };
+    };
+
+    const globalRes = await tryAcquire(
+      "ws",
+      connId,
+      limits.maxWs,
+      503,
+      "max_ws_exceeded",
+      "当前连接已满，请稍后重试",
+    );
+    if (!globalRes.ok) {
+      releaseAll();
+      return globalRes;
+    }
+
+    const ipRes = await tryAcquire(
+      `ws_ip:${networkKey}`,
+      connId,
+      limits.maxWsPerIp,
+      429,
+      "max_ws_per_ip_exceeded",
+      "当前网络并发连接数已达上限，请稍后重试",
+    );
+    if (!ipRes.ok) {
+      releaseAll();
+      return ipRes;
+    }
+
+    const unboundRes = await tryAcquire(
+      "ws_unbound",
+      connId,
+      limits.maxUnboundWs,
+      503,
+      "max_unbound_ws_exceeded",
+      "当前等待入座连接过多，请稍后重试",
+    );
+    if (!unboundRes.ok) {
+      releaseAll();
+      return unboundRes;
+    }
+    boundLeaseId = unboundRes.leaseId;
+
+    return {
+      ok: true,
+      releaseBound,
+      release: releaseAll,
+      renew: renewAll,
+    };
+  }
+
+  function checkHealthzRate(networkKey, requestId) {
+    return checkRate(
+      `healthz:get:${networkKey}`,
+      { ratePerSec: limits.healthzRatePerMin / 60, burst: limits.healthzRatePerMin },
+      { action: "healthz", subject: networkKey, requestId },
+    );
+  }
+
+  function checkWsFrameRate(connId, networkKey) {
+    return checkRate(
+      `ws:msg:${connId}`,
+      { ratePerSec: limits.wsMsgRatePerSec, burst: limits.wsMsgBurst },
+      { action: "ws_frame", subject: networkKey },
+    );
+  }
+
+  function checkCreateRoomRate(networkKey) {
+    return checkRate(
+      `room:create:${networkKey}`,
+      { ratePerSec: limits.roomCreateRatePerMin / 60, burst: limits.roomCreateRatePerMin },
+      { action: "room_create", subject: networkKey },
+    );
+  }
+
+  async function checkRoomActionRate(action, connId, roomCode, networkKey) {
+    const isAnalyze = action === "analyze_winrate";
+    const connRule = isAnalyze
+      ? { ratePerSec: limits.analyzeRatePerSec, burst: limits.analyzeBurst }
+      : { ratePerSec: limits.adviseRatePerSec, burst: limits.adviseBurst };
+    const roomRule = isAnalyze
+      ? { ratePerSec: limits.analyzeRatePerSec * 2, burst: limits.analyzeBurst * 2 }
+      : { ratePerSec: limits.adviseRatePerSec * 2, burst: limits.adviseBurst * 2 };
+
+    const connRes = await checkRate(`ws:${action}:${connId}`, connRule, {
+      action,
+      subject: networkKey,
+    });
+    if (!connRes.ok) return connRes;
+    return checkRate(`room:${action}:${roomCode}`, roomRule, {
+      action: `${action}_room`,
+      subject: roomCode,
+    });
+  }
+
+  function securityHeaders(extra = {}) {
+    if (!isPublic) return extra;
+    return { ...cachedSecurityHeaders, ...extra };
+  }
 
   return {
     config,
     kernel,
     profile: kernel.profile,
     mode: kernel.mode,
-    isPublic: kernel.isPublic,
-    isObserve: kernel.isObserve,
+    isPublic,
+    isObserve,
+    checkHttp,
+    checkWsUpgrade,
+    acquireWsLeases,
+    checkHealthzRate,
+    checkWsFrameRate,
+    checkCreateRoomRate,
+    checkRoomActionRate,
+    securityHeaders,
+    auditEvent,
     stats: () => ({
       ...kernel.stats(),
       accessMode: config.accessMode,

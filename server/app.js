@@ -28,6 +28,57 @@ import { createSecurityAdapter } from "./security-adapter.js";
 import { startAdminServer } from "./admin.js";
 const security = createSecurityAdapter();
 let safeMode = security.config.ai.killswitch;
+
+function sendSecError(res, status, code, message, options = {}) {
+  const requestId = options.requestId || randomUUID();
+  const bodyObj = { v: 1, code, message, requestId };
+  if (options.retryAfterMs !== undefined && Number.isFinite(options.retryAfterMs)) {
+    bodyObj.retryAfterMs = Math.max(0, Math.ceil(options.retryAfterMs));
+  }
+  const payload = Buffer.from(JSON.stringify(bodyObj));
+  const headers = security.securityHeaders({
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": payload.length,
+    "Cache-Control": "no-store",
+    ...(options.allow ? { Allow: options.allow } : {}),
+  });
+  if ((status === 429 || status === 503) && bodyObj.retryAfterMs !== undefined) {
+    headers["Retry-After"] = String(Math.max(1, Math.ceil(bodyObj.retryAfterMs / 1000)));
+  }
+  res.writeHead(status, headers);
+  res.end(payload);
+}
+
+function rejectUpgrade(socket, status, code, message, options = {}) {
+  if (socket.destroyed) return;
+  const requestId = options.requestId || randomUUID();
+  const bodyObj = { v: 1, code, message, requestId };
+  if (options.retryAfterMs !== undefined && Number.isFinite(options.retryAfterMs)) {
+    bodyObj.retryAfterMs = Math.max(0, Math.ceil(options.retryAfterMs));
+  }
+  const payload = Buffer.from(JSON.stringify(bodyObj));
+  const statusText =
+    status === 400 ? "Bad Request"
+      : status === 403 ? "Forbidden"
+        : status === 404 ? "Not Found"
+          : status === 429 ? "Too Many Requests"
+            : status === 503 ? "Service Unavailable"
+              : "Error";
+  const headers = security.securityHeaders({
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": payload.length,
+    "Cache-Control": "no-store",
+    Connection: "close",
+  });
+  if ((status === 429 || status === 503) && bodyObj.retryAfterMs !== undefined) {
+    headers["Retry-After"] = String(Math.max(1, Math.ceil(bodyObj.retryAfterMs / 1000)));
+  }
+  const lines = [`HTTP/1.1 ${status} ${statusText}`];
+  for (const [k, v] of Object.entries(headers)) lines.push(`${k}: ${v}`);
+  socket.write(lines.join("\r\n") + "\r\n\r\n");
+  socket.write(payload);
+  socket.destroy();
+}
 const root = resolve("dist"),
   rooms = new Map(),
   port = Number(process.env.PORT || process.env.GAME_PORT || 8080);
@@ -338,12 +389,57 @@ async function readStaticEntry(file, ext, fileStat) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const requestId = randomUUID();
   try {
-    const path = decodeURIComponent(new URL(req.url, "http://game").pathname);
+    let path;
+    try {
+      path = decodeURIComponent(new URL(req.url, "http://game").pathname);
+    } catch {
+      if (security.isPublic) {
+        sendSecError(res, 400, "SEC_BAD_REQUEST", "请求路径无效", { requestId });
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+      return;
+    }
     if (path === "/healthz") {
       if (req.method !== "GET" && req.method !== "HEAD") {
-        res.writeHead(405, { Allow: "GET, HEAD" });
+        res.writeHead(405, security.securityHeaders({ Allow: "GET, HEAD", "Cache-Control": "no-store" }));
         res.end();
+        return;
+      }
+      if (security.isPublic) {
+        const networkKey = security.checkHttp({
+          method: req.method,
+          path,
+          headers: req.headers,
+          rawHeaders: req.rawHeaders,
+          remoteAddress: req.socket?.remoteAddress,
+          requestId,
+        }).networkKey;
+        const rate = await security.checkHealthzRate(networkKey, requestId);
+        if (!rate.ok) {
+          sendSecError(res, 429, "SEC_RATE", "请求过于频繁，请稍后重试", {
+            requestId,
+            retryAfterMs: rate.retryAfterMs,
+          });
+          return;
+        }
+        const payload = Buffer.from(
+          JSON.stringify({
+            ok: true,
+            version: String(process.env.APP_VERSION || "dev"),
+            uptimeSec: Math.floor(process.uptime()),
+            profile: "public",
+          }),
+        );
+        res.writeHead(200, security.securityHeaders({
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Length": payload.length,
+          "Cache-Control": "no-store",
+        }));
+        res.end(req.method === "HEAD" ? undefined : payload);
         return;
       }
       let onlineClients = 0;
@@ -379,7 +475,62 @@ const server = http.createServer(async (req, res) => {
       res.end(req.method === "HEAD" ? undefined : payload);
       return;
     }
+    if (security.isPublic) {
+      const httpCheck = security.checkHttp({
+        method: req.method,
+        path,
+        headers: req.headers,
+        rawHeaders: req.rawHeaders,
+        remoteAddress: req.socket?.remoteAddress,
+        requestId,
+      });
+      if (!httpCheck.ok) {
+        sendSecError(res, httpCheck.status, httpCheck.code, "请求来源被拒绝", { requestId });
+        return;
+      }
+    }
     if (path.startsWith("/api/")) {
+      if (security.isPublic && !path.startsWith("/api/model-config") && req.method === "POST") {
+        const contentType = String(req.headers["content-type"] || "")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        if (contentType !== "application/json") {
+          if (security.isObserve) {
+            security.auditEvent("gate", "http_post", "observe_deny", "non_json_content_type", {
+              requestId,
+              subject: req.socket?.remoteAddress,
+              status: 415,
+            });
+          } else {
+            security.auditEvent("gate", "http_post", "deny", "non_json_content_type", {
+              requestId,
+              subject: req.socket?.remoteAddress,
+              status: 415,
+            });
+            sendSecError(res, 415, "SEC_CONTENT_TYPE", "仅接受 application/json", { requestId });
+            return;
+          }
+        }
+        const declaredLength = Number(req.headers["content-length"]);
+        if (Number.isFinite(declaredLength) && declaredLength > security.config.limits.postMaxBodyBytes) {
+          if (security.isObserve) {
+            security.auditEvent("gate", "http_post", "observe_deny", "body_too_large", {
+              requestId,
+              subject: req.socket?.remoteAddress,
+              status: 413,
+            });
+          } else {
+            security.auditEvent("gate", "http_post", "deny", "body_too_large", {
+              requestId,
+              subject: req.socket?.remoteAddress,
+              status: 413,
+            });
+            sendSecError(res, 413, "SEC_PAYLOAD_TOO_LARGE", "请求体过大", { requestId });
+            return;
+          }
+        }
+      }
       await handleModelConfigApi(req, res, path, {
         getModelConfigView,
         applyModelConfig,
@@ -390,7 +541,12 @@ const server = http.createServer(async (req, res) => {
     }
     const isNotices = path === noticesPath;
     if (isNotices && req.method !== "GET" && req.method !== "HEAD") {
-      res.writeHead(405, { Allow: "GET, HEAD" });
+      res.writeHead(405, security.securityHeaders({ Allow: "GET, HEAD" }));
+      res.end();
+      return;
+    }
+    if (security.isPublic && req.method !== "GET" && req.method !== "HEAD") {
+      res.writeHead(405, security.securityHeaders({ Allow: "GET, HEAD", "Cache-Control": "no-store" }));
       res.end();
       return;
     }
@@ -411,7 +567,7 @@ const server = http.createServer(async (req, res) => {
     if (fileStat.size <= MAX_CACHE_FILE_BYTES) {
       const entry = await readStaticEntry(file, ext, fileStat);
       if (req.headers["if-none-match"] === entry.etag) {
-        res.writeHead(304, { ETag: entry.etag, "Cache-Control": cacheControl });
+        res.writeHead(304, security.securityHeaders({ ETag: entry.etag, "Cache-Control": cacheControl }));
         res.end();
         return;
       }
@@ -425,24 +581,24 @@ const server = http.createServer(async (req, res) => {
         body = entry.gzip;
         encoding = "gzip";
       }
-      const headers = {
+      const headers = security.securityHeaders({
         "Content-Type": contentType,
         "Content-Length": body.length,
         "Cache-Control": cacheControl,
         ETag: entry.etag,
         ...(COMPRESSIBLE.has(ext) ? { Vary: "Accept-Encoding" } : {}),
         ...(encoding ? { "Content-Encoding": encoding } : {}),
-      };
+      });
       res.writeHead(200, headers);
       res.end(req.method === "HEAD" ? undefined : body);
       return;
     }
 
-    res.writeHead(200, {
+    res.writeHead(200, security.securityHeaders({
       "Content-Type": contentType,
       "Content-Length": fileStat.size,
       "Cache-Control": cacheControl,
-    });
+    }));
     if (req.method === "HEAD") {
       res.end();
       return;
@@ -453,18 +609,116 @@ const server = http.createServer(async (req, res) => {
   } catch {
     if (res.headersSent) res.destroy();
     else {
-      res.writeHead(404);
+      res.writeHead(404, security.securityHeaders({ "Cache-Control": "no-store" }));
       res.end();
     }
   }
 });
+server.maxHeadersCount = 64;
+server.headersTimeout = 10_000;
+server.requestTimeout = 15_000;
+server.keepAliveTimeout = 5_000;
+
 const sockets = new WebSocketServer({
-  server,
-  path: "/room",
+  noServer: true,
   maxPayload: 8192,
+  perMessageDeflate: false,
 });
+
+function releaseWsLease(ws) {
+  if (ws.unboundTimer) {
+    clearTimeout(ws.unboundTimer);
+    ws.unboundTimer = null;
+  }
+  ws.secLease?.release?.();
+}
+
+function terminateWs(ws) {
+  releaseWsLease(ws);
+  ws.terminate();
+}
+
+server.on("upgrade", async (req, socket, head) => {
+  const requestId = randomUUID();
+  socket.on("error", () => {});
+  let path = "";
+  try {
+    path = decodeURIComponent(new URL(req.url || "/", "http://game").pathname);
+  } catch {
+    rejectUpgrade(socket, 400, "SEC_BAD_REQUEST", "请求路径无效", { requestId });
+    return;
+  }
+  if (path !== "/room") {
+    rejectUpgrade(socket, 404, "SEC_NOT_FOUND", "接口不存在", { requestId });
+    return;
+  }
+
+  let lease = null;
+  let networkKey = "unknown";
+  const connId = randomUUID();
+  if (security.isPublic) {
+    const check = security.checkWsUpgrade({
+      headers: req.headers,
+      rawHeaders: req.rawHeaders,
+      remoteAddress: req.socket?.remoteAddress,
+      requestId,
+    });
+    if (!check.ok) {
+      rejectUpgrade(socket, check.status, check.code, "连接来源被拒绝", { requestId });
+      return;
+    }
+    networkKey = check.networkKey;
+    lease = await security.acquireWsLeases(connId, networkKey, requestId);
+    if (socket.destroyed) {
+      lease.release?.();
+      return;
+    }
+    if (!lease.ok) {
+      rejectUpgrade(socket, lease.status, lease.code, lease.message, {
+        requestId,
+        retryAfterMs: lease.retryAfterMs,
+      });
+      return;
+    }
+  }
+
+  let handedOff = false;
+  socket.once("close", () => {
+    if (!handedOff) lease?.release?.();
+  });
+
+  try {
+    sockets.handleUpgrade(req, socket, head, (ws) => {
+      handedOff = true;
+      ws.secLease = lease;
+      ws.secNetworkKey = networkKey;
+      ws.secConnId = connId;
+      ws.secBound = false;
+      ws.secBindPending = false;
+      sockets.emit("connection", ws, req);
+    });
+  } catch {
+    lease?.release?.();
+    if (!socket.destroyed) socket.destroy();
+  }
+});
+
 const send = (ws, data) => {
-  if (ws?.readyState === 1) ws.send(JSON.stringify(data));
+  if (ws?.readyState !== 1) return;
+  if (security.isPublic && ws.bufferedAmount > security.config.limits.wsMaxBufferedBytes) {
+    if (security.isObserve) {
+      security.auditEvent("limit", "ws_backpressure", "observe_deny", "slow_reader", {
+        subject: ws.secNetworkKey,
+      });
+    } else {
+      security.auditEvent("limit", "ws_backpressure", "deny", "slow_reader", {
+        subject: ws.secNetworkKey,
+      });
+      terminateWs(ws);
+      return;
+    }
+  }
+  ws.send(JSON.stringify(data));
 };
 
 function visibleThought({ privateThinking, ...thought }, me) {
@@ -1372,8 +1626,222 @@ function bind(ws, r, i) {
   broadcast(r);
   tick(r);
 }
+const FIRST_FRAME_INTENTS = new Set(["create", "join", "resume"]);
+
+function countRoomsByNetwork(networkKey) {
+  let count = 0;
+  for (const room of rooms.values()) {
+    if (room.ownerNetworkKey === networkKey) count += 1;
+  }
+  return count;
+}
+
+function sendWsSecError(ws, code, message, retryAfterMs) {
+  const payload = { event: "error", code, message };
+  if (retryAfterMs !== undefined && Number.isFinite(retryAfterMs)) {
+    payload.retryAfterMs = Math.max(0, Math.ceil(retryAfterMs));
+  }
+  send(ws, payload);
+}
+
+function markWsBound(ws) {
+  ws.secBound = true;
+  ws.secBindPending = false;
+  if (ws.unboundTimer) {
+    clearTimeout(ws.unboundTimer);
+    ws.unboundTimer = null;
+  }
+  ws.secLease?.releaseBound?.();
+}
+
+function handleFirstFrame(ws, m, createOpts = {}) {
+  if (m.compact === true) ws.compact = true;
+  let room, i;
+  if (m.type === "create") {
+    if (security.isPublic) {
+      const networkKey = ws.secNetworkKey || "unknown";
+      const globalFull = rooms.size >= security.config.limits.maxRooms;
+      const ipFull = countRoomsByNetwork(networkKey) >= security.config.limits.maxRoomsPerIp;
+      if (globalFull || ipFull) {
+        const reason = globalFull ? "max_rooms_exceeded" : "max_rooms_per_ip_exceeded";
+        if (security.isObserve) {
+          security.auditEvent("limit", "room_create", "observe_deny", reason, {
+            subject: networkKey,
+          });
+        } else {
+          security.auditEvent("limit", "room_create", "deny", reason, {
+            subject: networkKey,
+          });
+          sendWsSecError(
+            ws,
+            "SEC_CAPACITY",
+            globalFull ? "房间数已达上限，请稍后重试" : "当前网络创建的房间已达上限",
+          );
+          return false;
+        }
+      }
+      if (createOpts.rateDenied) {
+        sendWsSecError(ws, "SEC_RATE", "建房过于频繁，请稍后重试", createOpts.retryAfterMs);
+        return false;
+      }
+    }
+    const playerCount = m.playerCount === undefined ? 4 : assertPlayerCount(m.playerCount);
+    const firstPlayerMode = m.firstPlayerMode === undefined ? "random" : assertFirstPlayerMode(m.firstPlayerMode);
+    if (m.allowWinRateAnalysis !== undefined && typeof m.allowWinRateAnalysis !== "boolean") {
+      throw Error("参数无效");
+    }
+    const code = randomBytes(5).toString("hex").toUpperCase();
+    room = {
+      code,
+      seats: Array.from({ length: playerCount }, emptySeat),
+      host: 0,
+      hostTransfer: null,
+      hostNotice: "",
+      hostGraceExpired: false,
+      firstPlayerMode,
+      allowWinRateAnalysis: m.allowWinRateAnalysis !== false,
+      aiFault: null,
+      inference: null,
+      advisor: null,
+      winrateByWs: new Map(),
+      winrateRunning: null,
+      winrateCacheSeq: "",
+      winrateCache: new Map(),
+      game: null,
+      emptySince: null,
+      ownerNetworkKey: security.isPublic ? (ws.secNetworkKey || "unknown") : undefined,
+    };
+    rooms.set(code, room);
+    i = 0;
+  } else {
+    room = rooms.get(String(m.code).toUpperCase());
+    if (!room) throw Error("房间不存在或已关闭");
+    // In public profile, join must NEVER accept a token to reclaim an existing seat.
+    const lookupToken = security.isPublic && m.type === "join" ? undefined : m.token;
+    i = lookupToken ? room.seats.findIndex((s) => s.token && s.token === lookupToken) : -1;
+    if (i >= 0) {
+      markWsBound(ws);
+      bind(ws, room, i);
+      return true;
+    }
+    if (m.type === "resume") throw Error("席位已失效");
+    if (m.type !== "join" || room.game) throw Error("房间已开局");
+    i = room.seats.findIndex((s) => s.kind === "empty");
+    if (i < 0) throw Error(room.seats.some((s) => s.kind === "ai")
+      ? "房间席位已满，请先让房主移出一个 AI 席位"
+      : "房间席位已满");
+  }
+  room.seats[i] = {
+    kind: "human",
+    name: humanSeatName(m.name, room.seats),
+    token: randomBytes(24).toString("hex"),
+    ...seatStrategy(room.seats[i]),
+    profile: ruleBot,
+  };
+  refreshAiNames(room.seats);
+  markWsBound(ws);
+  bind(ws, room, i);
+  return true;
+}
+
+function handleBoundMessage(ws, r, m) {
+  const i = ws.seat,
+    s = r.seats[i];
+  if (s.ws !== ws) throw Error("席位已重连");
+  if (m.type === "leave" && !r.game) {
+    cancelWsWinrate(r, ws);
+    r.seats[i] = emptySeat();
+    if (r.host === i) {
+      r.seats.forEach((seat, idx) => {
+        if (seat.kind === "human" && seat.local) r.seats[idx] = emptySeat();
+      });
+    }
+    ws.room = null;
+    if (r.host === i) {
+      handOffHost(r);
+      if (r.hostGraceExpired) r.host = r.seats.findIndex((seat) => seat.kind === "human" && !seat.local);
+    }
+    broadcast(r);
+    if (r.host < 0) {
+      rooms.delete(r.code);
+      scheduleRoomsSnapshot();
+    }
+    ws.close();
+    return;
+  }
+  const actor = viewSeat(r, i);
+  const actorSeat = r.seats[actor];
+  const prevGameId = r.game?.gameId;
+  let humanActed = false;
+  if (m.type === "analyze_winrate") {
+    handleWinrateAnalyze(r, ws, i, m);
+    return;
+  }
+  if (m.type === "cancel_winrate") {
+    cancelWsWinrate(r, ws, typeof m.requestId === "string" ? m.requestId : undefined);
+    return;
+  }
+  if (lobbyCommands.has(m.type)) {
+    lobbyCommand(r, i, m);
+  } else if (m.type === "set_seat_model") {
+    setSeatModel(r, i, m);
+    return;
+  } else if (
+    m.type === "act" &&
+    r.game &&
+    !r.inference &&
+    !r.aiFault &&
+    r.game.turn === actor &&
+    !actorSeat?.away &&
+    m.seq === r.game.seq
+  ) {
+    checkAdviceExecution(r, actor, m);
+    play(r.game, m.id);
+    invalidateWinrate(r);
+    cancelThought(r, "advisor");
+    humanActed = true;
+  } else if (m.type === "advise_turn") {
+    adviseTurn(r, actor, m);
+    return;
+  } else if (m.type === "away" && r.game && !r.game.done) {
+    const profile = m.provider === undefined ? ruleBot : lobbyModel(m.provider, m.model);
+    const strategy = normalizeStrategy(m.strategy);
+    const blockOpponents = m.blockOpponents === true;
+    if (!actorSeat.away || actorSeat.awayProfile?.provider !== profile.provider ||
+        actorSeat.awayProfile?.model !== profile.model || normalizeStrategy(actorSeat.awayStrategy) !== strategy ||
+        actorSeat.awayBlockOpponents !== blockOpponents)
+      reclaimSeat(r, actor);
+    actorSeat.awayProfile = profile;
+    actorSeat.awayStrategy = strategy;
+    actorSeat.awayBlockOpponents = blockOpponents;
+    actorSeat.away = true;
+  } else if (m.type === "back" && r.game && !r.game.done) {
+    reclaimSeat(r, actor);
+  } else if (m.type === "interrupt_ai") {
+    interruptAi(r, i, m);
+    return;
+  } else if (m.type === "rescue") {
+    rescue(r, i, m);
+    return;
+  } else throw Error("当前无法执行该操作");
+  broadcast(r);
+  const gameOpened = Boolean(r.game && r.game.gameId !== prevGameId);
+  if (humanActed && aiTurnDelayMs > 0 && r.game && !r.game.done) {
+    clearTimeout(r.timer);
+    const leadInMs = Math.max(1, Math.round(aiTurnDelayMs * 0.72));
+    r.timer = setTimeout(() => tick(r), leadInMs);
+  } else if (gameOpened && aiTurnDelayMs > 0 && r.game && !r.game.done) {
+    clearTimeout(r.timer);
+    const openingDelayMs = Math.max(1, Math.min(550, Math.round(aiTurnDelayMs * 0.5)));
+    r.timer = setTimeout(() => tick(r), openingDelayMs);
+  } else {
+    tick(r);
+  }
+}
+
 sockets.on("connection", (ws, req) => {
   if (
+    !security.isPublic &&
     req.headers.origin &&
     !["http://" + req.headers.host, "https://" + req.headers.host].includes(
       req.headers.origin,
@@ -1383,166 +1851,144 @@ sockets.on("connection", (ws, req) => {
     return;
   }
   ws.alive = true;
-  ws.on("pong", () => (ws.alive = true));
-  ws.on("error", () => ws.terminate());
+  if (security.isPublic) {
+    const unboundTimeoutMs = security.config.limits.unboundWsTimeoutMs;
+    if (unboundTimeoutMs > 0) {
+      ws.unboundTimer = setTimeout(() => {
+        ws.unboundTimer = null;
+        if (ws.secBound || ws.room || ws.readyState !== WebSocket.OPEN) return;
+        if (security.isObserve) {
+          security.auditEvent("limit", "ws_unbound_timeout", "observe_deny", "unbound_timeout", {
+            subject: ws.secNetworkKey,
+          });
+          return;
+        }
+        security.auditEvent("limit", "ws_unbound_timeout", "deny", "unbound_timeout", {
+          subject: ws.secNetworkKey,
+        });
+        sendWsSecError(ws, "SEC_TIMEOUT", "连接超时，请重试");
+        ws.close(1008, "unbound timeout");
+      }, unboundTimeoutMs);
+      ws.unboundTimer.unref?.();
+    }
+  }
+  ws.on("pong", () => {
+    ws.alive = true;
+    ws.secLease?.renew?.();
+  });
+  ws.on("error", () => terminateWs(ws));
+
+  const processPublicMessage = async (raw) => {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    let m;
+    try {
+      m = JSON.parse(raw);
+    } catch {
+      if (!ws.room) {
+        sendWsSecError(ws, "SEC_INVALID_INTENT", "首帧格式无效");
+        ws.close(1008, "invalid json");
+      } else {
+        send(ws, { event: "error", message: "消息格式无效" });
+      }
+      return;
+    }
+    if (!m || typeof m !== "object" || Array.isArray(m)) {
+      if (!ws.room) {
+        sendWsSecError(ws, "SEC_INVALID_INTENT", "首帧格式无效");
+        ws.close(1008, "invalid intent");
+      } else {
+        send(ws, { event: "error", message: "消息格式无效" });
+      }
+      return;
+    }
+
+    const r = ws.room;
+    if (!r) {
+      if (ws.secBindPending) {
+        return;
+      }
+      if (!FIRST_FRAME_INTENTS.has(m.type)) {
+        if (security.isObserve) {
+          security.auditEvent("gate", "ws_first_frame", "observe_deny", "invalid_intent", {
+            subject: ws.secNetworkKey,
+          });
+        } else {
+          security.auditEvent("gate", "ws_first_frame", "deny", "invalid_intent", {
+            subject: ws.secNetworkKey,
+          });
+          sendWsSecError(ws, "SEC_INVALID_INTENT", "首帧操作无效");
+          ws.close(1008, "invalid intent");
+          return;
+        }
+      }
+      ws.secBindPending = true;
+      try {
+        let createOpts = {};
+        if (m.type === "create") {
+          const rate = await security.checkCreateRoomRate(ws.secNetworkKey || "unknown");
+          if (ws.readyState !== WebSocket.OPEN || ws.room) return;
+          if (!rate.ok) {
+            createOpts = { rateDenied: true, retryAfterMs: rate.retryAfterMs };
+          }
+        }
+        handleFirstFrame(ws, m, createOpts);
+      } catch (e) {
+        send(ws, { event: "error", message: e.message });
+      } finally {
+        if (!ws.room) ws.secBindPending = false;
+      }
+      return;
+    }
+
+    const frameRate = await security.checkWsFrameRate(ws.secConnId, ws.secNetworkKey || "unknown");
+    if (ws.readyState !== WebSocket.OPEN || ws.room !== r) return;
+    if (!frameRate.ok) {
+      sendWsSecError(ws, "SEC_RATE", "操作过于频繁，请稍后重试", frameRate.retryAfterMs);
+      return;
+    }
+
+    if (m.type === "analyze_winrate" || m.type === "advise_turn") {
+      const actionRate = await security.checkRoomActionRate(
+        m.type,
+        ws.secConnId,
+        r.code,
+        ws.secNetworkKey || "unknown",
+      );
+      if (ws.readyState !== WebSocket.OPEN || ws.room !== r) return;
+      if (!actionRate.ok) {
+        sendWsSecError(ws, "SEC_RATE", "分析请求过于频繁，请稍后重试", actionRate.retryAfterMs);
+        return;
+      }
+    }
+
+    try {
+      handleBoundMessage(ws, r, m);
+    } catch (e) {
+      send(ws, { event: "error", message: e.message });
+    }
+  };
+
   ws.on("message", (raw) => {
+    if (security.isPublic) {
+      ws.secMsgChain = (ws.secMsgChain || Promise.resolve())
+        .then(() => processPublicMessage(raw))
+        .catch(() => {});
+      return;
+    }
     try {
       const m = JSON.parse(raw),
         r = ws.room;
       if (!r) {
-        if (m.compact === true) ws.compact = true;
-        let room, i;
-        if (m.type === "create") {
-          const playerCount = m.playerCount === undefined ? 4 : assertPlayerCount(m.playerCount);
-          const firstPlayerMode = m.firstPlayerMode === undefined ? "random" : assertFirstPlayerMode(m.firstPlayerMode);
-          if (m.allowWinRateAnalysis !== undefined && typeof m.allowWinRateAnalysis !== "boolean") {
-            throw Error("参数无效");
-          }
-          const code = randomBytes(5).toString("hex").toUpperCase();
-          room = {
-            code,
-            seats: Array.from({ length: playerCount }, emptySeat),
-            host: 0,
-            hostTransfer: null,
-            hostNotice: "",
-            hostGraceExpired: false,
-            firstPlayerMode,
-            allowWinRateAnalysis: m.allowWinRateAnalysis !== false,
-            aiFault: null,
-            inference: null,
-            advisor: null,
-            winrateByWs: new Map(),
-            winrateRunning: null,
-            winrateCacheSeq: "",
-            winrateCache: new Map(),
-            game: null,
-            emptySince: null,
-          };
-          rooms.set(code, room);
-          i = 0;
-        } else {
-          room = rooms.get(String(m.code).toUpperCase());
-          if (!room) throw Error("房间不存在或已关闭");
-          i = room.seats.findIndex((s) => s.token && s.token === m.token);
-          if (i >= 0) {
-            bind(ws, room, i);
-            return;
-          }
-          if (m.type === "resume") throw Error("席位已失效");
-          if (m.type !== "join" || room.game) throw Error("房间已开局");
-          i = room.seats.findIndex((s) => s.kind === "empty");
-          if (i < 0) throw Error(room.seats.some((s) => s.kind === "ai")
-            ? "房间席位已满，请先让房主移出一个 AI 席位"
-            : "房间席位已满");
-        }
-        room.seats[i] = {
-          kind: "human",
-          name: humanSeatName(m.name, room.seats),
-          token: randomBytes(24).toString("hex"),
-          ...seatStrategy(room.seats[i]),
-          profile: ruleBot,
-        };
-        refreshAiNames(room.seats);
-        bind(ws, room, i);
+        handleFirstFrame(ws, m);
         return;
       }
-      const i = ws.seat,
-        s = r.seats[i];
-      if (s.ws !== ws) throw Error("席位已重连");
-      if (m.type === "leave" && !r.game) {
-        cancelWsWinrate(r, ws);
-        r.seats[i] = emptySeat();
-        if (r.host === i) {
-          r.seats.forEach((seat, idx) => {
-            if (seat.kind === "human" && seat.local) r.seats[idx] = emptySeat();
-          });
-        }
-        ws.room = null;
-        if (r.host === i) {
-          handOffHost(r);
-          if (r.hostGraceExpired) r.host = r.seats.findIndex((seat) => seat.kind === "human" && !seat.local);
-        }
-        broadcast(r);
-        if (r.host < 0) {
-          rooms.delete(r.code);
-          scheduleRoomsSnapshot();
-        }
-        ws.close();
-        return;
-      }
-      const actor = viewSeat(r, i);
-      const actorSeat = r.seats[actor];
-      const prevGameId = r.game?.gameId;
-      let humanActed = false;
-      if (m.type === "analyze_winrate") {
-        handleWinrateAnalyze(r, ws, i, m);
-        return;
-      }
-      if (m.type === "cancel_winrate") {
-        cancelWsWinrate(r, ws, typeof m.requestId === "string" ? m.requestId : undefined);
-        return;
-      }
-      if (lobbyCommands.has(m.type)) {
-        lobbyCommand(r, i, m);
-      } else if (m.type === "set_seat_model") {
-        setSeatModel(r, i, m);
-        return;
-      } else if (
-        m.type === "act" &&
-        r.game &&
-        !r.inference &&
-        !r.aiFault &&
-        r.game.turn === actor &&
-        !actorSeat?.away &&
-        m.seq === r.game.seq
-      ) {
-        checkAdviceExecution(r, actor, m);
-        play(r.game, m.id);
-        invalidateWinrate(r);
-        cancelThought(r, "advisor");
-        humanActed = true;
-      } else if (m.type === "advise_turn") {
-        adviseTurn(r, actor, m);
-        return;
-      } else if (m.type === "away" && r.game && !r.game.done) {
-        const profile = m.provider === undefined ? ruleBot : lobbyModel(m.provider, m.model);
-        const strategy = normalizeStrategy(m.strategy);
-        const blockOpponents = m.blockOpponents === true;
-        if (!actorSeat.away || actorSeat.awayProfile?.provider !== profile.provider ||
-            actorSeat.awayProfile?.model !== profile.model || normalizeStrategy(actorSeat.awayStrategy) !== strategy ||
-            actorSeat.awayBlockOpponents !== blockOpponents)
-          reclaimSeat(r, actor);
-        actorSeat.awayProfile = profile;
-        actorSeat.awayStrategy = strategy;
-        actorSeat.awayBlockOpponents = blockOpponents;
-        actorSeat.away = true;
-      } else if (m.type === "back" && r.game && !r.game.done) {
-        reclaimSeat(r, actor);
-      } else if (m.type === "interrupt_ai") {
-        interruptAi(r, i, m);
-        return;
-      } else if (m.type === "rescue") {
-        rescue(r, i, m);
-        return;
-      } else throw Error("当前无法执行该操作");
-      broadcast(r);
-      const gameOpened = Boolean(r.game && r.game.gameId !== prevGameId);
-      if (humanActed && aiTurnDelayMs > 0 && r.game && !r.game.done) {
-        clearTimeout(r.timer);
-        const leadInMs = Math.max(1, Math.round(aiTurnDelayMs * 0.72));
-        r.timer = setTimeout(() => tick(r), leadInMs);
-      } else if (gameOpened && aiTurnDelayMs > 0 && r.game && !r.game.done) {
-        clearTimeout(r.timer);
-        const openingDelayMs = Math.max(1, Math.min(550, Math.round(aiTurnDelayMs * 0.5)));
-        r.timer = setTimeout(() => tick(r), openingDelayMs);
-      } else {
-        tick(r);
-      }
+      handleBoundMessage(ws, r, m);
     } catch (e) {
       send(ws, { event: "error", message: e.message });
     }
   });
   ws.on("close", () => {
+    releaseWsLease(ws);
     const r = ws.room,
       s = r?.seats[ws.seat];
     if (s?.ws !== ws) return;
@@ -1572,14 +2018,21 @@ if (isMainModule) {
   setInterval(() => {
     for (const ws of sockets.clients) {
       if (!ws.alive) {
-        ws.terminate();
+        terminateWs(ws);
         continue;
       }
       ws.alive = false;
       ws.ping();
     }
-    for (const [id, r] of rooms)
-      if (!r.seats.some((s) => s.ws) && Date.now() - r.emptySince > 3600000) {
+    const now = Date.now();
+    const pressureThreshold = Math.ceil(security.config.limits.maxRooms * 0.8);
+    const underPressure = security.isPublic && rooms.size >= pressureThreshold;
+    for (const [id, r] of rooms) {
+      if (r.seats.some((s) => s.ws) || !r.emptySince) continue;
+      const idleMs = now - r.emptySince;
+      const shouldEvict =
+        idleMs > 3600000 || (underPressure && !r.game && idleMs > 300000);
+      if (shouldEvict) {
         clearTimeout(r.timer);
         clearHostTransfer(r);
         invalidateWinrate(r);
@@ -1588,6 +2041,7 @@ if (isMainModule) {
         rooms.delete(id);
         scheduleRoomsSnapshot();
       }
+    }
   }, 15000).unref();
   if (snapshotFile) {
     try {
