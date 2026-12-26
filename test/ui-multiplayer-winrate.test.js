@@ -279,13 +279,27 @@ test("UI 控件一致性与隐私/零权重边界扫描", async () => {
 });
 
 test("联机打包 dist/ 零权重混入与合规验证", async () => {
-  const assetsDir = new URL("../dist/assets/", import.meta.url);
-  const files = await readdir(assetsDir);
-  for (const file of files) {
-    assert.equal(/weights|alphazero-golden/i.test(file), false, `dist/assets 不得包含权重文件: ${file}`);
-    if (file.endsWith(".js")) {
-      const content = await readFile(new URL(file, assetsDir), "utf8");
-      assert.equal(content.includes("AZS4"), false, `联机包 ${file} 不得混入 AZS4 权重载荷`);
+  const dist = new URL("../dist/", import.meta.url);
+  const signatures = await Promise.all(["2p", "3p", "4p", "hybrid"].map(async (name) => {
+    const source = await readFile(new URL(`../server/alphazero/weights-${name}.js`, import.meta.url), "utf8");
+    const payload = source.match(/_GZIP_B64\s*=\s*"([A-Za-z0-9+/=]+)"/)[1];
+    return [payload.slice(20, 100), payload.slice(1024, 1104), payload.slice(-100, -20), Buffer.from(payload, "base64").subarray(16, 80)];
+  }));
+  async function scan(dir) {
+    for (const file of await readdir(dir, { withFileTypes: true })) {
+      const path = new URL(file.name + (file.isDirectory() ? "/" : ""), dir);
+      assert.equal(/weights|alphazero-golden|local-room|standalone/i.test(file.name), false, `联机包不得包含模型或单机模块 ${file.name}`);
+      if (file.isDirectory()) { await scan(path); continue; }
+      const content = await readFile(path);
+      for (const signature of ["AZS4", ...signatures.flat()]) {
+        assert.equal(content.includes(signature), false, `联机包 ${file.name} 混入权重载荷`);
+      }
+      if (/\.(js|map)$/.test(file.name)) {
+        for (const marker of ["determinizeViewState", "HYBRID_OBS_TOKENS", "createLocalRoomSession", "postgameReview(history", "StandaloneApp.vue"]) {
+          assert.equal(content.includes(marker), false, `联机包 ${file.name} 混入 ${marker}`);
+        }
+      }
     }
   }
+  await scan(dist);
 });

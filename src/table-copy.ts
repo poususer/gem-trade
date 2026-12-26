@@ -276,6 +276,10 @@ export const TABLE_COPY = {
   },
   results: {
     title: "对局结算",
+    review: "终局复盘",
+    reviewTitle: "胜负手回看",
+    viewResults: "查看结算",
+    reviewHint: "终局复盘使用公开信息，关闭局内胜率分析也可使用。",
   },
   seatTray: {
     firstBadge: "先手",

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref, shallowRef } from "vue";
+import { nextTick, onUnmounted, provide, ref, shallowRef } from "vue";
 import AiTableControls from "../AiTableControls.vue";
 import DaylightNotice from "../DaylightNotice.vue";
 import DaylightTable from "../DaylightTable.vue";
@@ -16,6 +16,7 @@ import { TABLE_COPY, readStandaloneWinRateEnabled, writeStandaloneWinRateEnabled
 import { createNoticeQueue, noticesForRoom, type ActiveNotice } from "../table-notices";
 import type { Action, ModelChoice, Room, TransitionEvent } from "../types";
 import { useWinRateAnalysis } from "../winrate-controller";
+import { postgameReviewKey, usePostgameReview } from "../postgame-review-controller";
 import StandaloneConfigModal from "./StandaloneConfigModal.vue";
 import { createLocalRoomSession, type LocalRoomEvent } from "./local-room";
 
@@ -39,6 +40,10 @@ try { portrait.value = localStorage.getItem(layoutKey) !== "horizontal"; } catch
 
 function receive(event: LocalRoomEvent) {
   const previous = room.value;
+  if ("requestId" in event && event.event !== "winrate_result") {
+    review.handle(event);
+    return;
+  }
   if (event.event === "error") {
     notices.push(copy.rejected(event.message));
     return;
@@ -117,6 +122,8 @@ function receive(event: LocalRoomEvent) {
 
 const session = createLocalRoomSession(receive);
 const send = session.send;
+const review = usePostgameReview({ room, online: standaloneOnline, send });
+provide(postgameReviewKey, review);
 const winrate = useWinRateAnalysis({
   room,
   enabled: winrateEnabled,

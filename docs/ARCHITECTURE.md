@@ -18,12 +18,14 @@
 - `host` 代表管理权限，`me` 是当前视角，`localSeats` 列出该客户端控制的席位。同屏真人无需额外连接。当前回合轮到同屏真人时自动切换视角，其他回合保留最近视角。
 - 对局中房主交接不改变同屏席所属的原连接身份。新房主可以管理对局，原设备凭原席凭据重连后收回同屏席。
 - 盲留牌只向持有者投影牌面。其他人只收到档位和隐藏标记，动画用 `cardBack`。参谋记录仅本人可见，含盲留信息的思考与计划也按观察者过滤。单机视角只提供同屏展示隐私，完整局面保存在同一浏览器内。
+- `server/review-history.js` 用私有 WeakMap 记录初局与合法动作 ID，并在房间快照 v1 的可选 `reviewHistory` 字段持久化。私史缺失、超限或回放不一致只禁用终局复盘；房态投影不包含私史。
 - 联机精简房态省略未变的供应商、思考历史和已发送的动画，日志按序增量发送。切换视角时重新投影思考历史。`src/ai-thoughts.ts` 合并房态并批量通知流式内容变化。
 
 ## 模型与控制
 
 - `server/ai-strategy.js` 与 `server/rule-bot.js` 在两端共用。托管、参谋和 AI 回合均从合法动作中选择。参谋执行前复核记录、席位、轮次、序号和动作。
 - `server/local-ai-catalog.js` 提供五档难度目录，联机前端只加载元数据。`server/local-ai.js` 与 `server/alphazero/analyze.js` 调度规则 AI 与 2/3/4 人通用 V80 AlphaZero（含实时胜率、Top-6 候选与 1-ply 指定动作浅评），推演仅使用席位投影，联机开局锁定胜率开关并按请求席位单播。预训练权重只随服务端及单机 HTML 分发。
+- 终局复盘共享 `server/alphazero/postgame-review.js` 的公开视角迭代器。服务端以单 Worker 分片走低优先级算力闸，按房合并订阅与缓存，经 WS 单播；单机逐片让出主线程。联机 UI 仅消费 DTO，终局主动复盘独立于局内胜率开关。
 - 联机 `server/models.js` 管理供应商、请求和错误脱敏。`server/env.js` 管理服务端配置，房态不携带凭据。未设 `PUBLIC_ORIGIN(S)` 时运行于 `dev` 档：`/api/model-config*` 仅接受本机回环请求且拒绝含代理头请求，改 `url` 未重传 `apiKey` 即清空旧密钥。
 - 设置 `PUBLIC_ORIGIN(S)` 进入 `public` 档：零依赖内核 `server/security/` 经 `server/security-adapter.js` 生效（严禁被 `src/**` 或单机入口引用）。主监听器隐藏 `/api/model-config*`，仅设 `ADMIN_TOKEN` 时在容器内 `127.0.0.1:ADMIN_PORT` 启动独立管理口（`server/admin.js` / `adminctl.js`）并锁定 `url` 与写盘；WS 升级前强制校验 `Host`/`Origin`、全局与单 IP 租约及首帧白名单（`join` 不收 `token`），并施加房间数、入站帧率、重算力并发（`runHeavy`）与响应安全头约束；付费 LLM 未配额度/价格表或触发 `AI_KILLSWITCH`/`safe-mode`/熔断时默认拒绝零出站并自动降级本地 AI。
 - `/healthz` 豁免来源门，公网档返回紧凑白名单 JSON 兼容 CD 探活，详细运行统计迁至管理口 `/admin/stats`。`inviteOrigin` 优先显式配置，否则按私有地址推断局域网 IPv4。

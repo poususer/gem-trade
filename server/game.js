@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { STANDARD_CARD_GROUPS, STANDARD_NOBLE_COSTS } from "./standard-catalog.js";
+import { beginHistory, recordHistory } from "./review-history.js";
 
 export const colors = ["红", "蓝", "绿", "白", "紫", "金"];
 const cardColors = ["红晶", "蓝晶", "翡翠", "月白", "紫晶", "黄金"];
@@ -195,7 +196,7 @@ export function createGame(rngOrOptions = Math.random, maybeOptions) {
     cost: [...goal.cost],
     claimedBy: null,
   }));
-  return {
+  const game = {
     gameId: randomUUID(),
     players: Array.from({ length: playerCount }, () => ({
       chips: zero(),
@@ -223,6 +224,8 @@ export function createGame(rngOrOptions = Math.random, maybeOptions) {
     seq: 0,
     transitions: [],
   };
+  beginHistory(game);
+  return game;
 }
 export function actions(g) {
   if (g.done) return [];
@@ -444,6 +447,7 @@ export function play(g, seatOrId, actionId) {
   g.logSeq = (g.logSeq ?? 0) + 1;
   if (g.log.length > 60) g.log.shift();
   g.seq++;
+  recordHistory(g, a.id);
   const moves = [];
   let kind = a.type;
   if (a.type === "take") {
