@@ -180,9 +180,26 @@ test("ActionLogList 渲染标准发展卡面（竖版/横版同尺寸同结构�
   };
   const entries = [
     { seat: 0, type: "pass", label: "跳过回合", round: 1 },
-    { seat: 1, type: "take", label: "拿取 红·蓝·绿", round: 1, cs: [0, 1, 2] },
+    {
+      seat: 1,
+      type: "take",
+      label: "拿取 红·蓝·绿",
+      round: 1,
+      cs: [0, 1, 2],
+      beforeGems: [0, 0, 0, 0, 0, 0],
+      beforeBonus: [0, 0, 0, 0, 0],
+    },
     { seat: 1, type: "blind", label: "盲留第 3 档", round: 2, tier: 2, blind: true, hidden: true, gold: true },
-    { seat: 0, type: "buy", label: "购买 Ⅱ级 2分 翡翠牌", round: 3, card: sampleCard, pay: [0, 2, 1, 2, 0, 1] },
+    {
+      seat: 0,
+      type: "buy",
+      label: "购买 Ⅱ级 2分 翡翠牌",
+      round: 3,
+      card: sampleCard,
+      pay: [0, 2, 1, 2, 0, 1],
+      beforeGems: [1, 2, 1, 2, 0, 1],
+      beforeBonus: [0, 1, 1, 0, 0],
+    },
     { seat: 0, type: "goal", label: "红晶公爵", round: 3, goal: { id: "g1", name: "红晶公爵", cost: [4, 4, 0, 0, 0] } },
   ];
 
@@ -208,6 +225,13 @@ test("ActionLogList 渲染标准发展卡面（竖版/横版同尺寸同结构�
   assert.match(portraitHtml, /牌面隐藏/);
   assert.match(portraitHtml, /红晶公爵/);
   assert.match(portraitHtml, /跳过回合/);
+  assert.match(portraitHtml, /log-before-bar/);
+  assert.match(portraitHtml, /行前宝石/);
+  assert.match(portraitHtml, /行前折扣/);
+  assert.match(portraitHtml, /log-state-gem/);
+  assert.match(portraitHtml, /log-state-bonus/);
+  assert.match(portraitHtml, /log-before-empty">无/);
+  assert.equal((portraitHtml.match(/class="log-before-bar"/g) || []).length, 2, "仅携带快照的条目渲染行动前状态栏，旧日志向下兼容");
   assert.doesNotMatch(portraitHtml, /undefined/);
 
   const horizontalHtml = await renderToString(
@@ -224,6 +248,22 @@ test("ActionLogList 渲染标准发展卡面（竖版/横版同尺寸同结构�
   assert.match(horizontalHtml, /class="dl-art"/);
   assert.doesNotMatch(horizontalHtml, /pt-face/);
   assert.match(horizontalHtml, /card-back-art--horizontal/);
+  assert.match(horizontalHtml, /log-before-bar/);
+});
+
+test("行动记录精确保存行动前的宝石与折扣快照，不受本次行动消耗或新增影响", async () => {
+  const { actions, createGame, play, view } = await import("../server/game.js");
+  const g = createGame({ playerCount: 2, startingSeat: 0 });
+  g.players[0].chips = [2, 1, 0, 0, 0, 1];
+  g.players[0].bonus = [1, 0, 2, 0, 0, 0];
+  const takeAct = actions(g, 0).find((a) => a.type === "take");
+  assert.ok(takeAct);
+  play(g, takeAct.id);
+  const v = view(g, 0);
+  const entry = v.log[v.log.length - 1];
+  assert.deepEqual(entry.beforeGems, [2, 1, 0, 0, 0, 1]);
+  assert.deepEqual(entry.beforeBonus, [1, 0, 2, 0, 0]);
+  assert.notDeepEqual(g.players[0].chips, entry.beforeGems);
 });
 
 test("全仓统一 z-index 层级阶梯与隔离上下文，横竖版行动记录移至玩法指南旁、横版胜率条进顶栏", async () => {

@@ -60,6 +60,8 @@ export interface GameLogEntry {
   hidden?: boolean;
   gold?: boolean;
   goal?: Goal;
+  beforeGems?: number[];
+  beforeBonus?: number[];
 }
 export type TransitionKind = "take" | "buy" | "reserve" | "return" | "goal";
 

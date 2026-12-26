@@ -85,6 +85,15 @@ function nonZeroCounts(counts: readonly number[] | undefined): { color: number; 
   return counts.flatMap((count, color) => (count > 0 && color < colors.length ? [{ color, count }] : []));
 }
 
+function hasBeforeState(entry: GameLogEntry): boolean {
+  return Array.isArray(entry.beforeGems) || Array.isArray(entry.beforeBonus);
+}
+
+function totalCount(counts: readonly number[] | undefined): number {
+  if (!counts?.length) return 0;
+  return counts.reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
+}
+
 function cardTierLabel(card: Card): string {
   return GRADES[card.tier] ?? GRADES[0];
 }
@@ -242,6 +251,38 @@ function cardTierLabel(card: Card): string {
 
         <!-- 旧纯文本 / 跳过 / 提前结束向下兼容 -->
         <span v-else class="brass-log-text">{{ entry.label }}</span>
+
+        <!-- 行动前持有宝石与永久折扣快照 -->
+        <div v-if="hasBeforeState(entry)" class="log-before-bar" aria-label="行动前宝石与折扣">
+          <div v-if="Array.isArray(entry.beforeGems)" class="log-before-group">
+            <span class="log-before-label">行前宝石<small v-if="totalCount(entry.beforeGems)">({{ totalCount(entry.beforeGems) }})</small></span>
+            <span
+              v-for="item in nonZeroCounts(entry.beforeGems)"
+              :key="'bg-' + item.color"
+              class="log-state-gem"
+              :data-gem="item.color"
+              :title="`行动前 ${colors[item.color]}宝石 ${item.count}`"
+            >
+              <img :src="gemImages[item.color]" :alt="colors[item.color]" />
+              <b>{{ item.count }}</b>
+            </span>
+            <span v-if="!nonZeroCounts(entry.beforeGems).length" class="log-before-empty">无</span>
+          </div>
+          <div v-if="Array.isArray(entry.beforeBonus)" class="log-before-group">
+            <span class="log-before-label">行前折扣<small v-if="totalCount(entry.beforeBonus)">({{ totalCount(entry.beforeBonus) }})</small></span>
+            <span
+              v-for="item in nonZeroCounts(entry.beforeBonus)"
+              :key="'bb-' + item.color"
+              class="log-state-bonus"
+              :data-gem="item.color"
+              :title="`行动前 ${colors[item.color]}折扣 ${item.count}`"
+            >
+              <i class="log-bonus-swatch" aria-hidden="true"></i>
+              <b>{{ item.count }}</b>
+            </span>
+            <span v-if="!nonZeroCounts(entry.beforeBonus).length" class="log-before-empty">无</span>
+          </div>
+        </div>
       </div>
     </li>
   </ol>
@@ -413,6 +454,85 @@ function cardTierLabel(card: Card): string {
   font-size: 11.5px;
   font-weight: 600;
 }
+
+.log-before-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed #e8c97a29;
+}
+
+.log-before-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.log-before-label {
+  color: #a9b897;
+  font-size: 11px;
+  font-weight: 600;
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
+.log-before-label small {
+  margin-left: 2px;
+  color: #d7c79a;
+  font: 700 10.5px var(--brass-num);
+}
+
+.log-before-empty {
+  color: #8b9a7e;
+  font-size: 11px;
+}
+
+.log-state-gem,
+.log-state-bonus {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px 1px 4px;
+  border: 1px solid var(--gem-ring, #e8c97a44);
+  background: #00000038;
+  color: #f6ebd1;
+  font: 700 11px/1.3 var(--brass-num);
+}
+
+.log-state-gem {
+  border-radius: 999px;
+}
+
+.log-state-gem img {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+}
+
+.log-state-bonus {
+  border-radius: 4px;
+  background: #0e1e19b3;
+}
+
+.log-bonus-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--gem-ring, #c9a763);
+  box-shadow: inset 0 0 0 1px #ffffff55;
+}
+
+.log-state-gem[data-gem="0"], .log-state-bonus[data-gem="0"] { --gem-ring: #df5258; }
+.log-state-gem[data-gem="1"], .log-state-bonus[data-gem="1"] { --gem-ring: #4e90e6; }
+.log-state-gem[data-gem="2"], .log-state-bonus[data-gem="2"] { --gem-ring: #38b878; }
+.log-state-gem[data-gem="3"], .log-state-bonus[data-gem="3"] { --gem-ring: #e7e3d4; }
+.log-state-gem[data-gem="4"], .log-state-bonus[data-gem="4"] { --gem-ring: #9d72e0; }
+.log-state-gem[data-gem="5"], .log-state-bonus[data-gem="5"] { --gem-ring: #ebb846; }
 
 .log-spec-pill {
   padding: 1px 7px;

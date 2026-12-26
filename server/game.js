@@ -363,6 +363,8 @@ export function play(g, seatOrId, actionId) {
     p.chips[c] += n;
     g.bank[c] -= n;
   };
+  const beforeGems = [...p.chips];
+  const beforeBonus = p.bonus.slice(0, 5);
   let card, source, blind = false, reserveSlot, reserveGold = false, claimedGoal;
   if (a.type === "buy" || a.type === "reserve") {
     for (let t = 0; t < 3; t++) {
@@ -414,6 +416,8 @@ export function play(g, seatOrId, actionId) {
     round: g.round,
     cs: a.cs,
     target: a.target,
+    beforeGems,
+    beforeBonus,
   };
   if (a.type === "buy" && card) {
     logEntry.card = cardSnapshot(card);
