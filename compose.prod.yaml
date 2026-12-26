@@ -9,6 +9,18 @@ services:
     environment:
       PORT: "8080"
       INVITE_ORIGIN: ${INVITE_ORIGIN:-}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      PUBLIC_ORIGINS: ${PUBLIC_ORIGINS:-}
+      SECURITY_MODE: ${SECURITY_MODE:-enforce}
+      MAX_WS: ${MAX_WS:-128}
+      MAX_WS_PER_IP: ${MAX_WS_PER_IP:-6}
+      MAX_ROOMS: ${MAX_ROOMS:-32}
+      MAX_ROOMS_PER_IP: ${MAX_ROOMS_PER_IP:-3}
+      MAX_UNBOUND_WS: ${MAX_UNBOUND_WS:-16}
+      COMPUTE_MAX_CONCURRENCY: ${COMPUTE_MAX_CONCURRENCY:-1}
+      AI_DAILY_BUDGET_MICROS: ${AI_DAILY_BUDGET_MICROS:-0}
+      AI_PRICE_TABLE: ${AI_PRICE_TABLE:-}
+      AI_KILLSWITCH: ${AI_KILLSWITCH:-0}
       ROOM_SNAPSHOT_FILE: ${ROOM_SNAPSHOT_FILE:-/app/data/rooms-snapshot.json}
       # 面向朋友小圈子公网部署时默认不配置高额大模型密钥，直接使用内置 5 档本地 AI / AlphaZero
       BAILIAN_API_KEY: ${BAILIAN_API_KEY:-}
@@ -16,6 +28,10 @@ services:
       BAILIAN_MODEL: ${BAILIAN_MODEL:-qwen4-max}
       BAILIAN_MODELS: ${BAILIAN_MODELS:-}
       LLM_THINKING_LEVEL: ${LLM_THINKING_LEVEL:-low}
+      # 独立管理端口（仅容器内 127.0.0.1 监听，严禁对外发布端口）
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      ADMIN_TOKEN_PREV: ${ADMIN_TOKEN_PREV:-}
+      ADMIN_PORT: ${ADMIN_PORT:-9090}
     volumes:
       - gem-trade-data:/app/data
     mem_limit: ${GAME_MEM_LIMIT:-512m}

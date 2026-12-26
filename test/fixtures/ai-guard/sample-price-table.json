@@ -1,0 +1,10 @@
+{
+  "bailian:qwen-guard-test": {
+    "inMicroPer1k": 2000,
+    "outMicroPer1k": 6000
+  },
+  "qwen4-max": {
+    "inMicroPer1k": 4000,
+    "outMicroPer1k": 12000
+  }
+}

@@ -122,6 +122,7 @@ let animationGameId: string | null = null;
 let lastTransitionSeq = -1;
 onUnmounted(() => {
   clearTimeout(copyTimer);
+  clearTimeout(reconnect);
   notices.clear();
   window.removeEventListener("hashchange", handleAddressChange);
   window.removeEventListener("popstate", handleAddressChange);
@@ -129,7 +130,15 @@ onUnmounted(() => {
 
 let ws: WebSocket | null = null,
   reconnect: ReturnType<typeof setTimeout>,
+  reconnectAttempt = 0,
   manual = false;
+
+function nextReconnectDelayMs() {
+  const base = Math.min(30_000, 1000 * 2 ** reconnectAttempt);
+  reconnectAttempt = Math.min(reconnectAttempt + 1, 5);
+  const jitter = Math.floor(Math.random() * Math.max(250, Math.round(base * 0.25)));
+  return Math.min(30_000, base + jitter);
+}
 const session = () => {
   try {
     return JSON.parse(sessionStorage.getItem("atelier-room") || "null");
@@ -181,6 +190,7 @@ function connect(frame: Record<string, unknown>) {
       return;
     }
     if (data.event === "joined") {
+      reconnectAttempt = 0;
       sessionStorage.setItem(
         "atelier-room",
         JSON.stringify({ code: data.code, token: data.token }),
@@ -192,6 +202,21 @@ function connect(frame: Record<string, unknown>) {
       pending.value = false;
       requestingAdvice.value = false;
       starting.value = false;
+      const errCode = typeof data.code === "string" ? data.code : "";
+      if (errCode.startsWith("SEC_")) {
+        const retrySec =
+          typeof data.retryAfterMs === "number" && Number.isFinite(data.retryAfterMs)
+            ? Math.max(1, Math.ceil(data.retryAfterMs / 1000))
+            : undefined;
+        if (errCode === "SEC_RATE") {
+          notices.push(noticeCopy.rateLimited(retrySec, data.message));
+        } else if (errCode === "SEC_CAPACITY") {
+          notices.push(noticeCopy.capacityFull(data.message));
+        } else {
+          notices.push(noticeCopy.rejected(data.message));
+        }
+        return;
+      }
       notices.push(noticeCopy.rejected(data.message));
       if (
         !room.value ||
@@ -303,6 +328,7 @@ function connect(frame: Record<string, unknown>) {
         };
       }
       firstState = false;
+      reconnectAttempt = 0;
       room.value = nextRoom;
       pending.value = false;
       requestingAdvice.value = false;
@@ -344,7 +370,10 @@ function connect(frame: Record<string, unknown>) {
     if (saved) {
       status.value = "连接中断，正在重连…";
       notices.push(noticeCopy.disconnected);
-      reconnect = setTimeout(() => connect({ type: "resume", ...saved }), 1500);
+      reconnect = setTimeout(
+        () => connect({ type: "resume", ...saved }),
+        nextReconnectDelayMs(),
+      );
     } else notices.push(noticeCopy.connectionFailed);
   };
 }

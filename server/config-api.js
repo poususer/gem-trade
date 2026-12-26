@@ -1,11 +1,7 @@
-const loopbackAddresses = new Set([
-  "127.0.0.1",
-  "::1",
-  "::ffff:127.0.0.1",
-]);
+import { hasProxyHeaders, isLoopbackIp } from "./security/gate.js";
 
 export function isLoopbackAddress(address) {
-  return loopbackAddresses.has(String(address || ""));
+  return isLoopbackIp(address);
 }
 
 export function isLocalOrigin(origin, port) {
@@ -23,6 +19,13 @@ export function isLocalOrigin(origin, port) {
 }
 
 export function checkModelConfigAccess(req) {
+  if (hasProxyHeaders(req.headers))
+    return {
+      ok: false,
+      status: 403,
+      code: "SEC_PROXY_REJECTED",
+      error: "检测到代理请求头，已拒绝访问模型配置接口",
+    };
   const localPort =
     req.socket?.localPort || req.socket?.address?.()?.port;
   if (!isLoopbackAddress(req.socket?.remoteAddress))
@@ -73,12 +76,31 @@ export async function readJson(req, limit = 16384) {
   }
 }
 
-export async function handleModelConfigApi(req, res, path, operations) {
+export async function handleModelConfigApi(req, res, path, operations, options = {}) {
   try {
-    if (path === "/api/model-config" || path === "/api/model-config/refresh") {
+    const isModelConfigPath =
+      path === "/api/model-config" ||
+      path === "/api/model-config/refresh" ||
+      path.startsWith("/api/model-config/");
+    if (options.isPublic && isModelConfigPath) {
+      sendJson(res, 404, {
+        v: 1,
+        code: "SEC_NOT_FOUND",
+        error: "接口不存在",
+        message: "公网档已关闭主监听器模型配置接口",
+      });
+      return;
+    }
+    if (
+      !options.skipAccessCheck &&
+      (path === "/api/model-config" || path === "/api/model-config/refresh")
+    ) {
       const access = checkModelConfigAccess(req);
       if (!access.ok) {
-        sendJson(res, access.status, { error: access.error });
+        sendJson(res, access.status, {
+          ...(access.code ? { v: 1, code: access.code, message: access.error } : {}),
+          error: access.error,
+        });
         return;
       }
     }
@@ -95,7 +117,11 @@ export async function handleModelConfigApi(req, res, path, operations) {
         throw Error("模型配置格式无效");
       const { persist, ...patch } = body;
       const persisted = persist === true;
-      const config = operations.applyModelConfig(patch, { persist: persisted });
+      const config = operations.applyModelConfig(patch, {
+        persist: persisted,
+        lockUrl: Boolean(options.lockUrl),
+        forbidPersist: Boolean(options.forbidPersist),
+      });
       operations.broadcastAll();
       sendJson(res, 200, { ...config, persisted });
       return;
@@ -113,9 +139,14 @@ export async function handleModelConfigApi(req, res, path, operations) {
     sendJson(res, 404, { error: "接口不存在" });
   } catch (error) {
     if (res.headersSent) res.destroy();
-    else
-      sendJson(res, 400, {
-        error: error.message || "模型配置请求失败",
+    else {
+      const coded =
+        error?.code === "SEC_URL_LOCKED" || error?.code === "SEC_PERSIST_FORBIDDEN";
+      const message = error.message || "模型配置请求失败";
+      sendJson(res, coded ? 403 : 400, {
+        ...(coded ? { v: 1, code: error.code, message } : {}),
+        error: message,
       });
+    }
   }
 }

@@ -179,6 +179,13 @@ export const TABLE_COPY = {
     notYourTurn: (detail: string) => warning("非你的回合，暂不可操作", detail),
     blocked: (detail: string) => warning("暂不可操作", detail),
     rejected: (detail: string) => warning("操作未完成", detail),
+    rateLimited: (seconds?: number, detail?: string) =>
+      warning(
+        "操作过于频繁",
+        detail || (seconds ? `请 ${Math.max(1, seconds)} 秒后重试` : "请稍后重试"),
+      ),
+    capacityFull: (detail?: string) =>
+      warning("当前服务器繁忙", detail || "请稍后重试"),
     disconnected: warning("连接中断", "正在重连…"),
     connectionFailed: warning("连接失败", "请重试"),
     replaced: warning("连接已替换", "该席位已在其他页面连接"),

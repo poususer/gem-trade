@@ -230,7 +230,7 @@ export function getModelConfigView() {
   };
 }
 
-export function updateModelConfig(patch = {}) {
+export function updateModelConfig(patch = {}, options = {}) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch))
     throw Error("模型配置格式无效");
   const hasThinkingLevel = Object.hasOwn(patch, "thinkingLevel");
@@ -247,14 +247,26 @@ export function updateModelConfig(patch = {}) {
     if (!next || typeof next !== "object" || Array.isArray(next))
       throw Error("模型配置格式无效");
   }
+  const lockUrl = Boolean(options?.lockUrl);
   for (const [id, next] of Object.entries(source)) {
     const previous = configs[id];
     const config = { ...previous };
-    if ("url" in next) config.url = normalizeUrl(next.url, config.kind);
+    let urlChanged = false;
+    if ("url" in next) {
+      const nextUrl = normalizeUrl(next.url, config.kind);
+      urlChanged = nextUrl !== previous.url;
+      if (urlChanged && lockUrl) {
+        const err = Error("公网档禁止修改模型接口地址");
+        err.code = "SEC_URL_LOCKED";
+        throw err;
+      }
+      config.url = nextUrl;
+    }
     if ("models" in next) {
       config.models = splitModels(next.models);
       config.autoModels = false;
     }
+    let providedKey = false;
     if ("apiKey" in next) {
       const key = String(next.apiKey || "");
       if (key.length > 2048) throw Error("API Key 不能超过 2048 字符");
@@ -262,8 +274,10 @@ export function updateModelConfig(patch = {}) {
       if (trimmed) {
         if (!isValidApiKey(trimmed)) throw Error(INVALID_API_KEY_MSG);
         config.key = trimmed;
+        providedKey = true;
       }
     }
+    if (urlChanged && !providedKey) config.key = "";
     if (next.clearKey === true) config.key = "";
     configs[id] = config;
     if (config.url !== previous.url || config.key !== previous.key) {
@@ -308,11 +322,21 @@ function restoreConfigState(snapshot) {
 
 export function applyModelConfig(
   patch = {},
-  { persist = false, persistFn = persistModelConfig } = {},
+  {
+    persist = false,
+    persistFn = persistModelConfig,
+    lockUrl = false,
+    forbidPersist = false,
+  } = {},
 ) {
   const before = snapshotConfigState();
   try {
-    const view = updateModelConfig(patch);
+    if (persist && forbidPersist) {
+      const err = Error("公网档禁止将配置写入 .env");
+      err.code = "SEC_PERSIST_FORBIDDEN";
+      throw err;
+    }
+    const view = updateModelConfig(patch, { lockUrl });
     if (persist) persistFn();
     return view;
   } catch (error) {
@@ -369,6 +393,20 @@ async function refreshProvider(id) {
       if (current()) setStatus(id, "error", error.message || "Ollama 连接失败", started);
     }
     return;
+  }
+  if (outboundGuard?.canRefreshPaidProvider) {
+    const refreshGate = outboundGuard.canRefreshPaidProvider(id);
+    if (!refreshGate.allowed) {
+      setStatus(
+        id,
+        "disabled",
+        refreshGate.reason === "killswitch"
+          ? "已开启安全止血，跳过付费模型目录刷新"
+          : "公网安全策略未开放付费模型额度，跳过目录刷新",
+        started,
+      );
+      return;
+    }
   }
   if (!config.key) {
     setStatus(id, "unconfigured", "未配置 API Key", started);
@@ -502,6 +540,27 @@ export function extractPlan(text) {
 
 const sixColorCost = (card) => ({ ...card, cost: [...card.cost.slice(0, 5), 0] });
 
+let outboundGuard = null;
+
+/**
+ * Register the host outbound AI guard used by `decide()`.
+ * Passing `null` restores unguarded baseline behavior.
+ */
+export function setOutboundGuard(guard) {
+  outboundGuard = guard || null;
+}
+
+function makeDegradedError(reason, fallback, retryAfterMs) {
+  const err = new Error("付费模型暂不可用，已切换本地 AI");
+  err.code = "SEC_AI_DEGRADED";
+  err.securityDegraded = {
+    reason: reason || "budget",
+    fallback: fallback || { action: "local", target: "alphazero-lite" },
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+  };
+  return err;
+}
+
 export async function decide(game, seat, profile, signal, onDelta, onPlan) {
   if (profile.provider === ruleBot.provider) {
     const decision = await decideLocalAi(game, seat, profile, signal);
@@ -557,47 +616,125 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
   if (!local && config.key && !isValidApiKey(config.key)) {
     throw Error(INVALID_API_KEY_MSG);
   }
-  const request = (mode) => {
-    const timeout = AbortSignal.timeout(modelTimeoutMs);
-    return fetch(
-      local ? config.url + "/api/chat" : config.url + "/chat/completions",
-      {
-        method: "POST",
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        headers: {
-          "Content-Type": "application/json",
-          ...(config.key ? { Authorization: "Bearer " + config.key } : {}),
-        },
-        body: JSON.stringify(
-          {
-            model, messages,
-            ...(local
-              ? {
-                  stream: mode.stream,
-                  ...(mode.thinking ? { think: true } : {}),
-                  // Ollama constrains structured output from the first token,
-                  // which fights the thinking pass; parse and validate instead.
-                  ...(mode.thinking ? {} : { format: schema }),
-                  ...(mode.thinking ? {} : { options: { num_predict: 128 } }),
-                }
-              : buildOpenAiBodyParams(mode)),
+  const guard = profile?.guard ?? outboundGuard;
+  const isPublicGuard = guard?.profile === "public";
+  const effectiveTimeoutMs = isPublicGuard
+    ? Math.min(modelTimeoutMs, guard.publicTimeoutMs ?? 45_000)
+    : modelTimeoutMs;
+
+  const request = async (mode) => {
+    let lease = null;
+    if (guard && typeof guard.beforeOutbound === "function") {
+      const gate = await guard.beforeOutbound({
+        provider: profile.provider,
+        model,
+        isPaid: !local,
+        subject: profile.subject,
+        kind: profile.guardKind || "turn",
+        remainingMs: effectiveTimeoutMs,
+      });
+      if (!gate.ok) {
+        throw makeDegradedError(gate.reason, gate.fallback, gate.retryAfterMs);
+      }
+      lease = gate.lease;
+    }
+
+    const openAiParams = local ? null : { ...buildOpenAiBodyParams(mode) };
+    if (
+      openAiParams &&
+      isPublicGuard &&
+      mode.thinking &&
+      openAiParams.max_tokens === undefined
+    ) {
+      const budget = Number.isFinite(openAiParams.thinking_budget)
+        ? openAiParams.thinking_budget
+        : 1536;
+      openAiParams.max_tokens = budget + 1024;
+    }
+
+    const timeout = AbortSignal.timeout(effectiveTimeoutMs);
+    let response;
+    try {
+      response = await fetch(
+        local ? config.url + "/api/chat" : config.url + "/chat/completions",
+        {
+          method: "POST",
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          headers: {
+            "Content-Type": "application/json",
+            ...(config.key ? { Authorization: "Bearer " + config.key } : {}),
           },
-        ),
-      },
-    );
+          body: JSON.stringify(
+            {
+              model, messages,
+              ...(local
+                ? {
+                    stream: mode.stream,
+                    ...(mode.thinking ? { think: true } : {}),
+                    // Ollama constrains structured output from the first token,
+                    // which fights the thinking pass; parse and validate instead.
+                    ...(mode.thinking ? {} : { format: schema }),
+                    ...(mode.thinking ? {} : { options: { num_predict: 128 } }),
+                  }
+                : openAiParams),
+            },
+          ),
+        },
+      );
+    } catch (err) {
+      if (guard && lease && typeof guard.afterOutbound === "function") {
+        const aborted = Boolean(signal?.aborted || err?.name === "AbortError");
+        await guard.afterOutbound(lease, {
+          aborted,
+          retryableUpstreamError: !aborted,
+        });
+      }
+      throw err;
+    }
+    return { response, lease };
   };
+
   const mode = createThinkingMode(effectiveThinkingLevel);
-  let response = await request(mode);
+  let { response, lease } = await request(mode);
   for (let fallback = 0; !response.ok; fallback++) {
+    const statusCode = response.status;
     const error = await httpError(response);
-    if (fallback >= 5 || !advanceThinkingFallback(mode, response.status, error.message, { local }))
+    if (guard && lease && typeof guard.afterOutbound === "function") {
+      const authError = statusCode === 401 || statusCode === 403;
+      const retryableUpstreamError = statusCode >= 500 || statusCode === 429;
+      await guard.afterOutbound(lease, {
+        authError,
+        retryableUpstreamError,
+        invalidInput: !authError && !retryableUpstreamError,
+      });
+      lease = null;
+    }
+    if (fallback >= 5 || !advanceThinkingFallback(mode, statusCode, error.message, { local }))
       throw error;
-    response = await request(mode);
+    ({ response, lease } = await request(mode));
   }
-  const { content, thinking, finishReason } = await readModelOutput(response, {
-    local, onDelta, redact: redactModelError, key: config.key,
-    idleMs: modelStreamIdleMs, firstByteMs: modelStreamFirstByteMs,
-  });
+  let streamResult;
+  try {
+    streamResult = await readModelOutput(response, {
+      local, onDelta, redact: redactModelError, key: config.key,
+      idleMs: modelStreamIdleMs, firstByteMs: modelStreamFirstByteMs,
+    });
+    if (guard && lease && typeof guard.afterOutbound === "function") {
+      await guard.afterOutbound(lease, { ok: true });
+      lease = null;
+    }
+  } catch (err) {
+    if (guard && lease && typeof guard.afterOutbound === "function") {
+      const aborted = Boolean(signal?.aborted || err?.name === "AbortError");
+      await guard.afterOutbound(lease, {
+        aborted,
+        retryableUpstreamError: !aborted,
+      });
+      lease = null;
+    }
+    throw err;
+  }
+  const { content, thinking, finishReason } = streamResult;
   const choice = extractAction(content) || extractAction(thinking);
   if (!options.some((action) => action.id === choice)) {
     const tail = redactModelError(content || thinking).replace(/\s+/g, " ").trim().slice(-160);

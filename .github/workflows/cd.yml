@@ -208,6 +208,7 @@ jobs:
           GAME_PORT: "18080"
           GAME_BIND: "127.0.0.1"
           CONTAINER_NAME: "gem-trade-sim"
+          PUBLIC_ORIGIN: "http://127.0.0.1:18080"
         run: |
           set -euo pipefail
           docker compose -f compose.prod.yaml pull
