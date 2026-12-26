@@ -18,16 +18,17 @@ import {
   getRescueModels,
   redactModelError,
   refreshModels,
+  setOutboundGuard,
 } from "./models.js";
 import { decideByRules, ruleBot, ruleBotSeatName } from "./rule-bot.js";
-import { analyzePosition } from "./local-ai.js";
+import { analyzePosition, decideLocalAi } from "./local-ai.js";
 import { isAsyncLocalAi, localAiLabel, normalizeBuiltinModel } from "./local-ai-catalog.js";
 import { handleModelConfigApi } from "./config-api.js";
 import { loadRoomsSnapshot, saveRoomsSnapshot } from "./room-snapshot.js";
 import { createSecurityAdapter } from "./security-adapter.js";
 import { startAdminServer } from "./admin.js";
 const security = createSecurityAdapter();
-let safeMode = security.config.ai.killswitch;
+setOutboundGuard(security.aiGuard);
 
 function sendSecError(res, status, code, message, options = {}) {
   const requestId = options.requestId || randomUUID();
@@ -256,16 +257,26 @@ function pumpWinrateQueue(r) {
 
   r.winrateRunning = nextEntry;
   const sanitizedView = view(r.game, nextEntry.viewerSeat);
-  analyzePosition(
-    sanitizedView,
-    nextEntry.viewerSeat,
-    {
-      backend: "hybrid",
-      depth: nextEntry.depth,
-      queryActionId: nextEntry.queryActionId,
-    },
-    nextEntry.controller.signal,
-  )
+  security
+    .runHeavy(
+      "analyze_winrate",
+      () =>
+        analyzePosition(
+          sanitizedView,
+          nextEntry.viewerSeat,
+          {
+            backend: "hybrid",
+            depth: nextEntry.depth,
+            queryActionId: nextEntry.queryActionId,
+          },
+          nextEntry.controller.signal,
+        ),
+      {
+        signal: nextEntry.controller.signal,
+        key: nextEntry.ws,
+        priority: 0,
+      },
+    )
     .then((analysis) => {
       if (
         nextEntry.controller.signal.aborted ||
@@ -289,7 +300,14 @@ function pumpWinrateQueue(r) {
         analysis,
       });
     })
-    .catch(() => {
+    .catch((err) => {
+      if (
+        err?.code === "SEC_BUSY" &&
+        !nextEntry.controller.signal.aborted &&
+        nextEntry.ws.readyState === 1
+      ) {
+        sendWsSecError(nextEntry.ws, "SEC_BUSY", "胜率分析繁忙，请稍后重试");
+      }
       // AbortError or unexpected fallback failure is silently ignored to never block gameplay.
     })
     .finally(() => {
@@ -1112,8 +1130,61 @@ function runInference(r, attempts = 0) {
       const action = availableActions.find((action) => action.id === id);
       finishThought(r, thought, action, thought.summary || "已从合法动作中选定并执行。");
     })
-    .catch((error) => {
+    .catch(async (error) => {
       if (!active()) return;
+      if (error?.securityDegraded) {
+        const degraded = error.securityDegraded;
+        const targetModel =
+          degraded.fallback?.target === "rule-bot"
+            ? ruleBot.model
+            : "alphazero-lite";
+        const fallbackOptions = {
+          strategy: profile.strategy,
+          blockOpponents: profile.blockOpponents,
+        };
+        security.auditEvent("ai", "degraded_fallback", "allow", degraded.reason, {
+          subject: r.code,
+        });
+        let chosenId = null;
+        let fallbackModel = targetModel;
+        try {
+          const decision = await security.runHeavy(
+            "turn_fallback",
+            () =>
+              decideLocalAi(
+                r.game,
+                seatIndex,
+                { provider: ruleBot.provider, model: targetModel, ...fallbackOptions },
+                inference.controller.signal,
+              ),
+            { signal: inference.controller.signal, priority: 10 },
+          );
+          chosenId = decision?.actionId;
+        } catch {
+          fallbackModel = ruleBot.model;
+        }
+        if (!active()) return;
+        if (!chosenId || !availableActions.some((action) => action.id === chosenId)) {
+          fallbackModel = ruleBot.model;
+          chosenId = decideByRules(
+            r.game,
+            { ...fallbackOptions, model: ruleBot.model },
+            availableActions,
+          );
+        }
+        if (!active()) return;
+        playAiAction(r.game, chosenId);
+        invalidateWinrate(r);
+        r.aiFault = null;
+        const action = availableActions.find((a) => a.id === chosenId);
+        finishThought(
+          r,
+          thought,
+          action,
+          `付费模型暂不可用（${degraded.reason}），已由 ${fallbackModel} 代打本回合。`,
+        );
+        return;
+      }
       r.aiFault = {
         seatIndex, seq, provider: profile.provider, model,
         message: error.name === "TimeoutError" ? timeoutMessage(error)
@@ -1179,8 +1250,12 @@ function adviseTurn(r, seat, m) {
     })
     .catch((error) => {
       if (r.advisor !== advisor) return;
-      finishThought(r, thought, null, error.name === "TimeoutError"
-        ? timeoutMessage(error) : "参谋请求失败。");
+      const msg = error?.securityDegraded
+        ? "付费模型暂不可用，请改用本地 AI 参谋。"
+        : error.name === "TimeoutError"
+          ? timeoutMessage(error)
+          : "参谋请求失败。";
+      finishThought(r, thought, null, msg);
     })
     .finally(() => {
       if (r.advisor !== advisor) return;
@@ -2127,8 +2202,8 @@ if (isMainModule) {
       refreshModels,
       broadcastAll,
       getStats: getRoomStats,
-      getSafeMode: () => safeMode,
-      setSafeMode: (on) => { safeMode = Boolean(on); },
+      getSafeMode: () => security.getSafeMode(),
+      setSafeMode: (on) => { security.setSafeMode(on); },
     },
   });
   server.listen(port, "0.0.0.0", () =>

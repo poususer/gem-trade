@@ -1,3 +1,9 @@
+import {
+  DEFAULT_AI_GUARD_OPTIONS,
+  createAiGuard,
+  createFallbackPolicy,
+  createPricingCatalog,
+} from "./ai-guard.js";
 import { createAuditLogger, digestSubject, redactText, ALLOWED_AUDIT_FIELDS, DEFAULT_AUDIT_RING_SIZE } from "./audit.js";
 import {
   buildSecurityHeaders,
@@ -80,6 +86,32 @@ function normalizeConfig(rawConfig = {}) {
       Math.trunc(Number(rawConfig.ai?.dailyBudgetMicros) || 0),
     ),
     hasPriceTable: Boolean(rawConfig.ai?.hasPriceTable),
+    priceTable: rawConfig.ai?.priceTable ?? null,
+    rpmLimit: Math.max(
+      1,
+      Math.trunc(Number(rawConfig.ai?.rpmLimit) || DEFAULT_AI_GUARD_OPTIONS.rpmLimit),
+    ),
+    maxConcurrency: Math.max(
+      1,
+      Math.trunc(Number(rawConfig.ai?.maxConcurrency) || DEFAULT_AI_GUARD_OPTIONS.maxConcurrency),
+    ),
+    breakerFailThreshold: Math.max(
+      1,
+      Math.trunc(
+        Number(rawConfig.ai?.breakerFailThreshold) ||
+          DEFAULT_AI_GUARD_OPTIONS.breakerFailThreshold,
+      ),
+    ),
+    breakerOpenMs: Math.max(
+      100,
+      Math.trunc(Number(rawConfig.ai?.breakerOpenMs) || DEFAULT_AI_GUARD_OPTIONS.breakerOpenMs),
+    ),
+    publicTimeoutMs: Math.max(
+      500,
+      Math.trunc(
+        Number(rawConfig.ai?.publicTimeoutMs) || DEFAULT_AI_GUARD_OPTIONS.publicTimeoutMs,
+      ),
+    ),
   });
 
   return Object.freeze({
@@ -139,6 +171,26 @@ export function createSecurityKernel(rawConfig = {}, ports = {}) {
     exemptPaths: config.exemptPaths,
   });
 
+  const aiGuard =
+    ports.aiGuard ||
+    createAiGuard({
+      profile: config.profile,
+      mode: config.mode,
+      store,
+      audit,
+      clock: ports.clock,
+      killswitch: config.ai.killswitch,
+      dailyBudgetMicros: config.ai.dailyBudgetMicros,
+      priceTable: config.ai.priceTable,
+      pricingCatalog: ports.pricingCatalog,
+      fallbackPolicy: ports.fallbackPolicy,
+      rpmLimit: config.ai.rpmLimit,
+      maxConcurrency: config.ai.maxConcurrency,
+      breakerFailThreshold: config.ai.breakerFailThreshold,
+      breakerOpenMs: config.ai.breakerOpenMs,
+      publicTimeoutMs: config.ai.publicTimeoutMs,
+    });
+
   const isPublic = config.profile === "public";
   const isObserve = isPublic && config.mode === "observe";
 
@@ -150,6 +202,7 @@ export function createSecurityKernel(rawConfig = {}, ports = {}) {
       store: store.stats(),
       audit: audit.stats(),
       auditCounters: audit.counters(),
+      aiGuard: aiGuard.stats(),
     };
   }
 
@@ -168,6 +221,7 @@ export function createSecurityKernel(rawConfig = {}, ports = {}) {
     store,
     limiter,
     audit,
+    aiGuard,
     stats,
     close,
   };
@@ -175,15 +229,19 @@ export function createSecurityKernel(rawConfig = {}, ports = {}) {
 
 export {
   ALLOWED_AUDIT_FIELDS,
+  DEFAULT_AI_GUARD_OPTIONS,
   DEFAULT_AUDIT_RING_SIZE,
   DEFAULT_STORE_LIMITS,
   LEASE_KINDS,
   buildSecurityHeaders,
+  createAiGuard,
   createAuditLogger,
   createBoundedMemoryStore,
+  createFallbackPolicy,
   createLimiter,
   createMonotonicClock,
   createOriginGate,
+  createPricingCatalog,
   digestSubject,
   evaluateGcra,
   hasDuplicateHeader,

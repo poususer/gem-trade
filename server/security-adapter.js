@@ -1,6 +1,8 @@
 import {
+  DEFAULT_AI_GUARD_OPTIONS,
   DEFAULT_RUNTIME_LIMITS,
   SECURITY_MODES,
+  createPricingCatalog,
   createSecurityKernel,
   normalizeOrigin,
 } from "./security/index.js";
@@ -138,7 +140,23 @@ export function parseSecurityEnv(env = process.env) {
       DEFAULT_RUNTIME_LIMITS.computeMaxQueue,
       "COMPUTE_MAX_QUEUE",
     ),
+    computeQueueTimeoutMs: parseNonNegativeInt(
+      env.COMPUTE_QUEUE_TIMEOUT_MS,
+      15_000,
+      "COMPUTE_QUEUE_TIMEOUT_MS",
+    ),
   });
+
+  const rawPriceTable = String(env.AI_PRICE_TABLE ?? "").trim();
+  const catalogProbe = createPricingCatalog(rawPriceTable);
+  let parsedPriceTable = null;
+  if (rawPriceTable && catalogProbe.hasEntries()) {
+    try {
+      parsedPriceTable = JSON.parse(rawPriceTable);
+    } catch {
+      parsedPriceTable = null;
+    }
+  }
 
   const ai = Object.freeze({
     killswitch: parseBooleanFlag(env.AI_KILLSWITCH),
@@ -147,7 +165,48 @@ export function parseSecurityEnv(env = process.env) {
       0,
       "AI_DAILY_BUDGET_MICROS",
     ),
-    hasPriceTable: Boolean(String(env.AI_PRICE_TABLE ?? "").trim()),
+    hasPriceTable: catalogProbe.hasEntries(),
+    priceTable: parsedPriceTable,
+    rpmLimit: Math.max(
+      1,
+      parseNonNegativeInt(
+        env.AI_RPM_LIMIT,
+        DEFAULT_AI_GUARD_OPTIONS.rpmLimit,
+        "AI_RPM_LIMIT",
+      ),
+    ),
+    maxConcurrency: Math.max(
+      1,
+      parseNonNegativeInt(
+        env.AI_MAX_CONCURRENCY,
+        DEFAULT_AI_GUARD_OPTIONS.maxConcurrency,
+        "AI_MAX_CONCURRENCY",
+      ),
+    ),
+    breakerFailThreshold: Math.max(
+      1,
+      parseNonNegativeInt(
+        env.AI_BREAKER_FAIL_THRESHOLD,
+        DEFAULT_AI_GUARD_OPTIONS.breakerFailThreshold,
+        "AI_BREAKER_FAIL_THRESHOLD",
+      ),
+    ),
+    breakerOpenMs: Math.max(
+      100,
+      parseNonNegativeInt(
+        env.AI_BREAKER_OPEN_MS,
+        DEFAULT_AI_GUARD_OPTIONS.breakerOpenMs,
+        "AI_BREAKER_OPEN_MS",
+      ),
+    ),
+    publicTimeoutMs: Math.max(
+      500,
+      parseNonNegativeInt(
+        env.AI_PUBLIC_TIMEOUT_MS,
+        DEFAULT_AI_GUARD_OPTIONS.publicTimeoutMs,
+        "AI_PUBLIC_TIMEOUT_MS",
+      ),
+    ),
   });
 
   const admin = Object.freeze({
@@ -418,9 +477,178 @@ export function createSecurityAdapter(options = {}) {
     return { ...cachedSecurityHeaders, ...extra };
   }
 
+  // Bounded local heavy-compute scheduler (shared across all rooms).
+  const maxHeavy = Math.max(1, limits.computeMaxConcurrency);
+  const maxHeavyQueue = Math.max(0, limits.computeMaxQueue);
+  const defaultQueueTimeoutMs = limits.computeQueueTimeoutMs ?? 15_000;
+  let heavyActive = 0;
+  let heavyPeakActive = 0;
+  let heavyCompleted = 0;
+  let heavyRejectedBusy = 0;
+  let heavyTimedOut = 0;
+  const heavyQueue = [];
+
+  function makeAbortError() {
+    const err = new Error("Aborted");
+    err.name = "AbortError";
+    return err;
+  }
+
+  function makeBusyError(message = "算力繁忙，请稍后重试") {
+    const err = new Error(message);
+    err.code = "SEC_BUSY";
+    return err;
+  }
+
+  function makeTimeoutError(message = "算力排队超时") {
+    const err = new Error(message);
+    err.name = "TimeoutError";
+    err.code = "SEC_BUSY";
+    return err;
+  }
+
+  function removeQueuedEntry(entry) {
+    const idx = heavyQueue.indexOf(entry);
+    if (idx >= 0) heavyQueue.splice(idx, 1);
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    if (entry.signal && entry.onAbort) {
+      entry.signal.removeEventListener("abort", entry.onAbort);
+      entry.onAbort = null;
+    }
+  }
+
+  function startHeavyEntry(entry) {
+    heavyActive += 1;
+    if (heavyActive > heavyPeakActive) heavyPeakActive = heavyActive;
+    Promise.resolve()
+      .then(() => {
+        if (entry.signal?.aborted) throw makeAbortError();
+        return entry.fn();
+      })
+      .then(
+        (result) => {
+          heavyCompleted += 1;
+          entry.resolve(result);
+        },
+        (error) => {
+          entry.reject(error);
+        },
+      )
+      .finally(() => {
+        heavyActive = Math.max(0, heavyActive - 1);
+        drainHeavyQueue();
+      });
+  }
+
+  function drainHeavyQueue() {
+    while (heavyActive < maxHeavy && heavyQueue.length > 0) {
+      const next = heavyQueue.shift();
+      if (next.timer) {
+        clearTimeout(next.timer);
+        next.timer = null;
+      }
+      if (next.signal && next.onAbort) {
+        next.signal.removeEventListener("abort", next.onAbort);
+        next.onAbort = null;
+      }
+      if (next.signal?.aborted) {
+        next.reject(makeAbortError());
+        continue;
+      }
+      startHeavyEntry(next);
+    }
+  }
+
+  function runHeavy(kind, fn, opts = {}) {
+    const { signal, timeoutMs = defaultQueueTimeoutMs, key, priority = 0 } = opts;
+    if (signal?.aborted) return Promise.reject(makeAbortError());
+
+    return new Promise((resolve, reject) => {
+      const entry = {
+        kind,
+        fn,
+        signal,
+        key,
+        priority,
+        resolve,
+        reject,
+        timer: null,
+        onAbort: null,
+      };
+
+      if (heavyActive < maxHeavy) {
+        startHeavyEntry(entry);
+        return;
+      }
+
+      // If caller re-submits for the same key (e.g. rapid winrate refresh), drop stale queued item.
+      if (key !== undefined && key !== null) {
+        const dupIdx = heavyQueue.findIndex((item) => item.key === key);
+        if (dupIdx >= 0) {
+          const stale = heavyQueue[dupIdx];
+          removeQueuedEntry(stale);
+          stale.reject(makeAbortError());
+        }
+      }
+
+      if (heavyQueue.length >= maxHeavyQueue) {
+        heavyRejectedBusy += 1;
+        auditEvent("limit", "compute_heavy", "deny", "queue_full", {
+          subject: kind,
+          status: 503,
+        });
+        reject(makeBusyError());
+        return;
+      }
+
+      if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        entry.timer = setTimeout(() => {
+          removeQueuedEntry(entry);
+          heavyTimedOut += 1;
+          auditEvent("limit", "compute_heavy", "deny", "queue_timeout", {
+            subject: kind,
+            status: 503,
+          });
+          reject(makeTimeoutError());
+        }, timeoutMs);
+        entry.timer.unref?.();
+      }
+
+      if (signal) {
+        entry.onAbort = () => {
+          removeQueuedEntry(entry);
+          reject(makeAbortError());
+        };
+        signal.addEventListener("abort", entry.onAbort, { once: true });
+      }
+
+      // Higher priority (e.g. active turn fallback) runs ahead of background winrate analysis.
+      const insertAt = heavyQueue.findIndex((item) => item.priority < priority);
+      if (insertAt >= 0) heavyQueue.splice(insertAt, 0, entry);
+      else heavyQueue.push(entry);
+    });
+  }
+
+  function heavyStats() {
+    return {
+      maxConcurrency: maxHeavy,
+      maxQueue: maxHeavyQueue,
+      active: heavyActive,
+      peakActive: heavyPeakActive,
+      queued: heavyQueue.length,
+      completed: heavyCompleted,
+      rejectedBusy: heavyRejectedBusy,
+      timedOut: heavyTimedOut,
+    };
+  }
+
   return {
     config,
     kernel,
+    aiGuard: kernel.aiGuard,
     profile: kernel.profile,
     mode: kernel.mode,
     isPublic,
@@ -434,11 +662,16 @@ export function createSecurityAdapter(options = {}) {
     checkRoomActionRate,
     securityHeaders,
     auditEvent,
+    runHeavy,
+    heavyStats,
+    getSafeMode: () => kernel.aiGuard.getSafeMode(),
+    setSafeMode: (on) => kernel.aiGuard.setSafeMode(on),
     stats: () => ({
       ...kernel.stats(),
       accessMode: config.accessMode,
       adminEnabled: config.admin.enabled,
-      aiKillswitch: config.ai.killswitch,
+      aiKillswitch: kernel.aiGuard.getSafeMode(),
+      compute: heavyStats(),
     }),
     close: () => kernel.close(),
   };

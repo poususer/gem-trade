@@ -17,6 +17,10 @@ services:
       MAX_ROOMS: ${MAX_ROOMS:-32}
       MAX_ROOMS_PER_IP: ${MAX_ROOMS_PER_IP:-3}
       MAX_UNBOUND_WS: ${MAX_UNBOUND_WS:-16}
+      COMPUTE_MAX_CONCURRENCY: ${COMPUTE_MAX_CONCURRENCY:-1}
+      AI_DAILY_BUDGET_MICROS: ${AI_DAILY_BUDGET_MICROS:-0}
+      AI_PRICE_TABLE: ${AI_PRICE_TABLE:-}
+      AI_KILLSWITCH: ${AI_KILLSWITCH:-0}
       ROOM_SNAPSHOT_FILE: ${ROOM_SNAPSHOT_FILE:-/app/data/rooms-snapshot.json}
       # 面向朋友小圈子公网部署时默认不配置高额大模型密钥，直接使用内置 5 档本地 AI / AlphaZero
       BAILIAN_API_KEY: ${BAILIAN_API_KEY:-}
