@@ -278,6 +278,20 @@ export interface WinRateAnalysis {
   };
 }
 
+export interface RoomCaps {
+  canUsePaidAi: boolean;
+  canAnalyze: boolean;
+  canAdvise: boolean;
+}
+
+export interface AiDegradedEvent {
+  event: "ai_degraded";
+  seat: number;
+  reason: "budget" | "breaker" | "killswitch" | "busy";
+  fallback: "alphazero-lite" | "rule-bot";
+  retryAfterMs?: number;
+}
+
 export interface Room {
   inviteOrigin: string;
   code: string;
@@ -293,6 +307,7 @@ export interface Room {
   aiFault: AiFault | null;
   waitingSeat: number | null;
   rescueModels: ModelChoice[];
+  caps?: RoomCaps;
   providers: Partial<Record<ModelProvider, SeatProviderInfo>>;
   strategies: string[];
   seats: Seat[];

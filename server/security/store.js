@@ -1,5 +1,105 @@
 import { randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import { dirname } from "node:path";
 import { createMonotonicClock, evaluateGcra } from "./limits.js";
+
+const LEDGER_VERSION = 1;
+
+export function formatBudgetDay(wallMs = Date.now(), tzOffsetMin = 480) {
+  const shifted = new Date(wallMs + tzOffsetMin * 60_000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isFiniteNonNegInt(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && Math.floor(value) === value;
+}
+
+function atomicWriteJson0600(filePath, data, seq) {
+  const dir = dirname(filePath);
+  if (dir && !existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
+  }
+  const tmpPath = `${filePath}.tmp.${process.pid}.${seq}`;
+  const payload = Buffer.from(JSON.stringify(data), "utf8");
+  let fd = null;
+  try {
+    fd = openSync(tmpPath, "w", 0o600);
+    let offset = 0;
+    while (offset < payload.length) {
+      offset += writeSync(fd, payload, offset, payload.length - offset);
+    }
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = null;
+    try {
+      chmodSync(tmpPath, 0o600);
+    } catch {
+      // Best-effort on platforms without POSIX modes (e.g. Windows).
+    }
+    renameSync(tmpPath, filePath);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close failure during cleanup
+      }
+    }
+    try {
+      if (existsSync(tmpPath)) unlinkSync(tmpPath);
+    } catch {
+      // ignore unlink failure during cleanup
+    }
+    throw err;
+  }
+}
+
+function validateLedgerPayload(parsed) {
+  if (!isPlainObject(parsed)) return false;
+  if (parsed.v !== LEDGER_VERSION) return false;
+  if (typeof parsed.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(parsed.day)) return false;
+  if (!isFiniteNonNegInt(parsed.debtMicros ?? 0)) return false;
+  if (
+    parsed.dailyBudgetOverride !== undefined &&
+    parsed.dailyBudgetOverride !== null &&
+    !isFiniteNonNegInt(parsed.dailyBudgetOverride)
+  ) {
+    return false;
+  }
+  if (!isPlainObject(parsed.settledMicros ?? {})) return false;
+  for (const val of Object.values(parsed.settledMicros ?? {})) {
+    if (!isFiniteNonNegInt(val)) return false;
+  }
+  if (!isPlainObject(parsed.inflight ?? {})) return false;
+  if (!isPlainObject(parsed.unknown ?? {})) return false;
+  for (const map of [parsed.inflight ?? {}, parsed.unknown ?? {}]) {
+    for (const entry of Object.values(map)) {
+      if (!isPlainObject(entry)) return false;
+      if (!Array.isArray(entry.keys) || entry.keys.length === 0) return false;
+      if (!isPlainObject(entry.amount)) return false;
+      if (!isFiniteNonNegInt(entry.amount.micro)) return false;
+    }
+  }
+  return true;
+}
 
 export const DEFAULT_STORE_LIMITS = Object.freeze({
   maxRateKeys: 8192,
@@ -90,17 +190,197 @@ export function createBoundedMemoryStore(options = {}) {
     ...options,
   };
   const now = createMonotonicClock(options.clock);
+  const ledgerNow = typeof options.ledgerNow === "function" ? options.ledgerNow : () => Date.now();
+  const budgetTzOffsetMin = Number.isFinite(options.budgetTzOffsetMin)
+    ? Math.trunc(options.budgetTzOffsetMin)
+    : 480;
+  const ledgerFile =
+    typeof options.ledgerFile === "string" && options.ledgerFile.trim()
+      ? options.ledgerFile.trim()
+      : null;
+  const onLedgerError =
+    typeof options.onLedgerError === "function" ? options.onLedgerError : null;
 
   const rateBuckets = new Map(); // key -> { tatMs, bytes }
   const leases = new Map(); // leaseId -> { kind, id, owner, units, deadlineMono, bytes }
   const leaseUnitsByKind = new Map(); // kind -> number
   const onceEntries = new Map(); // jti -> { expiresAtMono, consumed, bytes }
   const budgetBuckets = new Map(); // key -> { ...counters, bytes }
-  const reservations = new Map(); // attemptId -> { keys, amount, state, bytes }
+  const reservations = new Map(); // attemptId -> { keys, amount, state, meta, bytes }
 
   let approxBytes = 0;
   let rejectedFull = 0;
   let closed = false;
+
+  // Persistent ledger state (only active when `ledgerFile` is configured).
+  let ledgerDay = formatBudgetDay(ledgerNow(), budgetTzOffsetMin);
+  let ledgerDebtMicros = 0;
+  let dailyBudgetOverride = null;
+  let ledgerCorrupted = false;
+  let ledgerError = null;
+  let ledgerHadFile = false;
+  let ledgerWriteSeq = 0;
+
+  function markLedgerCorrupted(reason, err) {
+    if (!ledgerCorrupted) {
+      ledgerCorrupted = true;
+      ledgerError = reason;
+      if (onLedgerError) {
+        try {
+          onLedgerError(err || new Error(reason), reason);
+        } catch {
+          // Never throw out of ledger fault handler.
+        }
+      }
+    }
+  }
+
+  function snapshotLedgerPayload() {
+    const settledMicros = {};
+    for (const [key, bucket] of budgetBuckets.entries()) {
+      if (bucket.settledMicro > 0) settledMicros[key] = bucket.settledMicro;
+    }
+    const inflight = {};
+    const unknown = {};
+    for (const [attemptId, res] of reservations.entries()) {
+      const serialized = {
+        keys: res.keys,
+        amount: { ...res.amount },
+        state: res.state,
+        ...(res.meta ? { meta: { ...res.meta } } : {}),
+      };
+      if (res.state === "unknown") unknown[attemptId] = serialized;
+      else inflight[attemptId] = serialized;
+    }
+    return {
+      v: LEDGER_VERSION,
+      day: ledgerDay,
+      settledMicros,
+      debtMicros: ledgerDebtMicros,
+      dailyBudgetOverride,
+      inflight,
+      unknown,
+      updatedAt: new Date(ledgerNow()).toISOString(),
+    };
+  }
+
+  function persistLedger() {
+    if (!ledgerFile) return true;
+    if (ledgerCorrupted) return false;
+    if (ledgerHadFile && !existsSync(ledgerFile)) {
+      markLedgerCorrupted("ledger_deleted");
+      return false;
+    }
+    try {
+      ledgerWriteSeq += 1;
+      atomicWriteJson0600(ledgerFile, snapshotLedgerPayload(), ledgerWriteSeq);
+      ledgerHadFile = true;
+      return true;
+    } catch (err) {
+      markLedgerCorrupted("ledger_write_failed", err);
+      return false;
+    }
+  }
+
+  function ensureBudgetBucket(key) {
+    let bucket = budgetBuckets.get(key);
+    if (!bucket) {
+      const bytes = utf8Bytes(key) + BUDGET_ENTRY_OVERHEAD;
+      bucket = { ...createEmptyBudgetBucket(), bytes };
+      budgetBuckets.set(key, bucket);
+      approxBytes += bytes;
+    }
+    return bucket;
+  }
+
+  function syncLedgerDay(nextDayInput) {
+    const nextDay = nextDayInput || formatBudgetDay(ledgerNow(), budgetTzOffsetMin);
+    if (nextDay > ledgerDay) {
+      const prevDay = ledgerDay;
+      ledgerDay = nextDay;
+      // Only clear settled buckets explicitly tagged with an older day key.
+      for (const [key, bucket] of budgetBuckets.entries()) {
+        if (key.endsWith(`:${prevDay}`) && bucket.reservedMicro === 0 && bucket.reservedReqCount === 0) {
+          approxBytes -= bucket.bytes;
+          budgetBuckets.delete(key);
+        }
+      }
+      if (ledgerFile && !ledgerCorrupted && ledgerHadFile) {
+        persistLedger();
+      }
+    }
+    // Clock rollback (nextDay < ledgerDay) is strictly ignored to prevent relaxing daily limits.
+    return ledgerDay;
+  }
+
+  function replayLedgerOnBoot() {
+    if (!ledgerFile) return;
+    if (!existsSync(ledgerFile)) return;
+    ledgerHadFile = true;
+    let parsed;
+    try {
+      const raw = readFileSync(ledgerFile, "utf8");
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      markLedgerCorrupted("ledger_parse_failed", err);
+      return;
+    }
+    if (!validateLedgerPayload(parsed)) {
+      markLedgerCorrupted("ledger_schema_invalid");
+      return;
+    }
+
+    const wallDay = formatBudgetDay(ledgerNow(), budgetTzOffsetMin);
+    ledgerDay = parsed.day >= wallDay ? parsed.day : wallDay;
+    ledgerDebtMicros = parsed.debtMicros ?? 0;
+    dailyBudgetOverride =
+      parsed.dailyBudgetOverride === undefined ? null : parsed.dailyBudgetOverride;
+
+    for (const [key, micro] of Object.entries(parsed.settledMicros ?? {})) {
+      if (micro <= 0) continue;
+      const bucket = ensureBudgetBucket(key);
+      bucket.settledMicro += micro;
+    }
+
+    // Replay both `inflight` and `unknown`: on crash recovery, NO unsettled
+    // reservation is ever refunded. Everything transitions to `unknown` and
+    // stays conservatively locked against the budget until manually reconciled.
+    const toLock = [
+      ...Object.entries(parsed.unknown ?? {}),
+      ...Object.entries(parsed.inflight ?? {}),
+    ];
+    for (const [attemptId, entry] of toLock) {
+      if (reservations.has(attemptId)) continue;
+      const keys = [...new Set(entry.keys.filter((k) => typeof k === "string" && k.length > 0))];
+      if (keys.length === 0) continue;
+      const amount = normalizeAmount(entry.amount);
+      for (const key of keys) {
+        const bucket = ensureBudgetBucket(key);
+        bucket.reservedMicro += amount.micro;
+        bucket.reservedReqCount += amount.reqCount;
+        bucket.reservedTokensIn += amount.tokensIn;
+        bucket.reservedTokensOut += amount.tokensOut;
+      }
+      const resBytes =
+        utf8Bytes(attemptId) +
+        keys.reduce((sum, key) => sum + utf8Bytes(key), 0) +
+        RESERVATION_ENTRY_OVERHEAD;
+      reservations.set(attemptId, {
+        attemptId,
+        keys,
+        amount,
+        state: "unknown",
+        meta: isPlainObject(entry.meta) ? { ...entry.meta, replayedFrom: entry.state } : { replayedFrom: entry.state },
+        bytes: resBytes,
+      });
+      approxBytes += resBytes;
+    }
+
+    // Persist normalized replayed state immediately (fails closed if read-only).
+    persistLedger();
+  }
+
+  replayLedgerOnBoot();
 
   function assertKey(key) {
     if (typeof key !== "string" || key.length === 0) {
@@ -355,6 +635,9 @@ export function createBoundedMemoryStore(options = {}) {
       if (closed) {
         return Promise.resolve({ ok: false, reason: "store_closed" });
       }
+      if (ledgerFile && ledgerCorrupted) {
+        return Promise.resolve({ ok: false, reason: "ledger_corrupted" });
+      }
       const attemptKeyInfo = assertKey(attemptId);
       if (!attemptKeyInfo.ok) {
         rejectedFull += 1;
@@ -366,6 +649,9 @@ export function createBoundedMemoryStore(options = {}) {
       if (reservations.has(attemptId)) {
         return Promise.resolve({ ok: false, reason: "duplicate_attempt" });
       }
+
+      if (opts.day) syncLedgerDay(opts.day);
+      else if (ledgerFile) syncLedgerDay();
 
       const uniqueKeys = [...new Set(keys)];
       let newBudgetKeysCount = 0;
@@ -443,14 +729,35 @@ export function createBoundedMemoryStore(options = {}) {
         bucket.reservedTokensOut += amount.tokensOut;
       }
 
-      reservations.set(attemptId, {
+      const resEntry = {
         attemptId,
         keys: uniqueKeys,
         amount,
         state: "reserved",
+        meta: isPlainObject(opts.meta) ? { ...opts.meta } : undefined,
         bytes: resBytes,
-      });
+      };
+      reservations.set(attemptId, resEntry);
       approxBytes += neededBytes;
+
+      if (ledgerFile && opts.persist !== false) {
+        if (!persistLedger()) {
+          // Ledger write failed (deleted/readonly/disk full): roll back in-memory
+          // reservation and close paid outbound safely.
+          for (const key of uniqueKeys) {
+            const bucket = budgetBuckets.get(key);
+            if (!bucket) continue;
+            bucket.reservedMicro = Math.max(0, bucket.reservedMicro - amount.micro);
+            bucket.reservedReqCount = Math.max(0, bucket.reservedReqCount - amount.reqCount);
+            bucket.reservedTokensIn = Math.max(0, bucket.reservedTokensIn - amount.tokensIn);
+            bucket.reservedTokensOut = Math.max(0, bucket.reservedTokensOut - amount.tokensOut);
+          }
+          reservations.delete(attemptId);
+          approxBytes -= resBytes;
+          return Promise.resolve({ ok: false, reason: "ledger_corrupted" });
+        }
+      }
+
       return Promise.resolve({ ok: true, attemptId });
     },
 
@@ -459,7 +766,25 @@ export function createBoundedMemoryStore(options = {}) {
       const res = reservations.get(attemptId);
       if (!res || res.state !== "reserved") return Promise.resolve(false);
       res.state = "sent";
+      if (ledgerFile) {
+        if (!persistLedger()) {
+          return Promise.resolve(false);
+        }
+      }
       return Promise.resolve(true);
+    },
+
+    markUnknown(attemptId, reason = "stream_interrupted") {
+      if (closed) return Promise.resolve({ ok: false, reason: "store_closed" });
+      const res = reservations.get(attemptId);
+      if (!res) return Promise.resolve({ ok: false, reason: "not_found" });
+      if (res.state === "unknown") {
+        return Promise.resolve({ ok: true, idempotent: true, state: "unknown" });
+      }
+      res.state = "unknown";
+      res.meta = { ...(res.meta || {}), unknownReason: String(reason) };
+      if (ledgerFile) persistLedger();
+      return Promise.resolve({ ok: true, idempotent: false, state: "unknown" });
     },
 
     settle(attemptId, actualInput) {
@@ -470,6 +795,10 @@ export function createBoundedMemoryStore(options = {}) {
         return Promise.resolve({ ok: true, idempotent: true, state: res.state });
       }
       const actual = normalizeAmount(actualInput);
+      const overpaidMicro = Math.max(0, actual.micro - res.amount.micro);
+      if (overpaidMicro > 0) {
+        ledgerDebtMicros += overpaidMicro;
+      }
       for (const key of res.keys) {
         const bucket = budgetBuckets.get(key);
         if (!bucket) continue;
@@ -486,7 +815,14 @@ export function createBoundedMemoryStore(options = {}) {
       res.state = "settled";
       approxBytes -= res.bytes;
       reservations.delete(attemptId);
-      return Promise.resolve({ ok: true, idempotent: false, state: "settled" });
+      if (ledgerFile) persistLedger();
+      return Promise.resolve({
+        ok: true,
+        idempotent: false,
+        state: "settled",
+        overpaidMicro,
+        debtMicros: ledgerDebtMicros,
+      });
     },
 
     release(attemptId) {
@@ -507,7 +843,100 @@ export function createBoundedMemoryStore(options = {}) {
       res.state = "released";
       approxBytes -= res.bytes;
       reservations.delete(attemptId);
+      if (ledgerFile) persistLedger();
       return Promise.resolve({ ok: true, idempotent: false, state: "released" });
+    },
+
+    reconcile(attemptId, actualMicros) {
+      if (closed) return Promise.resolve({ ok: false, reason: "store_closed" });
+      const res = reservations.get(attemptId);
+      if (!res) return Promise.resolve({ ok: false, reason: "not_found" });
+      const actual = Number(actualMicros);
+      if (!Number.isFinite(actual) || actual < 0 || Math.floor(actual) !== actual) {
+        return Promise.resolve({ ok: false, reason: "invalid_amount" });
+      }
+      const reservedMicro = res.amount.micro;
+      const overpaidMicro = Math.max(0, actual - reservedMicro);
+      if (overpaidMicro > 0) ledgerDebtMicros += overpaidMicro;
+      for (const key of res.keys) {
+        const bucket = budgetBuckets.get(key);
+        if (!bucket) continue;
+        bucket.reservedMicro = Math.max(0, bucket.reservedMicro - res.amount.micro);
+        bucket.reservedReqCount = Math.max(0, bucket.reservedReqCount - res.amount.reqCount);
+        bucket.reservedTokensIn = Math.max(0, bucket.reservedTokensIn - res.amount.tokensIn);
+        bucket.reservedTokensOut = Math.max(0, bucket.reservedTokensOut - res.amount.tokensOut);
+        bucket.settledMicro += actual;
+        bucket.reqCount += 1;
+      }
+      res.state = "settled";
+      approxBytes -= res.bytes;
+      reservations.delete(attemptId);
+      if (ledgerFile) persistLedger();
+      return Promise.resolve({
+        ok: true,
+        attemptId,
+        reservedMicro,
+        actualMicros: actual,
+        overpaidMicro,
+        debtMicros: ledgerDebtMicros,
+      });
+    },
+
+    setDailyBudgetOverride(value) {
+      if (closed) return Promise.resolve({ ok: false, reason: "store_closed" });
+      if (value === null) {
+        dailyBudgetOverride = null;
+      } else {
+        const parsed = Number(value);
+        if (!Number.isSafeInteger(parsed) || parsed < 0) {
+          return Promise.resolve({ ok: false, reason: "invalid_budget" });
+        }
+        dailyBudgetOverride = parsed;
+      }
+      if (ledgerFile && !persistLedger()) {
+        return Promise.resolve({ ok: false, reason: "ledger_corrupted", error: ledgerError });
+      }
+      return Promise.resolve({ ok: true, dailyBudgetMicros: dailyBudgetOverride });
+    },
+
+    getLedgerState() {
+      if (ledgerFile) syncLedgerDay();
+      const settledMicros = {};
+      for (const [key, bucket] of budgetBuckets.entries()) {
+        if (bucket.settledMicro > 0) settledMicros[key] = bucket.settledMicro;
+      }
+      const inflight = [];
+      const unknown = [];
+      for (const [attemptId, res] of reservations.entries()) {
+        const item = {
+          attemptId,
+          keys: [...res.keys],
+          micro: res.amount.micro,
+          state: res.state,
+          ...(res.meta ? { meta: { ...res.meta } } : {}),
+        };
+        if (res.state === "unknown") unknown.push(item);
+        else inflight.push(item);
+      }
+      return {
+        enabled: Boolean(ledgerFile),
+        corrupted: ledgerCorrupted,
+        error: ledgerError,
+        day: ledgerDay,
+        debtMicros: ledgerDebtMicros,
+        dailyBudgetOverride,
+        settledMicros,
+        inflight,
+        unknown,
+      };
+    },
+
+    isLedgerCorrupted() {
+      return ledgerCorrupted;
+    },
+
+    syncDay(dayKey) {
+      return syncLedgerDay(dayKey);
     },
 
     getBucket(key) {

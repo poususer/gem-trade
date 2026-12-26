@@ -133,16 +133,18 @@ function defaultModelChoice() {
 
 const modelGroups = computed(() => externalProviders.value.map((provider) => {
   const info = props.room.providers[provider];
+  const paidBlocked = !props.standalone && provider === "bailian" && props.room.caps?.canUsePaidAi === false;
   const models = new Set(info?.models ?? []);
   for (const seat of props.room.seats) {
     if (seat.kind === "ai" && seat.provider === provider) models.add(seat.model);
   }
+  const suffix = paidBlocked ? " · 暂不可用" : info?.available ? "" : " · 未连接";
   return {
-    label: `${providerLabels.value[provider]}${info?.available ? "" : " · 未连接"}`,
+    label: `${providerLabels.value[provider]}${suffix}`,
     options: [...models].map((model) => ({
       value: `${provider}::${model}`,
       label: model,
-      disabled: !info?.available || !info.models.includes(model),
+      disabled: !info?.available || !info.models.includes(model) || paidBlocked,
     })),
   };
 }));

@@ -621,8 +621,32 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
   const effectiveTimeoutMs = isPublicGuard
     ? Math.min(modelTimeoutMs, guard.publicTimeoutMs ?? 45_000)
     : modelTimeoutMs;
+  const inputChars = JSON.stringify(messages).length;
+  let stripStreamOptions = false;
+
+  const parseRetryAfterMs = (headerValue) => {
+    if (!headerValue) return undefined;
+    const raw = String(headerValue).trim();
+    if (/^\d+(?:\.\d+)?$/.test(raw)) return Math.ceil(Number(raw) * 1000);
+    const dateMs = Date.parse(raw);
+    if (Number.isFinite(dateMs)) return Math.max(0, dateMs - Date.now());
+    return undefined;
+  };
 
   const request = async (mode) => {
+    const openAiParams = local ? null : { ...buildOpenAiBodyParams(mode) };
+    if (openAiParams && isPublicGuard) {
+      if (mode.thinking && openAiParams.max_tokens === undefined) {
+        const budget = Number.isFinite(openAiParams.thinking_budget)
+          ? openAiParams.thinking_budget
+          : 1536;
+        openAiParams.max_tokens = budget + 1024;
+      }
+      if (openAiParams.stream && !stripStreamOptions) {
+        openAiParams.stream_options = { include_usage: true };
+      }
+    }
+
     let lease = null;
     if (guard && typeof guard.beforeOutbound === "function") {
       const gate = await guard.beforeOutbound({
@@ -630,7 +654,14 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
         model,
         isPaid: !local,
         subject: profile.subject,
+        payer: profile.payer,
+        tenantId: profile.tenantId,
+        resourceId: profile.resourceId ?? profile.roomCode,
+        networkKey: profile.networkKey,
+        accessMode: profile.accessMode,
         kind: profile.guardKind || "turn",
+        inputChars,
+        maxOutputTokens: local ? 128 : (openAiParams?.max_tokens ?? 256),
         remainingMs: effectiveTimeoutMs,
       });
       if (!gate.ok) {
@@ -639,17 +670,8 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
       lease = gate.lease;
     }
 
-    const openAiParams = local ? null : { ...buildOpenAiBodyParams(mode) };
-    if (
-      openAiParams &&
-      isPublicGuard &&
-      mode.thinking &&
-      openAiParams.max_tokens === undefined
-    ) {
-      const budget = Number.isFinite(openAiParams.thinking_budget)
-        ? openAiParams.thinking_budget
-        : 1536;
-      openAiParams.max_tokens = budget + 1024;
+    if (guard && lease && typeof guard.markSent === "function") {
+      await guard.markSent(lease);
     }
 
     const timeout = AbortSignal.timeout(effectiveTimeoutMs);
@@ -684,8 +706,13 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
     } catch (err) {
       if (guard && lease && typeof guard.afterOutbound === "function") {
         const aborted = Boolean(signal?.aborted || err?.name === "AbortError");
+        const isTimeout = err?.name === "TimeoutError";
         await guard.afterOutbound(lease, {
           aborted,
+          timeout: isTimeout,
+          streamInterrupted: true,
+          unknown: true,
+          unknownReason: isTimeout ? "fetch_timeout" : aborted ? "fetch_aborted" : "fetch_error",
           retryableUpstreamError: !aborted,
         });
       }
@@ -698,37 +725,88 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
   let { response, lease } = await request(mode);
   for (let fallback = 0; !response.ok; fallback++) {
     const statusCode = response.status;
+    const retryAfterMs = parseRetryAfterMs(response.headers?.get?.("retry-after"));
     const error = await httpError(response);
+    const rejectStreamOptions =
+      isPublicGuard &&
+      !local &&
+      !stripStreamOptions &&
+      (statusCode === 400 || statusCode === 422) &&
+      /stream_options|include_usage/i.test(error.message);
     if (guard && lease && typeof guard.afterOutbound === "function") {
       const authError = statusCode === 401 || statusCode === 403;
+      const is4xx = statusCode >= 400 && statusCode < 500;
       const retryableUpstreamError = statusCode >= 500 || statusCode === 429;
       await guard.afterOutbound(lease, {
         authError,
         retryableUpstreamError,
+        retryAfterMs,
+        statusCode,
         invalidInput: !authError && !retryableUpstreamError,
+        http4xxNoOutput: is4xx,
+        emittedOutput: false,
       });
       lease = null;
+    }
+    if (rejectStreamOptions && fallback < 5) {
+      stripStreamOptions = true;
+      ({ response, lease } = await request(mode));
+      continue;
     }
     if (fallback >= 5 || !advanceThinkingFallback(mode, statusCode, error.message, { local }))
       throw error;
     ({ response, lease } = await request(mode));
   }
   let streamResult;
+  let providerUsage = null;
+  let emittedOutput = false;
+  let outputChars = 0;
+  const wrappedOnDelta = (delta) => {
+    const len = (delta?.content?.length || 0) + (delta?.thinking?.length || 0);
+    if (len > 0) {
+      emittedOutput = true;
+      outputChars += len;
+    }
+    onDelta?.(delta);
+  };
   try {
     streamResult = await readModelOutput(response, {
-      local, onDelta, redact: redactModelError, key: config.key,
-      idleMs: modelStreamIdleMs, firstByteMs: modelStreamFirstByteMs,
+      local,
+      onDelta: wrappedOnDelta,
+      onUsage: (u) => { providerUsage = u; },
+      redact: redactModelError,
+      key: config.key,
+      idleMs: modelStreamIdleMs,
+      firstByteMs: modelStreamFirstByteMs,
     });
+    outputChars = Math.max(
+      outputChars,
+      (streamResult.content?.length || 0) + (streamResult.thinking?.length || 0),
+    );
     if (guard && lease && typeof guard.afterOutbound === "function") {
-      await guard.afterOutbound(lease, { ok: true });
+      await guard.afterOutbound(lease, {
+        ok: true,
+        usage: providerUsage,
+        inputChars,
+        outputChars,
+        emittedOutput: outputChars > 0,
+      });
       lease = null;
     }
   } catch (err) {
     if (guard && lease && typeof guard.afterOutbound === "function") {
       const aborted = Boolean(signal?.aborted || err?.name === "AbortError");
+      const isTimeout = err?.name === "TimeoutError";
       await guard.afterOutbound(lease, {
         aborted,
+        timeout: isTimeout,
+        streamInterrupted: true,
+        unknown: true,
+        unknownReason: isTimeout ? "stream_timeout" : aborted ? "stream_aborted" : "stream_error",
         retryableUpstreamError: !aborted,
+        emittedOutput,
+        inputChars,
+        outputChars,
       });
       lease = null;
     }

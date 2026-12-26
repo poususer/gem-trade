@@ -130,7 +130,7 @@ function splitThinkTags(emit) {
 }
 
 export async function readModelOutput(response, {
-  local, onDelta, redact, key, idleMs = 15000, firstByteMs = 45000,
+  local, onDelta, onUsage = undefined, redact, key, idleMs = 15000, firstByteMs = 45000,
 }) {
   let thinking = "", content = "";
   let finishReason = "";
@@ -163,6 +163,11 @@ export async function readModelOutput(response, {
     const reasoning = local ? message?.thinking : message?.reasoning_content;
     if (typeof reasoning === "string") emit(true, reasoning);
     if (typeof message?.content === "string") consumeContent(message.content);
+    if (onUsage) {
+      if (!local && frame?.usage && typeof frame.usage === "object") onUsage(frame.usage);
+      else if (local && (typeof frame?.prompt_eval_count === "number" || typeof frame?.eval_count === "number"))
+        onUsage({ prompt_eval_count: frame.prompt_eval_count ?? 0, eval_count: frame.eval_count ?? 0 });
+    }
     // Ollama's done:true is the natural end of an NDJSON stream.
     if (local && frame?.done === true) break;
   }

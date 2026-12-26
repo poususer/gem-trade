@@ -905,6 +905,7 @@ function broadcast(r, onlySeat) {
   syncHostViewSeat(r);
   const providers = getProvidersView();
   const providersJson = JSON.stringify(providers);
+  const caps = security.getCaps();
   const rescueModels = r.aiFault ? getRescueModels() : [];
   const seats = r.seats.map((seat, seatIndex) => seatView(r, seat, seatIndex));
   const localSeats = localHumanSeats(r);
@@ -949,6 +950,7 @@ function broadcast(r, onlySeat) {
         aiFault: r.aiFault,
         waitingSeat: waitingSeat(r),
         rescueModels,
+        caps,
         ...(sendProviders ? { providers, strategies: STRATEGIES } : {}),
         seats,
         game: gameView,
@@ -992,6 +994,7 @@ function broadcast(r, onlySeat) {
       aiFault: r.aiFault,
       waitingSeat: waitingSeat(r),
       rescueModels,
+      caps,
       providers,
       strategies: STRATEGIES,
       seats,
@@ -1085,6 +1088,19 @@ function playRuleTurn(r, model = ruleBot.model) {
   r.timer = setTimeout(() => tick(r), aiTurnDelayMs);
 }
 
+function broadcastEvent(r, payload) {
+  r.seats.forEach(({ ws }) => {
+    if (ws && ws.readyState === 1) send(ws, payload);
+  });
+}
+
+function normalizeDegradedReason(reason) {
+  if (reason === "budget" || reason === "breaker" || reason === "killswitch" || reason === "busy") {
+    return reason;
+  }
+  return "busy";
+}
+
 function runInference(r, attempts = 0) {
   const { seq, turn: seatIndex, gameId } = r.game;
   const seat = r.seats[seatIndex];
@@ -1107,7 +1123,15 @@ function runInference(r, attempts = 0) {
   r.inference = inference;
   broadcast(r);
   const invokeTurnDecide = () => decide(
-    r.game, seatIndex, { ...profile, myPlan: r.plans?.[seatIndex]?.plan ?? "" },
+    r.game, seatIndex, {
+      ...profile,
+      myPlan: r.plans?.[seatIndex]?.plan ?? "",
+      subject: `${r.code}:seat:${seatIndex}`,
+      resourceId: r.code,
+      roomCode: r.code,
+      networkKey: r.ownerNetworkKey,
+      accessMode: security.config.accessMode,
+    },
     inference.controller.signal,
     ({ thinking, summary }) => {
       if (!active()) return;
@@ -1153,6 +1177,12 @@ function runInference(r, attempts = 0) {
         invalidateWinrate(r);
         r.aiFault = null;
         const action = availableActions.find((a) => a.id === chosenId);
+        broadcastEvent(r, {
+          event: "ai_degraded",
+          seat: seatIndex,
+          reason: "busy",
+          fallback: "rule-bot",
+        });
         finishThought(r, thought, action, "算力队列繁忙，已由规则 AI 代打本回合。");
         return;
       }
@@ -1201,6 +1231,16 @@ function runInference(r, attempts = 0) {
         invalidateWinrate(r);
         r.aiFault = null;
         const action = availableActions.find((a) => a.id === chosenId);
+        const degradedPayload = {
+          event: "ai_degraded",
+          seat: seatIndex,
+          reason: normalizeDegradedReason(degraded.reason),
+          fallback: fallbackModel === ruleBot.model ? "rule-bot" : "alphazero-lite",
+          ...(typeof degraded.retryAfterMs === "number" && Number.isFinite(degraded.retryAfterMs)
+            ? { retryAfterMs: Math.max(0, Math.ceil(degraded.retryAfterMs)) }
+            : {}),
+        };
+        broadcastEvent(r, degradedPayload);
         finishThought(
           r,
           thought,
@@ -1251,7 +1291,16 @@ function adviseTurn(r, seat, m) {
   abortRunningWinrateForAi(r);
   r.advisor = advisor;
   const invokeAdviceDecide = () => decide(
-    game, seat, { ...profile, batchReturns: false, myPlan: r.plans?.[seat]?.plan ?? "" },
+    game, seat, {
+      ...profile,
+      batchReturns: false,
+      myPlan: r.plans?.[seat]?.plan ?? "",
+      subject: `${r.code}:seat:${seat}`,
+      resourceId: r.code,
+      roomCode: r.code,
+      networkKey: r.ownerNetworkKey,
+      accessMode: security.config.accessMode,
+    },
     advisor.controller.signal,
     ({ thinking, summary }) => {
       if (r.advisor !== advisor) return;
@@ -1730,7 +1779,7 @@ function bind(ws, r, i) {
   } else if (r.hostGraceExpired && !r.seats[r.host]?.ws) {
     handOffHost(r);
   }
-  send(ws, { event: "joined", code: r.code, token: s.token });
+  send(ws, { event: "joined", code: r.code, token: s.token, caps: security.getCaps() });
   broadcast(r);
   tick(r);
 }
@@ -2237,6 +2286,10 @@ if (isMainModule) {
       getStats: getRoomStats,
       getSafeMode: () => security.getSafeMode(),
       setSafeMode: (on) => { security.setSafeMode(on); },
+      getLedgerSummary: () => security.getLedgerSummary(),
+      setDailyBudget: (micros) => security.setDailyBudget(micros),
+      reconcile: (attemptId, actualMicros) => security.reconcile(attemptId, actualMicros),
+      resetBreaker: (providerKey) => security.resetBreaker(providerKey),
     },
   });
   server.listen(port, "0.0.0.0", () =>
