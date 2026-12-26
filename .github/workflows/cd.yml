@@ -166,6 +166,8 @@ jobs:
         with:
           context: .
           push: true
+          provenance: false
+          sbom: false
           tags: ${{ steps.image.outputs.tags }}
           build-args: |
             APP_VERSION=${{ needs.verify-and-build.outputs.version_tag }}
