@@ -6,7 +6,7 @@ import { networkInterfaces } from "node:os";
 import { resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
-import { WebSocketServer } from "ws";
+import WebSocket, { WebSocketServer } from "ws";
 import { actions, aiActions, createGame, endGameEarly, play, playAiAction, view } from "./game.js";
 import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
 import {
@@ -342,12 +342,29 @@ const server = http.createServer(async (req, res) => {
         res.end();
         return;
       }
+      let onlineClients = 0;
+      let activeRooms = 0;
+      let activeGames = 0;
+      for (const room of rooms.values()) {
+        const roomOnline = room.seats.reduce(
+          (count, seat) => count + (seat.ws && seat.ws.readyState === WebSocket.OPEN ? 1 : 0),
+          0,
+        );
+        if (roomOnline > 0) {
+          onlineClients += roomOnline;
+          activeRooms += 1;
+          if (room.game && !room.game.done) activeGames += 1;
+        }
+      }
       const payload = Buffer.from(
         JSON.stringify({
           ok: true,
           version: String(process.env.APP_VERSION || "dev"),
           uptimeSec: Math.floor(process.uptime()),
           rooms: rooms.size,
+          onlineClients,
+          activeRooms,
+          activeGames,
         }),
       );
       res.writeHead(200, {
@@ -1386,7 +1403,7 @@ sockets.on("connection", (ws, req) => {
             hostNotice: "",
             hostGraceExpired: false,
             firstPlayerMode,
-            allowWinRateAnalysis: m.allowWinRateAnalysis === true,
+            allowWinRateAnalysis: m.allowWinRateAnalysis !== false,
             aiFault: null,
             inference: null,
             advisor: null,

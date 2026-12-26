@@ -806,7 +806,7 @@
 .dl-notices,
 .pt-notices {
   position: fixed;
-  top: 6px;
+  top: 56px;
   left: 50%;
   z-index: var(--z-notices-bar, 50);
   width: max-content;
@@ -1875,6 +1875,14 @@
 
 @media (max-width: 760px) {
   .dl-table { display: block; min-height: 100dvh; height: auto; padding-bottom: 4px; }
+  .dl-notices,
+  .pt-notices {
+    position: static;
+    width: 100%;
+    max-width: none;
+    transform: none;
+    margin-bottom: 6px;
+  }
   .dl-table .dl-head,
   .dl-table .dl-layout { width: 100%; }
   .dl-table .dl-head { height: auto; min-height: 44px; flex-wrap: wrap; gap: 5px; padding: 4px 6px; }

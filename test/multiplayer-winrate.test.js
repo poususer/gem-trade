@@ -153,13 +153,13 @@ test("联机 2/3/4 人扩缩容契约：默认4人兼容、非法拒绝、尾部
   assert.equal(badCreate.joined.event, "error");
   assert.equal(badCreate.joined.message, "仅支持 2 至 4 人对局");
 
-  // Default create is 4 seats, allowWinRateAnalysis=false, firstPlayerMode="random", compact carries fields
+  // Default create is 4 seats, allowWinRateAnalysis=true, firstPlayerMode="random", compact carries fields
   const host = await connect(t, { type: "create", name: "房主", compact: true });
   const initial = await host.state(() => true);
   assert.equal(initial.playerCount, 4);
   assert.equal(initial.seats.length, 4);
   assert.equal(initial.firstPlayerMode, "random");
-  assert.equal(initial.allowWinRateAnalysis, false);
+  assert.equal(initial.allowWinRateAnalysis, true);
 
   // Guest joins seat 1
   const guest1 = await connect(t, { type: "join", code: host.code, name: "客人甲" });
@@ -234,16 +234,16 @@ test("联机 2/3/4 人扩缩容契约：默认4人兼容、非法拒绝、尾部
   assert.equal((await host.command({ type: "set_player_count", playerCount: 4 }, isErr)).message, "房间已开局");
   assert.equal((await host.command({ type: "set_winrate_analysis", enabled: true }, isErr)).message, "房间已开局");
 
-  // End & restart_game returns to lobby preserving playerCount=3
+  // End & restart_game returns to lobby preserving playerCount=3 and allowWinRateAnalysis=true
   await host.command({ type: "end_game" }, (f) => f.game?.done === true);
   const backLobby = await host.command({ type: "restart_game" }, (f) => f.event === "state" && f.game === null);
   assert.equal(backLobby.playerCount, 3);
   assert.equal(backLobby.seats.length, 3);
-  assert.equal(backLobby.allowWinRateAnalysis, false);
+  assert.equal(backLobby.allowWinRateAnalysis, true);
 });
 
 test("联机胜率分析权限门禁、单播隐私隔离、指定动作浅评、单席单飞取消与让位 AI", async (t) => {
-  const host = await connect(t, { type: "create", name: "房主", playerCount: 3, firstPlayerMode: "seat" });
+  const host = await connect(t, { type: "create", name: "房主", playerCount: 3, firstPlayerMode: "seat", allowWinRateAnalysis: false });
   const guest = await connect(t, { type: "join", code: host.code, name: "访客" });
   await host.command({ type: "assign_seat_ai", seatIndex: 2, provider: "ollama", model: "slow-gate" },
     (f) => f.seats?.[2]?.kind === "ai");

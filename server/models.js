@@ -57,6 +57,13 @@ const labels = {
   bailian: "百炼 API",
 };
 
+const INVALID_API_KEY_MSG =
+  "API Key 含非 ASCII 字符或中文占位符，请检查 .env 中的 BAILIAN_API_KEY";
+
+export function isValidApiKey(value) {
+  return typeof value === "string" && value.length > 0 && /^[\x21-\x7e]+$/.test(value);
+}
+
 function splitModels(value) {
   const source = Array.isArray(value)
     ? value
@@ -110,7 +117,7 @@ function createConfigs() {
         "openai",
       ),
       models: bailianModels,
-      key: env.BAILIAN_API_KEY || env.DASHSCOPE_API_KEY || "",
+      key: String(env.BAILIAN_API_KEY || env.DASHSCOPE_API_KEY || "").trim(),
     },
   };
 }
@@ -149,8 +156,8 @@ function isAvailable(id) {
   const config = configs[id];
   if (config.kind === "ollama")
     return status[id].state === "ok" && seatModels(config).length > 0;
-  // 百炼的 /models 与推理接口独立，保留已配置的模型候选。
-  return Boolean(config.key) && config.models.length > 0;
+  // 百炼的 /models 与推理接口独立，保留已配置的模型候选；非法/占位符密钥直接判不可用。
+  return isValidApiKey(config.key) && config.models.length > 0;
 }
 
 function seatModels(config) {
@@ -251,7 +258,11 @@ export function updateModelConfig(patch = {}) {
     if ("apiKey" in next) {
       const key = String(next.apiKey || "");
       if (key.length > 2048) throw Error("API Key 不能超过 2048 字符");
-      if (key.trim()) config.key = key.trim();
+      const trimmed = key.trim();
+      if (trimmed) {
+        if (!isValidApiKey(trimmed)) throw Error(INVALID_API_KEY_MSG);
+        config.key = trimmed;
+      }
     }
     if (next.clearKey === true) config.key = "";
     configs[id] = config;
@@ -361,6 +372,10 @@ async function refreshProvider(id) {
   }
   if (!config.key) {
     setStatus(id, "unconfigured", "未配置 API Key", started);
+    return;
+  }
+  if (!isValidApiKey(config.key)) {
+    setStatus(id, "error", INVALID_API_KEY_MSG, started);
     return;
   }
   try {
@@ -539,6 +554,9 @@ export async function decide(game, seat, profile, signal, onDelta, onPlan) {
     { role: "user", content: "当前局面如下，请用简体中文分析后选择最佳合法动作：" + JSON.stringify(state) },
   ];
   const local = config.kind === "ollama";
+  if (!local && config.key && !isValidApiKey(config.key)) {
+    throw Error(INVALID_API_KEY_MSG);
+  }
   const request = (mode) => {
     const timeout = AbortSignal.timeout(modelTimeoutMs);
     return fetch(

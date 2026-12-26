@@ -306,10 +306,23 @@ test("端到端重启恢复：真实服务端重启后，旧 token 自动 resume
       savedGameId = afterAct.game.gameId;
       savedSeq = afterAct.game.seq;
 
+      // 在线对局中 /healthz 应准确反映活跃连接与进行中对局数
+      const liveHealth = await (await fetch(`http://127.0.0.1:${port}/healthz`)).json();
+      assert.equal(liveHealth.rooms, 1);
+      assert.equal(liveHealth.onlineClients, 1);
+      assert.equal(liveHealth.activeRooms, 1);
+      assert.equal(liveHealth.activeGames, 1);
+
       // 等待防抖快照落盘
       await new Promise((r) => setTimeout(r, 250));
       assert.equal(existsSync(snapPath), true, "快照文件应已落盘");
       ws1.close();
+      await new Promise((r) => setTimeout(r, 100));
+      const idleHealth = await (await fetch(`http://127.0.0.1:${port}/healthz`)).json();
+      assert.equal(idleHealth.rooms, 1);
+      assert.equal(idleHealth.onlineClients, 0);
+      assert.equal(idleHealth.activeRooms, 0);
+      assert.equal(idleHealth.activeGames, 0);
     } finally {
       child.kill();
       await new Promise((r) => child.once("exit", r));

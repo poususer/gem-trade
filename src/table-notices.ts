@@ -114,8 +114,11 @@ export function noticesForRoom(previous: Room | null, next: Room, resumed: boole
   }
   if (next.aiFault && next.aiFault.failedAt !== previous?.aiFault?.failedAt) {
     const { seatIndex, model, message } = next.aiFault;
-    messages.push(notices.aiFault(formatSeatName(next.seats[seatIndex]),
-      message ? `${model} · ${message}` : undefined));
+    const seatName = formatSeatName(next.seats[seatIndex]);
+    const detail = message
+      ? (model && model !== seatName ? `${model} · ${message}` : message)
+      : undefined;
+    messages.push(notices.aiFault(seatName, detail));
   }
   if (next.waitingSeat != null && next.waitingSeat !== previous?.waitingSeat) {
     messages.push(notices.waitingReconnect(formatSeatName(next.seats[next.waitingSeat])));
