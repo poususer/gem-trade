@@ -249,9 +249,13 @@ test("ActionLogList 渲染标准发展卡面（竖版/横版同尺寸同结构�
   assert.doesNotMatch(horizontalHtml, /pt-face/);
   assert.match(horizontalHtml, /card-back-art--horizontal/);
   assert.match(horizontalHtml, /log-before-bar/);
+  assert.match(horizontalHtml, /log-state-gem/);
+  assert.match(horizontalHtml, /log-state-bonus/);
+  assert.match(horizontalHtml, /log-before-empty">无/);
+  assert.equal((horizontalHtml.match(/class="log-before-bar"/g) || []).length, 2, "横版同样仅携带快照的条目渲染行动前状态栏");
 });
 
-test("行动记录精确保存行动前的宝石与折扣快照，不受本次行动消耗或新增影响", async () => {
+test("行动记录精确保存行动前的宝石与折扣快照，不受本次拿石或买牌消耗/新增影响", async () => {
   const { actions, createGame, play, view } = await import("../server/game.js");
   const g = createGame({ playerCount: 2, startingSeat: 0 });
   g.players[0].chips = [2, 1, 0, 0, 0, 1];
@@ -259,11 +263,31 @@ test("行动记录精确保存行动前的宝石与折扣快照，不受本次�
   const takeAct = actions(g, 0).find((a) => a.type === "take");
   assert.ok(takeAct);
   play(g, takeAct.id);
-  const v = view(g, 0);
-  const entry = v.log[v.log.length - 1];
-  assert.deepEqual(entry.beforeGems, [2, 1, 0, 0, 0, 1]);
-  assert.deepEqual(entry.beforeBonus, [1, 0, 2, 0, 0]);
-  assert.notDeepEqual(g.players[0].chips, entry.beforeGems);
+  const takeEntry = view(g, 0).log.at(-1);
+  assert.deepEqual(takeEntry.beforeGems, [2, 1, 0, 0, 0, 1]);
+  assert.deepEqual(takeEntry.beforeBonus, [1, 0, 2, 0, 0]);
+  assert.notDeepEqual(g.players[0].chips, takeEntry.beforeGems);
+
+  // 切换到买牌路径：同时消耗筹码并新增永久折扣，验证 beforeGems 与 beforeBonus 均严格记录买牌前快照
+  const targetCard = g.market[0][0];
+  assert.ok(targetCard && targetCard.bonus >= 0);
+  const beforeBuyChips = [4, 4, 4, 4, 4, 2];
+  const beforeBuyBonus = [0, 1, 0, 0, 0, 0];
+  g.turn = 0;
+  g.players[0].chips = [...beforeBuyChips];
+  g.players[0].bonus = [...beforeBuyBonus];
+  const buyAct = actions(g, 0).find((a) => a.type === "buy" && a.target === targetCard.id);
+  assert.ok(buyAct, "应存在可购买的 1 级发展牌");
+  play(g, buyAct.id);
+  const buyEntry = view(g, 0).log.at(-1);
+  assert.deepEqual(buyEntry.beforeGems, beforeBuyChips);
+  assert.deepEqual(buyEntry.beforeBonus, beforeBuyBonus.slice(0, 5));
+  assert.notDeepEqual(g.players[0].chips, buyEntry.beforeGems, "买牌后筹码应已扣减，不能污染 beforeGems");
+  assert.equal(
+    g.players[0].bonus[targetCard.bonus],
+    buyEntry.beforeBonus[targetCard.bonus] + 1,
+    "买牌后对应色永久折扣 +1，不能污染 beforeBonus",
+  );
 });
 
 test("全仓统一 z-index 层级阶梯与隔离上下文，横竖版行动记录移至玩法指南旁、横版胜率条进顶栏", async () => {
