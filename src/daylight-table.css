@@ -806,7 +806,7 @@
 .dl-notices,
 .pt-notices {
   position: fixed;
-  top: 6px;
+  top: 56px;
   left: 50%;
   z-index: var(--z-notices-bar, 50);
   width: max-content;

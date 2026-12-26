@@ -1386,7 +1386,7 @@ sockets.on("connection", (ws, req) => {
             hostNotice: "",
             hostGraceExpired: false,
             firstPlayerMode,
-            allowWinRateAnalysis: m.allowWinRateAnalysis === true,
+            allowWinRateAnalysis: m.allowWinRateAnalysis !== false,
             aiFault: null,
             inference: null,
             advisor: null,

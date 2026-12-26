@@ -183,15 +183,28 @@ test("下拉外层不再套第二层边框，hover 只保留自身一层描边",
   }
 });
 
-test("横竖版救援浮层固定在顶部，三个操作复用确认拿取的主按钮", async () => {
+test("横竖版救援浮层固定在顶栏下方避免与牌桌菜单重叠，三个操作复用确认拿取的主按钮", async () => {
   const css = await source("daylight-table.css");
-  assert.match(css, /\.dl-notices,\s*\.pt-notices\s*\{[^}]*position: fixed;[^}]*top: 6px;/);
+  assert.match(css, /\.dl-notices,\s*\.pt-notices\s*\{[^}]*position: fixed;[^}]*top: 56px;/);
   for (const component of ["DaylightTable.vue", "PortraitTable.vue"]) {
     const view = await source(component);
     for (const mode of ["retry", "ruleTurn", "ruleGame"]) {
       assert.match(view, new RegExp(`<button[^>]*class="dl-primary"[^>]*@click="rescue\\('${mode}'\\)"`));
     }
   }
+});
+
+test("API Key 校验拦截非 ASCII/中文占位符，避免底层 ByteString 晦涩报错", async () => {
+  const { isValidApiKey, applyModelConfig } = await import("../server/models.js");
+  assert.equal(isValidApiKey("sk-amr-abc123_XYZ-09"), true);
+  assert.equal(isValidApiKey("替换成你的密钥"), false);
+  assert.equal(isValidApiKey("sk-含中文"), false);
+  assert.equal(isValidApiKey("sk-has space"), false);
+  assert.equal(isValidApiKey(""), false);
+  assert.throws(
+    () => applyModelConfig({ bailian: { apiKey: "替换成你的密钥" } }, { persist: false }),
+    /API Key 含非 ASCII 字符或中文占位符/,
+  );
 });
 
 test("横竖贵族徽章共用左肖像右窄列布局，声望与竖排迷你宝石不压肖像", async () => {
