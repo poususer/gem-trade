@@ -8,5 +8,6 @@ dist-standalone/
 *.pem
 .tmp-*
 *.log
+/data/
 scripts/__pycache__/
 scripts/sfx-render-v2/

@@ -85,9 +85,12 @@ function normalizeUrl(value, kind) {
 }
 
 function createConfigs() {
-  const bailianModels = splitModels(
-    env.BAILIAN_MODELS ?? env.DASHSCOPE_MODELS ?? bailianDefaults,
+  const configuredBailianModels = splitModels(
+    env.BAILIAN_MODELS || env.DASHSCOPE_MODELS || "",
   );
+  const bailianModels = configuredBailianModels.length > 0
+    ? configuredBailianModels
+    : [...bailianDefaults];
   return {
     ollama: {
       kind: "ollama",

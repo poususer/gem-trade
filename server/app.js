@@ -1573,6 +1573,9 @@ if (isMainModule) {
       const restoredRooms = loadRoomsSnapshot(snapshotFile, { awayGraceMs });
       for (const restored of restoredRooms) {
         rooms.set(restored.code, restored);
+        if (!restored.hostGraceExpired && !restored.seats[restored.host]?.ws) {
+          scheduleHostTransfer(restored);
+        }
       }
       if (restoredRooms.length > 0) {
         console.log(`SPLENDOR restored ${restoredRooms.length} room(s) from snapshot`);
@@ -1585,14 +1588,18 @@ if (isMainModule) {
   const gracefulShutdown = (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    flushRoomsSnapshot();
     for (const r of rooms.values()) {
       clearTimeout(r.timer);
       clearHostTransfer(r);
       invalidateWinrate(r);
+      cancelThought(r, "inference");
+      cancelThought(r, "advisor");
       r.inference?.controller.abort();
       r.advisor?.controller.abort();
+      r.inference = null;
+      r.advisor = null;
     }
+    flushRoomsSnapshot();
     for (const ws of sockets.clients) {
       try {
         ws.close(1012, "server restarting");

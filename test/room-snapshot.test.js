@@ -165,6 +165,110 @@ test("serializeRoom / deserializeRoom 保留完整对局并重置断线宽限、
   });
 });
 
+test("快照保存与恢复会将残留 streaming 思考归一为 cancelled，防止界面锁死思考态", async () => {
+  await withTempDir(async (dir) => {
+    const snapPath = join(dir, "streaming.json");
+    const game = createGame(["玩家 1", "内置策略 · 入门"]);
+    const now = 1_700_000_000_000;
+    const room = {
+      code: "STRM123456",
+      host: 0,
+      hostGraceExpired: false,
+      firstPlayerMode: "seat",
+      allowWinRateAnalysis: false,
+      emptySince: now,
+      seats: [
+        { kind: "human", name: "玩家 1", token: "tok-1", blockOpponents: false, profile: { provider: "rule", model: "rule" } },
+        { kind: "ai", name: "内置策略 · 入门", blockOpponents: false, profile: { provider: "rule", model: "rule" } },
+      ],
+      aiThoughts: [
+        [{ id: "t-adv", kind: "advisor", status: "streaming", text: "正在推演…" }],
+        [{ id: "t-ai", kind: "ai", status: "done", text: "已完成" }],
+      ],
+      plans: [{ plan: "", private: false }, { plan: "", private: false }],
+      game,
+    };
+
+    saveRoomsSnapshot(snapPath, new Map([[room.code, room]]), now);
+    const [restored] = loadRoomsSnapshot(snapPath, { now: now + 1000 });
+    assert.equal(restored.aiThoughts[0][0].status, "cancelled");
+    assert.equal(restored.aiThoughts[1][0].status, "done");
+
+    // 即使外部损坏/旧版快照带 streaming，反序列化也必须兜底归一
+    const direct = deserializeRoom({
+      ...serializeRoom(room, now),
+      aiThoughts: [[{ id: "t-raw", status: "streaming", text: "raw" }], []],
+    }, { now: now + 1000 });
+    assert.equal(direct.aiThoughts[0][0].status, "cancelled");
+  });
+});
+
+test("重启后原房主未回归时，非房主客人 resume 并在宽限到期后自动接任房主；空 BAILIAN_MODELS 回退默认列表", async () => {
+  await withTempDir(async (dir) => {
+    const snapPath = join(dir, "host-handoff.json");
+    const port = 28000 + Math.floor(Math.random() * 10000);
+
+    let child = await startServerProcess(port, {
+      ROOM_SNAPSHOT_FILE: snapPath,
+      HOST_RECONNECT_GRACE_MS: "200",
+      BAILIAN_MODELS: "",
+      BAILIAN_API_KEY: "sk-test-placeholder-not-real",
+    });
+    let code = "";
+    let guestToken = "";
+
+    try {
+      // 顺带验证空串 BAILIAN_MODELS 回退到默认百炼模型清单
+      const cfgResp = await fetch(`http://127.0.0.1:${port}/api/model-config`);
+      assert.equal(cfgResp.status, 200);
+      const cfg = await cfgResp.json();
+      assert.ok(Array.isArray(cfg.providers?.bailian?.models) && cfg.providers.bailian.models.length > 0, "空串 BAILIAN_MODELS 应回退到默认百炼模型列表");
+
+      const hostWs = await connectWs(`ws://127.0.0.1:${port}/room`);
+      hostWs.send(JSON.stringify({ type: "create", name: "原房主", playerCount: 2, firstPlayerMode: "seat" }));
+      const hostJoined = await hostWs.waitFor((m) => m.event === "joined");
+      code = hostJoined.code;
+      await hostWs.waitFor((m) => m.code === code && m.seats);
+
+      const guestWs = await connectWs(`ws://127.0.0.1:${port}/room`);
+      guestWs.send(JSON.stringify({ type: "join", code, name: "客人二号" }));
+      const guestJoined = await guestWs.waitFor((m) => m.event === "joined");
+      guestToken = guestJoined.token;
+      await guestWs.waitFor((m) => m.seats?.[1]?.name === "客人二号");
+
+      await new Promise((r) => setTimeout(r, 250));
+      assert.equal(existsSync(snapPath), true);
+      hostWs.close();
+      guestWs.close();
+    } finally {
+      child.kill();
+      await new Promise((r) => child.once("exit", r));
+    }
+
+    // 重启后仅客人重连，原房主不归来：宽限期到期后客人应接管房主并能执行房主命令
+    const child2 = await startServerProcess(port, {
+      ROOM_SNAPSHOT_FILE: snapPath,
+      HOST_RECONNECT_GRACE_MS: "200",
+    });
+    try {
+      const guestWs2 = await connectWs(`ws://127.0.0.1:${port}/room`);
+      guestWs2.send(JSON.stringify({ type: "resume", code, token: guestToken, compact: true }));
+      await guestWs2.waitFor((m) => m.event === "joined");
+      const promoted = await guestWs2.waitFor((m) => m.host === 1, 3000);
+      assert.equal(promoted.host, 1);
+
+      // 验证新房主可执行房主专属操作（开局）
+      guestWs2.send(JSON.stringify({ type: "start_game" }));
+      const started = await guestWs2.waitFor((m) => Boolean(m.game));
+      assert.ok(started.game);
+      guestWs2.close();
+    } finally {
+      child2.kill();
+      await new Promise((r) => child2.once("exit", r));
+    }
+  });
+});
+
 test("端到端重启恢复：真实服务端重启后，旧 token 自动 resume 回到原对局并可继续出招", async () => {
   await withTempDir(async (dir) => {
     const snapPath = join(dir, "live-rooms.json");

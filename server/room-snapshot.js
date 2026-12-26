@@ -8,6 +8,22 @@ function cloneJson(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
+function sanitizeThoughts(aiThoughts) {
+  if (!Array.isArray(aiThoughts)) return undefined;
+  return aiThoughts.map((list) =>
+    Array.isArray(list)
+      ? list.map((entry) => {
+          if (!entry || typeof entry !== "object") return entry;
+          const copy = cloneJson(entry);
+          if (copy.status === "streaming") {
+            copy.status = "cancelled";
+          }
+          return copy;
+        })
+      : [],
+  );
+}
+
 function serializeSeat(seat) {
   if (!seat || seat.kind === "empty") {
     return { kind: "empty", blockOpponents: Boolean(seat?.blockOpponents) };
@@ -40,7 +56,7 @@ export function serializeRoom(room, now = Date.now()) {
     allowWinRateAnalysis: room.allowWinRateAnalysis === true,
     localOwner: Number.isInteger(room.localOwner) ? room.localOwner : undefined,
     hostViewSeat: Number.isInteger(room.hostViewSeat) ? room.hostViewSeat : undefined,
-    aiThoughts: Array.isArray(room.aiThoughts) ? cloneJson(room.aiThoughts) : undefined,
+    aiThoughts: sanitizeThoughts(room.aiThoughts),
     plans: Array.isArray(room.plans) ? cloneJson(room.plans) : undefined,
     emptySince: hasOnlineHuman ? now : (Number.isFinite(room.emptySince) ? room.emptySince : now),
     savedAt: now,
@@ -101,7 +117,7 @@ export function deserializeRoom(
     ? snap.hostViewSeat
     : restoredLocalOwner;
   const restoredAiThoughts = Array.isArray(snap.aiThoughts) && snap.aiThoughts.length === seats.length
-    ? cloneJson(snap.aiThoughts)
+    ? sanitizeThoughts(snap.aiThoughts)
     : (restoredGame ? seats.map(() => []) : undefined);
   const restoredPlans = Array.isArray(snap.plans) && snap.plans.length === seats.length
     ? cloneJson(snap.plans)
