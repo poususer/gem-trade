@@ -870,7 +870,11 @@ function boughtCardTitle(card: Card) {
   overflow: hidden;
 }
 .pt-rival__stack-card:hover { z-index: 40; transform: translateY(-3px); }
-.pt-rival__stack-card .pt-face__footer { display: none; }
+.pt-rival__stack-card .pt-face__footer { padding: 3px; }
+.pt-rival__stack-card .pt-face__cost { gap: 2px; }
+.pt-rival__stack-card .dl-cost-chip { padding: 1px 4px; gap: 2px; }
+.pt-rival__stack-card .dl-cost-chip img { width: 11px; height: 11px; }
+.pt-rival__stack-card .dl-cost-num { font-size: 10px; }
 .pt-rival__stack-card .pt-face__art { opacity: .82; }
 .pt-rival__empty { color: var(--brass-soft); font-size: 12px; }
 .pt-rival__empty-note, .pt-rival__no-honors {
