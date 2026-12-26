@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -982,28 +983,47 @@ describe("Slice 5 四维预占、用量结算与持久账本", () => {
       assert.equal(denied.reason, "budget");
       await adapter.close();
 
-      // 也验证只读父目录在启动时可被安全识别而不崩溃
-      const roDir = join(dir, "ro-parent");
-      writeFileSync(
-        badFile,
-        JSON.stringify({ v: 1, day: "2026-12-27", settledMicros: {}, debtMicros: 0, inflight: {}, unknown: {} }),
-        "utf8",
-      );
-      const roLedger = join(roDir, "security-ledger.json");
-      chmodSync(badFile, 0o444);
-      const adapterRo = createSecurityAdapter({
-        env: {
-          PUBLIC_ORIGIN: "http://127.0.0.1:18080",
-          AI_DAILY_BUDGET_MICROS: "100000",
-          AI_PRICE_TABLE: JSON.stringify(samplePriceTable),
-          SECURITY_LEDGER_FILE: roLedger,
-        },
-        ports: { auditSink: null },
-      });
-      // 确保未抛错且正常关闭
-      assert.equal(typeof adapterRo.getLedgerSummary().ledgerCorrupted, "boolean");
-      await adapterRo.close();
-      chmodSync(badFile, 0o666);
+      // 也验证只读/不可写父目录在启动时立即 fail-closed 而不崩溃
+      const roParent = join(dir, "ro-parent");
+      const roLedger = join(roParent, "security-ledger.json");
+      const usePosixReadonlyDir = process.platform !== "win32" && process.getuid?.() !== 0;
+      if (usePosixReadonlyDir) {
+        mkdirSync(roParent, { recursive: true });
+        chmodSync(roParent, 0o555);
+      } else {
+        // On Windows (where POSIX dir chmod is ignored), block parent path with a regular file.
+        writeFileSync(roParent, "blocked-parent", "utf8");
+      }
+      try {
+        const adapterRo = createSecurityAdapter({
+          env: {
+            PUBLIC_ORIGIN: "http://127.0.0.1:18080",
+            AI_DAILY_BUDGET_MICROS: "100000",
+            AI_PRICE_TABLE: JSON.stringify(samplePriceTable),
+            SECURITY_LEDGER_FILE: roLedger,
+          },
+          ports: { auditSink: null },
+        });
+        assert.equal(adapterRo.getLedgerSummary().ledgerCorrupted, true);
+        assert.equal(adapterRo.canUsePaidAi({ payer: TEST_PAYER }), false);
+        const deniedRo = await adapterRo.aiGuard.beforeOutbound({
+          provider: "bailian",
+          model: "qwen-guard-test",
+          payer: TEST_PAYER,
+          reserveMicros: 100,
+        });
+        assert.equal(deniedRo.ok, false);
+        assert.equal(deniedRo.reason, "budget");
+        await adapterRo.close();
+      } finally {
+        if (usePosixReadonlyDir) {
+          try {
+            chmodSync(roParent, 0o755);
+          } catch {
+            // ignore
+          }
+        }
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

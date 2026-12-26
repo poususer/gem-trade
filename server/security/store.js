@@ -10,6 +10,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
@@ -34,13 +35,20 @@ function isFiniteNonNegInt(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function assertDirWritable(filePath) {
+function assertLedgerWritable(filePath) {
   const dir = dirname(filePath);
-  if (!dir) return;
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true });
+  if (dir) {
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+    }
+    if (!statSync(dir).isDirectory()) {
+      throw new Error("ledger parent path is not a directory");
+    }
+    accessSync(dir, fsConstants.W_OK);
   }
-  accessSync(dir, fsConstants.W_OK);
+  if (existsSync(filePath)) {
+    accessSync(filePath, fsConstants.W_OK);
+  }
 }
 
 function atomicWriteJson0600(filePath, data, seq) {
@@ -294,7 +302,7 @@ export function createBoundedMemoryStore(options = {}) {
       return false;
     }
     try {
-      assertDirWritable(ledgerFile);
+      assertLedgerWritable(ledgerFile);
       ledgerWriteSeq += 1;
       atomicWriteJson0600(ledgerFile, snapshotLedgerPayload(), ledgerWriteSeq);
       ledgerHadFile = true;
@@ -355,10 +363,11 @@ export function createBoundedMemoryStore(options = {}) {
     try {
       if (!existsSync(ledgerFile)) {
         // Verify parent directory is writable on boot so read-only dirs fail closed immediately.
-        assertDirWritable(ledgerFile);
+        assertLedgerWritable(ledgerFile);
         return;
       }
       ledgerHadFile = true;
+      assertLedgerWritable(ledgerFile);
       let parsed;
       try {
         const raw = readFileSync(ledgerFile, "utf8");
@@ -421,7 +430,7 @@ export function createBoundedMemoryStore(options = {}) {
       }
 
       // Check writability and persist normalized replayed state immediately (fails closed if read-only).
-      assertDirWritable(ledgerFile);
+      assertLedgerWritable(ledgerFile);
       persistLedger();
     } catch (err) {
       resetReplayedBudgetState();
