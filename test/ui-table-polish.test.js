@@ -180,9 +180,26 @@ test("ActionLogList 渲染标准发展卡面（竖版/横版同尺寸同结构�
   };
   const entries = [
     { seat: 0, type: "pass", label: "跳过回合", round: 1 },
-    { seat: 1, type: "take", label: "拿取 红·蓝·绿", round: 1, cs: [0, 1, 2] },
+    {
+      seat: 1,
+      type: "take",
+      label: "拿取 红·蓝·绿",
+      round: 1,
+      cs: [0, 1, 2],
+      beforeGems: [0, 0, 0, 0, 0, 0],
+      beforeBonus: [0, 0, 0, 0, 0],
+    },
     { seat: 1, type: "blind", label: "盲留第 3 档", round: 2, tier: 2, blind: true, hidden: true, gold: true },
-    { seat: 0, type: "buy", label: "购买 Ⅱ级 2分 翡翠牌", round: 3, card: sampleCard, pay: [0, 2, 1, 2, 0, 1] },
+    {
+      seat: 0,
+      type: "buy",
+      label: "购买 Ⅱ级 2分 翡翠牌",
+      round: 3,
+      card: sampleCard,
+      pay: [0, 2, 1, 2, 0, 1],
+      beforeGems: [1, 2, 1, 2, 0, 1],
+      beforeBonus: [0, 1, 1, 0, 0],
+    },
     { seat: 0, type: "goal", label: "红晶公爵", round: 3, goal: { id: "g1", name: "红晶公爵", cost: [4, 4, 0, 0, 0] } },
   ];
 
@@ -208,6 +225,13 @@ test("ActionLogList 渲染标准发展卡面（竖版/横版同尺寸同结构�
   assert.match(portraitHtml, /牌面隐藏/);
   assert.match(portraitHtml, /红晶公爵/);
   assert.match(portraitHtml, /跳过回合/);
+  assert.match(portraitHtml, /log-before-bar/);
+  assert.match(portraitHtml, /行前宝石/);
+  assert.match(portraitHtml, /行前折扣/);
+  assert.match(portraitHtml, /log-state-gem/);
+  assert.match(portraitHtml, /log-state-bonus/);
+  assert.match(portraitHtml, /log-before-empty">无/);
+  assert.equal((portraitHtml.match(/class="log-before-bar"/g) || []).length, 2, "仅携带快照的条目渲染行动前状态栏，旧日志向下兼容");
   assert.doesNotMatch(portraitHtml, /undefined/);
 
   const horizontalHtml = await renderToString(
@@ -224,6 +248,46 @@ test("ActionLogList 渲染标准发展卡面（竖版/横版同尺寸同结构�
   assert.match(horizontalHtml, /class="dl-art"/);
   assert.doesNotMatch(horizontalHtml, /pt-face/);
   assert.match(horizontalHtml, /card-back-art--horizontal/);
+  assert.match(horizontalHtml, /log-before-bar/);
+  assert.match(horizontalHtml, /log-state-gem/);
+  assert.match(horizontalHtml, /log-state-bonus/);
+  assert.match(horizontalHtml, /log-before-empty">无/);
+  assert.equal((horizontalHtml.match(/class="log-before-bar"/g) || []).length, 2, "横版同样仅携带快照的条目渲染行动前状态栏");
+});
+
+test("行动记录精确保存行动前的宝石与折扣快照，不受本次拿石或买牌消耗/新增影响", async () => {
+  const { actions, createGame, play, view } = await import("../server/game.js");
+  const g = createGame({ playerCount: 2, startingSeat: 0 });
+  g.players[0].chips = [2, 1, 0, 0, 0, 1];
+  g.players[0].bonus = [1, 0, 2, 0, 0, 0];
+  const takeAct = actions(g, 0).find((a) => a.type === "take");
+  assert.ok(takeAct);
+  play(g, takeAct.id);
+  const takeEntry = view(g, 0).log.at(-1);
+  assert.deepEqual(takeEntry.beforeGems, [2, 1, 0, 0, 0, 1]);
+  assert.deepEqual(takeEntry.beforeBonus, [1, 0, 2, 0, 0]);
+  assert.notDeepEqual(g.players[0].chips, takeEntry.beforeGems);
+
+  // 切换到买牌路径：同时消耗筹码并新增永久折扣，验证 beforeGems 与 beforeBonus 均严格记录买牌前快照
+  const targetCard = g.market[0][0];
+  assert.ok(targetCard && targetCard.bonus >= 0);
+  const beforeBuyChips = [4, 4, 4, 4, 4, 2];
+  const beforeBuyBonus = [0, 1, 0, 0, 0, 0];
+  g.turn = 0;
+  g.players[0].chips = [...beforeBuyChips];
+  g.players[0].bonus = [...beforeBuyBonus];
+  const buyAct = actions(g, 0).find((a) => a.type === "buy" && a.target === targetCard.id);
+  assert.ok(buyAct, "应存在可购买的 1 级发展牌");
+  play(g, buyAct.id);
+  const buyEntry = view(g, 0).log.at(-1);
+  assert.deepEqual(buyEntry.beforeGems, beforeBuyChips);
+  assert.deepEqual(buyEntry.beforeBonus, beforeBuyBonus.slice(0, 5));
+  assert.notDeepEqual(g.players[0].chips, buyEntry.beforeGems, "买牌后筹码应已扣减，不能污染 beforeGems");
+  assert.equal(
+    g.players[0].bonus[targetCard.bonus],
+    buyEntry.beforeBonus[targetCard.bonus] + 1,
+    "买牌后对应色永久折扣 +1，不能污染 beforeBonus",
+  );
 });
 
 test("全仓统一 z-index 层级阶梯与隔离上下文，横竖版行动记录移至玩法指南旁、横版胜率条进顶栏", async () => {
