@@ -452,6 +452,21 @@ export function createAiGuard(options = {}) {
     };
   }
 
+  function canRefreshPaidProvider(provider) {
+    if (!isPublic) return { allowed: true };
+    const p = String(provider || "").trim().toLowerCase();
+    if (!p || p === "ollama" || p === "builtin") return { allowed: true };
+    if (safeMode) {
+      recordAudit("refresh", "deny", "killswitch", { subject: p, status: 503 });
+      return { allowed: false, reason: "killswitch" };
+    }
+    if (dailyBudgetMicros <= 0 || !pricingCatalog.hasEntries()) {
+      recordAudit("refresh", "deny", "budget", { subject: p, status: 503 });
+      return { allowed: false, reason: "budget" };
+    }
+    return { allowed: true };
+  }
+
   return {
     profile,
     mode,
@@ -461,6 +476,7 @@ export function createAiGuard(options = {}) {
     setSafeMode,
     getSafeMode,
     resetBreaker,
+    canRefreshPaidProvider,
     beforeOutbound,
     afterOutbound,
     stats,

@@ -555,4 +555,100 @@ describe("Slice 3 出站闸精简版、降级链与重算力并发闸", () => {
       await adapter.close();
     }
   });
+
+  test("公网档本地 AlphaZero 正式回合与参谋均经过 runHeavy 算力闸", async () => {
+    const port = await getFreePort();
+    const adminPort = await getFreePort();
+    const base = `http://127.0.0.1:${port}`;
+    const srv = startApp({
+      PORT: String(port),
+      PUBLIC_ORIGIN: base,
+      ADMIN_TOKEN,
+      ADMIN_PORT: String(adminPort),
+      AI_TURN_DELAY_MS: "10",
+    });
+    await srv.ready;
+    try {
+      const host = await openWs(`ws://127.0.0.1:${port}/room`, { headers: { Origin: base } });
+      host.ws.send(JSON.stringify({ type: "create", playerCount: 2, firstPlayerMode: "seat", name: "房主" }));
+      await host.waitFor((m) => m.event === "joined");
+      host.ws.send(JSON.stringify({
+        type: "assign_seat_ai",
+        seatIndex: 1,
+        provider: "builtin",
+        model: "alphazero-lite",
+      }));
+      await host.waitFor((m) => m.event === "state" && m.seats?.[1]?.kind === "ai");
+      host.ws.send(JSON.stringify({ type: "start_game" }));
+      const started = await host.waitFor((m) => m.event === "state" && m.game);
+      if (started.game.turn === 0) {
+        // 先用本地异步 AlphaZero 请求一次参谋
+        host.ws.send(JSON.stringify({
+          type: "advise_turn",
+          provider: "builtin",
+          model: "alphazero-lite",
+          seq: started.game.seq,
+        }));
+        await host.waitFor((m) => m.event === "state" && !m.advisor && (m.aiThoughts?.[0]?.length ?? 0) > 0);
+        // 房主落子，轮到 1 号席位 AlphaZero 正式回合
+        host.ws.send(JSON.stringify({
+          type: "act",
+          id: started.game.actions[0].id,
+          seq: started.game.seq,
+        }));
+      }
+      const afterAi = await host.waitFor((m) => m.event === "state" && m.game?.turn === 0 && m.game.seq > started.game.seq);
+      assert.equal(afterAi.aiFault, null);
+
+      const stats = await (
+        await fetch(`http://127.0.0.1:${adminPort}/admin/stats`, {
+          headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+        })
+      ).json();
+      assert.ok(stats.security.compute.completed >= 2, `expected compute.completed >= 2, got ${JSON.stringify(stats.security.compute)}`);
+      assert.equal(stats.security.compute.peakActive, 1);
+      host.ws.close();
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test("公网档零额度或 AI_KILLSWITCH=1 时启动与管理口刷新对付费上游绝对零 fetch", async () => {
+    let anyHit = 0;
+    const upstream = await startMockUpstream((_req, res) => {
+      anyHit += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "qwen-guard-test" }] }));
+    });
+    const port = await getFreePort();
+    const adminPort = await getFreePort();
+    const base = `http://127.0.0.1:${port}`;
+    const srv = startApp({
+      PORT: String(port),
+      PUBLIC_ORIGIN: base,
+      ADMIN_TOKEN,
+      ADMIN_PORT: String(adminPort),
+      AI_DAILY_BUDGET_MICROS: "0",
+      AI_PRICE_TABLE: "",
+      AI_KILLSWITCH: "1",
+      BAILIAN_BASE_URL: upstream.url,
+      BAILIAN_API_KEY: SECRET_KEY,
+    });
+    await srv.ready;
+    try {
+      const refreshRes = await fetch(`http://127.0.0.1:${adminPort}/api/model-config/refresh`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${ADMIN_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ provider: "bailian" }),
+      });
+      assert.equal(refreshRes.status, 200);
+      assert.equal(anyHit, 0, `expected 0 outbound fetches to paid upstream, got ${anyHit}`);
+    } finally {
+      await srv.stop();
+      await upstream.close();
+    }
+  });
 });

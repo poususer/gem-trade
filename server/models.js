@@ -394,6 +394,20 @@ async function refreshProvider(id) {
     }
     return;
   }
+  if (outboundGuard?.canRefreshPaidProvider) {
+    const refreshGate = outboundGuard.canRefreshPaidProvider(id);
+    if (!refreshGate.allowed) {
+      setStatus(
+        id,
+        "disabled",
+        refreshGate.reason === "killswitch"
+          ? "已开启安全止血，跳过付费模型目录刷新"
+          : "公网安全策略未开放付费模型额度，跳过目录刷新",
+        started,
+      );
+      return;
+    }
+  }
   if (!config.key) {
     setStatus(id, "unconfigured", "未配置 API Key", started);
     return;

@@ -1106,7 +1106,7 @@ function runInference(r, attempts = 0) {
   abortRunningWinrateForAi(r);
   r.inference = inference;
   broadcast(r);
-  decide(
+  const invokeTurnDecide = () => decide(
     r.game, seatIndex, { ...profile, myPlan: r.plans?.[seatIndex]?.plan ?? "" },
     inference.controller.signal,
     ({ thinking, summary }) => {
@@ -1121,7 +1121,14 @@ function runInference(r, attempts = 0) {
       r.plans[seatIndex] = { plan, private: thought.privateThinking };
       pushThought(r, thought);
     },
-  )
+  );
+  const isHeavyLocalTurn = profile.provider === ruleBot.provider && isAsyncLocalAi(profile.model);
+  (isHeavyLocalTurn
+    ? security.runHeavy("ai_turn", invokeTurnDecide, {
+        signal: inference.controller.signal,
+        priority: 10,
+      })
+    : invokeTurnDecide())
     .then((id) => {
       if (!active()) return;
       playAiAction(r.game, id);
@@ -1132,6 +1139,23 @@ function runInference(r, attempts = 0) {
     })
     .catch(async (error) => {
       if (!active()) return;
+      if (error?.code === "SEC_BUSY") {
+        security.auditEvent("ai", "compute_busy_fallback", "allow", "busy", {
+          subject: r.code,
+        });
+        const chosenId = decideByRules(
+          r.game,
+          { strategy: profile.strategy, blockOpponents: profile.blockOpponents, model: ruleBot.model },
+          availableActions,
+        );
+        if (!active()) return;
+        playAiAction(r.game, chosenId);
+        invalidateWinrate(r);
+        r.aiFault = null;
+        const action = availableActions.find((a) => a.id === chosenId);
+        finishThought(r, thought, action, "算力队列繁忙，已由规则 AI 代打本回合。");
+        return;
+      }
       if (error?.securityDegraded) {
         const degraded = error.securityDegraded;
         const targetModel =
@@ -1226,7 +1250,7 @@ function adviseTurn(r, seat, m) {
   };
   abortRunningWinrateForAi(r);
   r.advisor = advisor;
-  decide(
+  const invokeAdviceDecide = () => decide(
     game, seat, { ...profile, batchReturns: false, myPlan: r.plans?.[seat]?.plan ?? "" },
     advisor.controller.signal,
     ({ thinking, summary }) => {
@@ -1241,7 +1265,14 @@ function adviseTurn(r, seat, m) {
       r.plans[seat] = { plan, private: true };
       pushThought(r, thought);
     },
-  )
+  );
+  const isHeavyLocalAdvice = profile.provider === ruleBot.provider && isAsyncLocalAi(profile.model);
+  (isHeavyLocalAdvice
+    ? security.runHeavy("advise_turn", invokeAdviceDecide, {
+        signal: advisor.controller.signal,
+        priority: 5,
+      })
+    : invokeAdviceDecide())
     .then((id) => {
       if (r.advisor !== advisor) return;
       const action = availableActions.find((action) => action.id === id);
@@ -1250,11 +1281,13 @@ function adviseTurn(r, seat, m) {
     })
     .catch((error) => {
       if (r.advisor !== advisor) return;
-      const msg = error?.securityDegraded
-        ? "付费模型暂不可用，请改用本地 AI 参谋。"
-        : error.name === "TimeoutError"
-          ? timeoutMessage(error)
-          : "参谋请求失败。";
+      const msg = error?.code === "SEC_BUSY"
+        ? "算力队列繁忙，请稍后再试或改用快速规则参谋。"
+        : error?.securityDegraded
+          ? "付费模型暂不可用，请改用本地 AI 参谋。"
+          : error.name === "TimeoutError"
+            ? timeoutMessage(error)
+            : "参谋请求失败。";
       finishThought(r, thought, null, msg);
     })
     .finally(() => {
