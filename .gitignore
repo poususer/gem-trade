@@ -11,3 +11,5 @@ dist-standalone/
 /data/
 scripts/__pycache__/
 scripts/sfx-render-v2/
+playwright-report/
+test-results/
