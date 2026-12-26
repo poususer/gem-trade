@@ -229,12 +229,29 @@
   gap: 3px;
 }
 :is(.pt-table, .brass-dialog) .pt-face .dl-cost-chip {
+  position: static;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  width: auto;
   height: 21px;
   padding: 1px 6px 1px 3px;
   gap: 2px;
+  border-width: 1.5px;
 }
 :is(.pt-table, .brass-dialog) .pt-face .dl-cost-chip img { width: 15px; height: 15px; }
-:is(.pt-table, .brass-dialog) .pt-face .dl-cost-num { font-size: 13px; }
+:is(.pt-table, .brass-dialog) .pt-face .dl-cost-num {
+  position: static;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 13px;
+  line-height: 1;
+}
 .pt-face .dl-cost-free { font-size: 10px; }
 .pt-bank-col {
   display: grid;
