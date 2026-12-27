@@ -114,7 +114,7 @@ function connectWs(url) {
 test("serializeRoom / deserializeRoom 保留完整对局并重置断线宽限、过滤过期与损坏快照", async () => {
   await withTempDir(async (dir) => {
     const snapPath = join(dir, "rooms.json");
-    const game = createGame(["玩家 1", "内置策略 · 入门"]);
+    const game = createGame(undefined, 2);
     const now = 1_700_000_000_000;
     const fakeRoom = {
       code: "ABCD1234EF",
@@ -181,7 +181,7 @@ test("serializeRoom / deserializeRoom 保留完整对局并重置断线宽限、
 test("快照保存与恢复会将残留 streaming 思考归一为 cancelled，防止界面锁死思考态", async () => {
   await withTempDir(async (dir) => {
     const snapPath = join(dir, "streaming.json");
-    const game = createGame(["玩家 1", "内置策略 · 入门"]);
+    const game = createGame(undefined, 2);
     const now = 1_700_000_000_000;
     const room = {
       code: "STRM123456",

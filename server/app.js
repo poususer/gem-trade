@@ -1690,16 +1690,17 @@ function lobbyCommand(r, i, m) {
       let nextHost = 0;
       r.seats.forEach((seat, oldIdx) => {
         if (seat.kind === "empty") return;
-        const newIdx = compact.length;
-        if (oldIdx === r.host) nextHost = newIdx;
-        if (seat.kind === "human" && seat.ws) {
-          seat.ws.seat = newIdx;
-        }
+        if (oldIdx === r.host) nextHost = compact.length;
         compact.push(seat);
       });
       if (compact.length < 2 || compact.length > 4) {
         throw Error("至少需要 2 位玩家就位才能直接开局");
       }
+      compact.forEach((seat, newIdx) => {
+        if (seat.kind === "human" && seat.ws) {
+          seat.ws.seat = newIdx;
+        }
+      });
       r.seats = compact;
       r.host = nextHost;
       refreshAiNames(r.seats);
@@ -1742,6 +1743,24 @@ function countRoomsByNetwork(networkKey) {
     if (room.ownerNetworkKey === networkKey) count += 1;
   }
   return count;
+}
+
+function publicWsErrorMessage(error) {
+  if (
+    !error ||
+    error instanceof TypeError ||
+    error instanceof ReferenceError ||
+    error instanceof RangeError ||
+    error instanceof SyntaxError ||
+    error instanceof URIError
+  ) {
+    return "服务处理异常，请稍后重试";
+  }
+  const msg = typeof error.message === "string" ? error.message.trim() : "";
+  if (!msg || /\b(undefined|null|Cannot read properties|is not a function|ENOENT|EACCES)\b/i.test(msg)) {
+    return "服务处理异常，请稍后重试";
+  }
+  return msg;
 }
 
 function sendWsSecError(ws, code, message, retryAfterMs) {
@@ -2041,7 +2060,7 @@ sockets.on("connection", (ws, req) => {
         }
         handleFirstFrame(ws, m, createOpts);
       } catch (e) {
-        send(ws, { event: "error", message: e.message });
+        send(ws, { event: "error", message: publicWsErrorMessage(e) });
       } finally {
         if (!ws.room) ws.secBindPending = false;
       }
@@ -2072,7 +2091,7 @@ sockets.on("connection", (ws, req) => {
     try {
       handleBoundMessage(ws, r, m);
     } catch (e) {
-      send(ws, { event: "error", message: e.message });
+      send(ws, { event: "error", message: publicWsErrorMessage(e) });
     }
   };
 
@@ -2092,7 +2111,7 @@ sockets.on("connection", (ws, req) => {
       }
       handleBoundMessage(ws, r, m);
     } catch (e) {
-      send(ws, { event: "error", message: e.message });
+      send(ws, { event: "error", message: publicWsErrorMessage(e) });
     }
   });
   ws.on("close", () => {
@@ -2153,7 +2172,10 @@ if (isMainModule) {
   }, 15000).unref();
   if (snapshotFile) {
     try {
-      const restoredRooms = loadRoomsSnapshot(snapshotFile, { awayGraceMs });
+      const restoredRooms = loadRoomsSnapshot(snapshotFile, {
+        awayGraceMs,
+        maxRooms: security.config.limits.maxRooms,
+      });
       for (const restored of restoredRooms) {
         rooms.set(restored.code, restored);
         if (!restored.hostGraceExpired && !restored.seats[restored.host]?.ws) {

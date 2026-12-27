@@ -1,0 +1,366 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import WebSocket from "ws";
+import {
+  deserializeRoom,
+  loadRoomsSnapshot,
+  saveRoomsSnapshot,
+} from "../server/room-snapshot.js";
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      srv.close(() => resolve(addr.port));
+    });
+  });
+}
+
+function startServer(env = {}) {
+  const child = spawn(process.execPath, ["server/app.js"], {
+    env: {
+      ...process.env,
+      OLLAMA_URL: "",
+      BAILIAN_API_KEY: "",
+      ...env,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  const ready = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`Server start timeout. stdout=${stdout} stderr=${stderr}`));
+    }, 15000);
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+      if (stdout.includes("SPLENDOR listening on")) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Server exited early (${code}). stderr=${stderr}`));
+    });
+  });
+  return {
+    child,
+    ready,
+    getStdout: () => stdout,
+    stop: async () => {
+      if (child.exitCode === null) {
+        child.kill();
+        await new Promise((resolve) => child.once("exit", resolve));
+      }
+    },
+  };
+}
+
+function openWs(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url, { headers });
+    const queue = [];
+    const waiters = [];
+    ws.on("message", (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        msg = { event: "raw", raw: String(raw) };
+      }
+      for (let i = waiters.length - 1; i >= 0; i -= 1) {
+        const waiter = waiters[i];
+        if (!waiter.predicate(msg)) continue;
+        clearTimeout(waiter.timer);
+        waiters.splice(i, 1);
+        waiter.resolve(msg);
+        return;
+      }
+      queue.push(msg);
+    });
+    const waitFor = (predicate, timeoutMs = 6000) => {
+      const idx = queue.findIndex(predicate);
+      if (idx >= 0) return Promise.resolve(queue.splice(idx, 1)[0]);
+      return new Promise((res, rej) => {
+        const waiter = { predicate, resolve: res, timer: null };
+        waiter.timer = setTimeout(() => {
+          const at = waiters.indexOf(waiter);
+          if (at >= 0) waiters.splice(at, 1);
+          rej(new Error(`WS wait timeout. Pending: ${JSON.stringify(queue.slice(0, 6))}`));
+        }, timeoutMs);
+        waiters.push(waiter);
+      });
+    };
+    ws.once("open", () => resolve({ ws, waitFor }));
+    ws.once("error", reject);
+  });
+}
+
+function makeRoomMap(code = "SAFE01") {
+  const map = new Map();
+  map.set(code, {
+    code,
+    seats: [
+      { kind: "human", name: "房主", token: "a".repeat(48) },
+      { kind: "ai", name: "AI乙", profile: { provider: "builtin", model: "rule-bot" } },
+    ],
+    host: 0,
+    firstPlayerMode: "random",
+    allowWinRateAnalysis: true,
+    game: null,
+    emptySince: Date.now(),
+  });
+  return map;
+}
+
+describe("夜间安全体检回归：CF-1 / CF-2 / CF-4 防线验证", () => {
+  test("CF-1 修复：存档使用进程独享随机子目录 + O_EXCL/O_NOFOLLOW，硬链接与符号链接均无法覆写无关文件", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rb-fix-cf1-"));
+    try {
+      const snapDir = join(dir, "snap");
+      mkdirSync(snapDir, { recursive: true });
+      const target = join(snapDir, "rooms.json");
+      const victim = join(snapDir, "victim.txt");
+      writeFileSync(victim, "DO-NOT-TOUCH", "utf8");
+
+      const now = 1234567890;
+      const oldPredictableTmp = `${target}.${process.pid}.${now}.tmp`;
+      linkSync(victim, oldPredictableTmp);
+
+      saveRoomsSnapshot(target, makeRoomMap("SAFE01"), now);
+
+      assert.equal(readFileSync(victim, "utf8"), "DO-NOT-TOUCH");
+      const saved = JSON.parse(readFileSync(target, "utf8"));
+      assert.equal(saved.version, 1);
+      assert.equal(saved.rooms[0].code, "SAFE01");
+
+      // 符号链接变体（若当前环境允许创建符号链接）
+      const victim2 = join(snapDir, "victim2.txt");
+      writeFileSync(victim2, "KEEP-INTACT", "utf8");
+      const oldSym = `${target}.${process.pid}.${now + 1}.tmp`;
+      try {
+        symlinkSync(victim2, oldSym, "file");
+        saveRoomsSnapshot(target, makeRoomMap("SAFE02"), now + 1);
+        assert.equal(readFileSync(victim2, "utf8"), "KEEP-INTACT");
+      } catch (err) {
+        if (!["EPERM", "EACCES", "UNKNOWN"].includes(err?.code)) throw err;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("CF-2 修复：deserializeRoom 拒绝越界回合/人数错配/筹码异常快照，loadRoomsSnapshot 限制最大房数与文件体积", () => {
+    const forgedToken = "b".repeat(48);
+    const badRoom = {
+      code: "TAMP02",
+      host: 0,
+      firstPlayerMode: "random",
+      allowWinRateAnalysis: true,
+      savedAt: Date.now(),
+      emptySince: Date.now(),
+      seats: [
+        { kind: "human", name: "伪造者", token: forgedToken },
+        { kind: "ai", name: "AI乙", profile: { provider: "builtin", model: "rule-bot" } },
+      ],
+      game: {
+        gameId: "forged-game",
+        players: [
+          { chips: [999, 0, 0, 0, 0, 0], bonus: [0, 0, 0, 0, 0, 0], score: 14, bought: 0, boughtCards: [], reserve: [], honors: [] },
+          { chips: [0, 0, 0, 0, 0, 0], bonus: [0, 0, 0, 0, 0, 0], score: 0, bought: 0, boughtCards: [], reserve: [], honors: [] },
+          { chips: [0, 0, 0, 0, 0, 0], bonus: [0, 0, 0, 0, 0, 0], score: 0, bought: 0, boughtCards: [], reserve: [], honors: [] },
+        ],
+        bank: [1, 1, 1, 1, 1, 0],
+        market: [[], [], []],
+        decks: [[], [], []],
+        goals: [],
+        goalSlots: [],
+        startingSeat: 0,
+        turn: 99,
+        round: 1,
+        phase: "act",
+        done: false,
+        passes: 0,
+        winners: [],
+        log: [],
+        logSeq: 0,
+        seq: 5,
+        transitions: [],
+      },
+    };
+    assert.equal(deserializeRoom(badRoom, {}), null);
+
+    // 人数对齐但 turn 越界或筹码总和超 13 均必须丢弃
+    const badTurn = structuredClone(badRoom);
+    badTurn.game.players.pop();
+    badTurn.game.players[0].chips = [4, 4, 4, 4, 4, 5];
+    assert.equal(deserializeRoom(badTurn, {}), null);
+
+    // 验证 loadRoomsSnapshot 遵守 maxRooms 与 maxBytes
+    const dir = mkdtempSync(join(tmpdir(), "rb-fix-cf2-cap-"));
+    try {
+      const snapFile = join(dir, "rooms.json");
+      const now = Date.now();
+      const rooms = Array.from({ length: 10 }, (_, idx) => ({
+        code: `ROOM${String(idx).padStart(2, "0")}`,
+        host: 0,
+        firstPlayerMode: "random",
+        allowWinRateAnalysis: true,
+        emptySince: now,
+        savedAt: now,
+        seats: [
+          { kind: "human", name: "房主", token: "d".repeat(48) },
+          { kind: "ai", name: "AI乙", profile: { provider: "builtin", model: "rule-bot" } },
+        ],
+        game: null,
+      }));
+      writeFileSync(snapFile, JSON.stringify({ version: 1, savedAt: now, rooms }), "utf8");
+      const capped = loadRoomsSnapshot(snapFile, { now, maxRooms: 4 });
+      assert.equal(capped.length, 4);
+
+      const tooBig = loadRoomsSnapshot(snapFile, { now, maxBytes: 128 });
+      assert.equal(tooBig.length, 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("CF-2 端到端：启动丢弃篡改存档且不接受伪造重连、绝不透传内部 JS 异常", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rb-fix-cf2-live-"));
+    const snapFile = join(dir, "rooms.json");
+    const forgedToken = "c".repeat(48);
+    const tampered = {
+      version: 1,
+      savedAt: Date.now(),
+      rooms: [
+        {
+          code: "TAMP03",
+          host: 0,
+          hostGraceExpired: false,
+          firstPlayerMode: "random",
+          allowWinRateAnalysis: true,
+          emptySince: Date.now(),
+          savedAt: Date.now(),
+          seats: [
+            { kind: "human", name: "伪造者", token: forgedToken },
+            { kind: "ai", name: "AI乙", profile: { provider: "builtin", model: "rule-bot" } },
+          ],
+          game: {
+            gameId: "forged-game",
+            players: [
+              { chips: [4, 4, 4, 4, 4, 5], bonus: [0, 0, 0, 0, 0, 0], score: 14, bought: 0, boughtCards: [], reserve: [], honors: [] },
+              { chips: [0, 0, 0, 0, 0, 0], bonus: [0, 0, 0, 0, 0, 0], score: 0, bought: 0, boughtCards: [], reserve: [], honors: [] },
+            ],
+            bank: [1, 1, 1, 1, 1, 0],
+            market: [[], [], []],
+            decks: [[], [], []],
+            goals: [],
+            goalSlots: [],
+            startingSeat: 0,
+            turn: 99,
+            round: 1,
+            phase: "act",
+            done: false,
+            passes: 0,
+            winners: [],
+            log: [],
+            logSeq: 0,
+            seq: 5,
+            transitions: [],
+          },
+        },
+      ],
+    };
+    writeFileSync(snapFile, JSON.stringify(tampered), "utf8");
+    const port = await getFreePort();
+    const base = `http://127.0.0.1:${port}`;
+    const srv = startServer({
+      PORT: String(port),
+      PUBLIC_ORIGIN: base,
+      ROOM_SNAPSHOT_FILE: snapFile,
+      AI_TURN_DELAY_MS: "0",
+    });
+    await srv.ready;
+    try {
+      assert.equal(/SPLENDOR restored 1 room/.test(srv.getStdout()), false);
+      const client = await openWs(`ws://127.0.0.1:${port}/room`, { Origin: base });
+      client.ws.send(JSON.stringify({ type: "resume", code: "TAMP03", token: forgedToken }));
+      const err = await client.waitFor((m) => m.event === "error");
+      assert.equal(err.message, "房间不存在或已关闭");
+      assert.equal(/undefined|TypeError/i.test(err.message), false);
+      client.ws.terminate();
+    } finally {
+      await srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("CF-4 修复：房主移交后单人误点 start_ready_game 报错但不破坏 ws.seat，后续操作仍正常", async () => {
+    const port = await getFreePort();
+    const base = `http://127.0.0.1:${port}`;
+    const wsUrl = `ws://127.0.0.1:${port}/room`;
+    const srv = startServer({
+      PORT: String(port),
+      PUBLIC_ORIGIN: base,
+      ROOM_CREATE_RATE_PER_MIN: "100",
+      AI_TURN_DELAY_MS: "0",
+    });
+    await srv.ready;
+    try {
+      const host = await openWs(wsUrl, { Origin: base });
+      host.ws.send(JSON.stringify({ type: "create", name: "房主", playerCount: 4 }));
+      const hostJoined = await host.waitFor((m) => m.event === "joined");
+
+      const a = await openWs(wsUrl, { Origin: base });
+      a.ws.send(JSON.stringify({ type: "join", code: hostJoined.code, name: "A" }));
+      await a.waitFor((m) => m.event === "joined");
+
+      const b = await openWs(wsUrl, { Origin: base });
+      b.ws.send(JSON.stringify({ type: "join", code: hostJoined.code, name: "B" }));
+      await b.waitFor((m) => m.event === "joined");
+
+      a.ws.send(JSON.stringify({ type: "leave" }));
+      await b.waitFor((m) => m.event === "state" && m.seats?.[1]?.kind === "empty");
+      host.ws.send(JSON.stringify({ type: "leave" }));
+      await b.waitFor((m) => m.event === "state" && m.host === 2);
+
+      // B 为 2 号位且场上仅 1 人，误点 start_ready_game
+      b.ws.send(JSON.stringify({ type: "start_ready_game" }));
+      const readyErr = await b.waitFor((m) => m.event === "error");
+      assert.equal(readyErr.message, "至少需要 2 位玩家就位才能直接开局");
+
+      // 关键断言：B 仍在原连接上保持房主权限，无需重连即可继续操作！
+      b.ws.send(JSON.stringify({ type: "set_first_player_mode", mode: "seat" }));
+      const updated = await b.waitFor((m) => m.event === "state" && m.firstPlayerMode === "seat");
+      assert.equal(updated.host, 2);
+      assert.equal(updated.firstPlayerMode, "seat");
+
+      b.ws.terminate();
+      a.ws.terminate();
+      host.ws.terminate();
+    } finally {
+      await srv.stop();
+    }
+  });
+});
