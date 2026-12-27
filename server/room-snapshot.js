@@ -64,7 +64,26 @@ function isValidLogEntry(entry, seatCount) {
   if (entry.seat !== undefined && entry.seat !== -1 && !isIntInRange(entry.seat, 0, seatCount - 1)) {
     return false;
   }
+  if (entry.card !== undefined && !isValidCardLike(entry.card)) return false;
+  if (entry.goal !== undefined && !isValidGoalLike(entry.goal)) return false;
   return true;
+}
+
+function isValidTransitionPiece(piece) {
+  if (!isPlainObject(piece)) return false;
+  if (piece.kind === "gem") {
+    return isIntInRange(piece.color, 0, 5) && isIntInRange(piece.count, 1, 10);
+  }
+  if (piece.kind === "card") {
+    return isValidCardLike(piece.card);
+  }
+  if (piece.kind === "cardBack") {
+    return isIntInRange(piece.tier, 0, 2);
+  }
+  if (piece.kind === "noble") {
+    return isValidGoalLike(piece.goal);
+  }
+  return false;
 }
 
 function isValidTransition(tr, seatCount) {
@@ -81,7 +100,9 @@ function isValidTransition(tr, seatCount) {
       isNonEmptyString(move.from, 64) &&
       isNonEmptyString(move.to, 64) &&
       isNonEmptyString(move.variant, 32) &&
-      isPlainObject(move.piece),
+      (move.blind === undefined || typeof move.blind === "boolean") &&
+      (move.phase === undefined || move.phase === "primary" || move.phase === "refill" || move.phase === "after") &&
+      isValidTransitionPiece(move.piece),
   );
 }
 
@@ -179,18 +200,49 @@ function cloneJson(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
+function isValidThoughtEntry(entry) {
+  if (!isPlainObject(entry)) return false;
+  if (entry.id !== undefined && !isNonEmptyString(entry.id, 128)) return false;
+  if (entry.kind !== undefined && typeof entry.kind !== "string") return false;
+  if (entry.status !== undefined && typeof entry.status !== "string") return false;
+  if (entry.text !== undefined && typeof entry.text !== "string") return false;
+  if (entry.summary !== undefined && typeof entry.summary !== "string") return false;
+  if (entry.plan !== undefined && typeof entry.plan !== "string") return false;
+  if (entry.privateThinking !== undefined && typeof entry.privateThinking !== "boolean") return false;
+  return true;
+}
+
+function isValidThoughtsMatrix(aiThoughts, seatCount) {
+  if (!Array.isArray(aiThoughts) || aiThoughts.length !== seatCount) return false;
+  return aiThoughts.every(
+    (list) => Array.isArray(list) && list.length <= 128 && list.every(isValidThoughtEntry),
+  );
+}
+
+function isValidPlansArray(plans, seatCount) {
+  if (!Array.isArray(plans) || plans.length !== seatCount) return false;
+  return plans.every(
+    (item) =>
+      isPlainObject(item) &&
+      typeof item.plan === "string" &&
+      item.plan.length <= 512 &&
+      (item.private === undefined || typeof item.private === "boolean"),
+  );
+}
+
 function sanitizeThoughts(aiThoughts) {
   if (!Array.isArray(aiThoughts)) return undefined;
   return aiThoughts.map((list) =>
     Array.isArray(list)
-      ? list.map((entry) => {
-          if (!entry || typeof entry !== "object") return entry;
-          const copy = cloneJson(entry);
-          if (copy.status === "streaming") {
-            copy.status = "cancelled";
-          }
-          return copy;
-        })
+      ? list
+          .filter(isPlainObject)
+          .map((entry) => {
+            const copy = cloneJson(entry);
+            if (copy.status === "streaming") {
+              copy.status = "cancelled";
+            }
+            return copy;
+          })
       : [],
   );
 }
@@ -274,9 +326,17 @@ export function deserializeRoom(
     }
     if (seat.local === true) restored.local = true;
     if (seat.strategy !== undefined) restored.strategy = seat.strategy;
-    if (seat.profile !== undefined) restored.profile = cloneJson(seat.profile);
+    if (seat.profile !== undefined) {
+      restored.profile = seat.profile === null
+        ? null
+        : { provider: seat.profile.provider, model: seat.profile.model };
+    }
     if (seat.away === true) restored.away = true;
-    if (seat.awayProfile !== undefined) restored.awayProfile = cloneJson(seat.awayProfile);
+    if (seat.awayProfile !== undefined) {
+      restored.awayProfile = seat.awayProfile === null
+        ? null
+        : { provider: seat.awayProfile.provider, model: seat.awayProfile.model };
+    }
     if (seat.awayStrategy !== undefined) restored.awayStrategy = seat.awayStrategy;
     if (seat.awayBlockOpponents !== undefined) restored.awayBlockOpponents = Boolean(seat.awayBlockOpponents);
     if (Number.isInteger(seat.viewSeat)) restored.viewSeat = seat.viewSeat;
@@ -303,11 +363,17 @@ export function deserializeRoom(
   const restoredHostViewSeat = Number.isInteger(snap.hostViewSeat) && snap.hostViewSeat >= 0 && snap.hostViewSeat < seats.length
     ? snap.hostViewSeat
     : restoredLocalOwner;
-  const restoredAiThoughts = Array.isArray(snap.aiThoughts) && snap.aiThoughts.length === seats.length
+  if (snap.aiThoughts !== undefined && !isValidThoughtsMatrix(snap.aiThoughts, seats.length)) {
+    return null;
+  }
+  if (snap.plans !== undefined && !isValidPlansArray(snap.plans, seats.length)) {
+    return null;
+  }
+  const restoredAiThoughts = snap.aiThoughts !== undefined
     ? sanitizeThoughts(snap.aiThoughts)
     : (restoredGame ? seats.map(() => []) : undefined);
-  const restoredPlans = Array.isArray(snap.plans) && snap.plans.length === seats.length
-    ? cloneJson(snap.plans)
+  const restoredPlans = snap.plans !== undefined
+    ? snap.plans.map((item) => ({ plan: item.plan, private: Boolean(item.private) }))
     : (restoredGame ? seats.map(() => ({ plan: "", private: false })) : undefined);
 
   return {
@@ -421,7 +487,10 @@ export function loadRoomsSnapshot(
   let raw;
   let fd = null;
   try {
-    const readFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+    const readFlags =
+      fsConstants.O_RDONLY |
+      (fsConstants.O_NOFOLLOW ?? 0) |
+      (fsConstants.O_NONBLOCK ?? 0);
     fd = openSync(target, readFlags);
     const st = fstatSync(fd);
     if (!st.isFile() || st.size > maxBytes) {

@@ -315,6 +315,54 @@ describe("夜间安全体检回归：CF-1 / CF-2 / CF-4 防线验证", () => {
     badTransition.game.decks = [[], [], []];
     badTransition.game.transitions = [{ gameId: "g", seq: 1, seat: 0, kind: "take", moves: [null] }];
     assert.equal(deserializeRoom(badTransition, { now }), null);
+
+    // 4) transitions.moves[].piece 内部结构畸形（如 blind:true + kind:"card" + card:null）必须拒绝
+    const badMovePiece = structuredClone(nullDeckCard);
+    badMovePiece.game.decks = [[], [], []];
+    badMovePiece.game.transitions = [
+      {
+        gameId: "g-bad-piece",
+        seq: 1,
+        seat: 0,
+        kind: "reserve",
+        moves: [
+          {
+            id: "1:0",
+            from: "deck:0",
+            to: "seat:0:reserve:0",
+            variant: "reserveCard",
+            blind: true,
+            piece: { kind: "card", card: null },
+          },
+        ],
+      },
+    ];
+    assert.equal(deserializeRoom(badMovePiece, { now }), null);
+
+    // 5) aiThoughts 含 null 条目 / plans 含 null 条目必须拒绝
+    const badThoughts = structuredClone(nullDeckCard);
+    badThoughts.game = null;
+    badThoughts.aiThoughts = [[null], []];
+    assert.equal(deserializeRoom(badThoughts, { now }), null);
+
+    const badPlans = structuredClone(nullDeckCard);
+    badPlans.game = null;
+    badPlans.plans = [null, { plan: "", private: false }];
+    assert.equal(deserializeRoom(badPlans, { now }), null);
+
+    // 6) profile 额外注入字段在恢复时应被白名单剥离，仅保留 provider/model
+    const injectedProfile = structuredClone(nullDeckCard);
+    injectedProfile.game = null;
+    injectedProfile.seats[1].profile = {
+      provider: "builtin",
+      model: "rule-bot",
+      kind: "human",
+      ready: false,
+      seatIndex: 0,
+    };
+    const cleaned = deserializeRoom(injectedProfile, { now });
+    assert.ok(cleaned);
+    assert.deepEqual(cleaned.seats[1].profile, { provider: "builtin", model: "rule-bot" });
   });
 
   test("CF-2 端到端：启动丢弃篡改存档且不接受伪造重连、绝不透传内部 JS 异常", async () => {
