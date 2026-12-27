@@ -239,11 +239,82 @@ describe("夜间安全体检回归：CF-1 / CF-2 / CF-4 防线验证", () => {
       const capped = loadRoomsSnapshot(snapFile, { now, maxRooms: 4 });
       assert.equal(capped.length, 4);
 
+      const zeroCap = loadRoomsSnapshot(snapFile, { now, maxRooms: 0 });
+      assert.equal(zeroCap.length, 0);
+
       const tooBig = loadRoomsSnapshot(snapFile, { now, maxBytes: 128 });
       assert.equal(tooBig.length, 0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("CF-2 嵌套防崩溃回归：拒绝 decks 含 null、AI 席缺 profile 及畸形 goals/transitions", () => {
+    const now = Date.now();
+    // 1) AI 席缺少 profile（此前会导致 seatView/disconnect 未捕获 TypeError 崩溃）
+    const missingAiProfile = {
+      code: "BADAI1",
+      host: 0,
+      firstPlayerMode: "random",
+      allowWinRateAnalysis: true,
+      emptySince: now,
+      savedAt: now,
+      seats: [
+        { kind: "human", name: "房主", token: "e".repeat(48) },
+        { kind: "ai", name: "无配置AI" },
+      ],
+      game: null,
+    };
+    assert.equal(deserializeRoom(missingAiProfile, { now }), null);
+
+    // 2) decks 含 null 卡片（此前会导致盲留 pop null 崩溃）
+    const nullDeckCard = {
+      code: "BADDECK",
+      host: 0,
+      firstPlayerMode: "random",
+      allowWinRateAnalysis: true,
+      emptySince: now,
+      savedAt: now,
+      seats: [
+        { kind: "human", name: "房主", token: "f".repeat(48) },
+        { kind: "ai", name: "AI乙", profile: { provider: "builtin", model: "rule-bot" } },
+      ],
+      game: {
+        gameId: "g-bad-deck",
+        players: [
+          { chips: [0, 0, 0, 0, 0, 0], bonus: [0, 0, 0, 0, 0, 0], score: 0, bought: 0, boughtCards: [], reserve: [], honors: [] },
+          { chips: [0, 0, 0, 0, 0, 0], bonus: [0, 0, 0, 0, 0, 0], score: 0, bought: 0, boughtCards: [], reserve: [], honors: [] },
+        ],
+        bank: [4, 4, 4, 4, 4, 5],
+        market: [[], [], []],
+        decks: [[null], [], []],
+        goals: [],
+        goalSlots: [],
+        startingSeat: 0,
+        turn: 0,
+        round: 1,
+        phase: "act",
+        done: false,
+        passes: 0,
+        winners: [],
+        log: [],
+        logSeq: 0,
+        seq: 0,
+        transitions: [],
+      },
+    };
+    assert.equal(deserializeRoom(nullDeckCard, { now }), null);
+
+    // 3) 畸形 goalSlots / transitions 同样拒绝
+    const badGoalSlot = structuredClone(nullDeckCard);
+    badGoalSlot.game.decks = [[], [], []];
+    badGoalSlot.game.goalSlots = [{ id: "g1", name: "贵族", cost: [3, 3, 3, 0, 0], claimedBy: 99 }];
+    assert.equal(deserializeRoom(badGoalSlot, { now }), null);
+
+    const badTransition = structuredClone(nullDeckCard);
+    badTransition.game.decks = [[], [], []];
+    badTransition.game.transitions = [{ gameId: "g", seq: 1, seat: 0, kind: "take", moves: [null] }];
+    assert.equal(deserializeRoom(badTransition, { now }), null);
   });
 
   test("CF-2 端到端：启动丢弃篡改存档且不接受伪造重连、绝不透传内部 JS 异常", async () => {

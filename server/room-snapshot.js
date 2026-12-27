@@ -3,14 +3,14 @@ import {
   chmodSync,
   closeSync,
   constants as fsConstants,
+  fstatSync,
   fsyncSync,
   mkdirSync,
   mkdtempSync,
   openSync,
-  readFileSync,
+  readSync,
   renameSync,
   rmSync,
-  statSync,
   writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,25 +22,79 @@ const DEFAULT_MAX_SNAPSHOT_BYTES = 12 * 1024 * 1024;
 const VALID_SEAT_KINDS = new Set(["human", "ai", "empty"]);
 const VALID_GAME_PHASES = new Set(["act", "return", "goal"]);
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function isIntInRange(value, min, max) {
   return Number.isInteger(value) && value >= min && value <= max;
 }
 
+function isNonEmptyString(value, maxLen = 128) {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= maxLen;
+}
+
+function isValidModelProfile(profile) {
+  if (!isPlainObject(profile)) return false;
+  return isNonEmptyString(profile.provider, 64) && isNonEmptyString(profile.model, 128);
+}
+
 function isValidCardLike(card) {
-  if (!card || typeof card !== "object" || Array.isArray(card)) return false;
-  if (typeof card.id !== "string" || !card.id) return false;
+  if (!isPlainObject(card)) return false;
+  if (!isNonEmptyString(card.id, 64)) return false;
+  if (!isIntInRange(card.tier, 0, 2)) return false;
+  if (!isIntInRange(card.bonus, 0, 4)) return false;
+  if (!isIntInRange(card.points, 0, 5)) return false;
   if (!Array.isArray(card.cost) || card.cost.length < 5 || card.cost.length > 6) return false;
   return card.cost.every((n) => isIntInRange(n, 0, 10));
 }
 
+function isValidGoalLike(goal) {
+  if (!isPlainObject(goal)) return false;
+  if (!isNonEmptyString(goal.id, 64)) return false;
+  if (typeof goal.name !== "string" || goal.name.length > 128) return false;
+  if (!Array.isArray(goal.cost) || goal.cost.length < 5 || goal.cost.length > 6) return false;
+  return goal.cost.every((n) => isIntInRange(n, 0, 10));
+}
+
+function isValidLogEntry(entry, seatCount) {
+  if (!isPlainObject(entry)) return false;
+  if (typeof entry.type !== "string" || entry.type.length > 64) return false;
+  if (typeof entry.label !== "string" || entry.label.length > 512) return false;
+  if (entry.seat !== undefined && entry.seat !== -1 && !isIntInRange(entry.seat, 0, seatCount - 1)) {
+    return false;
+  }
+  return true;
+}
+
+function isValidTransition(tr, seatCount) {
+  if (!isPlainObject(tr)) return false;
+  if (!isNonEmptyString(tr.gameId, 128)) return false;
+  if (!isIntInRange(tr.seq, 0, 10000)) return false;
+  if (!isIntInRange(tr.seat, 0, seatCount - 1)) return false;
+  if (!isNonEmptyString(tr.kind, 32)) return false;
+  if (!Array.isArray(tr.moves) || tr.moves.length > 64) return false;
+  return tr.moves.every(
+    (move) =>
+      isPlainObject(move) &&
+      isNonEmptyString(move.id, 64) &&
+      isNonEmptyString(move.from, 64) &&
+      isNonEmptyString(move.to, 64) &&
+      isNonEmptyString(move.variant, 32) &&
+      isPlainObject(move.piece),
+  );
+}
+
 function isValidRestoredGame(game, seatCount) {
-  if (!game || typeof game !== "object" || Array.isArray(game)) return false;
-  if (typeof game.gameId !== "string" || !game.gameId.trim() || game.gameId.length > 128) return false;
+  if (!isPlainObject(game)) return false;
+  if (!isNonEmptyString(game.gameId, 128)) return false;
   if (!Array.isArray(game.players) || game.players.length !== seatCount) return false;
   if (!isIntInRange(game.turn, 0, seatCount - 1)) return false;
   if (game.startingSeat !== undefined && !isIntInRange(game.startingSeat, 0, seatCount - 1)) return false;
   if (!isIntInRange(game.round, 1, 1000)) return false;
   if (!isIntInRange(game.seq, 0, 10000)) return false;
+  if (game.passes !== undefined && !isIntInRange(game.passes, 0, 1000)) return false;
+  if (game.logSeq !== undefined && !isIntInRange(game.logSeq, 0, 100000)) return false;
   if (typeof game.done !== "boolean") return false;
   if (!VALID_GAME_PHASES.has(game.phase)) return false;
 
@@ -51,7 +105,7 @@ function isValidRestoredGame(game, seatCount) {
   if (!isIntInRange(game.bank[5], 0, 5)) return false;
 
   for (const player of game.players) {
-    if (!player || typeof player !== "object" || Array.isArray(player)) return false;
+    if (!isPlainObject(player)) return false;
     if (!Array.isArray(player.chips) || player.chips.length !== 6) return false;
     let chipSum = 0;
     for (let c = 0; c < 6; c += 1) {
@@ -62,10 +116,23 @@ function isValidRestoredGame(game, seatCount) {
     if (!Array.isArray(player.bonus) || player.bonus.length !== 6) return false;
     if (!player.bonus.every((b) => isIntInRange(b, 0, 40))) return false;
     if (!isIntInRange(player.score, 0, 60)) return false;
+    if (player.bought !== undefined && !isIntInRange(player.bought, 0, 90)) return false;
     if (!Array.isArray(player.reserve) || player.reserve.length > 3) return false;
     if (!player.reserve.every((card) => card === null || isValidCardLike(card))) return false;
-    if (!Array.isArray(player.boughtCards) || player.boughtCards.length > 90) return false;
-    if (!Array.isArray(player.honors) || player.honors.length > 5) return false;
+    if (
+      !Array.isArray(player.boughtCards) ||
+      player.boughtCards.length > 90 ||
+      !player.boughtCards.every(isValidCardLike)
+    ) {
+      return false;
+    }
+    if (
+      !Array.isArray(player.honors) ||
+      player.honors.length > 5 ||
+      !player.honors.every((h) => isNonEmptyString(h, 64))
+    ) {
+      return false;
+    }
   }
 
   if (!Array.isArray(game.market) || game.market.length !== 3) return false;
@@ -73,10 +140,38 @@ function isValidRestoredGame(game, seatCount) {
     return false;
   }
   if (!Array.isArray(game.decks) || game.decks.length !== 3) return false;
-  if (!game.decks.every((deck) => Array.isArray(deck) && deck.length <= 40)) return false;
-  if (!Array.isArray(game.goals) || game.goals.length > 5) return false;
+  if (!game.decks.every((deck) => Array.isArray(deck) && deck.length <= 40 && deck.every(isValidCardLike))) {
+    return false;
+  }
+  if (!Array.isArray(game.goals) || game.goals.length > 5 || !game.goals.every(isValidGoalLike)) {
+    return false;
+  }
+  if (game.goalSlots !== undefined) {
+    if (
+      !Array.isArray(game.goalSlots) ||
+      game.goalSlots.length > 5 ||
+      !game.goalSlots.every(
+        (slot) =>
+          isValidGoalLike(slot) &&
+          (slot.claimedBy === null || isIntInRange(slot.claimedBy, 0, seatCount - 1)),
+      )
+    ) {
+      return false;
+    }
+  }
   if (!Array.isArray(game.winners) || !game.winners.every((w) => isIntInRange(w, 0, seatCount - 1))) return false;
-  if (!Array.isArray(game.log)) return false;
+  if (!Array.isArray(game.log) || game.log.length > 256 || !game.log.every((e) => isValidLogEntry(e, seatCount))) {
+    return false;
+  }
+  if (game.transitions !== undefined) {
+    if (
+      !Array.isArray(game.transitions) ||
+      game.transitions.length > 128 ||
+      !game.transitions.every((tr) => isValidTransition(tr, seatCount))
+    ) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -156,11 +251,18 @@ export function deserializeRoom(
 
   const seats = [];
   for (const seat of snap.seats) {
-    if (!seat || typeof seat !== "object" || seat.kind === "empty") {
+    if (!isPlainObject(seat) || seat.kind === "empty") {
       seats.push({ kind: "empty", blockOpponents: Boolean(seat?.blockOpponents) });
       continue;
     }
     if (!VALID_SEAT_KINDS.has(seat.kind)) return null;
+    if (seat.name !== undefined && typeof seat.name !== "string") return null;
+    if (seat.kind === "ai" && !isValidModelProfile(seat.profile)) return null;
+    if (seat.profile !== undefined && seat.profile !== null && !isValidModelProfile(seat.profile)) return null;
+    if (seat.awayProfile !== undefined && seat.awayProfile !== null && !isValidModelProfile(seat.awayProfile)) {
+      return null;
+    }
+    if (seat.kind === "human" && seat.away === true && !isValidModelProfile(seat.awayProfile)) return null;
     const restored = {
       kind: seat.kind,
       name: typeof seat.name === "string" ? seat.name : "",
@@ -317,16 +419,44 @@ export function loadRoomsSnapshot(
   if (!target) return [];
 
   let raw;
+  let fd = null;
   try {
-    const st = statSync(target);
+    const readFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+    fd = openSync(target, readFlags);
+    const st = fstatSync(fd);
     if (!st.isFile() || st.size > maxBytes) {
       console.warn(`[snapshot] 忽略超大或非文件快照 ${target} (${st.size} bytes)`);
       return [];
     }
-    raw = readFileSync(target, "utf8");
+    const chunks = [];
+    const buf = Buffer.allocUnsafe(Math.min(64 * 1024, Math.max(1024, st.size + 1)));
+    let total = 0;
+    while (true) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n <= 0) break;
+      total += n;
+      if (total > maxBytes) {
+        console.warn(`[snapshot] 忽略超出上限的快照 ${target} (>${maxBytes} bytes)`);
+        return [];
+      }
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    }
+    raw = Buffer.concat(chunks, total).toString("utf8");
   } catch (err) {
     if (err?.code === "ENOENT") return [];
+    if (err?.code === "ELOOP") {
+      console.warn(`[snapshot] 拒绝读取符号链接快照 ${target}`);
+      return [];
+    }
     throw err;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close error
+      }
+    }
   }
 
   let parsed;
@@ -341,7 +471,8 @@ export function loadRoomsSnapshot(
     return [];
   }
 
-  const limit = Number.isInteger(maxRooms) && maxRooms > 0 ? maxRooms : DEFAULT_MAX_ROOMS;
+  const limit = Number.isInteger(maxRooms) && maxRooms >= 0 ? maxRooms : DEFAULT_MAX_ROOMS;
+  if (limit === 0) return [];
   const restored = [];
   for (const item of parsed.rooms) {
     if (restored.length >= limit) break;
