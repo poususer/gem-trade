@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -18,6 +19,7 @@ import {
   deserializeRoom,
   loadRoomsSnapshot,
   saveRoomsSnapshot,
+  serializeRoom,
 } from "../server/room-snapshot.js";
 
 function getFreePort() {
@@ -69,7 +71,7 @@ function startServer(env = {}) {
     ready,
     getStdout: () => stdout,
     stop: async () => {
-      if (child.exitCode === null) {
+      if (child.exitCode === null && child.signalCode === null) {
         child.kill();
         await new Promise((resolve) => child.once("exit", resolve));
       }
@@ -363,6 +365,141 @@ describe("夜间安全体检回归：CF-1 / CF-2 / CF-4 防线验证", () => {
     const cleaned = deserializeRoom(injectedProfile, { now });
     assert.ok(cleaned);
     assert.deepEqual(cleaned.seats[1].profile, { provider: "builtin", model: "rule-bot" });
+
+    // 7) restart_game 返回大厅后（game:null + aiThoughts:[] + plans:[]）合法快照不得被误杀
+    const postRestartSnap = {
+      code: "LOBBY1",
+      host: 0,
+      firstPlayerMode: "random",
+      allowWinRateAnalysis: true,
+      emptySince: now,
+      savedAt: now,
+      seats: [
+        { kind: "human", name: "房主", token: "a".repeat(48) },
+        { kind: "human", name: "客位", token: "b".repeat(48) },
+      ],
+      game: null,
+      aiThoughts: [],
+      plans: [],
+    };
+    const restoredLobby = deserializeRoom(postRestartSnap, { now });
+    assert.ok(restoredLobby);
+    assert.equal(restoredLobby.game, null);
+    assert.equal(restoredLobby.aiThoughts, undefined);
+    assert.equal(restoredLobby.plans, undefined);
+
+    // 序列化大厅房间时也应省略空数组，往返恢复一致
+    const reserializedLobby = serializeRoom({ ...postRestartSnap, game: null }, now);
+    assert.equal(reserializedLobby.aiThoughts, undefined);
+    assert.equal(reserializedLobby.plans, undefined);
+    assert.ok(deserializeRoom(reserializedLobby, { now }));
+
+    // 对局进行中（game !== null）时，空数组 aiThoughts/plans 仍须拒绝以防 broadcast 越界
+    const activeGameEmptyArrays = structuredClone(nullDeckCard);
+    activeGameEmptyArrays.game.decks = [[], [], []];
+    activeGameEmptyArrays.aiThoughts = [];
+    activeGameEmptyArrays.plans = [];
+    assert.equal(deserializeRoom(activeGameEmptyArrays, { now }), null);
+  });
+
+  test("CF-2 端到端：restart_game 返回大厅后重启服务，快照仍可恢复且原 token 正常 resume", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rb-fix-cf2-restart-"));
+    const snapFile = join(dir, "rooms.json");
+    const port1 = await getFreePort();
+    const base1 = `http://127.0.0.1:${port1}`;
+    const srv1 = startServer({
+      PORT: String(port1),
+      PUBLIC_ORIGIN: base1,
+      ROOM_SNAPSHOT_FILE: snapFile,
+      ROOM_CREATE_RATE_PER_MIN: "100",
+      AI_TURN_DELAY_MS: "0",
+    });
+    await srv1.ready;
+    let roomCode = "";
+    let hostToken = "";
+    let guestToken = "";
+    try {
+      const host = await openWs(`ws://127.0.0.1:${port1}/room`, { Origin: base1 });
+      host.ws.send(JSON.stringify({ type: "create", name: "房主", playerCount: 2 }));
+      const hostJoined = await host.waitFor((m) => m.event === "joined");
+      roomCode = hostJoined.code;
+      hostToken = hostJoined.token;
+
+      const guest = await openWs(`ws://127.0.0.1:${port1}/room`, { Origin: base1 });
+      guest.ws.send(JSON.stringify({ type: "join", code: roomCode, name: "客位" }));
+      const guestJoined = await guest.waitFor((m) => m.event === "joined");
+      guestToken = guestJoined.token;
+
+      host.ws.send(JSON.stringify({ type: "start_game" }));
+      await host.waitFor((m) => m.event === "state" && m.game && !m.game.done);
+
+      host.ws.send(JSON.stringify({ type: "end_game" }));
+      await host.waitFor((m) => m.event === "state" && m.game?.done === true);
+
+      host.ws.send(JSON.stringify({ type: "restart_game" }));
+      await host.waitFor((m) => m.event === "state" && m.game === null);
+
+      // 等待去抖快照落盘（含 game: null）后再停服，兼容 Windows 强杀无 SIGTERM 回调
+      const waitStart = Date.now();
+      let flushed = false;
+      while (Date.now() - waitStart < 2500) {
+        if (existsSync(snapFile)) {
+          try {
+            const snap = JSON.parse(readFileSync(snapFile, "utf8"));
+            if (snap.rooms?.[0]?.code === roomCode && snap.rooms?.[0]?.game === null) {
+              flushed = true;
+              break;
+            }
+          } catch {
+            // 写入中短暂重试
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      assert.equal(flushed, true, "restart_game 后大厅快照应落盘");
+
+      host.ws.terminate();
+      guest.ws.terminate();
+      await srv1.stop();
+
+      // 重启服务并验证恢复大厅房间
+      const port2 = await getFreePort();
+      const base2 = `http://127.0.0.1:${port2}`;
+      const srv2 = startServer({
+        PORT: String(port2),
+        PUBLIC_ORIGIN: base2,
+        ROOM_SNAPSHOT_FILE: snapFile,
+        AI_TURN_DELAY_MS: "0",
+      });
+      await srv2.ready;
+      try {
+        assert.match(srv2.getStdout(), /SPLENDOR restored 1 room/);
+        const host2 = await openWs(`ws://127.0.0.1:${port2}/room`, { Origin: base2 });
+        host2.ws.send(JSON.stringify({ type: "resume", code: roomCode, token: hostToken }));
+        const resumed = await host2.waitFor((m) => m.event === "joined");
+        assert.equal(resumed.code, roomCode);
+        const hostState = await host2.waitFor((m) => m.event === "state");
+        assert.equal(hostState.me, 0);
+        assert.equal(hostState.game, null);
+        assert.equal(hostState.host, 0);
+
+        const guest2 = await openWs(`ws://127.0.0.1:${port2}/room`, { Origin: base2 });
+        guest2.ws.send(JSON.stringify({ type: "resume", code: roomCode, token: guestToken }));
+        const guestResumed = await guest2.waitFor((m) => m.event === "joined");
+        assert.equal(guestResumed.code, roomCode);
+        const guestState = await guest2.waitFor((m) => m.event === "state");
+        assert.equal(guestState.me, 1);
+        assert.equal(guestState.game, null);
+
+        host2.ws.terminate();
+        guest2.ws.terminate();
+      } finally {
+        await srv2.stop();
+      }
+    } finally {
+      await srv1.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("CF-2 端到端：启动丢弃篡改存档且不接受伪造重连、绝不透传内部 JS 异常", async () => {

@@ -279,8 +279,8 @@ export function serializeRoom(room, now = Date.now()) {
     allowWinRateAnalysis: room.allowWinRateAnalysis === true,
     localOwner: Number.isInteger(room.localOwner) ? room.localOwner : undefined,
     hostViewSeat: Number.isInteger(room.hostViewSeat) ? room.hostViewSeat : undefined,
-    aiThoughts: sanitizeThoughts(room.aiThoughts),
-    plans: Array.isArray(room.plans) ? cloneJson(room.plans) : undefined,
+    aiThoughts: room.game ? sanitizeThoughts(room.aiThoughts) : undefined,
+    plans: room.game && Array.isArray(room.plans) ? cloneJson(room.plans) : undefined,
     emptySince: hasOnlineHuman ? now : (Number.isFinite(room.emptySince) ? room.emptySince : now),
     savedAt: now,
     seats: (room.seats || []).map(serializeSeat),
@@ -363,16 +363,28 @@ export function deserializeRoom(
   const restoredHostViewSeat = Number.isInteger(snap.hostViewSeat) && snap.hostViewSeat >= 0 && snap.hostViewSeat < seats.length
     ? snap.hostViewSeat
     : restoredLocalOwner;
-  if (snap.aiThoughts !== undefined && !isValidThoughtsMatrix(snap.aiThoughts, seats.length)) {
+  const isEmptyLobbyThoughts =
+    restoredGame === null && Array.isArray(snap.aiThoughts) && snap.aiThoughts.length === 0;
+  const isEmptyLobbyPlans =
+    restoredGame === null && Array.isArray(snap.plans) && snap.plans.length === 0;
+  if (
+    snap.aiThoughts !== undefined &&
+    !isEmptyLobbyThoughts &&
+    !isValidThoughtsMatrix(snap.aiThoughts, seats.length)
+  ) {
     return null;
   }
-  if (snap.plans !== undefined && !isValidPlansArray(snap.plans, seats.length)) {
+  if (
+    snap.plans !== undefined &&
+    !isEmptyLobbyPlans &&
+    !isValidPlansArray(snap.plans, seats.length)
+  ) {
     return null;
   }
-  const restoredAiThoughts = snap.aiThoughts !== undefined
+  const restoredAiThoughts = snap.aiThoughts !== undefined && !isEmptyLobbyThoughts
     ? sanitizeThoughts(snap.aiThoughts)
     : (restoredGame ? seats.map(() => []) : undefined);
-  const restoredPlans = snap.plans !== undefined
+  const restoredPlans = snap.plans !== undefined && !isEmptyLobbyPlans
     ? snap.plans.map((item) => ({ plan: item.plan, private: Boolean(item.private) }))
     : (restoredGame ? seats.map(() => ({ plan: "", private: false })) : undefined);
 
