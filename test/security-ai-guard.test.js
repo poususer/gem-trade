@@ -260,6 +260,7 @@ describe("Slice 3 出站闸精简版、降级链与重算力并发闸", () => {
       const chosen = await decide(game, 0, {
         provider: "bailian",
         model: "qwen-guard-test",
+        payer: "room:test:seat:0",
         guard: kernel.aiGuard,
       });
       assert.equal(chosen, legalActionId);
@@ -337,6 +338,7 @@ describe("Slice 3 出站闸精简版、降级链与重算力并发闸", () => {
           decide(game, 0, {
             provider: "bailian",
             model: "qwen-guard-test",
+            payer: "room:test:seat:0",
             guard,
           }),
         );
@@ -350,6 +352,7 @@ describe("Slice 3 出站闸精简版、降级链与重算力并发闸", () => {
           decide(game, 0, {
             provider: "bailian",
             model: "qwen-guard-test",
+            payer: "room:test:seat:0",
             guard,
           }),
         (err) => err.code === "SEC_AI_DEGRADED" && err.securityDegraded.reason === "breaker",

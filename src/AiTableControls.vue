@@ -36,7 +36,15 @@ const groups = computed(() => [
   ).flatMap(({ id, label }) => {
     const info = props.room.providers[id];
     if (!info?.available || !info.models.length) return [];
-    return [{ label, options: info.models.map((model) => ({ value: `${id}:${model}`, label: model })) }];
+    const paidBlocked = !props.standalone && id === "bailian" && props.room.caps?.canUsePaidAi === false;
+    return [{
+      label: paidBlocked ? `${label} · 暂不可用` : label,
+      options: info.models.map((model) => ({
+        value: `${id}:${model}`,
+        label: model,
+        ...(paidBlocked ? { disabled: true } : {}),
+      })),
+    }];
   }),
 ]);
 const engine = computed(() => {

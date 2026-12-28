@@ -241,6 +241,10 @@ function connect(frame: Record<string, unknown>) {
       }
       return;
     }
+    if (data.event === "ai_degraded") {
+      notices.push(noticeCopy.aiDegraded(data.fallback));
+      return;
+    }
     if (data.event === "winrate_result") {
       winrate.handleResult(data);
       return;

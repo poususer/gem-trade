@@ -192,6 +192,11 @@ export const TABLE_COPY = {
     aiFault: (seat: string, reason?: string) => warning("AI 行动暂停", reason
       ? `${seat} · ${reason}`
       : `${seat}的模型未能完成操作`),
+    aiDegraded: (fallback?: string) => hintNotice(
+      "付费模型暂不可用，已切换本地 AI 继续对局",
+      fallback === "rule-bot" ? "当前由规则 AI 接管本回合" : "当前由 AlphaZero 轻量档接管本回合",
+    ),
+    paidAiUnavailable: "暂不可用",
     waitingReconnect: (seat: string) => warning("等待玩家重连", seat),
     waitHostStart: hintNotice("等待房主开启对局"),
     waitHostRestart: hintNotice("等待房主开始新一局"),

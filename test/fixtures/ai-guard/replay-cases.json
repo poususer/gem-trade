@@ -1,0 +1,56 @@
+{
+  "version": "v1",
+  "cases": [
+    {
+      "id": "final-frame-usage",
+      "provider": "bailian",
+      "model": "qwen-guard-test",
+      "inputChars": 1200,
+      "maxOutputTokens": 1536,
+      "usage": {
+        "prompt_tokens": 520,
+        "completion_tokens": 380,
+        "completion_tokens_details": { "reasoning_tokens": 210 },
+        "total_tokens": 900
+      },
+      "expectedTokensIn": 520,
+      "expectedTokensOut": 380,
+      "expectedSource": "provider"
+    },
+    {
+      "id": "separate-reasoning-tokens",
+      "provider": "bailian",
+      "model": "qwen-guard-test",
+      "inputChars": 1200,
+      "maxOutputTokens": 1536,
+      "usage": {
+        "prompt_tokens": 400,
+        "completion_tokens": 120,
+        "reasoning_tokens": 280,
+        "total_tokens": 800
+      },
+      "expectedTokensIn": 400,
+      "expectedTokensOut": 400,
+      "expectedSource": "provider"
+    },
+    {
+      "id": "missing-usage-estimated",
+      "provider": "bailian",
+      "model": "qwen-guard-test",
+      "inputChars": 1000,
+      "maxOutputTokens": 1536,
+      "usage": null,
+      "outputChars": 600,
+      "expectedSource": "estimated"
+    },
+    {
+      "id": "stream-interrupted-unknown",
+      "provider": "bailian",
+      "model": "qwen-guard-test",
+      "inputChars": 800,
+      "maxOutputTokens": 1536,
+      "interrupted": true,
+      "expectedSource": "unknown"
+    }
+  ]
+}

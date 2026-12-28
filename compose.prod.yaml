@@ -21,6 +21,8 @@ services:
       AI_DAILY_BUDGET_MICROS: ${AI_DAILY_BUDGET_MICROS:-0}
       AI_PRICE_TABLE: ${AI_PRICE_TABLE:-}
       AI_KILLSWITCH: ${AI_KILLSWITCH:-0}
+      BUDGET_TZ_OFFSET_MIN: ${BUDGET_TZ_OFFSET_MIN:-480}
+      SECURITY_LEDGER_FILE: ${SECURITY_LEDGER_FILE:-}
       ROOM_SNAPSHOT_FILE: ${ROOM_SNAPSHOT_FILE:-/app/data/rooms-snapshot.json}
       # 面向朋友小圈子公网部署时默认不配置高额大模型密钥，直接使用内置 5 档本地 AI / AlphaZero
       BAILIAN_API_KEY: ${BAILIAN_API_KEY:-}

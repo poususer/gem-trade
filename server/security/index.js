@@ -1,8 +1,13 @@
 import {
   DEFAULT_AI_GUARD_OPTIONS,
+  ESTIMATE_CONSERVATIVE_FACTOR,
+  ESTIMATE_VERSION,
+  computeCostMicros,
   createAiGuard,
   createFallbackPolicy,
   createPricingCatalog,
+  estimateTokensFromChars,
+  normalizeProviderUsage,
 } from "./ai-guard.js";
 import { createAuditLogger, digestSubject, redactText, ALLOWED_AUDIT_FIELDS, DEFAULT_AUDIT_RING_SIZE } from "./audit.js";
 import {
@@ -17,7 +22,7 @@ import {
   parseHostHeader,
 } from "./gate.js";
 import { createLimiter, createMonotonicClock, evaluateGcra, LEASE_KINDS } from "./limits.js";
-import { createBoundedMemoryStore, DEFAULT_STORE_LIMITS } from "./store.js";
+import { createBoundedMemoryStore, DEFAULT_STORE_LIMITS, formatBudgetDay } from "./store.js";
 
 export const SECURITY_CONTRACT_VERSION = "security-contract v1.0";
 export const SECURITY_PROFILES = Object.freeze(["dev", "public"]);
@@ -55,6 +60,8 @@ function normalizeConfig(rawConfig = {}) {
     throw new RangeError(`Invalid security mode: ${String(mode)}`);
   }
 
+  const accessMode = rawConfig.accessMode ?? "invite";
+
   const rawOrigins = Array.isArray(rawConfig.allowedOrigins)
     ? rawConfig.allowedOrigins
     : [];
@@ -85,11 +92,41 @@ function normalizeConfig(rawConfig = {}) {
       0,
       Math.trunc(Number(rawConfig.ai?.dailyBudgetMicros) || 0),
     ),
+    tenantDailyBudgetMicros:
+      rawConfig.ai?.tenantDailyBudgetMicros !== undefined &&
+      rawConfig.ai?.tenantDailyBudgetMicros !== null
+        ? Math.max(0, Math.trunc(Number(rawConfig.ai.tenantDailyBudgetMicros) || 0))
+        : null,
+    subjectDailyBudgetMicros:
+      rawConfig.ai?.subjectDailyBudgetMicros !== undefined &&
+      rawConfig.ai?.subjectDailyBudgetMicros !== null
+        ? Math.max(0, Math.trunc(Number(rawConfig.ai.subjectDailyBudgetMicros) || 0))
+        : null,
+    resourceDailyBudgetMicros:
+      rawConfig.ai?.resourceDailyBudgetMicros !== undefined &&
+      rawConfig.ai?.resourceDailyBudgetMicros !== null
+        ? Math.max(0, Math.trunc(Number(rawConfig.ai.resourceDailyBudgetMicros) || 0))
+        : null,
+    budgetTzOffsetMin: Number.isFinite(rawConfig.ai?.budgetTzOffsetMin)
+      ? Math.trunc(rawConfig.ai.budgetTzOffsetMin)
+      : DEFAULT_AI_GUARD_OPTIONS.budgetTzOffsetMin,
     hasPriceTable: Boolean(rawConfig.ai?.hasPriceTable),
     priceTable: rawConfig.ai?.priceTable ?? null,
     rpmLimit: Math.max(
       1,
       Math.trunc(Number(rawConfig.ai?.rpmLimit) || DEFAULT_AI_GUARD_OPTIONS.rpmLimit),
+    ),
+    ipRpmLimit: Math.max(
+      1,
+      Math.trunc(Number(rawConfig.ai?.ipRpmLimit) || DEFAULT_AI_GUARD_OPTIONS.ipRpmLimit),
+    ),
+    tpmLimit: Math.max(
+      0,
+      Math.trunc(
+        rawConfig.ai?.tpmLimit !== undefined
+          ? Number(rawConfig.ai.tpmLimit) || 0
+          : DEFAULT_AI_GUARD_OPTIONS.tpmLimit,
+      ),
     ),
     maxConcurrency: Math.max(
       1,
@@ -102,9 +139,35 @@ function normalizeConfig(rawConfig = {}) {
           DEFAULT_AI_GUARD_OPTIONS.breakerFailThreshold,
       ),
     ),
+    breakerWindowMs: Math.max(
+      1000,
+      Math.trunc(
+        Number(rawConfig.ai?.breakerWindowMs) ||
+          DEFAULT_AI_GUARD_OPTIONS.breakerWindowMs,
+      ),
+    ),
+    breakerMinSamples: Math.max(
+      1,
+      Math.trunc(
+        Number(rawConfig.ai?.breakerMinSamples) ||
+          DEFAULT_AI_GUARD_OPTIONS.breakerMinSamples,
+      ),
+    ),
+    breakerFailRate:
+      typeof rawConfig.ai?.breakerFailRate === "number" &&
+      rawConfig.ai.breakerFailRate > 0 &&
+      rawConfig.ai.breakerFailRate <= 1
+        ? rawConfig.ai.breakerFailRate
+        : DEFAULT_AI_GUARD_OPTIONS.breakerFailRate,
     breakerOpenMs: Math.max(
       100,
       Math.trunc(Number(rawConfig.ai?.breakerOpenMs) || DEFAULT_AI_GUARD_OPTIONS.breakerOpenMs),
+    ),
+    breakerMaxOpenMs: Math.max(
+      100,
+      Math.trunc(
+        Number(rawConfig.ai?.breakerMaxOpenMs) || DEFAULT_AI_GUARD_OPTIONS.breakerMaxOpenMs,
+      ),
     ),
     publicTimeoutMs: Math.max(
       500,
@@ -112,11 +175,16 @@ function normalizeConfig(rawConfig = {}) {
         Number(rawConfig.ai?.publicTimeoutMs) || DEFAULT_AI_GUARD_OPTIONS.publicTimeoutMs,
       ),
     ),
+    ledgerFile:
+      typeof rawConfig.ai?.ledgerFile === "string" && rawConfig.ai.ledgerFile.trim()
+        ? rawConfig.ai.ledgerFile.trim()
+        : null,
   });
 
   return Object.freeze({
     profile,
     mode: profile === "public" ? mode : "enforce",
+    accessMode,
     allowedOrigins: Object.freeze(allowedOrigins),
     exemptPaths: Object.freeze(
       Array.isArray(rawConfig.exemptPaths) ? [...rawConfig.exemptPaths] : ["/healthz"],
@@ -142,6 +210,14 @@ function normalizeConfig(rawConfig = {}) {
 export function createSecurityKernel(rawConfig = {}, ports = {}) {
   const config = normalizeConfig(rawConfig);
 
+  const audit =
+    ports.audit ||
+    createAuditLogger({
+      sink: ports.auditSink,
+      now: ports.auditNow,
+      subjectSalt: ports.subjectSalt,
+    });
+
   const store =
     ports.store ||
     createBoundedMemoryStore({
@@ -153,14 +229,23 @@ export function createSecurityKernel(rawConfig = {}, ports = {}) {
       maxBytes: config.limits.maxBytes,
       maxKeyBytes: config.limits.maxKeyBytes,
       clock: ports.clock,
-    });
-
-  const audit =
-    ports.audit ||
-    createAuditLogger({
-      sink: ports.auditSink,
-      now: ports.auditNow,
-      subjectSalt: ports.subjectSalt,
+      ledgerFile: ports.ledgerFile ?? config.ai.ledgerFile,
+      ledgerNow: ports.ledgerNow ?? ports.auditNow,
+      budgetTzOffsetMin: config.ai.budgetTzOffsetMin,
+      onLedgerError: (err, reason) => {
+        audit.record({
+          layer: "ledger",
+          action: "integrity",
+          decision: "deny",
+          reason,
+          profile: config.profile,
+          mode: config.mode,
+          status: 503,
+        });
+        if (typeof ports.onLedgerError === "function") {
+          ports.onLedgerError(err, reason);
+        }
+      },
     });
 
   const limiter = createLimiter({ store });
@@ -176,18 +261,30 @@ export function createSecurityKernel(rawConfig = {}, ports = {}) {
     createAiGuard({
       profile: config.profile,
       mode: config.mode,
+      accessMode: config.accessMode,
       store,
       audit,
       clock: ports.clock,
+      now: ports.ledgerNow ?? ports.auditNow,
+      budgetTzOffsetMin: config.ai.budgetTzOffsetMin,
       killswitch: config.ai.killswitch,
       dailyBudgetMicros: config.ai.dailyBudgetMicros,
+      tenantDailyBudgetMicros: config.ai.tenantDailyBudgetMicros,
+      subjectDailyBudgetMicros: config.ai.subjectDailyBudgetMicros,
+      resourceDailyBudgetMicros: config.ai.resourceDailyBudgetMicros,
       priceTable: config.ai.priceTable,
       pricingCatalog: ports.pricingCatalog,
       fallbackPolicy: ports.fallbackPolicy,
       rpmLimit: config.ai.rpmLimit,
+      ipRpmLimit: config.ai.ipRpmLimit,
+      tpmLimit: config.ai.tpmLimit,
       maxConcurrency: config.ai.maxConcurrency,
       breakerFailThreshold: config.ai.breakerFailThreshold,
+      breakerWindowMs: config.ai.breakerWindowMs,
+      breakerMinSamples: config.ai.breakerMinSamples,
+      breakerFailRate: config.ai.breakerFailRate,
       breakerOpenMs: config.ai.breakerOpenMs,
+      breakerMaxOpenMs: config.ai.breakerMaxOpenMs,
       publicTimeoutMs: config.ai.publicTimeoutMs,
     });
 
@@ -232,8 +329,11 @@ export {
   DEFAULT_AI_GUARD_OPTIONS,
   DEFAULT_AUDIT_RING_SIZE,
   DEFAULT_STORE_LIMITS,
+  ESTIMATE_CONSERVATIVE_FACTOR,
+  ESTIMATE_VERSION,
   LEASE_KINDS,
   buildSecurityHeaders,
+  computeCostMicros,
   createAiGuard,
   createAuditLogger,
   createBoundedMemoryStore,
@@ -243,13 +343,16 @@ export {
   createOriginGate,
   createPricingCatalog,
   digestSubject,
+  estimateTokensFromChars,
   evaluateGcra,
+  formatBudgetDay,
   hasDuplicateHeader,
   hasProxyHeaders,
   isLoopbackIp,
   networkKeyForIp,
   normalizeIp,
   normalizeOrigin,
+  normalizeProviderUsage,
   parseHostHeader,
   redactText,
 };

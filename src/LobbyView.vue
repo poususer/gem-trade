@@ -9,6 +9,7 @@ import {
   LOCAL_AI_GROUP,
   PLAYER_COUNT_OPTIONS,
   RULE_STRATEGY_GROUP,
+  TABLE_COPY,
   formatPlayerCountRuleHint,
 } from "./table-copy";
 import { standaloneBuild, type ExternalProvider, type FirstPlayerMode, type ModelProvider, type PlayerCount, type Room, type Seat, type SeatStrategyMessage } from "./types";
@@ -122,8 +123,13 @@ onUnmounted(() =>
   document.removeEventListener("pointerdown", handleOutsidePointer),
 );
 
+function isPaidBlocked(provider: ExternalProvider): boolean {
+  return !props.standalone && provider === "bailian" && props.room.caps?.canUsePaidAi === false;
+}
+
 function defaultModelChoice() {
   for (const provider of externalProviders.value) {
+    if (isPaidBlocked(provider)) continue;
     const info = props.room.providers[provider];
     const model = info?.model || info?.models.find(Boolean);
     if (info?.available && model) return { provider, model };
@@ -133,16 +139,18 @@ function defaultModelChoice() {
 
 const modelGroups = computed(() => externalProviders.value.map((provider) => {
   const info = props.room.providers[provider];
+  const paidBlocked = isPaidBlocked(provider);
   const models = new Set(info?.models ?? []);
   for (const seat of props.room.seats) {
     if (seat.kind === "ai" && seat.provider === provider) models.add(seat.model);
   }
+  const suffix = paidBlocked ? ` · ${TABLE_COPY.notices.paidAiUnavailable}` : info?.available ? "" : " · 未连接";
   return {
-    label: `${providerLabels.value[provider]}${info?.available ? "" : " · 未连接"}`,
+    label: `${providerLabels.value[provider]}${suffix}`,
     options: [...models].map((model) => ({
       value: `${provider}::${model}`,
       label: model,
-      disabled: !info?.available || !info.models.includes(model),
+      disabled: !info?.available || !info.models.includes(model) || paidBlocked,
     })),
   };
 }));
@@ -252,7 +260,7 @@ function changeSeatModel(seat: Seat, value: string) {
     if (!value.startsWith(prefix)) continue;
     const model = value.slice(prefix.length);
     const info = props.room.providers[provider];
-    if (info?.available && info.models.includes(model)) {
+    if (!isPaidBlocked(provider) && info?.available && info.models.includes(model)) {
       seatModelMemory.set(seat.seatIndex, { provider, model });
       assignAi(seat.seatIndex, provider, model);
     }
@@ -276,7 +284,10 @@ function switchSeatEngine(seat: Extract<Seat, { kind: "ai" }>, mode: "rule" | "a
   }
   const saved = seatModelMemory.get(seat.seatIndex);
   const info = saved && props.room.providers[saved.provider];
-  const choice = saved && info?.available && info.models.includes(saved.model) ? saved : defaultModelChoice();
+  const choice =
+    saved && !isPaidBlocked(saved.provider) && info?.available && info.models.includes(saved.model)
+      ? saved
+      : defaultModelChoice();
   if (!choice) {
     emit("open-config", "need-model");
     return;

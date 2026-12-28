@@ -208,8 +208,126 @@ export async function startAdminServer(options = {}) {
         if (typeof operations.setSafeMode === "function") {
           operations.setSafeMode(safeMode);
         }
+        if (typeof operations.broadcastAll === "function") {
+          operations.broadcastAll();
+        }
         sendJson(res, 200, { ok: true, safeMode });
         recordAudit(path, "allow", safeMode ? "safe_mode_on" : "safe_mode_off", requestId, 200);
+        return;
+      }
+
+      if (path === "/admin/ledger" && req.method === "GET") {
+        const getLedger = operations.getLedgerSummary ?? security?.getLedgerSummary;
+        if (typeof getLedger !== "function") {
+          sendError(res, 404, "SEC_NOT_FOUND", "账本接口未启用", requestId);
+          return;
+        }
+        const ledger = getLedger();
+        sendJson(res, 200, { ok: true, ...ledger });
+        recordAudit(path, "allow", "ok", requestId, 200);
+        return;
+      }
+
+      if (path === "/admin/budget" && req.method === "POST") {
+        const body = await readJson(req, 4096);
+        const dailyBudgetMicros = body?.dailyBudgetMicros;
+        if (
+          !body ||
+          typeof body !== "object" ||
+          typeof dailyBudgetMicros !== "number" ||
+          !Number.isSafeInteger(dailyBudgetMicros) ||
+          dailyBudgetMicros < 0
+        ) {
+          recordAudit(path, "deny", "invalid_budget", requestId, 400);
+          sendError(
+            res,
+            400,
+            "SEC_BAD_REQUEST",
+            "budget 参数必须为 { dailyBudgetMicros: non-negative integer }",
+            requestId,
+          );
+          return;
+        }
+        const setBudget = operations.setDailyBudget ?? security?.setDailyBudget;
+        if (typeof setBudget !== "function") {
+          sendError(res, 404, "SEC_NOT_FOUND", "调额接口未启用", requestId);
+          return;
+        }
+        const resBudget = await setBudget(dailyBudgetMicros);
+        if (!resBudget?.ok) {
+          recordAudit(path, "deny", resBudget?.reason || "budget_failed", requestId, 500);
+          sendError(res, 500, "SEC_LEDGER_ERROR", "账本写入失败，无法调整日预算", requestId);
+          return;
+        }
+        if (typeof operations.broadcastAll === "function") {
+          operations.broadcastAll();
+        }
+        const getLedger = operations.getLedgerSummary ?? security?.getLedgerSummary;
+        sendJson(res, 200, {
+          ok: true,
+          dailyBudgetMicros: resBudget.dailyBudgetMicros,
+          ...(typeof getLedger === "function" ? { ledger: getLedger() } : {}),
+        });
+        recordAudit(path, "allow", "budget_updated", requestId, 200);
+        return;
+      }
+
+      if (path === "/admin/reconcile" && req.method === "POST") {
+        const body = await readJson(req, 4096);
+        if (!body || typeof body !== "object") {
+          recordAudit(path, "deny", "invalid_body", requestId, 400);
+          sendError(res, 400, "SEC_BAD_REQUEST", "reconcile 参数无效", requestId);
+          return;
+        }
+        if (typeof body.resetBreaker === "string" && body.resetBreaker.trim()) {
+          const resetFn = operations.resetBreaker ?? security?.resetBreaker;
+          if (typeof resetFn !== "function") {
+            sendError(res, 404, "SEC_NOT_FOUND", "熔断复位接口未启用", requestId);
+            return;
+          }
+          const key = body.resetBreaker.trim();
+          const existed = resetFn(key);
+          if (typeof operations.broadcastAll === "function") {
+            operations.broadcastAll();
+          }
+          sendJson(res, 200, { ok: true, resetBreaker: key, existed: Boolean(existed) });
+          recordAudit(path, "allow", "breaker_reset", requestId, 200);
+          return;
+        }
+        const attemptId = typeof body.attemptId === "string" ? body.attemptId.trim() : "";
+        const actualMicros = body.actualMicros;
+        if (
+          !attemptId ||
+          typeof actualMicros !== "number" ||
+          !Number.isSafeInteger(actualMicros) ||
+          actualMicros < 0
+        ) {
+          recordAudit(path, "deny", "invalid_reconcile", requestId, 400);
+          sendError(
+            res,
+            400,
+            "SEC_BAD_REQUEST",
+            "reconcile 参数必须为 { attemptId, actualMicros } 或 { resetBreaker }",
+            requestId,
+          );
+          return;
+        }
+        const reconcileFn = operations.reconcile ?? security?.reconcile;
+        if (typeof reconcileFn !== "function") {
+          sendError(res, 404, "SEC_NOT_FOUND", "对账接口未启用", requestId);
+          return;
+        }
+        const rec = await reconcileFn(attemptId, actualMicros);
+        if (!rec?.ok) {
+          recordAudit(path, "deny", rec?.reason || "not_found", requestId, 404);
+          sendError(res, 404, "SEC_NOT_FOUND", "待对账记录不存在", requestId);
+          return;
+        }
+        if (typeof operations.broadcastAll === "function") {
+          operations.broadcastAll();
+        }
+        sendJson(res, 200, rec);
+        recordAudit(path, "allow", "reconciled", requestId, 200);
         return;
       }
 
