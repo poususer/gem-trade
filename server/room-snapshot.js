@@ -14,6 +14,7 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { getReviewHistory, restoreReviewHistory } from "./review-history.js";
 
 const SNAPSHOT_VERSION = 1;
 const DEFAULT_MAX_AGE_MS = 3600000;
@@ -285,6 +286,7 @@ export function serializeRoom(room, now = Date.now()) {
     savedAt: now,
     seats: (room.seats || []).map(serializeSeat),
     game: room.game ? cloneJson(room.game) : null,
+    reviewHistory: room.game ? getReviewHistory(room.game) : undefined,
   };
 }
 
@@ -356,6 +358,9 @@ export function deserializeRoom(
   const restoredGame = snap.game !== undefined && snap.game !== null ? cloneJson(snap.game) : null;
   if (restoredGame !== null && !isValidRestoredGame(restoredGame, seats.length)) {
     return null;
+  }
+  if (restoredGame !== null) {
+    restoreReviewHistory(restoredGame, snap.reviewHistory);
   }
   const restoredLocalOwner = Number.isInteger(snap.localOwner) && snap.localOwner >= 0 && snap.localOwner < seats.length
     ? snap.localOwner

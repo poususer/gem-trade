@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
 import ActionLogList from "./ActionLogList.vue";
 import BrassDialog from "./BrassDialog.vue";
 import RivalPortraitModal from "./RivalPortraitModal.vue";
 import TableRulebook from "./TableRulebook.vue";
 import WinRateSheet from "./WinRateSheet.vue";
+import PostgameReview from "./PostgameReview.vue";
+import { postgameReviewKey } from "./postgame-review-controller";
 import { NOBLE_FAME_TEXT, NOBLE_TIP, TABLE_COPY, formatNobleRequirement, type TableNotice } from "./table-copy";
 import { nobleArtUrl } from "./table-art";
 import type { Action, AiThought, Game, Goal, ModelChoice, Player, Room, Seat, WinRateAnalysis } from "./types";
@@ -56,10 +58,22 @@ const emit = defineEmits<{
   refreshWinrate: [];
 }>();
 const { overlays, buttons, results, rules } = TABLE_COPY;
+const review = inject(postgameReviewKey, null);
+const reviewing = computed(() => props.sheet?.kind === "results" && Boolean(review?.open.value));
+const reviewEntry = ref<HTMLButtonElement | null>(null);
+function returnFromReview() {
+  review?.leave();
+  void nextTick(() => reviewEntry.value?.focus());
+}
+function closeSheet() {
+  if (reviewing.value) review?.leave();
+  emit("close");
+}
 watch(() => props.sheet?.kind, (kind) => {
   if (kind === "results" && !props.isHost) emit("notice", TABLE_COPY.notices.waitHostRestart);
 });
 const title = computed(() => {
+  if (reviewing.value) return results.reviewTitle;
   switch (props.sheet?.kind) {
     case "compare": return overlays.seatTitle;
     case "noble": return overlays.nobleTitle;
@@ -71,6 +85,7 @@ const title = computed(() => {
   }
 });
 const subtitle = computed(() => {
+  if (reviewing.value) return `第 ${props.game.round} 轮 · ${props.game.seq} 步 · ${props.game.endedEarly ? "房主截停" : "实际结算"}`;
   if (props.sheet?.kind === "log") return overlays.logCount(props.game.log.length);
   if (props.sheet?.kind === "winrate") return `${props.game.players.length} 人模型 · 第 ${props.game.round} 轮`;
   return undefined;
@@ -97,7 +112,7 @@ function changeModel(choice: ModelChoice) {
 </script>
 
 <template>
-  <BrassDialog :open="!!sheet" :title="title" :subtitle="subtitle" :reduced-motion="reducedMotion" @close="emit('close')">
+  <BrassDialog :open="!!sheet" :title="title" :subtitle="subtitle" :reduced-motion="reducedMotion" @close="closeSheet">
     <template #tabs>
       <div v-if="sheet?.kind === 'compare'" class="brass-index" role="group" :aria-label="TABLE_COPY.rivalModal.tabsAria">
         <button
@@ -113,6 +128,12 @@ function changeModel(choice: ModelChoice) {
             <span v-if="entry.seat === startingSeat" class="brass-first">{{ overlays.first }}</span>
             <span v-if="entry.seat === me" class="brass-you">{{ overlays.you }}</span>
           </span>
+        </button>
+      </div>
+      <div v-else-if="reviewing && review" class="brass-index review-index" role="group" aria-label="筛选复盘席位">
+        <button type="button" :aria-pressed="review.filter.value === null" @click="review.selectFilter(null)"><i>全</i><b>全部</b></button>
+        <button v-for="entry in seats" :key="entry.seat" type="button" :aria-pressed="review.filter.value === entry.seat" @click="review.selectFilter(entry.seat)">
+          <i aria-hidden="true">{{ monogram(entry.seat) }}</i><b>{{ seatName(entry.seat) }}</b>
         </button>
       </div>
     </template>
@@ -185,6 +206,7 @@ function changeModel(choice: ModelChoice) {
         @set-depth="(d) => emit('setWinrateDepth', d)"
         @refresh="emit('refreshWinrate')"
       />
+      <PostgameReview v-else-if="reviewing && review" :controller="review" :seat-name="seatName" @back="returnFromReview" />
       <template v-else-if="sheet?.kind === 'results'">
         <div class="brass-results">
           <div v-if="winner" class="brass-winner">
@@ -209,11 +231,26 @@ function changeModel(choice: ModelChoice) {
           </ol>
         </div>
         <div class="brass-actions">
+          <button v-if="review" ref="reviewEntry" type="button" :title="results.reviewHint" @click="review.enter()">{{ results.review }}</button>
           <button type="button" class="brass-primary" :disabled="!canRestart" @click="emit('restart')">{{ buttons.playAgain }}</button>
           <button type="button" @click="close">{{ overlays.viewTable }}</button>
           <button type="button" @click="emit('exit')">{{ buttons.backToLobby }}</button>
         </div>
+        <p v-if="review">{{ results.reviewHint }}</p>
       </template>
     </template>
   </BrassDialog>
 </template>
+
+<style scoped>
+:global(.brass-dialog[open]:has(.review-page)) { align-items: flex-end; }
+.review-index { overflow-x: auto; padding-top: 3px; padding-bottom: 3px; }
+.review-index button { flex: 0 0 auto; max-width: 170px; min-width: 72px; }
+.review-index i { display: grid; }
+@media (max-width: 600px) {
+  :global(.brass-dialog:has(.review-page) .brass-header) { display: grid; grid-template-columns: minmax(0, 1fr) 42px; grid-template-areas: "plaque close" "subtitle subtitle"; gap: 6px 8px; }
+  :global(.brass-dialog:has(.review-page) .brass-plaque) { grid-area: plaque; justify-self: start; font-size: 18px; letter-spacing: .12em; padding: 7px 9px; gap: 7px; white-space: nowrap; }
+  :global(.brass-dialog:has(.review-page) .brass-subtitle) { grid-area: subtitle; letter-spacing: .06em; }
+  :global(.brass-dialog:has(.review-page) .brass-close) { grid-area: close; }
+}
+</style>

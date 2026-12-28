@@ -675,6 +675,8 @@ test("候场先手切换控件与双端牌桌/结算/席位详情先手徽标接
     "./RivalPortraitModal.vue": { __esModule: true, default: RivalPortraitModal },
     "./TableRulebook.vue": { __esModule: true, default: { template: "<div />" } },
     "./WinRateSheet.vue": { __esModule: true, default: { template: "<div />" } },
+    "./PostgameReview.vue": { __esModule: true, default: { template: "<div />" } },
+    "./postgame-review-controller": await import("../src/postgame-review-controller.ts"),
   });
   const sheetHtml = await renderToString(createSSRApp(GameTableSheet, {
     sheet: { kind: "results" },

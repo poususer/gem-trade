@@ -336,6 +336,9 @@ async function runAppSetup({
     "createNoticeQueue",
     "TABLE_COPY",
     "useWinRateAnalysis",
+    "usePostgameReview",
+    "postgameReviewKey",
+    "provide",
     `
     ${js}
     return {
@@ -348,6 +351,9 @@ async function runAppSetup({
 
   const unmountCallbacks = [];
   const noop = () => {};
+  const reviewRuntime = loadSource("postgame-review-controller", {
+    vue: { ref, computed, watch, onUnmounted: (cb) => unmountCallbacks.push(cb) },
+  });
   const ctx = factory(
     ref,
     computed,
@@ -398,6 +404,9 @@ async function runAppSetup({
       toggleCollapsed: noop,
       reset: noop,
     }),
+    reviewRuntime.usePostgameReview,
+    reviewRuntime.postgameReviewKey,
+    noop,
   );
   ctx.manualCopyInput.value = fakeInput;
   const dispose = () => {

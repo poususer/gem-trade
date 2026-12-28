@@ -1228,6 +1228,7 @@ defineExpose({
           :show-winrate-style-toggle="showWinRateBar"
           :winrate-style="winrateStyle"
           @log="openSheet({ kind: 'log' })"
+          @results="openSheet({ kind: 'results' })"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
           @set-winrate-style="setWinRateStyle"

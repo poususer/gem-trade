@@ -27,6 +27,8 @@ import { handleModelConfigApi } from "./config-api.js";
 import { loadRoomsSnapshot, saveRoomsSnapshot } from "./room-snapshot.js";
 import { createSecurityAdapter } from "./security-adapter.js";
 import { startAdminServer } from "./admin.js";
+import { createReviewService } from "./review-service.js";
+import { reviewIntent } from "./review-protocol.js";
 const security = createSecurityAdapter();
 setOutboundGuard(security.aiGuard);
 
@@ -738,6 +740,7 @@ const send = (ws, data) => {
   }
   ws.send(JSON.stringify(data));
 };
+const review = createReviewService(security, send);
 
 function visibleThought({ privateThinking, ...thought }, me) {
   if (thought.kind === "advisor" && thought.seat !== me) return null;
@@ -891,6 +894,7 @@ function syncHostViewSeat(r) {
 }
 
 function openGame(r) {
+  review.clear(r);
   invalidateWinrate(r);
   r.localOwner = localOwner(r);
   r.game = createGame({ playerCount: r.seats.length, startingSeat: pickStartingSeat(r) });
@@ -898,6 +902,19 @@ function openGame(r) {
   r.plans = r.seats.map(() => ({ plan: "", private: false }));
   r.hostViewSeat = r.localOwner;
   syncHostViewSeat(r);
+}
+
+function roomPayerForSeat(r, seatIndex) {
+  if (security.config.accessMode === "open") return "";
+  const seat = r.seats[seatIndex];
+  if (seat?.kind === "human" && (seat.ws || seat.name)) {
+    return `room:${r.code}:seat:${seatIndex}`;
+  }
+  const hostSeat = r.seats[r.host];
+  if (hostSeat?.kind === "human" && (hostSeat.ws || hostSeat.name)) {
+    return `room:${r.code}:host:${r.host}`;
+  }
+  return "";
 }
 
 function broadcast(r, onlySeat) {
@@ -917,6 +934,7 @@ function broadcast(r, onlySeat) {
     const ws = s.ws;
     if (!ws || ws.readyState !== 1) return;
     const me = viewSeat(r, seatIdx);
+    const caps = security.getCaps({ payer: roomPayerForSeat(r, me) });
     const myLocalSeats = seatIdx === localOwner(r) ? localSeats : [seatIdx];
 
     if (ws.compact) {
@@ -949,6 +967,7 @@ function broadcast(r, onlySeat) {
         aiFault: r.aiFault,
         waitingSeat: waitingSeat(r),
         rescueModels,
+        caps,
         ...(sendProviders ? { providers, strategies: STRATEGIES } : {}),
         seats,
         game: gameView,
@@ -992,6 +1011,7 @@ function broadcast(r, onlySeat) {
       aiFault: r.aiFault,
       waitingSeat: waitingSeat(r),
       rescueModels,
+      caps,
       providers,
       strategies: STRATEGIES,
       seats,
@@ -1085,6 +1105,19 @@ function playRuleTurn(r, model = ruleBot.model) {
   r.timer = setTimeout(() => tick(r), aiTurnDelayMs);
 }
 
+function broadcastEvent(r, payload) {
+  r.seats.forEach(({ ws }) => {
+    if (ws && ws.readyState === 1) send(ws, payload);
+  });
+}
+
+function normalizeDegradedReason(reason) {
+  if (reason === "budget" || reason === "breaker" || reason === "killswitch" || reason === "busy") {
+    return reason;
+  }
+  return "busy";
+}
+
 function runInference(r, attempts = 0) {
   const { seq, turn: seatIndex, gameId } = r.game;
   const seat = r.seats[seatIndex];
@@ -1107,7 +1140,16 @@ function runInference(r, attempts = 0) {
   r.inference = inference;
   broadcast(r);
   const invokeTurnDecide = () => decide(
-    r.game, seatIndex, { ...profile, myPlan: r.plans?.[seatIndex]?.plan ?? "" },
+    r.game, seatIndex, {
+      ...profile,
+      myPlan: r.plans?.[seatIndex]?.plan ?? "",
+      payer: roomPayerForSeat(r, seatIndex),
+      subject: `${r.code}:seat:${seatIndex}`,
+      resourceId: r.code,
+      roomCode: r.code,
+      networkKey: r.ownerNetworkKey,
+      accessMode: security.config.accessMode,
+    },
     inference.controller.signal,
     ({ thinking, summary }) => {
       if (!active()) return;
@@ -1153,6 +1195,12 @@ function runInference(r, attempts = 0) {
         invalidateWinrate(r);
         r.aiFault = null;
         const action = availableActions.find((a) => a.id === chosenId);
+        broadcastEvent(r, {
+          event: "ai_degraded",
+          seat: seatIndex,
+          reason: "busy",
+          fallback: "rule-bot",
+        });
         finishThought(r, thought, action, "算力队列繁忙，已由规则 AI 代打本回合。");
         return;
       }
@@ -1201,6 +1249,16 @@ function runInference(r, attempts = 0) {
         invalidateWinrate(r);
         r.aiFault = null;
         const action = availableActions.find((a) => a.id === chosenId);
+        const degradedPayload = {
+          event: "ai_degraded",
+          seat: seatIndex,
+          reason: normalizeDegradedReason(degraded.reason),
+          fallback: fallbackModel === ruleBot.model ? "rule-bot" : "alphazero-lite",
+          ...(typeof degraded.retryAfterMs === "number" && Number.isFinite(degraded.retryAfterMs)
+            ? { retryAfterMs: Math.max(0, Math.ceil(degraded.retryAfterMs)) }
+            : {}),
+        };
+        broadcastEvent(r, degradedPayload);
         finishThought(
           r,
           thought,
@@ -1251,7 +1309,17 @@ function adviseTurn(r, seat, m) {
   abortRunningWinrateForAi(r);
   r.advisor = advisor;
   const invokeAdviceDecide = () => decide(
-    game, seat, { ...profile, batchReturns: false, myPlan: r.plans?.[seat]?.plan ?? "" },
+    game, seat, {
+      ...profile,
+      batchReturns: false,
+      myPlan: r.plans?.[seat]?.plan ?? "",
+      payer: roomPayerForSeat(r, seat),
+      subject: `${r.code}:seat:${seat}`,
+      resourceId: r.code,
+      roomCode: r.code,
+      networkKey: r.ownerNetworkKey,
+      accessMode: security.config.accessMode,
+    },
     advisor.controller.signal,
     ({ thinking, summary }) => {
       if (r.advisor !== advisor) return;
@@ -1562,6 +1630,7 @@ function lobbyCommand(r, i, m) {
     cancelPendingAi(r);
     invalidateWinrate(r);
     r.game = null;
+    review.clear(r);
     r.aiThoughts = [];
     r.plans = [];
     r.hostNotice = "";
@@ -1716,6 +1785,7 @@ function bind(ws, r, i) {
   ws.room = r;
   ws.seat = i;
   if (old && old !== ws) {
+    review.detach(r, old);
     send(old, { event: "replaced" });
     old.close();
   }
@@ -1731,7 +1801,7 @@ function bind(ws, r, i) {
   } else if (r.hostGraceExpired && !r.seats[r.host]?.ws) {
     handOffHost(r);
   }
-  send(ws, { event: "joined", code: r.code, token: s.token });
+  send(ws, { event: "joined", code: r.code, token: s.token, caps: security.getCaps({ payer: roomPayerForSeat(r, i) }) });
   broadcast(r);
   tick(r);
 }
@@ -1875,6 +1945,10 @@ function handleBoundMessage(ws, r, m) {
   const i = ws.seat,
     s = r.seats[i];
   if (s.ws !== ws) throw Error("席位已重连");
+  if (reviewIntent(m)) {
+    review.handle(r, ws, m);
+    return;
+  }
   if (m.type === "leave" && !r.game) {
     cancelWsWinrate(r, ws);
     r.seats[i] = emptySeat();
@@ -2070,11 +2144,12 @@ sockets.on("connection", (ws, req) => {
     const frameRate = await security.checkWsFrameRate(ws.secConnId, ws.secNetworkKey || "unknown");
     if (ws.readyState !== WebSocket.OPEN || ws.room !== r) return;
     if (!frameRate.ok) {
-      sendWsSecError(ws, "SEC_RATE", "操作过于频繁，请稍后重试", frameRate.retryAfterMs);
+      if (reviewIntent(m) && review.bound(r, ws)) review.error(ws, m, "SEC_RATE", frameRate.retryAfterMs);
+      else sendWsSecError(ws, "SEC_RATE", "操作过于频繁，请稍后重试", frameRate.retryAfterMs);
       return;
     }
 
-    if (m.type === "analyze_winrate" || m.type === "advise_turn") {
+    if (m.type === "analyze_winrate" || m.type === "advise_turn" || m.type === "review_game") {
       const actionRate = await security.checkRoomActionRate(
         m.type,
         ws.secConnId,
@@ -2083,7 +2158,8 @@ sockets.on("connection", (ws, req) => {
       );
       if (ws.readyState !== WebSocket.OPEN || ws.room !== r) return;
       if (!actionRate.ok) {
-        sendWsSecError(ws, "SEC_RATE", "分析请求过于频繁，请稍后重试", actionRate.retryAfterMs);
+        if (reviewIntent(m) && review.bound(r, ws)) review.error(ws, m, "SEC_RATE", actionRate.retryAfterMs);
+        else sendWsSecError(ws, "SEC_RATE", "分析请求过于频繁，请稍后重试", actionRate.retryAfterMs);
         return;
       }
     }
@@ -2119,6 +2195,7 @@ sockets.on("connection", (ws, req) => {
     const r = ws.room,
       s = r?.seats[ws.seat];
     if (s?.ws !== ws) return;
+    review.detach(r, ws);
     cancelWsWinrate(r, ws);
     s.ws = null;
     if (r.advisor?.seatIndex === viewSeat(r, ws.seat))
@@ -2160,6 +2237,7 @@ if (isMainModule) {
       const shouldEvict =
         idleMs > 3600000 || (underPressure && !r.game && idleMs > 300000);
       if (shouldEvict) {
+        review.clear(r);
         clearTimeout(r.timer);
         clearHostTransfer(r);
         invalidateWinrate(r);
@@ -2213,6 +2291,7 @@ if (isMainModule) {
     shuttingDown = true;
     adminServer?.close().catch(() => {});
     for (const r of rooms.values()) {
+      review.clear(r);
       clearTimeout(r.timer);
       clearHostTransfer(r);
       invalidateWinrate(r);
@@ -2259,6 +2338,10 @@ if (isMainModule) {
       getStats: getRoomStats,
       getSafeMode: () => security.getSafeMode(),
       setSafeMode: (on) => { security.setSafeMode(on); },
+      getLedgerSummary: () => security.getLedgerSummary(),
+      setDailyBudget: (micros) => security.setDailyBudget(micros),
+      reconcile: (attemptId, actualMicros) => security.reconcile(attemptId, actualMicros),
+      resetBreaker: (providerKey) => security.resetBreaker(providerKey),
     },
   });
   server.listen(port, "0.0.0.0", () =>

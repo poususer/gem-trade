@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
+import { ref, computed, onMounted, onUnmounted, nextTick, watch, provide } from "vue";
 import type { Room, Action, AiThoughtDelta, ModelChoice, SeatStrategyMessage, TransitionEvent } from "./types";
 import { ingestAiThoughtDelta, mergeRoomState } from "./ai-thoughts";
 import {
@@ -45,6 +45,7 @@ import type {
 import { captureAnchorSnapshot, rectToAnchorBox } from "./anim/anchors";
 import type { AnchorBox, PlaybackContext } from "./anim/types";
 import { useWinRateAnalysis } from "./winrate-controller";
+import { postgameReviewKey, usePostgameReview } from "./postgame-review-controller";
 const room = ref<Room | null>(null),
   g = computed(() => room.value?.game),
   me = computed(() => room.value?.me ?? -1);
@@ -180,6 +181,10 @@ function connect(frame: Record<string, unknown>) {
   sock.onmessage = (event) => {
     if (sock !== ws) return;
     const data = JSON.parse(event.data);
+    if (typeof data.event === "string" && data.event.startsWith("review_")) {
+      review.handle(data);
+      return;
+    }
     if (data.event === "replaced") {
       manual = true;
       sessionStorage.removeItem("atelier-room");
@@ -239,6 +244,10 @@ function connect(frame: Record<string, unknown>) {
         if (frame.kind === "advisor" && frame.seat === current.me) requestingAdvice.value = false;
         if (result.structural) room.value = { ...current };
       }
+      return;
+    }
+    if (data.event === "ai_degraded") {
+      notices.push(noticeCopy.aiDegraded(data.fallback));
       return;
     }
     if (data.event === "winrate_result") {
@@ -624,6 +633,8 @@ const winrate = useWinRateAnalysis({
   online,
   send: msg,
 });
+const review = usePostgameReview({ room, online, send: msg });
+provide(postgameReviewKey, review);
 function toggle() {
   unlock();
   muted.value = !muted.value;

@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import {
   DEFAULT_AI_GUARD_OPTIONS,
   DEFAULT_RUNTIME_LIMITS,
@@ -38,6 +39,21 @@ function parseNonNegativeInt(raw, fallback, name) {
   const value = Number(text);
   if (!Number.isSafeInteger(value)) {
     throw new RangeError(`${name} exceeds safe integer range`);
+  }
+  return value;
+}
+
+function parseSignedInt(raw, fallback, name, min, max) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return fallback;
+  }
+  const text = String(raw).trim();
+  if (!/^-?\d+$/.test(text)) {
+    throw new RangeError(`${name} must be an integer`);
+  }
+  const value = Number(text);
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new RangeError(`${name} must be between ${min} and ${max}`);
   }
   return value;
 }
@@ -158,13 +174,39 @@ export function parseSecurityEnv(env = process.env) {
     }
   }
 
+  const dailyBudgetMicros = parseNonNegativeInt(
+    env.AI_DAILY_BUDGET_MICROS,
+    0,
+    "AI_DAILY_BUDGET_MICROS",
+  );
+  const explicitLedgerFile = String(env.SECURITY_LEDGER_FILE ?? "").trim();
+  const snapshotFile = String(env.ROOM_SNAPSHOT_FILE ?? "").trim();
+  const ledgerFile = explicitLedgerFile
+    ? explicitLedgerFile
+    : profile === "public" && dailyBudgetMicros > 0
+      ? join(snapshotFile ? dirname(snapshotFile) : "data", "security-ledger.json")
+      : null;
+
+  const parseOptionalBudget = (name) => {
+    const raw = env[name];
+    if (raw === undefined || raw === null || String(raw).trim() === "") return null;
+    return parseNonNegativeInt(raw, 0, name);
+  };
+
   const ai = Object.freeze({
     killswitch: parseBooleanFlag(env.AI_KILLSWITCH),
-    dailyBudgetMicros: parseNonNegativeInt(
-      env.AI_DAILY_BUDGET_MICROS,
-      0,
-      "AI_DAILY_BUDGET_MICROS",
+    dailyBudgetMicros,
+    tenantDailyBudgetMicros: parseOptionalBudget("AI_TENANT_DAILY_BUDGET_MICROS"),
+    subjectDailyBudgetMicros: parseOptionalBudget("AI_SUBJECT_DAILY_BUDGET_MICROS"),
+    resourceDailyBudgetMicros: parseOptionalBudget("AI_RESOURCE_DAILY_BUDGET_MICROS"),
+    budgetTzOffsetMin: parseSignedInt(
+      env.BUDGET_TZ_OFFSET_MIN,
+      DEFAULT_AI_GUARD_OPTIONS.budgetTzOffsetMin,
+      "BUDGET_TZ_OFFSET_MIN",
+      -720,
+      840,
     ),
+    ledgerFile,
     hasPriceTable: catalogProbe.hasEntries(),
     priceTable: parsedPriceTable,
     rpmLimit: Math.max(
@@ -174,6 +216,19 @@ export function parseSecurityEnv(env = process.env) {
         DEFAULT_AI_GUARD_OPTIONS.rpmLimit,
         "AI_RPM_LIMIT",
       ),
+    ),
+    ipRpmLimit: Math.max(
+      1,
+      parseNonNegativeInt(
+        env.AI_IP_RPM_LIMIT,
+        DEFAULT_AI_GUARD_OPTIONS.ipRpmLimit,
+        "AI_IP_RPM_LIMIT",
+      ),
+    ),
+    tpmLimit: parseNonNegativeInt(
+      env.AI_TPM_LIMIT,
+      DEFAULT_AI_GUARD_OPTIONS.tpmLimit,
+      "AI_TPM_LIMIT",
     ),
     maxConcurrency: Math.max(
       1,
@@ -454,10 +509,10 @@ export function createSecurityAdapter(options = {}) {
 
   async function checkRoomActionRate(action, connId, roomCode, networkKey) {
     const isAnalyze = action === "analyze_winrate";
-    const connRule = isAnalyze
+    const connRule = action === "review_game" ? { ratePerSec: 0.2, burst: 2 } : isAnalyze
       ? { ratePerSec: limits.analyzeRatePerSec, burst: limits.analyzeBurst }
       : { ratePerSec: limits.adviseRatePerSec, burst: limits.adviseBurst };
-    const roomRule = isAnalyze
+    const roomRule = action === "review_game" ? { ratePerSec: 1, burst: 4 } : isAnalyze
       ? { ratePerSec: limits.analyzeRatePerSec * 2, burst: limits.analyzeBurst * 2 }
       : { ratePerSec: limits.adviseRatePerSec * 2, burst: limits.adviseBurst * 2 };
 
@@ -645,6 +700,19 @@ export function createSecurityAdapter(options = {}) {
     };
   }
 
+  function getCaps(ctx = {}) {
+    const canUsePaidAi = kernel.aiGuard.canUsePaidAi({
+      accessMode: config.accessMode,
+      ...ctx,
+    });
+    const canCompute = heavyQueue.length < maxHeavyQueue || heavyActive < maxHeavy;
+    return {
+      canUsePaidAi,
+      canAnalyze: canCompute,
+      canAdvise: canCompute,
+    };
+  }
+
   return {
     config,
     kernel,
@@ -664,6 +732,12 @@ export function createSecurityAdapter(options = {}) {
     auditEvent,
     runHeavy,
     heavyStats,
+    canUsePaidAi: (ctx) => kernel.aiGuard.canUsePaidAi({ accessMode: config.accessMode, ...(ctx || {}) }),
+    getCaps,
+    getLedgerSummary: () => kernel.aiGuard.ledgerSummary(),
+    setDailyBudget: (micros) => kernel.aiGuard.setDailyBudget(micros),
+    reconcile: (attemptId, actualMicros) => kernel.aiGuard.reconcile(attemptId, actualMicros),
+    resetBreaker: (providerKey) => kernel.aiGuard.resetBreaker(providerKey),
     getSafeMode: () => kernel.aiGuard.getSafeMode(),
     setSafeMode: (on) => kernel.aiGuard.setSafeMode(on),
     stats: () => ({

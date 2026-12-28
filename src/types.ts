@@ -244,6 +244,32 @@ export interface AiFault extends ModelChoice {
 export type PlayerCount = 2 | 3 | 4;
 export type FirstPlayerMode = "random" | "seat";
 
+export interface ReviewRequest {
+  requestId: string;
+  gameId: string;
+  seq: number;
+}
+
+export interface ReviewKey {
+  step: number;
+  round: number;
+  seat: number;
+  phase: "act" | "return" | "goal";
+  actual: string;
+  deltaPp: number;
+  tags: string[];
+}
+
+export type ReviewComparison = { step: number; actualPct: number; best: string; bestPct: number;
+  gapPp: number; sameMove: boolean } | { step: number; unavailable: true };
+export type ReviewCurve = { event: "review_curve"; playerCount: PlayerCount; end: "natural" | "early";
+  rates: number[][]; keys: ReviewKey[] };
+export type ReviewResult = { event: "review_result"; comparisons: ReviewComparison[] };
+export type ReviewProgress = { event: "review_progress"; phase: "queued" | "curve" | "compare"; completed: number; total: number };
+export type ReviewErrorCode = "INVALID" | "NOT_DONE" | "STALE" | "NO_HISTORY" | "SEC_RATE" | "SEC_BUSY" | "TIMEOUT" | "UNAVAILABLE";
+export type ReviewEvent = ReviewRequest & (ReviewCurve | ReviewResult | ReviewProgress |
+  { event: "review_cancelled" } | { event: "review_error"; code: ReviewErrorCode; retryAfterMs?: number });
+
 export interface WinRateCandidate {
   actionId: string;
   type: string;
@@ -278,6 +304,20 @@ export interface WinRateAnalysis {
   };
 }
 
+export interface RoomCaps {
+  canUsePaidAi: boolean;
+  canAnalyze: boolean;
+  canAdvise: boolean;
+}
+
+export interface AiDegradedEvent {
+  event: "ai_degraded";
+  seat: number;
+  reason: "budget" | "breaker" | "killswitch" | "busy";
+  fallback: "alphazero-lite" | "rule-bot";
+  retryAfterMs?: number;
+}
+
 export interface Room {
   inviteOrigin: string;
   code: string;
@@ -293,6 +333,7 @@ export interface Room {
   aiFault: AiFault | null;
   waitingSeat: number | null;
   rescueModels: ModelChoice[];
+  caps?: RoomCaps;
   providers: Partial<Record<ModelProvider, SeatProviderInfo>>;
   strategies: string[];
   seats: Seat[];

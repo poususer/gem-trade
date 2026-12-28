@@ -7,6 +7,9 @@ const SERIAL_TIMING_TESTS = new Set([
   "alphazero-infer.test.js",
   "alphazero-mcts.test.js",
   "local-ai-ladder.test.js",
+  "postgame-review.test.js",
+  // The live WS fixture waits for complete AI games under short real-time deadlines.
+  "resilience.test.js",
 ]);
 
 function runNodeTest(args) {

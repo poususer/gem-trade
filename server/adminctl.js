@@ -12,7 +12,7 @@ async function readAllStdin(stream = process.stdin) {
 }
 
 function usage() {
-  return "用法: node server/adminctl.js <get|set [json|-]|refresh [provider]|stats|safe-mode <on|off>>";
+  return "用法: node server/adminctl.js <get|set [json|-]|refresh [provider]|stats|safe-mode <on|off>|ledger|budget <micros>|reconcile <attemptId> <actualMicros>|reset-breaker <provider:model>>";
 }
 
 function resolvePort(env) {
@@ -48,7 +48,18 @@ export async function runAdminCtl(options = {}) {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
 
   const cmd = argv[0];
-  if (!cmd || !["get", "set", "refresh", "stats", "safe-mode"].includes(cmd)) {
+  const validCmds = [
+    "get",
+    "set",
+    "refresh",
+    "stats",
+    "safe-mode",
+    "ledger",
+    "budget",
+    "reconcile",
+    "reset-breaker",
+  ];
+  if (!cmd || !validCmds.includes(cmd)) {
     stderr.write(`${usage()}\n`);
     return 2;
   }
@@ -92,6 +103,47 @@ export async function runAdminCtl(options = {}) {
       method = "POST";
       path = "/admin/safe-mode";
       body = { on: state === "on" };
+    } else if (cmd === "ledger") {
+      method = "GET";
+      path = "/admin/ledger";
+    } else if (cmd === "budget") {
+      const rawMicros = String(argv[1] ?? "").trim();
+      if (!/^\d+$/.test(rawMicros)) {
+        stderr.write("budget 需要非负整数微元金额参数\n");
+        return 2;
+      }
+      const dailyBudgetMicros = Number(rawMicros);
+      if (!Number.isSafeInteger(dailyBudgetMicros)) {
+        stderr.write("budget 参数超出安全整数范围\n");
+        return 2;
+      }
+      method = "POST";
+      path = "/admin/budget";
+      body = { dailyBudgetMicros };
+    } else if (cmd === "reconcile") {
+      const attemptId = String(argv[1] ?? "").trim();
+      const rawActual = String(argv[2] ?? "").trim();
+      if (!attemptId || !/^\d+$/.test(rawActual)) {
+        stderr.write("reconcile 需要参数 <attemptId> <actualMicros>\n");
+        return 2;
+      }
+      const actualMicros = Number(rawActual);
+      if (!Number.isSafeInteger(actualMicros)) {
+        stderr.write("actualMicros 参数超出安全整数范围\n");
+        return 2;
+      }
+      method = "POST";
+      path = "/admin/reconcile";
+      body = { attemptId, actualMicros };
+    } else if (cmd === "reset-breaker") {
+      const providerKey = String(argv[1] ?? "").trim();
+      if (!providerKey) {
+        stderr.write("reset-breaker 需要参数 <provider:model>\n");
+        return 2;
+      }
+      method = "POST";
+      path = "/admin/reconcile";
+      body = { resetBreaker: providerKey };
     } else if (cmd === "set") {
       const raw = !argv[1] || argv[1] === "-" ? await readAllStdin(stdin) : argv[1];
       try {

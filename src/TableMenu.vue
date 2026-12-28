@@ -19,6 +19,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   log: [];
+  results: [];
   "toggle-muted": [];
   "set-animation-style": [style: AnimationStyleId];
   "set-winrate-style": [style: HorizontalWinRateStyle];
@@ -142,6 +143,9 @@ defineExpose({ close });
         </div>
       </div>
 
+      <div v-if="done" class="dl-menu-actions">
+        <button type="button" @click="closeAndFocus(); emit('results')">{{ TABLE_COPY.results.viewResults }}</button>
+      </div>
       <div v-if="isHost" class="dl-menu-section" role="group" :aria-label="TABLE_COPY.host.controlsTitle">
         <span class="dl-menu-title">{{ TABLE_COPY.host.controlsTitle }}</span>
         <div class="dl-menu-actions">
