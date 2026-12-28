@@ -12,6 +12,9 @@ import { analyzePosition } from "../../server/local-ai.js";
 import { isAsyncLocalAi, localAiLabel, normalizeBuiltinModel } from "../../server/local-ai-catalog.js";
 import { STRATEGIES, normalizeStrategy } from "../../server/ai-strategy.js";
 import { randomUUID } from "./crypto-shim.ts";
+import { getReviewHistory, reviewTerminal } from "../../server/review-history.js";
+import { matchesReview, reviewRequest, validReviewFrame } from "../../server/review-protocol.js";
+import { postgameReview } from "../../server/alphazero/postgame-review.js";
 import {
   decideStandalone,
   defaultStandaloneModel,
@@ -30,6 +33,11 @@ import type {
   Room,
   Seat,
   WinRateAnalysis,
+  ReviewEvent,
+  ReviewRequest,
+  ReviewCurve,
+  ReviewResult,
+  ReviewErrorCode,
 } from "../types";
 
 const defaultStrategy = STRATEGIES[0];
@@ -73,6 +81,7 @@ interface InternalThought extends AiThought {
 export type LocalRoomEvent =
   | ({ event: "state" } & Room)
   | AiThoughtDelta
+  | ReviewEvent
   | { event: "winrate_result"; requestId: string; analysis: WinRateAnalysis }
   | { event: "error"; message: string };
 
@@ -143,6 +152,79 @@ export function createLocalRoomSession(
   let disposed = false;
   let firstPlayerMode: FirstPlayerMode = "random";
   let game: ReturnType<typeof createGame> | null = null;
+  let reviewJob: { request: ReviewRequest; controller: AbortController; curve?: ReviewCurve } | null = null;
+  let reviewCache: { curve: ReviewCurve; result: ReviewResult } | null = null;
+
+  function clearReview() {
+    reviewJob?.controller.abort();
+    reviewJob = null;
+    reviewCache = null;
+  }
+
+  function handleReview(m: Record<string, unknown>) {
+    const request = reviewRequest(m);
+    if (!request) throw Error("复盘请求参数无效");
+    const error = (code: ReviewErrorCode) => onEvent({ ...request, event: "review_error", code });
+    if (!validReviewFrame(m)) return error("INVALID");
+    if (!game || !matchesReview(request, game)) return error("STALE");
+    if (!game.done) return error("NOT_DONE");
+    if (m.type === "cancel_review") {
+      if (reviewJob && reviewJob.request.requestId === request.requestId) {
+        reviewJob.controller.abort();
+        reviewJob = null;
+      }
+      onEvent({ ...request, event: "review_cancelled" });
+      return;
+    }
+    if (reviewCache) {
+      onEvent({ ...request, ...reviewCache.curve });
+      onEvent({ ...request, ...reviewCache.result });
+      return;
+    }
+    if (reviewJob) {
+      if (reviewJob.request.requestId === request.requestId) return;
+      reviewJob.request = request;
+      if (reviewJob.curve) onEvent({ ...request, ...reviewJob.curve });
+      else onEvent({ ...request, event: "review_progress", phase: "queued", completed: 0, total: 0 });
+      return;
+    }
+    const history = getReviewHistory(game);
+    if (!history) return error("NO_HISTORY");
+    const terminal = reviewTerminal(game);
+    const job = { request, controller: new AbortController(), curve: undefined as ReviewCurve | undefined };
+    reviewJob = job;
+    onEvent({ ...request, event: "review_progress", phase: "queued", completed: 0, total: 0 });
+    void (async () => {
+      const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+      let expired = false;
+      const timer = setTimeout(() => { expired = true; job.controller.abort(); }, 60000);
+      const current = () => !disposed && reviewJob === job && game?.done && matchesReview(job.request, game);
+      let lastProgress = 0, lastPhase = "";
+      try {
+        await pause();
+        for await (const payload of postgameReview(history, terminal, job.controller.signal)) {
+          if (!current() || job.controller.signal.aborted) break;
+          if (payload) {
+            const e = payload as ReviewCurve | ReviewResult | Omit<Extract<ReviewEvent, { event: "review_progress" }>, keyof ReviewRequest>;
+            if (e.event === "review_curve") job.curve = e;
+            if (e.event === "review_result" && job.curve) reviewCache = { curve: job.curve, result: e };
+            if (e.event !== "review_progress" || e.phase !== lastPhase || Date.now() - lastProgress >= 250) {
+              if (e.event === "review_progress") { lastProgress = Date.now(); lastPhase = e.phase; }
+              onEvent({ ...job.request, ...e });
+            }
+          }
+          await pause();
+        }
+      } catch (err) {
+        if (current() && !job.controller.signal.aborted) onEvent({ ...job.request, event: "review_error",
+          code: (err as { code?: string }).code === "NO_HISTORY" ? "NO_HISTORY" : "UNAVAILABLE" });
+      } finally {
+        clearTimeout(timer);
+        if (current() && expired) onEvent({ ...job.request, event: "review_error", code: "TIMEOUT" });
+        if (reviewJob === job) reviewJob = null;
+      }
+    })();
+  }
   let aiThoughts: InternalThought[][] = [];
   let plans: Array<{ plan: string; private: boolean }> = [];
   let hostViewSeat = 0;
@@ -510,6 +592,7 @@ export function createLocalRoomSession(
   }
 
   function openGame() {
+    clearReview();
     invalidateWinrate();
     for (const seat of seats) {
       if (seat.kind === "ai" && seat.profile) resolveModel(seat.profile.provider, seat.profile.model);
@@ -690,6 +773,7 @@ export function createLocalRoomSession(
 
   function handleMessage(m: Record<string, unknown>) {
     const type = String(m.type ?? "");
+    if (type === "review_game" || type === "cancel_review") return handleReview(m);
     const actor = game ? hostViewSeat : 0;
     const actorSeat = seats[actor];
 
@@ -777,6 +861,7 @@ export function createLocalRoomSession(
       cancelPendingAi();
       invalidateWinrate();
       game = null;
+      clearReview();
       aiThoughts = [];
       plans = [];
       seats.forEach((s, idx) => s.kind === "human" && reclaimSeat(idx));
@@ -1115,6 +1200,7 @@ export function createLocalRoomSession(
     },
     dispose() {
       disposed = true;
+      clearReview();
       unsubApi();
       cancelPendingAi();
       invalidateWinrate();

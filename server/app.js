@@ -27,6 +27,8 @@ import { handleModelConfigApi } from "./config-api.js";
 import { loadRoomsSnapshot, saveRoomsSnapshot } from "./room-snapshot.js";
 import { createSecurityAdapter } from "./security-adapter.js";
 import { startAdminServer } from "./admin.js";
+import { createReviewService } from "./review-service.js";
+import { reviewIntent } from "./review-protocol.js";
 const security = createSecurityAdapter();
 setOutboundGuard(security.aiGuard);
 
@@ -738,6 +740,7 @@ const send = (ws, data) => {
   }
   ws.send(JSON.stringify(data));
 };
+const review = createReviewService(security, send);
 
 function visibleThought({ privateThinking, ...thought }, me) {
   if (thought.kind === "advisor" && thought.seat !== me) return null;
@@ -891,6 +894,7 @@ function syncHostViewSeat(r) {
 }
 
 function openGame(r) {
+  review.clear(r);
   invalidateWinrate(r);
   r.localOwner = localOwner(r);
   r.game = createGame({ playerCount: r.seats.length, startingSeat: pickStartingSeat(r) });
@@ -1626,6 +1630,7 @@ function lobbyCommand(r, i, m) {
     cancelPendingAi(r);
     invalidateWinrate(r);
     r.game = null;
+    review.clear(r);
     r.aiThoughts = [];
     r.plans = [];
     r.hostNotice = "";
@@ -1779,6 +1784,7 @@ function bind(ws, r, i) {
   ws.room = r;
   ws.seat = i;
   if (old && old !== ws) {
+    review.detach(r, old);
     send(old, { event: "replaced" });
     old.close();
   }
@@ -1920,6 +1926,10 @@ function handleBoundMessage(ws, r, m) {
   const i = ws.seat,
     s = r.seats[i];
   if (s.ws !== ws) throw Error("席位已重连");
+  if (reviewIntent(m)) {
+    review.handle(r, ws, m);
+    return;
+  }
   if (m.type === "leave" && !r.game) {
     cancelWsWinrate(r, ws);
     r.seats[i] = emptySeat();
@@ -2115,11 +2125,12 @@ sockets.on("connection", (ws, req) => {
     const frameRate = await security.checkWsFrameRate(ws.secConnId, ws.secNetworkKey || "unknown");
     if (ws.readyState !== WebSocket.OPEN || ws.room !== r) return;
     if (!frameRate.ok) {
-      sendWsSecError(ws, "SEC_RATE", "操作过于频繁，请稍后重试", frameRate.retryAfterMs);
+      if (reviewIntent(m) && review.bound(r, ws)) review.error(ws, m, "SEC_RATE", frameRate.retryAfterMs);
+      else sendWsSecError(ws, "SEC_RATE", "操作过于频繁，请稍后重试", frameRate.retryAfterMs);
       return;
     }
 
-    if (m.type === "analyze_winrate" || m.type === "advise_turn") {
+    if (m.type === "analyze_winrate" || m.type === "advise_turn" || m.type === "review_game") {
       const actionRate = await security.checkRoomActionRate(
         m.type,
         ws.secConnId,
@@ -2128,7 +2139,8 @@ sockets.on("connection", (ws, req) => {
       );
       if (ws.readyState !== WebSocket.OPEN || ws.room !== r) return;
       if (!actionRate.ok) {
-        sendWsSecError(ws, "SEC_RATE", "分析请求过于频繁，请稍后重试", actionRate.retryAfterMs);
+        if (reviewIntent(m) && review.bound(r, ws)) review.error(ws, m, "SEC_RATE", actionRate.retryAfterMs);
+        else sendWsSecError(ws, "SEC_RATE", "分析请求过于频繁，请稍后重试", actionRate.retryAfterMs);
         return;
       }
     }
@@ -2164,6 +2176,7 @@ sockets.on("connection", (ws, req) => {
     const r = ws.room,
       s = r?.seats[ws.seat];
     if (s?.ws !== ws) return;
+    review.detach(r, ws);
     cancelWsWinrate(r, ws);
     s.ws = null;
     if (r.advisor?.seatIndex === viewSeat(r, ws.seat))
@@ -2205,6 +2218,7 @@ if (isMainModule) {
       const shouldEvict =
         idleMs > 3600000 || (underPressure && !r.game && idleMs > 300000);
       if (shouldEvict) {
+        review.clear(r);
         clearTimeout(r.timer);
         clearHostTransfer(r);
         invalidateWinrate(r);
@@ -2255,6 +2269,7 @@ if (isMainModule) {
     shuttingDown = true;
     adminServer?.close().catch(() => {});
     for (const r of rooms.values()) {
+      review.clear(r);
       clearTimeout(r.timer);
       clearHostTransfer(r);
       invalidateWinrate(r);

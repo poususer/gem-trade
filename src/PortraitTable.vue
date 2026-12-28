@@ -1445,6 +1445,7 @@ defineExpose({
           :last-action-title="formatRecentActionTitle(lastAction ? seatName(lastAction.seat) : undefined, lastAction?.label)"
           :animation-style="animationStyle"
           @log="openSheet({ kind: 'log' })"
+          @results="openSheet({ kind: 'results' })"
           @toggle-muted="emit('toggle-muted')"
           @set-animation-style="emit('set-animation-style', $event)"
           @restart="emit('restartImmediate')"

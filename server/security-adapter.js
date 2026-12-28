@@ -509,10 +509,10 @@ export function createSecurityAdapter(options = {}) {
 
   async function checkRoomActionRate(action, connId, roomCode, networkKey) {
     const isAnalyze = action === "analyze_winrate";
-    const connRule = isAnalyze
+    const connRule = action === "review_game" ? { ratePerSec: 0.2, burst: 2 } : isAnalyze
       ? { ratePerSec: limits.analyzeRatePerSec, burst: limits.analyzeBurst }
       : { ratePerSec: limits.adviseRatePerSec, burst: limits.adviseBurst };
-    const roomRule = isAnalyze
+    const roomRule = action === "review_game" ? { ratePerSec: 1, burst: 4 } : isAnalyze
       ? { ratePerSec: limits.analyzeRatePerSec * 2, burst: limits.analyzeBurst * 2 }
       : { ratePerSec: limits.adviseRatePerSec * 2, burst: limits.adviseBurst * 2 };
 
