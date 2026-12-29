@@ -16,7 +16,15 @@ import {
   getHybridEvaluatorSync as getJsEvaluatorSync,
 } from "./hybrid-net.js";
 import { HYBRID_WASM_GZIP_B64, HYBRID_WASM_META } from "./hybrid-wasm-bin.js";
+import {
+  createJsUniGerV3Evaluator,
+  createWasmUniGerV3Evaluator,
+} from "./uniger-v3-net.js";
 import { WEIGHTS_HYBRID_GZIP_B64, WEIGHTS_HYBRID_META } from "./weights-hybrid.js";
+
+export function isUniGerV3Meta(meta) {
+  return Boolean(meta && meta.format === "splendor-hybrid-int8-v3");
+}
 
 // Minimal 46-byte valid WASM module containing one v128.const SIMD128 instruction for capability detection.
 const SIMD128_PROBE_BYTES = new Uint8Array([
@@ -352,14 +360,67 @@ let cachedWasmEvaluator = null;
 let pendingWasmPromise = null;
 let wasmInitFailed = false;
 
+let cachedJsV3Evaluator = null;
+
+function getDefaultJsEvaluatorSync() {
+  if (isUniGerV3Meta(WEIGHTS_HYBRID_META)) {
+    if (!cachedJsV3Evaluator) {
+      const payloadBytes = gunzipSyncNode(decodeBase64ToBytes(WEIGHTS_HYBRID_GZIP_B64));
+      cachedJsV3Evaluator = createJsUniGerV3Evaluator(payloadBytes, WEIGHTS_HYBRID_META);
+    }
+    return cachedJsV3Evaluator;
+  }
+  return wrapJsEvaluatorWithBatch(getJsEvaluatorSync());
+}
+
+async function getDefaultJsEvaluator() {
+  if (isUniGerV3Meta(WEIGHTS_HYBRID_META)) {
+    if (!cachedJsV3Evaluator) {
+      const payloadBytes = await gunzipBytes(decodeBase64ToBytes(WEIGHTS_HYBRID_GZIP_B64));
+      cachedJsV3Evaluator = createJsUniGerV3Evaluator(payloadBytes, WEIGHTS_HYBRID_META);
+    }
+    return cachedJsV3Evaluator;
+  }
+  return wrapJsEvaluatorWithBatch(await getJsEvaluator());
+}
+
+/**
+ * Construct a v1 or UniGER-Net v3-Extreme evaluator from an explicit payload + meta pair.
+ * Supports `"auto"` (WASM SIMD with JS fallback), `"wasm"`, and `"js"`.
+ */
+export async function createHybridEvaluatorFromArtifact(payloadBytes, meta, modeOverride = "auto") {
+  const mode = modeOverride ?? getConfiguredAccelMode();
+  if (isUniGerV3Meta(meta)) {
+    if (mode === "js" || (!isWasmSimdSupported() && mode !== "wasm")) {
+      return createJsUniGerV3Evaluator(payloadBytes, meta);
+    }
+    try {
+      const wasmBytes = await gunzipBytes(decodeBase64ToBytes(HYBRID_WASM_GZIP_B64));
+      const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+      return createWasmUniGerV3Evaluator(instance, payloadBytes, meta);
+    } catch (err) {
+      if (mode === "wasm") throw err;
+      return createJsUniGerV3Evaluator(payloadBytes, meta);
+    }
+  }
+  if (mode === "js" || (!isWasmSimdSupported() && mode !== "wasm")) {
+    return wrapJsEvaluatorWithBatch(await getJsEvaluator());
+  }
+  const wasmBytes = await gunzipBytes(decodeBase64ToBytes(HYBRID_WASM_GZIP_B64));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  return createWasmHybridEvaluator(instance, payloadBytes, meta);
+}
+
 export function getCachedHybridBackend(modeOverride = null) {
   const mode = modeOverride ?? getConfiguredAccelMode();
   if (mode === "js") {
+    if (isUniGerV3Meta(WEIGHTS_HYBRID_META)) return cachedJsV3Evaluator;
     const js = getCachedJsEvaluator();
     return js ? wrapJsEvaluatorWithBatch(js) : null;
   }
   if (cachedWasmEvaluator) return cachedWasmEvaluator;
   if (wasmInitFailed) {
+    if (isUniGerV3Meta(WEIGHTS_HYBRID_META)) return cachedJsV3Evaluator;
     const js = getCachedJsEvaluator();
     return js ? wrapJsEvaluatorWithBatch(js) : null;
   }
@@ -369,7 +430,7 @@ export function getCachedHybridBackend(modeOverride = null) {
 export function getHybridBackendSync(modeOverride = null) {
   const mode = modeOverride ?? getConfiguredAccelMode();
   if (mode === "js" || (!isWasmSimdSupported() && mode !== "wasm")) {
-    return wrapJsEvaluatorWithBatch(getJsEvaluatorSync());
+    return getDefaultJsEvaluatorSync();
   }
   if (cachedWasmEvaluator) return cachedWasmEvaluator;
   if (!wasmInitFailed) {
@@ -378,24 +439,26 @@ export function getHybridBackendSync(modeOverride = null) {
       const payloadBytes = gunzipSyncNode(decodeBase64ToBytes(WEIGHTS_HYBRID_GZIP_B64));
       const mod = new WebAssembly.Module(wasmBytes);
       const inst = new WebAssembly.Instance(mod, {});
-      cachedWasmEvaluator = createWasmHybridEvaluator(inst, payloadBytes, WEIGHTS_HYBRID_META);
+      cachedWasmEvaluator = isUniGerV3Meta(WEIGHTS_HYBRID_META)
+        ? createWasmUniGerV3Evaluator(inst, payloadBytes, WEIGHTS_HYBRID_META)
+        : createWasmHybridEvaluator(inst, payloadBytes, WEIGHTS_HYBRID_META);
       return cachedWasmEvaluator;
     } catch (err) {
       if (mode === "wasm") throw err;
       wasmInitFailed = true;
     }
   }
-  return wrapJsEvaluatorWithBatch(getJsEvaluatorSync());
+  return getDefaultJsEvaluatorSync();
 }
 
 export async function getHybridBackend(modeOverride = null) {
   const mode = modeOverride ?? getConfiguredAccelMode();
   if (mode === "js" || (!isWasmSimdSupported() && mode !== "wasm")) {
-    return wrapJsEvaluatorWithBatch(await getJsEvaluator());
+    return getDefaultJsEvaluator();
   }
   if (cachedWasmEvaluator) return cachedWasmEvaluator;
   if (wasmInitFailed && mode !== "wasm") {
-    return wrapJsEvaluatorWithBatch(await getJsEvaluator());
+    return getDefaultJsEvaluator();
   }
   if (!pendingWasmPromise) {
     pendingWasmPromise = (async () => {
@@ -404,7 +467,9 @@ export async function getHybridBackend(modeOverride = null) {
         gunzipBytes(decodeBase64ToBytes(WEIGHTS_HYBRID_GZIP_B64)),
       ]);
       const { instance } = await WebAssembly.instantiate(wasmBytes, {});
-      cachedWasmEvaluator = createWasmHybridEvaluator(instance, payloadBytes, WEIGHTS_HYBRID_META);
+      cachedWasmEvaluator = isUniGerV3Meta(WEIGHTS_HYBRID_META)
+        ? createWasmUniGerV3Evaluator(instance, payloadBytes, WEIGHTS_HYBRID_META)
+        : createWasmHybridEvaluator(instance, payloadBytes, WEIGHTS_HYBRID_META);
       return cachedWasmEvaluator;
     })().catch((err) => {
       pendingWasmPromise = null;
@@ -415,5 +480,5 @@ export async function getHybridBackend(modeOverride = null) {
   }
   const wasmEval = await pendingWasmPromise;
   if (wasmEval) return wasmEval;
-  return wrapJsEvaluatorWithBatch(await getJsEvaluator());
+  return getDefaultJsEvaluator();
 }

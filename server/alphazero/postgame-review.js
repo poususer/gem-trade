@@ -73,8 +73,12 @@ function terminalRates(game) {
 
 function evaluate(sim, evaluator, scratch, legal = publicActions(sim)) {
   if (sim.done) return { rates: terminalRates(sim), priors: [] };
+  const valueTemperature =
+    typeof evaluator.getTemperatureForPlayers === "function"
+      ? evaluator.getTemperatureForPlayers(sim.players.length)
+      : evaluator.temperature;
   const { value, priors } = evaluateHybridNodePriors(sim, legal, evaluator, scratch, {
-    valueTemperature: evaluator.temperature,
+    valueTemperature,
   });
   const absolute = Array.from(value);
   value.forEach((v, i) => { absolute[(sim.turn + i) % value.length] = v; });
@@ -118,7 +122,7 @@ function selectKeys(decisions, last, rates, natural, n) {
 }
 
 /** A step yields after at most one network forward or a short replay batch. */
-export async function* postgameReview(history, terminal, signal) {
+export async function* postgameReview(history, terminal, signal, options = null) {
   const check = () => { if (signal?.aborted) throw Object.assign(new Error("Cancelled"), { name: "AbortError" }); };
   if (!validHistory(history, terminal) || terminal.done !== true) noHistory();
   const { opening, ids } = history;
@@ -138,7 +142,7 @@ export async function* postgameReview(history, terminal, signal) {
   }
   if (JSON.stringify(reviewTerminal(game)) !== JSON.stringify(reviewTerminal(terminal))) noHistory();
   check();
-  const evaluator = await getHybridBackend();
+  const evaluator = options?.evaluator ?? (await getHybridBackend());
   const scratch = makeHybridScratch(n);
   game = structuredClone(opening);
   const rates = [];
