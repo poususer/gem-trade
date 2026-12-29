@@ -44,6 +44,6 @@
 
 运行第 4 格（确保 `EXPORT_PATH` 与训练路径一致），自动产出：
 - `splendor_az_int8.bin`（INT8 量化权重）
-- `splendor_az_int8.json`（含 `format`: `v1.5`/`v2`、`encoderVersion`、`perPcTemperature` 与 SHA-256）
+- `splendor_az_int8.json`（含 `format`: `splendor-hybrid-int8-v1` / `splendor-hybrid-int8-v1.5` / `splendor-hybrid-int8-v2`、`archVersion`、`encoderVersion`、`perPcTemperature` 与 SHA-256）
 - `splendor_az_int8_golden.json`（供主仓 JS / WASM SIMD 引擎数值对拍）
 - `splendor_az_int8_bundle.zip`（便携打包并自动触发下载）

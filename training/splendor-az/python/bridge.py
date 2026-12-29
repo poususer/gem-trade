@@ -292,6 +292,8 @@ class CustomStateInput(Structure):
         ("players_reserve_tiers", (c_uint8 * 3) * 4),
         ("players_last_action_kind", c_uint8 * 4),
         ("players_last_take_vec", (c_uint8 * 5) * 4),
+        ("players_bought_mask_lo", c_uint64 * 4),
+        ("players_bought_mask_hi", c_uint64 * 4),
     ]
 
 
@@ -1047,9 +1049,13 @@ class SplendorBridge:
             inp.noble_claimed[i] = -1 if i >= len(nob_claimed) else int(nob_claimed[i])
 
         players = list(state_dict["players"])
+        if len(players) != pc:
+            raise ValueError(f"Expected {pc} players, got {len(players)}")
         for p in range(4):
             inp.players_reserve_len[p] = 0
             inp.players_last_action_kind[p] = 0
+            inp.players_bought_mask_lo[p] = 0
+            inp.players_bought_mask_hi[p] = 0
             for r in range(3):
                 inp.players_reserve_ids[p][r] = 255
                 inp.players_reserve_blind[p][r] = 0
@@ -1064,11 +1070,25 @@ class SplendorBridge:
             for c in range(5):
                 inp.players_bonus[p][c] = int(bonus[c])
             inp.players_score[p] = int(pl.get("score", 0))
-            inp.players_bought[p] = int(pl.get("bought", 0))
+            bought_cards = list(pl.get("bought_cards", []))
+            bmask = 0
+            for raw_cid in bought_cards:
+                cid = int(raw_cid)
+                if cid < 0 or cid >= 90:
+                    raise ValueError(f"Player {p} has invalid bought card id: {cid}")
+                bit = 1 << cid
+                if bmask & bit:
+                    raise ValueError(f"Player {p} has duplicate bought card id: {cid}")
+                bmask |= bit
+            inp.players_bought_mask_lo[p] = bmask & 0xFFFFFFFFFFFFFFFF
+            inp.players_bought_mask_hi[p] = (bmask >> 64) & 0xFFFFFFFFFFFFFFFF
+            inp.players_bought[p] = int(pl.get("bought", len(bought_cards)))
             inp.players_honors[p] = int(pl.get("honors_count", 0))
             reserves = list(pl.get("reserves", []))
+            if len(reserves) > 3:
+                raise ValueError(f"Player {p} has {len(reserves)} reserves (max 3)")
             inp.players_reserve_len[p] = len(reserves)
-            for r, r_item in enumerate(reserves[:3]):
+            for r, r_item in enumerate(reserves):
                 if isinstance(r_item, dict):
                     cid = r_item.get("id")
                     inp.players_reserve_ids[p][r] = 255 if cid is None else int(cid)

@@ -1379,6 +1379,43 @@ def format_last_train_summary(save_dir: Path) -> str:
         return f"读取历史记录失败: {exc}"
 
 
+ALLOWED_V1_TO_V2_MISSING_PREFIXES = (
+    "entity_blocks.2.",
+    "deep_to_ptr_proj.",
+    "deep_to_ptr_norm.",
+    "bought_diff_fc1.",
+    "bought_diff_fc2.",
+)
+
+
+def load_state_dict_compat(
+    model: Any,
+    state_dict: Dict[str, Any],
+    src_arch: str,
+    dst_arch: str,
+) -> Tuple[List[str], List[str]]:
+    """
+    Strictly load model weights when architectures match; allow `v1 -> v2` warm migration
+    ONLY for the expected new v2 module prefixes, and always reject unexpected keys.
+    """
+    src_a = str(src_arch).strip().lower()
+    dst_a = str(dst_arch).strip().lower()
+    if src_a == dst_a:
+        model.load_state_dict(state_dict, strict=True)
+        return [], []
+    if src_a == "v1" and dst_a == "v2":
+        missing, unexpected = model.load_state_dict(state_dict, strict=False)
+        if unexpected:
+            raise RuntimeError(f"Unexpected keys when migrating {src_a}->{dst_a}: {list(unexpected)}")
+        bad_missing = [
+            k for k in missing if not k.startswith(ALLOWED_V1_TO_V2_MISSING_PREFIXES)
+        ]
+        if bad_missing:
+            raise RuntimeError(f"Disallowed missing keys when migrating {src_a}->{dst_a}: {bad_missing}")
+        return list(missing), list(unexpected)
+    raise RuntimeError(f"Unsupported architecture migration: {src_a} -> {dst_a}")
+
+
 def run_training(args: argparse.Namespace) -> None:
     import torch
     from model import ModelConfig, SplendorHybridNet
@@ -1465,7 +1502,7 @@ def run_training(args: argparse.Namespace) -> None:
         ckpt = torch.load(latest_path, map_location=hw.device, weights_only=False)
         ckpt_cfg = ModelConfig.from_dict(ckpt.get("model_config", {}))
         ckpt_enc = format_encoder_version(ckpt.get("encoder_version", ckpt_cfg.encoder_version))
-        model.load_state_dict(ckpt["model_state_dict"], strict=(ckpt_cfg.arch_version == arch_version))
+        load_state_dict_compat(model, ckpt["model_state_dict"], ckpt_cfg.arch_version, arch_version)
         if isinstance(ckpt.get("ema_state_dict"), dict):
             ema.load_state_dict(ckpt["ema_state_dict"])
             ema_note = "已恢复 EMA 权重"
@@ -1532,8 +1569,7 @@ def run_training(args: argparse.Namespace) -> None:
         src_cfg = ModelConfig.from_dict(src_ckpt.get("model_config", {}))
         src_enc = format_encoder_version(src_ckpt.get("encoder_version", src_cfg.encoder_version))
         src_sd = src_ckpt.get("ema_state_dict") if isinstance(src_ckpt.get("ema_state_dict"), dict) else src_ckpt["model_state_dict"]
-        strict_load = src_cfg.arch_version == arch_version
-        missing, unexpected = model.load_state_dict(src_sd, strict=strict_load)
+        missing, unexpected = load_state_dict_compat(model, src_sd, src_cfg.arch_version, arch_version)
         if src_enc == "1" and enc_ver_str == "1.5":
             model.zero_init_v15_feature_cols()
         ema.load_state_dict(model.state_dict())
@@ -1556,7 +1592,7 @@ def run_training(args: argparse.Namespace) -> None:
         b_ckpt = torch.load(best_path, map_location=hw.device, weights_only=False)
         b_cfg = ModelConfig.from_dict(b_ckpt.get("model_config", {}))
         b_enc = format_encoder_version(b_ckpt.get("encoder_version", b_cfg.encoder_version))
-        model.load_state_dict(b_ckpt["model_state_dict"], strict=(b_cfg.arch_version == arch_version))
+        load_state_dict_compat(model, b_ckpt["model_state_dict"], b_cfg.arch_version, arch_version)
         if isinstance(b_ckpt.get("ema_state_dict"), dict):
             ema.load_state_dict(b_ckpt["ema_state_dict"])
         else:

@@ -734,6 +734,58 @@ class SplendorPipelineTests(unittest.TestCase):
         self.assertEqual(errors, [], f"Puzzle validation errors: {errors}")
         self.assertEqual(len(encoded), 40)
 
+        # Verify strict 90-card (40/30/20) conservation & bonus==bought==len(bought_cards) on every puzzle
+        for pz in puzzles:
+            st = pz["state"]
+            tier_counts = [0, 0, 0]
+            seen = set()
+            for cid in st["market_ids"]:
+                if cid is not None:
+                    self.assertNotIn(cid, seen, pz["id"])
+                    seen.add(cid)
+                    tier_counts[0 if cid < 40 else (1 if cid < 70 else 2)] += 1
+            for pl in st["players"]:
+                bcs = pl.get("bought_cards", [])
+                self.assertEqual(len(bcs), pl["bought"], pz["id"])
+                self.assertEqual(sum(pl["bonus"]), pl["bought"], pz["id"])
+                for cid in bcs:
+                    self.assertNotIn(cid, seen, pz["id"])
+                    seen.add(cid)
+                    tier_counts[0 if cid < 40 else (1 if cid < 70 else 2)] += 1
+                for r in pl.get("reserves", []):
+                    rid = r["id"] if isinstance(r, dict) else r
+                    if rid is not None:
+                        self.assertNotIn(rid, seen, pz["id"])
+                        seen.add(rid)
+                        tier_counts[0 if rid < 40 else (1 if rid < 70 else 2)] += 1
+                    else:
+                        tier_counts[r["tier"]] += 1
+            for t, total in enumerate((40, 30, 20)):
+                self.assertEqual(tier_counts[t] + st["deck_lens"][t], total, f"{pz['id']} tier {t}")
+
+        # Negative validation checks via bridge.encode_custom_state
+        valid_state = json.loads(json.dumps(puzzles[0]["state"]))
+        # 1) >3 reserves must raise ValueError before C-ABI truncation
+        bad_res = json.loads(json.dumps(valid_state))
+        bad_res["players"][0]["reserves"] = [4, 5, 6, 7]
+        with self.assertRaises(ValueError):
+            self.bridge.encode_custom_state(bad_res)
+        # 2) broken deck conservation must raise ValueError
+        bad_deck = json.loads(json.dumps(valid_state))
+        bad_deck["deck_lens"][0] += 1
+        with self.assertRaises(ValueError):
+            self.bridge.encode_custom_state(bad_deck)
+        # 3) score mismatch must raise ValueError
+        bad_score = json.loads(json.dumps(valid_state))
+        bad_score["players"][0]["score"] += 1
+        with self.assertRaises(ValueError):
+            self.bridge.encode_custom_state(bad_score)
+        # 4) bought/bonus mismatch must raise ValueError
+        bad_bought = json.loads(json.dumps(valid_state))
+        bad_bought["players"][0]["bought"] += 1
+        with self.assertRaises(ValueError):
+            self.bridge.encode_custom_state(bad_bought)
+
         res = evaluate_puzzles(self.bridge, _dummy_eval_fn, encoder_version=15, strict=True)
         self.assertEqual(res["valid"], 40)
         self.assertEqual(res["total"], 40)
@@ -883,8 +935,47 @@ class SplendorPipelineTests(unittest.TestCase):
             self.assertEqual(len(golden["samples"]), 2)
             meta = json.loads(Path(exp["meta_path"]).read_text(encoding="utf-8"))
             self.assertEqual(meta["format"], "splendor-hybrid-int8-v2")
+            self.assertEqual(meta["archVersion"], "v2")
+            self.assertEqual(meta["encoderVersion"], "1.5")
             self.assertEqual(meta["perPcTemperature"]["4"], 1.5)
             self.assertGreater(meta["quant_verification"]["top1_agreement"], 0.90)
+
+        # 4. Verify export format resolver never coerces arch=v2+enc=1 to 1.5 and rejects enc=2
+        from export_int8 import resolve_export_format
+        self.assertEqual(
+            resolve_export_format({"arch_version": "v1", "encoder_version": "1"}),
+            ("splendor-hybrid-int8-v1", "1"),
+        )
+        self.assertEqual(
+            resolve_export_format({"arch_version": "v1", "encoder_version": "1.5"}),
+            ("splendor-hybrid-int8-v1.5", "1.5"),
+        )
+        self.assertEqual(
+            resolve_export_format({"arch_version": "v2", "encoder_version": "1"}),
+            ("splendor-hybrid-int8-v2", "1"),
+        )
+        self.assertEqual(
+            resolve_export_format({"arch_version": "v2", "encoder_version": "1.5"}),
+            ("splendor-hybrid-int8-v2", "1.5"),
+        )
+        with self.assertRaises(ValueError):
+            resolve_export_format({"arch_version": "v2", "encoder_version": "2"})
+
+        # 5. Verify load_state_dict_compat enforces allowed missing keys & rejects unexpected/downgrades
+        from train import load_state_dict_compat
+        m_v2_mig = SplendorHybridNet(ModelConfig.for_arch(arch_version="v2", encoder_version="1.5"))
+        missing, unexpected = load_state_dict_compat(m_v2_mig, m_v1.state_dict(), "v1", "v2")
+        self.assertEqual(unexpected, [])
+        self.assertTrue(len(missing) > 0)
+        bad_sd = dict(m_v1.state_dict())
+        bad_sd["bogus.weight"] = torch.zeros(1)
+        with self.assertRaises(RuntimeError):
+            load_state_dict_compat(m_v2_mig, bad_sd, "v1", "v2")
+        incomplete_sd = {k: v for k, v in m_v1.state_dict().items() if k != "proj_global.weight"}
+        with self.assertRaises(RuntimeError):
+            load_state_dict_compat(m_v2_mig, incomplete_sd, "v1", "v2")
+        with self.assertRaises(RuntimeError):
+            load_state_dict_compat(m_v1, m_v2.state_dict(), "v2", "v1")
 
 
 if __name__ == "__main__":

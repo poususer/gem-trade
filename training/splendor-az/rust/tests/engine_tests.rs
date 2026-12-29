@@ -1008,7 +1008,7 @@ fn test_root_mcts_win_probs_normalization() {
 
 #[test]
 fn test_custom_state_encoder_validation() {
-    let mut inp = CustomStateInput {
+    let inp = CustomStateInput {
         player_count: 2,
         turn: 0,
         phase: 0,
@@ -1031,6 +1031,8 @@ fn test_custom_state_encoder_validation() {
         players_reserve_tiers: [[0; 3]; 4],
         players_last_action_kind: [0; 4],
         players_last_take_vec: [[0; 5]; 4],
+        players_bought_mask_lo: [0; 4],
+        players_bought_mask_hi: [0; 4],
     };
     let mut obs = vec![0.0f32; OBS_TOKENS * OBS_DIM];
     let mut tm = vec![0.0f32; OBS_TOKENS];
@@ -1042,10 +1044,82 @@ fn test_custom_state_encoder_validation() {
     assert!(lm.iter().any(|&x| x == 1));
     assert!(obs[31] > 0.0); // v15 residual total fraction populated
 
-    // Duplicate market card should fail validation
-    inp.market_ids[1] = 0;
-    let rc_dup = unsafe {
-        splendor_encode_custom_state(&inp, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr())
-    };
-    assert!(rc_dup < 0);
+    // Duplicate market card should fail validation (-8)
+    let mut bad_dup = inp;
+    bad_dup.market_ids[1] = 0;
+    assert_eq!(
+        unsafe { splendor_encode_custom_state(&bad_dup, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr()) },
+        -8
+    );
+
+    // Non-conserved deck_lens (40/30/20 mismatch) must fail (-28)
+    let mut bad_deck = inp;
+    bad_deck.deck_lens[0] = 35;
+    assert_eq!(
+        unsafe { splendor_encode_custom_state(&bad_deck, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr()) },
+        -28
+    );
+
+    // Valid player with 1 bought card (id=35: T0 1pt bonus=0) + 1 claimed noble -> score=4
+    let mut with_bought = inp;
+    with_bought.deck_lens[0] = 35;
+    with_bought.noble_claimed[0] = 0;
+    with_bought.players_bought_mask_lo[0] = 1u64 << 35;
+    with_bought.players_bought[0] = 1;
+    with_bought.players_bonus[0] = [1, 0, 0, 0, 0];
+    with_bought.players_honors[0] = 1;
+    with_bought.players_score[0] = 4;
+    assert_eq!(
+        unsafe { splendor_encode_custom_state(&with_bought, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr()) },
+        0
+    );
+
+    // Out-of-range bit (>= 90) in bought_mask must fail (-22)
+    let mut bad_bit = with_bought;
+    bad_bit.players_bought_mask_hi[0] |= 1u64 << (90 - 64);
+    assert_eq!(
+        unsafe { splendor_encode_custom_state(&bad_bit, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr()) },
+        -22
+    );
+
+    // Bought card overlapping market card must fail (-23)
+    let mut bad_overlap = inp;
+    bad_overlap.players_bought_mask_lo[0] = 1u64 << 0;
+    bad_overlap.players_bought[0] = 1;
+    assert_eq!(
+        unsafe { splendor_encode_custom_state(&bad_overlap, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr()) },
+        -23
+    );
+
+    // Bought count mismatch must fail (-24)
+    let mut bad_cnt = with_bought;
+    bad_cnt.players_bought[0] = 2;
+    assert_eq!(
+        unsafe { splendor_encode_custom_state(&bad_cnt, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr()) },
+        -24
+    );
+
+    // Bonus mismatch with bought_mask must fail (-25)
+    let mut bad_bonus = with_bought;
+    bad_bonus.players_bonus[0] = [0, 1, 0, 0, 0];
+    assert_eq!(
+        unsafe { splendor_encode_custom_state(&bad_bonus, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr()) },
+        -25
+    );
+
+    // Honors count mismatch with noble_claimed must fail (-26)
+    let mut bad_honors = with_bought;
+    bad_honors.players_honors[0] = 0;
+    assert_eq!(
+        unsafe { splendor_encode_custom_state(&bad_honors, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr()) },
+        -26
+    );
+
+    // Score mismatch with bought_mask points + 3*honors must fail (-27)
+    let mut bad_score = with_bought;
+    bad_score.players_score[0] = 5;
+    assert_eq!(
+        unsafe { splendor_encode_custom_state(&bad_score, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr()) },
+        -27
+    );
 }

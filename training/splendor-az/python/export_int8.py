@@ -45,12 +45,23 @@ def dequantize_per_channel_int8(q: np.ndarray, scales: np.ndarray) -> np.ndarray
     return q.astype(np.float32) * scales.astype(np.float32)[:, None]
 
 
-def resolve_export_format(model_config: Dict[str, Any], encoder_version: Optional[str] = None) -> Tuple[str, str]:
+def resolve_export_format(
+    model_config: Dict[str, Any], encoder_version: Optional[str] = None
+) -> Tuple[str, str]:
     arch = str(model_config.get("arch_version", "v1")).strip().lower()
-    enc = str(encoder_version or model_config.get("encoder_version", "1")).strip().lower()
-    if arch == "v2":
-        return "splendor-hybrid-int8-v2", "2" if enc == "2" else "1.5"
+    if arch not in ("v1", "v2"):
+        raise ValueError(f"Unsupported arch_version for export: {arch!r} (expected 'v1' or 'v2')")
+    enc_raw = encoder_version if encoder_version is not None else model_config.get("encoder_version", "1")
+    enc = str(enc_raw).strip().lower()
     if enc in ("1.5", "v1.5", "15", "v15"):
+        enc_str = "1.5"
+    elif enc in ("1", "1.0", "v1"):
+        enc_str = "1"
+    else:
+        raise ValueError(f"Unsupported encoder_version for export: {enc_raw!r} (expected '1' or '1.5')")
+    if arch == "v2":
+        return "splendor-hybrid-int8-v2", enc_str
+    if enc_str == "1.5":
         return "splendor-hybrid-int8-v1.5", "1.5"
     return "splendor-hybrid-int8-v1", "1"
 
@@ -120,6 +131,7 @@ def pack_state_dict_int8(
     total_params = int(sum(int(np.prod(d["shape"])) for d in descriptors))
 
     fmt, enc_str = resolve_export_format(model_config, encoder_version=encoder_version)
+    arch_str = "v2" if str(model_config.get("arch_version", "v1")).strip().lower() == "v2" else "v1"
     per_pc_temp = (
         {str(k): float(v) for k, v in per_pc_temperature.items()}
         if per_pc_temperature
@@ -128,6 +140,7 @@ def pack_state_dict_int8(
 
     meta: Dict[str, Any] = {
         "format": fmt,
+        "archVersion": arch_str,
         "encoderVersion": enc_str,
         "sha256": sha256,
         "payload_bytes": len(payload),
@@ -250,6 +263,7 @@ def export_checkpoint_int8(
                 )
             golden_doc = {
                 "format": meta["format"],
+                "archVersion": meta["archVersion"],
                 "encoderVersion": meta["encoderVersion"],
                 "calibrationTemperature": float(temperature),
                 "perPcTemperature": meta["perPcTemperature"],
@@ -281,6 +295,7 @@ def export_checkpoint_int8(
         "golden_path": str(golden_path) if golden_path else "",
         "zip_path": str(zip_path),
         "format": meta["format"],
+        "archVersion": meta["archVersion"],
         "encoderVersion": meta["encoderVersion"],
         "perPcTemperature": meta["perPcTemperature"],
         "bin_mb": len(payload) / (1024 * 1024),

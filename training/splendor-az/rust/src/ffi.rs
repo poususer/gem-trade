@@ -4,7 +4,7 @@ use core::slice;
 
 use crate::arena::{ArenaConfig, ArenaManager, ArenaSummary, CalibSample};
 use crate::bots::BotKind;
-use crate::catalog::{CARD_CATALOG, NOBLE_CATALOG, TOTAL_CARDS, TOTAL_NOBLES};
+use crate::catalog::{CARD_CATALOG, NOBLE_CATALOG, TIER_COUNTS, TOTAL_CARDS, TOTAL_NOBLES};
 use crate::encode::{encode_state_v, ENCODER_VERSION_V1};
 use crate::rules::{Card, GameState, NobleSlot, Phase, PlayerState, MAX_NOBLES, MAX_PLAYERS};
 use crate::selfplay::{SampleMeta, SelfPlayConfig, SelfPlayManager, SelfPlayStats};
@@ -403,6 +403,9 @@ pub struct CustomStateInput {
     pub players_reserve_tiers: [[u8; 3]; 4], // 0..2
     pub players_last_action_kind: [u8; 4],   // 0=none, 1=buy, 2=take, 3=reserve
     pub players_last_take_vec: [[u8; 5]; 4],
+    /// Bitmask of cards bought by each player (card IDs 0..90), split into low/high 64 bits.
+    pub players_bought_mask_lo: [u64; 4],
+    pub players_bought_mask_hi: [u64; 4],
 }
 
 /// Validate a custom puzzle state against the real official catalog & rules,
@@ -457,8 +460,9 @@ pub unsafe extern "C" fn splendor_encode_custom_state(
     };
 
     let mut seen_cards: u128 = 0;
+    let mut tier_counts_used = [0u16; 3];
     for t in 0..3 {
-        if inp.deck_lens[t] > 40 {
+        if inp.deck_lens[t] as usize > TIER_COUNTS[t] {
             return -5;
         }
         st.decks[t].len = inp.deck_lens[t];
@@ -477,6 +481,7 @@ pub unsafe extern "C" fn splendor_encode_custom_state(
                 return -8;
             }
             seen_cards |= 1u128 << cid;
+            tier_counts_used[t] += 1;
             st.market[t][s] = Some(Card::from_catalog(cid));
         }
     }
@@ -546,6 +551,7 @@ pub unsafe extern "C" fn splendor_encode_custom_state(
                     return -16;
                 }
                 seen_cards |= 1u128 << cid;
+                tier_counts_used[CARD_CATALOG[cid as usize].tier as usize] += 1;
                 let mut card = Card::from_catalog(cid);
                 card.blind = blind;
                 pl.reserve[r] = card;
@@ -557,13 +563,64 @@ pub unsafe extern "C" fn splendor_encode_custom_state(
                 if tier > 2 {
                     return -18;
                 }
+                tier_counts_used[tier as usize] += 1;
                 let mut card = Card::EMPTY;
                 card.tier = tier;
                 card.blind = true;
                 pl.reserve[r] = card;
             }
         }
+
+        // Validate bought_mask uniqueness and exact consistency with bought / bonus / score / honors
+        let bought_mask = (inp.players_bought_mask_lo[p] as u128)
+            | ((inp.players_bought_mask_hi[p] as u128) << 64);
+        let valid_cards_mask = (1u128 << TOTAL_CARDS) - 1;
+        if (bought_mask & !valid_cards_mask) != 0 {
+            return -22;
+        }
+        if (bought_mask & seen_cards) != 0 {
+            return -23;
+        }
+        seen_cards |= bought_mask;
+        pl.bought_mask = bought_mask;
+
+        if bought_mask.count_ones() as u16 != pl.bought {
+            return -24;
+        }
+        let mut expected_bonus = [0u8; 5];
+        let mut expected_pts = 0u16;
+        let mut rem_mask = bought_mask;
+        while rem_mask != 0 {
+            let cid = rem_mask.trailing_zeros() as usize;
+            rem_mask &= rem_mask - 1;
+            let def = &CARD_CATALOG[cid];
+            expected_bonus[def.bonus as usize] += 1;
+            expected_pts += def.points as u16;
+            tier_counts_used[def.tier as usize] += 1;
+        }
+        if expected_bonus != pl.bonus {
+            return -25;
+        }
+        let mut claimed_for_p = 0u8;
+        for ni in 0..(st.noble_count as usize) {
+            if inp.noble_claimed[ni] == p as i8 {
+                claimed_for_p += 1;
+            }
+        }
+        if claimed_for_p != pl.honors_count {
+            return -26;
+        }
+        if expected_pts + (claimed_for_p as u16) * 3 != pl.score {
+            return -27;
+        }
+
         st.players[p] = pl;
+    }
+
+    for t in 0..3 {
+        if tier_counts_used[t] + (inp.deck_lens[t] as u16) != TIER_COUNTS[t] as u16 {
+            return -28;
+        }
     }
 
     for c in 0..5 {

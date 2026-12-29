@@ -99,7 +99,7 @@ When `encoder_version = 15` (`"1.5"`), the following previously zero-padded slot
 - `splendor_get_constants(out: *mut SplendorConstants)`
 - `splendor_get_action_perm_table(out_120x72: *mut u8)`
 - `splendor_permute_obs_batch(obs: *mut f32, count: usize, perm_ids: *const u8)`
-- `splendor_encode_custom_state(input: *const CustomStateInput, out_obs, out_token_mask, out_legal_mask) -> i32` (validates custom tactical puzzle states against official catalog & rules)
+- `splendor_encode_custom_state(input: *const CustomStateInput, out_obs, out_token_mask, out_legal_mask) -> i32` (validates custom tactical puzzle states against official catalog & rules, including 90-card per-tier conservation via `players_bought_mask_lo`/`hi`, zero duplicate card IDs, `sum(bonus) == bought == count(bought_mask)`, `bonus == sum(card.bonus)`, `honors_count == claimed_nobles_for_player`, and `score == sum(card.points) + 3 * honors_count`; rejects invalid states with negative error codes `-1..-28`)
 
 ### 5.2 Batched Self-Play (`SelfPlayHandle`)
 - `splendor_selfplay_create(cfg: *const SelfPlayConfig) -> *mut SelfPlayHandle`
@@ -123,3 +123,33 @@ Seat kinds: `0 = ExternalModel`, `1 = BigCardRushBot`, `2 = HateDraftBot`, `3 = 
 - `splendor_arena_get_summary(handle, out_summary: *mut ArenaSummary)`
 - `splendor_arena_pop_calib(handle, out_calib: *mut CalibSample, max_samples) -> usize`
 - `splendor_bench_bots(player_count, seat_kinds, num_games, seed, rotate_seats, out_summary) -> i32`
+
+---
+
+## 6. Weight Export Contract (`export_int8.py`)
+
+`export_int8.py` packages a PyTorch checkpoint into:
+- `splendor_az_int8.bin`: per-channel symmetric INT8 for 2D linear weights (`*.weight`) and FP16 for biases / LayerNorms / embeddings, 4-byte aligned.
+- `splendor_az_int8.json`: metadata manifest with SHA-256 checksum over the `.bin` payload.
+- `splendor_az_int8_golden.json`: golden numerical verification samples (`obs`, `entity_mask`, `legal_mask`, `policy_logits`, `value_logits`, `win_probs`).
+- `splendor_az_int8_bundle.zip`: portable deflated bundle containing `.bin`, `.json`, and `_golden.json`.
+
+### 6.1 Metadata Field Semantics
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `format` | `string` | Wire format tag: `splendor-hybrid-int8-v1`, `splendor-hybrid-int8-v1.5`, or `splendor-hybrid-int8-v2` |
+| `archVersion` | `string` | Network topology: `"v1"` (2 Entity + 4 Deep, entity-layer Pointer) or `"v2"` (3 Entity + 4 Deep + Deep-to-Pointer + `final_bought_diff` aux head) |
+| `encoderVersion` | `string` | Feature encoder contract: `"1"` (legacy v1 zero-padded) or `"1.5"` (zero-slot enriched residual deck stats, opponent threats, last public action intent). Never coerced on `v2` export. |
+| `calibration_temperature` | `number` | Global display temperature `T` fitted on win-rate outcomes (MCTS internal search always runs at `T = 1.0`). |
+| `perPcTemperature` | `object` | Per-player-count display temperatures `{"2": T2, "3": T3, "4": T4}` (falls back to global `T` when a player count lacks samples). |
+| `sha256` | `string` | Lowercase hex SHA-256 digest of the raw `.bin` payload. |
+
+### 6.2 `archVersion` × `encoderVersion` → `format` Mapping Table
+
+| `archVersion` | `encoderVersion` | Exported `format` | Typical Origin |
+| --- | --- | --- | --- |
+| `"v1"` | `"1"` | `splendor-hybrid-int8-v1` | Legacy iter-150 baseline checkpoint |
+| `"v1"` | `"1.5"` | `splendor-hybrid-int8-v1.5` | Path A zero-waste warm-start from iter 150 |
+| `"v2"` | `"1"` | `splendor-hybrid-int8-v2` | v2 topology evaluated/trained on legacy v1 features (preserves `encoderVersion: "1"`) |
+| `"v2"` | `"1.5"` | `splendor-hybrid-int8-v2` | Path B Deep-to-Pointer model on v1.5 features |
