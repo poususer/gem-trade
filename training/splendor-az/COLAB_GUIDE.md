@@ -1,12 +1,12 @@
 # Google Colab 零门槛云端训练指南（Final Edition · UniGER-Net v3-Extreme）
 
-本指南对应 `feat/uniger-v3-trainer`（`Notebook v4.0`），默认推荐终极架构 **`UniGER-Net v3-Extreme` (`--arch v3`)**，同时保留 `v1/v1.5/v2` 兼容对照。所有进度通过双代原子写盘自动保存在 **Google 云盘（Google Drive）** 中，断网或关机后重跑第 1→2→3 格即可无缝续训。
+本指南对应 `feat/superhuman-az-trainer`（`Notebook v4.0`），默认推荐终极架构 **`UniGER-Net v3-Extreme` (`--arch v3`)**，同时保留 `v1/v1.5/v2` 兼容对照。所有进度通过双代原子写盘自动保存在 **Google 云盘（Google Drive）** 中，断网或关机后重跑第 1→2→3 格即可无缝续训。
 
 ---
 
 ## 一、打开笔记本与选卡
 
-1. 打开 `training/splendor-az/colab_train.ipynb`（分支 `feat/uniger-v3-trainer`）。
+1. 打开 `training/splendor-az/colab_train.ipynb`（分支 `feat/superhuman-az-trainer`）。
 2. 点击菜单 **「代码执行程序」→「更改运行时类型」→「硬件加速器」**：
    - **A100 GPU**：~13h 跑穿 12M 决策（7.89 亿叶评估）。
    - **L4 GPU**：~27–39h 跑穿 12M 决策（推荐默认）。
