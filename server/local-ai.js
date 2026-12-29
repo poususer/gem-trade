@@ -13,6 +13,7 @@ import {
   normalizeBuiltinModel,
 } from "./local-ai-catalog.js";
 import { sanitizeViewState } from "./alphazero/encode.js";
+import { getHybridBackend } from "./alphazero/hybrid-backend.js";
 import { MctsTimeoutError, createAbortError, searchMcts } from "./alphazero/mcts.js";
 import { analyzePosition, normalizeWinRates } from "./alphazero/analyze.js";
 
@@ -128,22 +129,36 @@ export async function decideLocalAi(game, seat, profile = {}, signal, testOption
 
   try {
     const sanitized = sanitizeViewState(game, seat);
+    const activeBackend = testOptions.backend ?? tier.backend;
+    let resolvedEvaluator = testOptions.evaluator;
+    if (!resolvedEvaluator && activeBackend === "hybrid") {
+      resolvedEvaluator = await getHybridBackend();
+    }
+    const useJsFallbackBudget =
+      activeBackend === "hybrid" &&
+      resolvedEvaluator?.accel !== "wasm-simd" &&
+      testOptions.sims === undefined;
+    const targetSims = testOptions.sims ?? (useJsFallbackBudget ? (tier.jsFallbackSims ?? tier.sims) : tier.sims);
+    const targetUniverses =
+      testOptions.universes ??
+      (useJsFallbackBudget ? (tier.jsFallbackUniverses ?? 1) : tier.universes);
+
     const result = await searchMcts(
       sanitized,
       seat,
       {
-        sims: testOptions.sims ?? tier.sims,
-        backend: testOptions.backend ?? tier.backend,
+        sims: targetSims,
+        backend: activeBackend,
         cpuct: tier.cpuct,
         fpu: tier.fpu,
         fpuRoot: tier.fpuRoot,
         temp: testOptions.temp ?? tier.temp,
-        universes: testOptions.universes ?? tier.universes,
+        universes: targetUniverses,
         batchReturns,
         timeoutMs: testOptions.timeoutMs ?? tier.timeoutMs ?? LOCAL_ALPHAZERO_TIMEOUT_MS,
         yieldEverySims: testOptions.yieldEverySims,
         yieldSliceMs: testOptions.yieldSliceMs,
-        evaluator: testOptions.evaluator,
+        evaluator: resolvedEvaluator,
         rng: testOptions.rng,
         tierLabel: tier.label,
       },

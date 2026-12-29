@@ -10,12 +10,16 @@ import {
   evaluateNodePriors,
   sanitizeViewState,
 } from "./encode.js";
-import { evaluateHybridNodePriors, makeHybridScratch } from "./hybrid-encode.js";
 import {
-  getCachedHybridEvaluator,
-  getHybridEvaluator,
-  scaleWinProbsByTemperature,
-} from "./hybrid-net.js";
+  evaluateHybridBatchPriors,
+  evaluateHybridNodePriors,
+  makeHybridScratch,
+} from "./hybrid-encode.js";
+import {
+  getCachedHybridBackend,
+  getHybridBackend,
+} from "./hybrid-backend.js";
+import { scaleWinProbsByTemperature } from "./hybrid-net.js";
 import {
   cloneSimState,
   createAbortError,
@@ -278,19 +282,46 @@ function evaluateReturnContinuation(
   let bestCounts = scored[0].counts;
   let bestWinRate = -1;
 
+  // Build post-return states across combos & universes, then evaluate in one SIMD batch when available
+  const comboStates = [];
+  const nnStates = [];
+  const nnLegals = [];
+  const nnMeta = [];
   for (let i = 0; i < limit; i++) {
-    if (signal?.aborted) throw createAbortError();
     const counts = scored[i].counts;
-    const absSum = new Float64Array(playerCount);
+    const perU = [];
     for (let u = 0; u < postActStates.length; u++) {
       if (signal?.aborted) throw createAbortError();
       const postRet = cloneSimState(postActStates[u]);
       applyReturnCountsToSim(postRet, counts);
+      perU.push(postRet);
+      if (!postRet.done) {
+        nnStates.push(postRet);
+        nnLegals.push(playableSimActions(postRet, backend !== "hybrid"));
+        nnMeta.push({ comboIdx: i, uIdx: u });
+      }
+    }
+    comboStates.push(perU);
+  }
+
+  let batchResults = null;
+  if (backend === "hybrid" && nnStates.length > 1 && typeof evaluator.evaluateBatch === "function") {
+    batchResults = evaluateHybridBatchPriors(nnStates, nnLegals, evaluator, null, { valueTemperature: 1.0 });
+  }
+
+  let nnCursor = 0;
+  for (let i = 0; i < limit; i++) {
+    if (signal?.aborted) throw createAbortError();
+    const absSum = new Float64Array(playerCount);
+    for (let u = 0; u < postActStates.length; u++) {
+      const postRet = comboStates[i][u];
       let valTurn;
       if (postRet.done) {
         valTurn = terminalValuesForTurn(postRet);
+      } else if (batchResults) {
+        valTurn = batchResults[nnCursor++].value;
       } else {
-        const nextLegal = playableSimActions(postRet, backend !== "hybrid");
+        const nextLegal = nnLegals[nnCursor++];
         valTurn = evalStatePriorsForAnalyze(postRet, nextLegal, evaluator, scratch, backend, 1.0).value;
       }
       for (let off = 0; off < playerCount; off++) {
@@ -303,7 +334,7 @@ function evaluateReturnContinuation(
     const wr = edgeWinRates[turn] ?? 0;
     if (wr > bestWinRate) {
       bestWinRate = wr;
-      bestCounts = counts;
+      bestCounts = scored[i].counts;
     }
   }
 
@@ -561,7 +592,7 @@ async function buildDegradedFallback(
       const evaluator =
         evaluatorOpt ??
         (backend === "hybrid"
-          ? getCachedHybridEvaluator() ?? (await getHybridEvaluator())
+          ? getCachedHybridBackend() ?? (await getHybridBackend())
           : getCachedV80Evaluator(playerCount) ?? (await getV80Evaluator(playerCount)));
       if (signal?.aborted) throw createAbortError();
 
@@ -670,8 +701,23 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
   const isDeep = options?.depth === "deep";
   const depthProfile = isDeep ? WINRATE_DEPTH_PROFILES.deep : WINRATE_DEPTH_PROFILES.fast;
   const backend = options?.backend === "hybrid" ? "hybrid" : "v80";
-  const defaultSims = backend === "hybrid" ? depthProfile.sims : depthProfile.v80Sims;
-  const defaultUniverses = backend === "hybrid" ? depthProfile.universes : depthProfile.v80Universes;
+  let resolvedEvaluator = options?.evaluator ?? null;
+  if (!resolvedEvaluator && backend === "hybrid" && !sanitized.done && (playerCount === 2 || playerCount === 3 || playerCount === 4)) {
+    try {
+      resolvedEvaluator = getCachedHybridBackend() ?? (await getHybridBackend());
+    } catch {
+      resolvedEvaluator = null;
+    }
+  }
+  const useJsBudget = backend === "hybrid" && resolvedEvaluator?.accel !== "wasm-simd";
+  const defaultSims =
+    backend === "hybrid"
+      ? (useJsBudget ? depthProfile.jsFallbackSims : depthProfile.sims)
+      : depthProfile.v80Sims;
+  const defaultUniverses =
+    backend === "hybrid"
+      ? (useJsBudget ? depthProfile.jsFallbackUniverses : depthProfile.universes)
+      : depthProfile.v80Universes;
   const sims = Math.max(1, Math.trunc(options?.sims ?? defaultSims));
   const universes = Math.max(1, Math.trunc(options?.universes ?? defaultUniverses));
   const topK = Math.max(0, Math.trunc(options?.topK ?? 6));
@@ -722,7 +768,7 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
         timeoutMs,
         yieldEverySims,
         yieldSliceMs,
-        evaluator: options?.evaluator,
+        evaluator: resolvedEvaluator ?? options?.evaluator,
         backend,
         rng,
       },

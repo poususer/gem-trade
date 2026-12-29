@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 
 import { createGame, actions, play, view } from "../server/game.js";
 import { analyzePosition, decideLocalAi, getLocalAiTier } from "../server/local-ai.js";
+import { getHybridBackend, isWasmSimdSupported } from "../server/alphazero/hybrid-backend.js";
+import { computeAnalyzePosition, computeDecideLocalAi, shutdownComputeWorker } from "../server/alphazero/compute-client.js";
 import {
   getHybridEvaluator,
   HYBRID_OBS_DIM,
@@ -76,7 +78,7 @@ test("Hybrid 编码器严格脱敏：对手盲留牌仅暴露档位与盲留标�
 
 test("AlphaZero · 超人档在 2/3/4 人真实开局下均输出合法动作且正常映射 72 维动作空间", async () => {
   const tier = getLocalAiTier("alphazero-superhuman");
-  assert.equal(tier.label, "AlphaZero · 128 步");
+  assert.equal(tier.label, "AlphaZero · 640 步");
   assert.equal(tier.backend, "hybrid");
 
   for (const pc of [2, 3, 4]) {
@@ -246,4 +248,105 @@ test("超 10 颗宝石复合归还分析：act 阶段超限拿石附带合法 fo
   for (let c = 0; c < 6; c++) {
     assert.ok(retAnalysis.returnPlan.counts[c] <= g.players[0].chips[c]);
   }
+});
+
+test("WASM SIMD128 加速后端与黄金样本精确对齐、批处理一致且支持 js 一键降级", async () => {
+  assert.equal(isWasmSimdSupported(), true, "Node 22/26 应原生支持 WASM SIMD128");
+  const wasmEval = await getHybridBackend("wasm");
+  assert.equal(wasmEval.accel, "wasm-simd");
+  assert.ok(wasmEval.wasmMeta.gzipBytes <= 55 * 1024, `WASM gzip 体积超限: ${wasmEval.wasmMeta.gzipBytes}`);
+
+  const golden = JSON.parse(
+    await readFile(new URL("./fixtures/alphazero-hybrid-golden.json", import.meta.url), "utf8"),
+  );
+  for (const c of golden.cases) {
+    const obs = new Float32Array(c.obs.flat());
+    const emask = new Float32Array(c.entityMask);
+    const lmask = new Float32Array(c.legalMask);
+    const res = wasmEval.evaluateRaw(obs, emask, lmask, c.playerCount);
+
+    let maxPolErr = 0;
+    for (let i = 0; i < 72; i++) {
+      maxPolErr = Math.max(maxPolErr, Math.abs(res.policyProbs[i] - c.expectedPolicyProbs[i]));
+    }
+    let maxWinErr = 0;
+    let maxLogitErr = 0;
+    for (let i = 0; i < c.playerCount; i++) {
+      maxWinErr = Math.max(maxWinErr, Math.abs(res.winProbs[i] - c.expectedWinProbs[i]));
+      maxLogitErr = Math.max(maxLogitErr, Math.abs(res.valueLogits[i] - c.expectedValueLogits[i]));
+    }
+    assert.ok(maxPolErr < 1e-4, `WASM ${c.playerCount}p policy err ${maxPolErr}`);
+    assert.ok(maxWinErr < 1e-4, `WASM ${c.playerCount}p win err ${maxWinErr}`);
+    assert.ok(maxLogitErr < 1e-3, `WASM ${c.playerCount}p logit err ${maxLogitErr}`);
+
+    // Verify B=4 batch matches B=1 identically
+    const B = 4;
+    const obsB = new Float32Array(B * 34 * 32);
+    const emB = new Float32Array(B * 34);
+    const lmB = new Float32Array(B * 72);
+    const outPB = new Float32Array(B * 72);
+    const outVB = new Float32Array(B * c.playerCount);
+    for (let b = 0; b < B; b++) {
+      obsB.set(obs, b * 34 * 32);
+      emB.set(emask, b * 34);
+      lmB.set(lmask, b * 72);
+    }
+    wasmEval.evaluateBatch(B, obsB, emB, lmB, outPB, outVB, c.playerCount, wasmEval.temperature);
+    for (let b = 0; b < B; b++) {
+      for (let i = 0; i < 72; i++) {
+        assert.ok(Math.abs(outPB[b * 72 + i] - res.policyProbs[i]) < 1e-5);
+      }
+      for (let i = 0; i < c.playerCount; i++) {
+        assert.ok(Math.abs(outVB[b * c.playerCount + i] - res.valueVec[i]) < 1e-5);
+      }
+    }
+  }
+
+  // Verify js fallback mode works cleanly
+  const jsEval = await getHybridBackend("js");
+  assert.equal(jsEval.accel, "js");
+  const c2 = golden.cases[0];
+  const rJs = jsEval.evaluateRaw(
+    new Float32Array(c2.obs.flat()),
+    new Float32Array(c2.entityMask),
+    new Float32Array(c2.legalMask),
+    c2.playerCount,
+  );
+  assert.ok(Math.abs(rJs.winProbs[0] - c2.expectedWinProbs[0]) < 1e-4);
+});
+
+test("Compute Worker 异步执行深搜与分析、支持协作取消且不阻塞主线程事件循环", async () => {
+  const g = createGame(undefined, 2);
+  const v0 = view(g, 0);
+
+  // Warm up persistent Compute Worker thread before measuring event-loop responsiveness
+  const warm = await computeDecideLocalAi(v0, 0, { model: "alphazero-lite" });
+  assert.equal(warm.engine, "alphazero");
+  assert.ok(actions(g).some((a) => a.id === warm.actionId));
+
+  // Measure main-thread event-loop lag while worker runs a heavy 160-sim WASM analysis
+  let maxLag = 0;
+  let lastTick = performance.now();
+  const timer = setInterval(() => {
+    const now = performance.now();
+    maxLag = Math.max(maxLag, now - lastTick - 10);
+    lastTick = now;
+  }, 10);
+
+  try {
+    const analysis = await computeAnalyzePosition(v0, 0, { backend: "hybrid", sims: 160 });
+    assert.equal(analysis.meta.accel, "wasm-simd");
+    assert.equal(analysis.meta.sims, 160);
+    assert.ok(analysis.candidates.length >= 1);
+
+    // Cooperative cancel test
+    const ctrl = new AbortController();
+    const cancelPromise = computeAnalyzePosition(v0, 0, { backend: "hybrid", sims: 400 }, ctrl.signal);
+    setTimeout(() => ctrl.abort(), 20);
+    await assert.rejects(() => cancelPromise, (err) => err?.name === "AbortError");
+  } finally {
+    clearInterval(timer);
+    await shutdownComputeWorker();
+  }
+  assert.ok(maxLag < 50, `主线程事件循环抖动过大: ${maxLag.toFixed(1)} ms`);
 });

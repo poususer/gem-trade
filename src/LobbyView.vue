@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { DEFAULT_LOCAL_AI_MODEL, getLocalAiTier, isAlphaZeroModel, normalizeBuiltinModel } from "../server/local-ai-catalog.js";
+import { DEFAULT_LOCAL_AI_MODEL, LOCAL_AI_TIERS, getLocalAiTier, isAlphaZeroModel, normalizeBuiltinModel } from "../server/local-ai-catalog.js";
 import ThemeDropdown from "./ThemeDropdown.vue";
 import {
   ALPHAZERO_ANALYSIS_LABEL,
@@ -210,12 +210,9 @@ const RULE_TIER_PILLS = [
   { id: "rule-bot", label: "标准" },
 ] as const;
 
-const ALPHAZERO_STEP_PILLS = [
-  { id: "alphazero-lite", label: "8 步" },
-  { id: "alphazero-pro", label: "24 步" },
-  { id: "alphazero-master", label: "64 步" },
-  { id: "alphazero-superhuman", label: "128 步" },
-] as const;
+const ALPHAZERO_STEP_PILLS = LOCAL_AI_TIERS
+  .filter((tier) => tier.engine === "alphazero")
+  .map((tier) => ({ id: tier.id, label: `${tier.sims} 步` }));
 
 function chooseBuiltinTier(seat: Extract<Seat, { kind: "ai" }>, id: string) {
   if (!canEdit.value || (seat.provider === "builtin" && normalizeBuiltinModel(seat.model) === id)) return;

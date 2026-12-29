@@ -252,7 +252,7 @@ test("单机五档候场目录与老值兼容，离线 AlphaZero 参谋可执行
   const advised = await waitForLocalState(latest, (state) => state.aiThoughts[0].at(-1)?.model === "alphazero-master");
   const advice = advised.aiThoughts[0].at(-1);
   assert.equal(advice.status, "done");
-  assert.match(advice.summary, /AlphaZero · 64 步.*局势评估/);
+  assert.match(advice.summary, /AlphaZero · 320 步.*局势评估/);
   assert.match(advice.thinking, /访问 .*评估/);
   assert.ok(initial.game.actions.some(({ id }) => id === advice.actionId));
   const acted = send({ type: "act", seq: initial.game.seq, id: advice.actionId, adviceId: advice.id });
@@ -275,9 +275,9 @@ test("单机五档候场目录与老值兼容，离线 AlphaZero 参谋可执行
   assert.ok(liteThoughts.every(({ model, status }) =>
     model === "alphazero-lite" && status === "done"));
   assert.ok(liteThoughts.some(({ summary }) =>
-    /AlphaZero · 8 步.*局势评估/.test(summary)));
+    /AlphaZero · 32 步.*局势评估/.test(summary)));
   assert.ok(liteThoughts.every(({ summary, thinking }) =>
-    /AlphaZero · 8 步.*局势评估/.test(summary) || (!summary && !thinking)));
+    /AlphaZero · 32 步.*局势评估/.test(summary) || (!summary && !thinking)));
   assert.ok(final.aiThoughts[2].every(({ model, status }) => model === "rule-novice" && status === "done"));
 });
 
@@ -310,7 +310,7 @@ test("单机可从故障外部模型救援至大师，当场换专家并打断�
   const rescued = send({ type: "rescue", mode: "switch", seat: 1, seq, provider: "builtin", model: "alphazero-master" });
   assert.equal(rescued.busy, true);
   assert.equal(rescued.aiFault, null);
-  assert.equal(rescued.seats[1].name, "AlphaZero · 64 步");
+  assert.equal(rescued.seats[1].name, "AlphaZero · 320 步");
   const switched = send({ type: "set_seat_model", seat: 1, seq, provider: "builtin", model: "alphazero-pro" });
   assert.equal(switched.busy, true);
   assert.equal(switched.game.seq, seq);

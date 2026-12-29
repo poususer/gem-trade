@@ -358,6 +358,158 @@ export function makeHybridScratch(playerCount) {
   };
 }
 
+export function makeHybridBatchScratch(playerCount, maxBatch = 8) {
+  const cap = Math.max(1, Math.trunc(maxBatch));
+  return {
+    maxBatch: cap,
+    obs: new Float32Array(cap * HYBRID_OBS_TOKENS * HYBRID_OBS_DIM),
+    entityMask: new Float32Array(cap * HYBRID_OBS_TOKENS),
+    legalMask: new Float32Array(cap * HYBRID_ACTION_SIZE),
+    policy: new Float32Array(cap * HYBRID_ACTION_SIZE),
+    value: new Float32Array(cap * playerCount),
+  };
+}
+
+function mapPolicySliceToPriors(state, legalActions, azIndices, policySlice, policyOffset) {
+  const priors = new Float64Array(legalActions.length);
+  let totalWeight = 0;
+
+  if (state.phase === "return") {
+    for (let i = 0; i < legalActions.length; i++) {
+      const idx = azIndices[i];
+      let w;
+      if (idx >= 60 && idx <= 65) {
+        w = policySlice[policyOffset + idx];
+      } else if (legalActions[i].counts) {
+        w = 1.0;
+        for (let c = 0; c < 6; c++) {
+          const cnt = Number(legalActions[i].counts[c]) || 0;
+          if (cnt > 0) w *= Math.pow(Math.max(policySlice[policyOffset + 60 + c], 1e-4), cnt);
+        }
+      } else {
+        w = 1 / legalActions.length;
+      }
+      if (!Number.isFinite(w) || w < 0) w = 0;
+      priors[i] = w;
+      totalWeight += w;
+    }
+  } else {
+    for (let i = 0; i < legalActions.length; i++) {
+      const idx = azIndices[i];
+      let p = idx >= 0 ? policySlice[policyOffset + idx] : 0;
+      if (!Number.isFinite(p) || p < 0) p = 0;
+      priors[i] = p;
+      totalWeight += p;
+    }
+  }
+
+  if (totalWeight > 0) {
+    const inv = 1 / totalWeight;
+    for (let i = 0; i < priors.length; i++) priors[i] *= inv;
+  } else {
+    priors.fill(1 / legalActions.length);
+  }
+  return priors;
+}
+
+/**
+ * Evaluate a batch of SimStates in a single SIMD128 WASM (or fallback JS) batched forward pass.
+ * Returns an array of `{ priors, value }` aligned 1-to-1 with `states` and `legalLists`.
+ */
+export function evaluateHybridBatchPriors(states, legalLists, evaluator, batchScratch, evalOptions = null) {
+  const count = states.length;
+  if (count === 0) return [];
+  const playerCount = states[0].players.length;
+  const obsStride = HYBRID_OBS_TOKENS * HYBRID_OBS_DIM;
+  const maskStride = HYBRID_OBS_TOKENS;
+  const actStride = HYBRID_ACTION_SIZE;
+
+  const sc =
+    batchScratch && batchScratch.maxBatch >= count && batchScratch.value.length >= count * playerCount
+      ? batchScratch
+      : makeHybridBatchScratch(playerCount, Math.max(count, 8));
+
+  const azIndicesList = new Array(count);
+  for (let b = 0; b < count; b++) {
+    const st = states[b];
+    const legal = legalLists[b];
+    const obsSub = sc.obs.subarray(b * obsStride, (b + 1) * obsStride);
+    const emSub = sc.entityMask.subarray(b * maskStride, (b + 1) * maskStride);
+    const lmSub = sc.legalMask.subarray(b * actStride, (b + 1) * actStride);
+
+    encodeHybridState(st, obsSub, emSub);
+    lmSub.fill(0);
+
+    const azIndices = new Int16Array(legal.length);
+    let validCount = 0;
+    for (let i = 0; i < legal.length; i++) {
+      const idx = mapActionToHybridIndex(st, legal[i]);
+      azIndices[i] = idx;
+      if (idx >= 0) {
+        lmSub[idx] = 1.0;
+        validCount++;
+      }
+    }
+    if (st.phase === "return" && validCount === 0) {
+      const chips = st.players[st.turn].chips;
+      for (let c = 0; c < 6; c++) {
+        if ((chips[c] || 0) > 0) {
+          lmSub[60 + c] = 1.0;
+          validCount++;
+        }
+      }
+    }
+    if (validCount === 0) lmSub[71] = 1.0;
+    azIndicesList[b] = azIndices;
+  }
+
+  const tempOverride =
+    evalOptions && Number.isFinite(evalOptions.valueTemperature) && evalOptions.valueTemperature > 0
+      ? evalOptions.valueTemperature
+      : undefined;
+
+  if (typeof evaluator.evaluateBatch === "function") {
+    evaluator.evaluateBatch(
+      count,
+      sc.obs,
+      sc.entityMask,
+      sc.legalMask,
+      sc.policy,
+      sc.value,
+      playerCount,
+      tempOverride,
+    );
+  } else {
+    for (let b = 0; b < count; b++) {
+      evaluator.evaluateInto(
+        sc.obs.subarray(b * obsStride, (b + 1) * obsStride),
+        sc.entityMask.subarray(b * maskStride, (b + 1) * maskStride),
+        sc.legalMask.subarray(b * actStride, (b + 1) * actStride),
+        sc.policy.subarray(b * actStride, (b + 1) * actStride),
+        sc.value.subarray(b * playerCount, (b + 1) * playerCount),
+        playerCount,
+        tempOverride,
+      );
+    }
+  }
+
+  const results = new Array(count);
+  for (let b = 0; b < count; b++) {
+    const vOff = b * playerCount;
+    const val = new Float32Array(playerCount);
+    for (let p = 0; p < playerCount; p++) {
+      const v = sc.value[vOff + p];
+      if (!Number.isFinite(v)) {
+        throw new Error(`Non-finite hybrid batch value output at sample ${b} player ${p}`);
+      }
+      val[p] = v;
+    }
+    const priors = mapPolicySliceToPriors(states[b], legalLists[b], azIndicesList[b], sc.policy, b * actStride);
+    results[b] = { priors, value: val };
+  }
+  return results;
+}
+
 /**
  * Evaluate a SimState with the Hybrid Transformer and return `{ priors, value }`
  * aligned 1-to-1 with `legalActions` (same contract as V80's `evaluateNodePriors`).

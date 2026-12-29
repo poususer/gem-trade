@@ -1,11 +1,10 @@
-import { Worker } from "node:worker_threads";
+import { computeReviewStep, resetComputeReview } from "./alphazero/compute-client.js";
 import { getReviewHistory, reviewTerminal } from "./review-history.js";
 import { matchesReview, reviewRequest, validReviewFrame } from "./review-protocol.js";
 
 export function createReviewService(security, send) {
   const rooms = new WeakMap();
   let active;
-  let worker;
 
   function bound(room, ws) {
     return ws.room === room && room.seats[ws.seat]?.ws === ws && room.seats[ws.seat]?.kind === "human";
@@ -46,38 +45,7 @@ export function createReviewService(security, send) {
   }
 
   function workerStep(message, signal) {
-    if (!worker) {
-      worker = new Worker(new URL("./review-worker.js", import.meta.url));
-      worker.unref();
-    }
-    const target = worker;
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        target.off("message", onMessage);
-        target.off("error", onError);
-        target.off("exit", onExit);
-        signal.removeEventListener("abort", onAbort);
-      };
-      const onMessage = ({ result, error: code }) => {
-        cleanup();
-        if (code) reject(Object.assign(new Error(code), { code }));
-        else resolve(result);
-      };
-      const onError = (err) => { cleanup(); worker = undefined; reject(err); };
-      const onExit = () => { cleanup(); worker = undefined; reject(new Error("Review worker exited")); };
-      const onAbort = () => {
-        // A running step owns the heavy slot until termination is confirmed.
-        cleanup();
-        worker = undefined;
-        target.terminate().then(() => reject(new Error("Review cancelled")), reject);
-      };
-      target.once("message", onMessage);
-      target.once("error", onError);
-      target.once("exit", onExit);
-      signal.addEventListener("abort", onAbort, { once: true });
-      if (signal.aborted) onAbort();
-      else target.postMessage(message);
-    });
+    return computeReviewStep(message, signal);
   }
 
   async function run(job) {
@@ -117,7 +85,7 @@ export function createReviewService(security, send) {
         err.code === "SEC_BUSY" || err.code === "SEC_TIMEOUT" ? "SEC_BUSY" : "UNAVAILABLE" });
     } finally {
       clearTimeout(timeout);
-      worker?.postMessage({ type: "reset" });
+      resetComputeReview();
       if (current(job)) rooms.get(job.room).job = undefined;
       job.subscribers.clear();
       if (active === job) active = undefined;

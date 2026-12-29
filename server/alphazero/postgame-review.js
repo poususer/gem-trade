@@ -2,7 +2,7 @@ import { actions, endGameEarly, play, view } from "../game.js";
 import { reviewTerminal, validHistory } from "../review-history.js";
 import { normalizeProbabilitiesToPercent1, normalizeWinRates } from "./analyze.js";
 import { CATALOG_BY_ID, NOBLE_BY_NAME, determinizeViewState } from "./encode.js";
-import { getHybridEvaluator } from "./hybrid-net.js";
+import { getHybridBackend } from "./hybrid-backend.js";
 import { evaluateHybridNodePriors, makeHybridScratch } from "./hybrid-encode.js";
 import { cloneSimState, playableSimActions, simPlay } from "./mcts.js";
 
@@ -138,7 +138,7 @@ export async function* postgameReview(history, terminal, signal) {
   }
   if (JSON.stringify(reviewTerminal(game)) !== JSON.stringify(reviewTerminal(terminal))) noHistory();
   check();
-  const evaluator = await getHybridEvaluator();
+  const evaluator = await getHybridBackend();
   const scratch = makeHybridScratch(n);
   game = structuredClone(opening);
   const rates = [];

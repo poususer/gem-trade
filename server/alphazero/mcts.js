@@ -7,8 +7,13 @@ const grades = ["Ⅰ", "Ⅱ", "Ⅲ"];
 const cardLabel = (card) =>
   `${grades[card.tier] ?? grades[0]}级 ${card.points}分 ${cardColors[card.bonus] ?? "发展"}牌`;
 import { getV80Evaluator } from "./vnet80.js";
-import { getHybridEvaluator } from "./hybrid-net.js";
-import { evaluateHybridNodePriors, makeHybridScratch } from "./hybrid-encode.js";
+import { getHybridBackend } from "./hybrid-backend.js";
+import {
+  evaluateHybridBatchPriors,
+  evaluateHybridNodePriors,
+  makeHybridBatchScratch,
+  makeHybridScratch,
+} from "./hybrid-encode.js";
 import {
   ACTION_SIZE,
   boardSizeForPlayers,
@@ -790,7 +795,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
   const evaluator =
     options.evaluator ??
     (options.backend === "hybrid"
-      ? await getHybridEvaluator()
+      ? await getHybridBackend()
       : await getV80Evaluator(playerCount));
   const isHybrid = evaluator?.kind === "hybrid";
   // Inside MCTS search, Hybrid always uses sharp T=1.0 values (matching training & terminal ±1 scale).
@@ -799,7 +804,11 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
   // Hybrid was trained with single-chip return steps; align tree nodes to single-chip returns.
   const treeBatchReturns = isHybrid ? false : batchReturns;
   const rootBatchReturns = isHybrid ? false : batchReturns;
-  const yieldEverySims = Math.max(1, options.yieldEverySims ?? (isHybrid ? 1 : 3));
+  const maxBatchCap =
+    isHybrid && typeof evaluator?.evaluateBatch === "function" && (evaluator.maxBatch ?? 1) >= 4
+      ? Math.min(8, evaluator.maxBatch)
+      : 1;
+  const yieldEverySims = Math.max(1, options.yieldEverySims ?? (isHybrid ? maxBatchCap : 3));
   if (signal?.aborted) throw createAbortError();
   await yieldToEventLoop();
   if (signal?.aborted) throw createAbortError();
@@ -812,6 +821,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
         policy: new Float32Array(ACTION_SIZE),
         value: new Float32Array(playerCount),
       };
+  const batchScratch = maxBatchCap > 1 ? makeHybridBatchScratch(playerCount, maxBatchCap) : null;
 
   const searchStart = performance.now();
   let sliceStart = searchStart;
@@ -963,88 +973,9 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
     }
 
     const universeSims = baseUniverseBudget + (u < extraBudget ? 1 : 0);
-    for (let s = 0; s < universeSims; s++) {
-      if (signal?.aborted) throw createAbortError();
-
-      const now = performance.now();
-      if (now - searchStart >= timeoutMs) {
-        if (totalCompletedSims >= 16) {
-          softTimeout = true;
-          break;
-        }
-        throw new MctsTimeoutError();
-      }
-
-      if (simsSinceYield >= yieldEverySims || now - sliceStart >= yieldSliceMs) {
-        await yieldToEventLoop();
-        if (signal?.aborted) throw createAbortError();
-        sliceStart = performance.now();
-        simsSinceYield = 0;
-        if (sliceStart - searchStart >= timeoutMs) {
-          if (totalCompletedSims >= 16) {
-            softTimeout = true;
-            break;
-          }
-          throw new MctsTimeoutError();
-        }
-      }
-
-      // 1. Selection
-      const path = [];
-      let cur = root;
-      while (cur.expanded && !cur.terminal && path.length < 180) {
-        const edge = selectBestEdge(cur, cur === root, cpuct, fpu, fpuRoot);
-        path.push({ node: cur, edge });
-        if (!edge.child) {
-          const childState = cloneSimState(cur.state);
-          simPlay(childState, edge.action);
-          const child = {
-            state: childState,
-            turn: childState.turn,
-            expanded: false,
-            terminal: childState.done,
-            n: 0,
-            qSelf: 0,
-            vSum: 0,
-            vCount: 0,
-            edges: null,
-            vTerminal: null,
-          };
-          edge.child = child;
-          cur = child;
-          break;
-        }
-        cur = edge.child;
-      }
-
-      // 2. Expansion & Evaluation
-      let leafValue;
-      if (cur.terminal) {
-        if (!cur.vTerminal) cur.vTerminal = terminalValuesForTurn(cur.state);
-        leafValue = cur.vTerminal;
-      } else {
-        const legal = playableSimActions(cur.state, treeBatchReturns);
-        const evalRes = evalNodePriors(cur.state, legal);
-        if (!cur.expanded) {
-          cur.expanded = true;
-          cur.qSelf = evalRes.value[0];
-          cur.vSum = evalRes.value[0];
-          cur.vCount = 1;
-          cur.edges = legal.map((action, idx) => ({
-            action,
-            prior: evalRes.priors[idx],
-            n: 0,
-            w: 0,
-            q: 0,
-            child: null,
-          }));
-        }
-        leafValue = evalRes.value;
-      }
-
-      // 3. Backpropagation
-      let childTurn = cur.turn;
-      let childVal = leafValue;
+    const backpropPath = (path, leafTurn, leafVal) => {
+      let childTurn = leafTurn;
+      let childVal = leafVal;
       for (let k = path.length - 1; k >= 0; k--) {
         const { node, edge } = path[k];
         const parentVal = rotateValueVector(childVal, childTurn, node.turn, playerCount);
@@ -1066,9 +997,266 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
         childTurn = node.turn;
         childVal = parentVal;
       }
+    };
 
-      simsSinceYield += 1;
-      totalCompletedSims += 1;
+    // Adaptive micro-batch size: avoid scattering visits when budget is small, scale to B=8 at deep search.
+    const activeBatchSize =
+      maxBatchCap > 1
+        ? universeSims < 48
+          ? 1
+          : universeSims < 128
+            ? Math.min(4, maxBatchCap)
+            : maxBatchCap
+        : 1;
+
+    if (activeBatchSize > 1) {
+      // Gentle Virtual-Loss Batched PUCT MCTS (KataGo-style mild virtual loss so top PV stays focused)
+      let sDone = 0;
+      while (sDone < universeSims) {
+        if (signal?.aborted) throw createAbortError();
+        const now = performance.now();
+        if (now - searchStart >= timeoutMs) {
+          if (totalCompletedSims >= 16) {
+            softTimeout = true;
+            break;
+          }
+          throw new MctsTimeoutError();
+        }
+        if (sDone > 0 && (simsSinceYield >= yieldEverySims || now - sliceStart >= yieldSliceMs)) {
+          await yieldToEventLoop();
+          if (signal?.aborted) throw createAbortError();
+          sliceStart = performance.now();
+          simsSinceYield = 0;
+          if (sliceStart - searchStart >= timeoutMs) {
+            if (totalCompletedSims >= 16) {
+              softTimeout = true;
+              break;
+            }
+            throw new MctsTimeoutError();
+          }
+        }
+
+        const batchLimit = Math.min(activeBatchSize, universeSims - sDone);
+        const pending = [];
+        const evalNodes = [];
+        const evalStates = [];
+        const evalLegals = [];
+        const evalKeys = [];
+        const pendingLeafSet = new Set();
+
+        for (let bi = 0; bi < batchLimit; bi++) {
+          const path = [];
+          let cur = root;
+          while (cur.expanded && !cur.terminal && path.length < 180) {
+            const edge = selectBestEdge(cur, cur === root, cpuct, fpu, fpuRoot);
+            path.push({ node: cur, edge, vLossW: 0 });
+            if (!edge.child) {
+              const childState = cloneSimState(cur.state);
+              simPlay(childState, edge.action);
+              const child = {
+                state: childState,
+                turn: childState.turn,
+                expanded: false,
+                terminal: childState.done,
+                n: 0,
+                qSelf: 0,
+                vSum: 0,
+                vCount: 0,
+                edges: null,
+                vTerminal: null,
+              };
+              edge.child = child;
+              cur = child;
+              break;
+            }
+            cur = edge.child;
+          }
+
+          // Apply mild virtual loss (qSelf - 0.25) so siblings diversify without penalizing good lines as losses
+          for (let k = 0; k < path.length; k++) {
+            const step = path[k];
+            const vlW = Math.max(-1.0, step.node.qSelf - 0.25);
+            step.vLossW = vlW;
+            step.edge.n += 1;
+            step.edge.w += vlW;
+            step.edge.q = step.edge.w / step.edge.n;
+            step.node.n += 1;
+          }
+
+          if (cur.terminal) {
+            if (!cur.vTerminal) cur.vTerminal = terminalValuesForTurn(cur.state);
+            pending.push({ path, leaf: cur, immediateVal: cur.vTerminal });
+          } else {
+            const legal = playableSimActions(cur.state, treeBatchReturns);
+            const cacheKey = evalCache ? buildSimCacheKey(cur.state) : null;
+            const cached = cacheKey ? evalCache.get(cacheKey) : null;
+            if (cached && cached.priors.length === legal.length) {
+              if (!cur.expanded) {
+                cur.expanded = true;
+                cur.qSelf = cached.value[0];
+                cur.vSum = cached.value[0];
+                cur.vCount = 1;
+                cur.edges = legal.map((action, idx) => ({
+                  action,
+                  prior: cached.priors[idx],
+                  n: 0,
+                  w: 0,
+                  q: 0,
+                  child: null,
+                }));
+              }
+              pending.push({ path, leaf: cur, immediateVal: cached.value });
+            } else if (pendingLeafSet.has(cur)) {
+              pending.push({ path, leaf: cur, immediateVal: null });
+            } else {
+              pendingLeafSet.add(cur);
+              evalNodes.push(cur);
+              evalStates.push(cur.state);
+              evalLegals.push(legal);
+              evalKeys.push(cacheKey);
+              pending.push({ path, leaf: cur, immediateVal: null });
+            }
+          }
+        }
+
+        const evalResultByNode = new Map();
+        if (evalNodes.length > 0) {
+          const batchRes = evaluateHybridBatchPriors(
+            evalStates,
+            evalLegals,
+            evaluator,
+            batchScratch,
+            searchEvalOptions,
+          );
+          for (let i = 0; i < evalNodes.length; i++) {
+            const leaf = evalNodes[i];
+            const res = batchRes[i];
+            const legal = evalLegals[i];
+            if (evalCache && evalKeys[i] && evalCache.size < 1024) {
+              evalCache.set(evalKeys[i], res);
+            }
+            if (!leaf.expanded) {
+              leaf.expanded = true;
+              leaf.qSelf = res.value[0];
+              leaf.vSum = res.value[0];
+              leaf.vCount = 1;
+              leaf.edges = legal.map((action, idx) => ({
+                action,
+                prior: res.priors[idx],
+                n: 0,
+                w: 0,
+                q: 0,
+                child: null,
+              }));
+            }
+            evalResultByNode.set(leaf, res.value);
+          }
+        }
+
+        // Revert mild virtual loss and backpropagate true values
+        for (let i = 0; i < pending.length; i++) {
+          const item = pending[i];
+          for (let k = 0; k < item.path.length; k++) {
+            const step = item.path[k];
+            step.edge.n -= 1;
+            step.edge.w -= step.vLossW;
+            step.edge.q = step.edge.n > 0 ? step.edge.w / step.edge.n : 0;
+            step.node.n -= 1;
+          }
+          const leafVal = item.immediateVal ?? evalResultByNode.get(item.leaf);
+          backpropPath(item.path, item.leaf.turn, leafVal);
+        }
+
+        sDone += pending.length;
+        simsSinceYield += pending.length;
+        totalCompletedSims += pending.length;
+      }
+    } else {
+      for (let s = 0; s < universeSims; s++) {
+        if (signal?.aborted) throw createAbortError();
+
+        const now = performance.now();
+        if (now - searchStart >= timeoutMs) {
+          if (totalCompletedSims >= 16) {
+            softTimeout = true;
+            break;
+          }
+          throw new MctsTimeoutError();
+        }
+
+        if (simsSinceYield >= yieldEverySims || now - sliceStart >= yieldSliceMs) {
+          await yieldToEventLoop();
+          if (signal?.aborted) throw createAbortError();
+          sliceStart = performance.now();
+          simsSinceYield = 0;
+          if (sliceStart - searchStart >= timeoutMs) {
+            if (totalCompletedSims >= 16) {
+              softTimeout = true;
+              break;
+            }
+            throw new MctsTimeoutError();
+          }
+        }
+
+        // 1. Selection
+        const path = [];
+        let cur = root;
+        while (cur.expanded && !cur.terminal && path.length < 180) {
+          const edge = selectBestEdge(cur, cur === root, cpuct, fpu, fpuRoot);
+          path.push({ node: cur, edge });
+          if (!edge.child) {
+            const childState = cloneSimState(cur.state);
+            simPlay(childState, edge.action);
+            const child = {
+              state: childState,
+              turn: childState.turn,
+              expanded: false,
+              terminal: childState.done,
+              n: 0,
+              qSelf: 0,
+              vSum: 0,
+              vCount: 0,
+              edges: null,
+              vTerminal: null,
+            };
+            edge.child = child;
+            cur = child;
+            break;
+          }
+          cur = edge.child;
+        }
+
+        // 2. Expansion & Evaluation
+        let leafValue;
+        if (cur.terminal) {
+          if (!cur.vTerminal) cur.vTerminal = terminalValuesForTurn(cur.state);
+          leafValue = cur.vTerminal;
+        } else {
+          const legal = playableSimActions(cur.state, treeBatchReturns);
+          const evalRes = evalNodePriors(cur.state, legal);
+          if (!cur.expanded) {
+            cur.expanded = true;
+            cur.qSelf = evalRes.value[0];
+            cur.vSum = evalRes.value[0];
+            cur.vCount = 1;
+            cur.edges = legal.map((action, idx) => ({
+              action,
+              prior: evalRes.priors[idx],
+              n: 0,
+              w: 0,
+              q: 0,
+              child: null,
+            }));
+          }
+          leafValue = evalRes.value;
+        }
+
+        // 3. Backpropagation
+        backpropPath(path, cur.turn, leafValue);
+
+        simsSinceYield += 1;
+        totalCompletedSims += 1;
+      }
     }
 
     recordRootTree(root);

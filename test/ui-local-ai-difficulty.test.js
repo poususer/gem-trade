@@ -18,10 +18,10 @@ new Function("require", "exports", outputText)((name) => name === "./types" ? ty
 const tierLabels = [
   "内置策略 · 入门",
   "内置策略 · 标准",
-  "AlphaZero · 8 步",
-  "AlphaZero · 24 步",
-  "AlphaZero · 64 步",
+  "AlphaZero · 32 步",
   "AlphaZero · 128 步",
+  "AlphaZero · 320 步",
+  "AlphaZero · 640 步",
 ];
 
 test("主题选项由入门排到大师，协议值与显示名分别对应同一档", () => {
@@ -55,14 +55,14 @@ test("席位和结算保留昵称号次，旧值回退标准档，推演状态�
   const seat = { kind: "ai", provider: "builtin", name: "珠宝匠" };
   assert.equal(copy.formatSeatName({ ...seat, model: "rule-novice" }), "珠宝匠（内置策略 · 入门）");
   assert.equal(copy.formatSeatName({ ...seat, model: "default" }), "珠宝匠（内置策略 · 标准）");
-  const master = "AlphaZero · 64 步 2";
+  const master = "AlphaZero · 320 步 2";
   assert.equal(copy.formatSeatName({ ...seat, name: master, model: "alphazero-master" }), master);
   const thinking = { online: true, busy: true, hasGame: true, turnSeatName: master, thinkingModel: tierLabels[4] };
   assert.equal(copy.formatTurnStatus(thinking), `${master} 正在思考…`);
-  assert.equal(copy.formatTurnStatus({ ...thinking, turnSeatName: "玩家" }), "玩家（AlphaZero · 64 步） 正在思考…");
+  assert.equal(copy.formatTurnStatus({ ...thinking, turnSeatName: "玩家" }), "玩家（AlphaZero · 320 步） 正在思考…");
   assert.equal(copy.formatSeatStatus({
     kind: "human", away: true, awayModel: { provider: "builtin", model: "alphazero-lite" },
-  }), "AlphaZero · 8 步托管");
+  }), "AlphaZero · 32 步托管");
 });
 
 test("联机参谋从同一个原始思考对象更新为已完成建议", async () => {

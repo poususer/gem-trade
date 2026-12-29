@@ -120,9 +120,9 @@ test("胜率回包匹配校验严格拦截过期 seq、异局 gameId 与异席 v
     ),
     "AZ 评估：42.0% (-2.5%) · 随后归还 翡翠×1",
   );
-  assert.equal(copy.formatWinRateDepthButton("fast"), "常规 (32)");
-  assert.equal(copy.formatWinRateDepthButton("deep"), "深度 (64)");
-  assert.equal(copy.formatWinRateDepthButton("fast", 160), "常规 (160)");
+  assert.equal(copy.formatWinRateDepthButton("fast"), "常规 (160)");
+  assert.equal(copy.formatWinRateDepthButton("deep"), "深度 (400)");
+  assert.equal(copy.formatWinRateDepthButton("fast", 32), "常规 (32)");
   assert.equal(
     copy.formatReturnPlanBanner({ counts: [1, 0, 0, 1, 0, 0], label: "归还 红晶×1、月白×1", overflow: 2, source: "mcts" }),
     "AZ 推荐：归还 红晶×1、月白×1",
@@ -320,7 +320,7 @@ test("联机打包 dist/ 零权重混入与合规验证", async () => {
         assert.equal(content.includes(signature), false, `联机包 ${file.name} 混入权重载荷`);
       }
       if (/\.(js|map)$/.test(file.name)) {
-        for (const marker of ["determinizeViewState", "HYBRID_OBS_TOKENS", "createLocalRoomSession", "postgameReview(history", "StandaloneApp.vue"]) {
+        for (const marker of ["determinizeViewState", "HYBRID_OBS_TOKENS", "HYBRID_WASM_GZIP_B64", "splendor-hybrid-wasm", "createLocalRoomSession", "postgameReview(history", "StandaloneApp.vue"]) {
           assert.equal(content.includes(marker), false, `联机包 ${file.name} 混入 ${marker}`);
         }
       }
