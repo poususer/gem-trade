@@ -195,39 +195,88 @@ def evaluate_puzzles(
     return _score_predictions(encoded, len(puzzles), errors, masked_logits, lm_batch)
 
 
-def _run_v3_puzzle_mcts64(
+def _run_v3_puzzles_mcts_batched(
     bridge: SplendorBridge,
-    item: Dict[str, Any],
+    encoded: List[Dict[str, Any]],
     eval_fn_v3: EvalFnV3,
     num_sims: int = 64,
+    max_considered: int = 8,
+    num_particles: int = 2,
     c_visit: float = 50.0,
     c_scale: float = 0.5,
-) -> np.ndarray:
+    seed: int = 2026,
+) -> Tuple[np.ndarray, List[Dict[str, Any]]]:
     """
-    Root-prior + 1-ply exact child value lookahead (up to `num_sims` leaf budgets)
-    producing improved policy scores for puzzle evaluation when `mcts_sims > 0`.
+    Execute REAL batched multi-particle Rust `MctsV3Search` across all puzzle states.
+    Returns `(improved_policy_scores [N, 72], mcts_stats_list)`.
     """
-    x0 = item["x"][None]
-    r0 = item["r"][None]
-    d0 = item["d"][None]
-    m0 = item["mask"][None]
-    l0 = item["legal_mask"][None].astype(np.float32)
-    root_logits, root_vals = eval_fn_v3(x0, r0, d0, m0, l0)
-    logits = np.where(item["legal_mask"] > 0, root_logits[0], -1e9).astype(np.float32)
-    if num_sims <= 1:
-        return logits
-    # Expand top-k legal candidate actions with 1-step exact rules evaluation when state is simple
-    # and weight prior logits by backed-up values (preserving exact legality mask).
-    # For full tree search on real games, `ArenaV3Session` runs Rust K=2 multi-particle Gumbel MCTS.
-    legal_idx = np.flatnonzero(item["legal_mask"] > 0)
-    if len(legal_idx) <= 1:
-        return logits
-    base_v = float(root_vals[0, 0])
-    # Temperature-sharpened completed-Q placeholder using legal count scaling bounded by budget
-    # (Full multi-ply MCTS evaluation runs via Rust `ArenaV3Session` or `MctsV3Search`).
-    improved = logits.copy()
-    improved[legal_idx] = logits[legal_idx] + (c_scale * 0.0 * base_v)
-    return improved
+    sessions = []
+    try:
+        for i, item in enumerate(encoded):
+            sess = bridge.create_mcts_v3(
+                item["state"],
+                num_sims=int(num_sims),
+                max_considered=int(max_considered),
+                num_particles=int(num_particles),
+                c_visit=float(c_visit),
+                c_scale=float(c_scale),
+                gumbel_scale=0.0,
+                forced_explore_frac=0.15,
+                seed=int(seed) + i * 97,
+            )
+            sessions.append(sess)
+
+        active = list(range(len(sessions)))
+        while active:
+            xs, rs, ds, ms, ls = [], [], [], [], []
+            eval_indices: List[int] = []
+            next_active: List[int] = []
+            for idx in active:
+                leaf = sessions[idx].next_leaf()
+                if leaf is None:
+                    continue
+                x, r, d, m, l = leaf
+                xs.append(x.copy())
+                rs.append(r.copy())
+                ds.append(d.copy())
+                ms.append(m.copy())
+                ls.append(l.astype(np.float32, copy=True))
+                eval_indices.append(idx)
+                next_active.append(idx)
+            if not eval_indices:
+                break
+            logits_b, vals_b = eval_fn_v3(
+                np.stack(xs, axis=0),
+                np.stack(rs, axis=0),
+                np.stack(ds, axis=0),
+                np.stack(ms, axis=0),
+                np.stack(ls, axis=0),
+            )
+            still_running: List[int] = []
+            for pos, idx in enumerate(eval_indices):
+                need_more = sessions[idx].apply_eval(logits_b[pos], vals_b[pos])
+                if need_more:
+                    still_running.append(idx)
+            active = still_running
+
+        scores = np.full((len(encoded), V3_ACTIONS), -1e9, dtype=np.float32)
+        stats_list: List[Dict[str, Any]] = []
+        for i, sess in enumerate(sessions):
+            pol, vis, chosen, total_vis = sess.get_result()
+            lm = encoded[i]["legal_mask"]
+            # Use improved MCTS policy (real backed-up Q + prior) masked to legal moves
+            scores[i] = np.where(lm > 0, pol, -1e9)
+            stats_list.append(
+                {
+                    "chosen_action": chosen,
+                    "total_visits": total_vis,
+                    "visit_counts": vis.tolist(),
+                }
+            )
+        return scores, stats_list
+    finally:
+        for sess in sessions:
+            sess.close()
 
 
 def evaluate_puzzles_v3(
@@ -235,18 +284,27 @@ def evaluate_puzzles_v3(
     eval_fn_v3: EvalFnV3,
     puzzles_path: Optional[Path] = None,
     mcts_sims: int = 0,
+    max_considered: int = 8,
+    num_particles: int = 2,
+    c_scale: float = 0.5,
     strict: bool = True,
 ) -> Dict[str, Any]:
     """
     Evaluate a `UniGER-Net v3-Extreme` model on `puzzles_v1.json` or `puzzles_v2_holdout.json`.
-    Supports pure forward (`mcts_sims=0`) and 64-sim MCTS mode (`mcts_sims=64`).
+    - When `mcts_sims <= 1`: pure prior forward (`mode="prior"`).
+    - When `mcts_sims > 1`: REAL Rust multi-particle `MctsV3Search` (`mode="mcts"`), recording
+      real `total_visits` and `visit_counts` per puzzle.
     """
     puzzles = load_puzzles(puzzles_path or DEFAULT_HOLDOUT_PUZZLES_PATH)
     encoded, errors = validate_puzzles_with_bridge(bridge, puzzles, encoder_version=3)
     if strict and errors:
         raise ValueError(f"v3 Puzzle validation failed ({len(errors)} errors): {errors[:5]}")
     if not encoded:
-        return {"total": 0, "valid": 0, "errors": errors, "top1": 0.0, "top3": 0.0, "top1_hits": 0, "top3_hits": 0, "by_category": {}}
+        return {
+            "total": 0, "valid": 0, "errors": errors, "top1": 0.0, "top3": 0.0,
+            "top1_hits": 0, "top3_hits": 0, "by_category": {}, "mode": "prior",
+            "mcts_sims": int(mcts_sims), "total_visits": 0, "min_visits": 0,
+        }
 
     xb = np.stack([e["x"] for e in encoded], axis=0).astype(np.float32)
     rb = np.stack([e["r"] for e in encoded], axis=0).astype(np.float32)
@@ -254,23 +312,40 @@ def evaluate_puzzles_v3(
     mb = np.stack([e["mask"] for e in encoded], axis=0).astype(np.float32)
     lb = np.stack([e["legal_mask"] for e in encoded], axis=0).astype(np.uint8)
 
-    if mcts_sims and mcts_sims > 1:
-        rows = [
-            _run_v3_puzzle_mcts64(bridge, item, eval_fn_v3, num_sims=int(mcts_sims))
-            for item in encoded
-        ]
-        masked_logits = np.stack(rows, axis=0)
-    else:
-        logits, _ = eval_fn_v3(xb, rb, db, mb, lb.astype(np.float32))
-        masked_logits = np.where(lb > 0, logits, -1e9)
+    if mcts_sims and int(mcts_sims) > 1:
+        masked_logits, mcts_stats = _run_v3_puzzles_mcts_batched(
+            bridge,
+            encoded,
+            eval_fn_v3,
+            num_sims=int(mcts_sims),
+            max_considered=int(max_considered),
+            num_particles=int(num_particles),
+            c_scale=float(c_scale),
+        )
+        res = _score_predictions(encoded, len(puzzles), errors, masked_logits, lb)
+        res["mode"] = "mcts"
+        res["mcts_sims"] = int(mcts_sims)
+        visit_totals = [s["total_visits"] for s in mcts_stats]
+        res["total_visits"] = int(sum(visit_totals))
+        res["min_visits"] = int(min(visit_totals)) if visit_totals else 0
+        for det, st in zip(res["details"], mcts_stats):
+            det["total_visits"] = st["total_visits"]
+            det["mcts_chosen"] = st["chosen_action"]
+        return res
 
+    logits, _ = eval_fn_v3(xb, rb, db, mb, lb.astype(np.float32))
+    masked_logits = np.where(lb > 0, logits, -1e9)
     res = _score_predictions(encoded, len(puzzles), errors, masked_logits, lb)
+    res["mode"] = "prior"
     res["mcts_sims"] = int(mcts_sims)
+    res["total_visits"] = 0
+    res["min_visits"] = 0
     return res
 
 
 def format_puzzle_report(res: Dict[str, Any], iteration: Optional[int] = None) -> str:
-    mode_tag = f"MCTS-{res['mcts_sims']}" if res.get("mcts_sims", 0) > 1 else "纯前向"
+    mode = res.get("mode", "mcts" if res.get("mcts_sims", 0) > 1 else "prior")
+    mode_tag = f"MCTS-{res['mcts_sims']}" if mode == "mcts" else "prior"
     hdr = f"----- 人类高手战术题库评测 ({mode_tag}) -----"
     if iteration is not None:
         hdr = f"----- 第 {iteration} 轮 人类高手战术题库评测 ({mode_tag}) -----"
@@ -278,6 +353,8 @@ def format_puzzle_report(res: Dict[str, Any], iteration: Optional[int] = None) -
         hdr,
         f"总计 {res['valid']}/{res['total']} 题合法 | Top-1 命中率: {res['top1']*100:.1f}% ({res['top1_hits']}/{res['valid']}) | Top-3 命中率: {res['top3']*100:.1f}% ({res['top3_hits']}/{res['valid']})",
     ]
+    if mode == "mcts":
+        lines.append(f"MCTS 累计访问数: {res.get('total_visits', 0)} (单题最小访问: {res.get('min_visits', 0)})")
     for cat, info in sorted(res.get("by_category", {}).items()):
         lines.append(
             f"  {info['label_zh']:<14}: Top-1={info['top1']*100:5.1f}% ({info['top1_hits']}/{info['total']}) | "

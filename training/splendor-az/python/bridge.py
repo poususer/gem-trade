@@ -634,6 +634,116 @@ class SelfPlaySession:
             pass
 
 
+class MctsV3Session:
+    """Managed single-state real multi-particle `MctsV3Search` handle."""
+
+    def __init__(
+        self,
+        bridge: SplendorBridge,
+        state_dict: Dict[str, object],
+        num_sims: int = 64,
+        max_considered: int = 8,
+        num_particles: int = 2,
+        c_visit: float = 50.0,
+        c_scale: float = 0.5,
+        gumbel_scale: float = 0.0,
+        forced_explore_frac: float = 0.15,
+        seed: int = 42,
+    ) -> None:
+        self._bridge = bridge
+        self._lib = bridge.lib
+        inp = bridge.build_custom_state_input_v3(state_dict)
+        rc = c_int32(0)
+        self._handle = self._lib.splendor_mcts_v3_create(
+            ctypes.byref(inp),
+            c_uint32(num_sims),
+            c_uint32(max_considered),
+            c_uint8(num_particles),
+            c_float(c_visit),
+            c_float(c_scale),
+            c_float(gumbel_scale),
+            c_float(forced_explore_frac),
+            c_uint64(seed),
+            ctypes.byref(rc),
+        )
+        if not self._handle or rc.value != 0:
+            raise ValueError(f"splendor_mcts_v3_create failed with code {rc.value}")
+        self._x = np.empty((V3_ENTITIES, V3_X_DIM), dtype=np.float32)
+        self._r = np.empty((V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32)
+        self._d = np.empty((V3_ACTIONS, V3_D_DIM), dtype=np.float32)
+        self._m = np.empty((V3_ENTITIES,), dtype=np.float32)
+        self._l = np.empty((V3_ACTIONS,), dtype=np.uint8)
+
+    def next_leaf(self):
+        rc = int(
+            self._lib.splendor_mcts_v3_next_leaf(
+                self._handle,
+                self._x.ctypes.data_as(POINTER(c_float)),
+                self._r.ctypes.data_as(POINTER(c_float)),
+                self._d.ctypes.data_as(POINTER(c_float)),
+                self._m.ctypes.data_as(POINTER(c_float)),
+                self._l.ctypes.data_as(POINTER(c_uint8)),
+            )
+        )
+        if rc < 0:
+            raise RuntimeError(f"splendor_mcts_v3_next_leaf error {rc}")
+        if rc == 0:
+            return None
+        return self._x, self._r, self._d, self._m, self._l
+
+    def apply_eval(self, policy_logits: np.ndarray, values_rel: np.ndarray) -> bool:
+        p = np.ascontiguousarray(policy_logits, dtype=np.float32)
+        v = np.ascontiguousarray(values_rel, dtype=np.float32)
+        rc = int(
+            self._lib.splendor_mcts_v3_apply_eval(
+                self._handle,
+                p.ctypes.data_as(POINTER(c_float)),
+                v.ctypes.data_as(POINTER(c_float)),
+            )
+        )
+        if rc < 0:
+            raise RuntimeError(f"splendor_mcts_v3_apply_eval error {rc}")
+        return rc == 1
+
+    def get_result(self) -> Tuple[np.ndarray, np.ndarray, int, int]:
+        pol = np.empty((V3_ACTIONS,), dtype=np.float32)
+        vis = np.empty((V3_ACTIONS,), dtype=np.uint32)
+        chosen = c_uint32(0)
+        total = c_uint32(0)
+        rc = int(
+            self._lib.splendor_mcts_v3_get_result(
+                self._handle,
+                pol.ctypes.data_as(POINTER(c_float)),
+                vis.ctypes.data_as(POINTER(c_uint32)),
+                ctypes.byref(chosen),
+                ctypes.byref(total),
+            )
+        )
+        if rc != 0:
+            raise RuntimeError(f"splendor_mcts_v3_get_result error {rc}")
+        return pol, vis, int(chosen.value), int(total.value)
+
+    def close(self) -> None:
+        handle = getattr(self, "_handle", None)
+        if handle:
+            self._handle = None
+            lib = getattr(self, "_lib", None)
+            if lib is not None:
+                lib.splendor_mcts_v3_free(handle)
+
+    def __enter__(self) -> "MctsV3Session":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
 class ArenaSession:
     """Managed handle to a Rust `ArenaManager` with seat rotation & calibration output."""
 
@@ -758,6 +868,116 @@ class ArenaSession:
                 lib.splendor_arena_free(handle)
 
     def __enter__(self) -> "ArenaSession":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+class MctsV3Session:
+    """Managed single-state real multi-particle `MctsV3Search` handle."""
+
+    def __init__(
+        self,
+        bridge: SplendorBridge,
+        state_dict: Dict[str, object],
+        num_sims: int = 64,
+        max_considered: int = 8,
+        num_particles: int = 2,
+        c_visit: float = 50.0,
+        c_scale: float = 0.5,
+        gumbel_scale: float = 0.0,
+        forced_explore_frac: float = 0.15,
+        seed: int = 42,
+    ) -> None:
+        self._bridge = bridge
+        self._lib = bridge.lib
+        inp = bridge.build_custom_state_input_v3(state_dict)
+        rc = c_int32(0)
+        self._handle = self._lib.splendor_mcts_v3_create(
+            ctypes.byref(inp),
+            c_uint32(num_sims),
+            c_uint32(max_considered),
+            c_uint8(num_particles),
+            c_float(c_visit),
+            c_float(c_scale),
+            c_float(gumbel_scale),
+            c_float(forced_explore_frac),
+            c_uint64(seed),
+            ctypes.byref(rc),
+        )
+        if not self._handle or rc.value != 0:
+            raise ValueError(f"splendor_mcts_v3_create failed with code {rc.value}")
+        self._x = np.empty((V3_ENTITIES, V3_X_DIM), dtype=np.float32)
+        self._r = np.empty((V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32)
+        self._d = np.empty((V3_ACTIONS, V3_D_DIM), dtype=np.float32)
+        self._m = np.empty((V3_ENTITIES,), dtype=np.float32)
+        self._l = np.empty((V3_ACTIONS,), dtype=np.uint8)
+
+    def next_leaf(self):
+        rc = int(
+            self._lib.splendor_mcts_v3_next_leaf(
+                self._handle,
+                self._x.ctypes.data_as(POINTER(c_float)),
+                self._r.ctypes.data_as(POINTER(c_float)),
+                self._d.ctypes.data_as(POINTER(c_float)),
+                self._m.ctypes.data_as(POINTER(c_float)),
+                self._l.ctypes.data_as(POINTER(c_uint8)),
+            )
+        )
+        if rc < 0:
+            raise RuntimeError(f"splendor_mcts_v3_next_leaf error {rc}")
+        if rc == 0:
+            return None
+        return self._x, self._r, self._d, self._m, self._l
+
+    def apply_eval(self, policy_logits: np.ndarray, values_rel: np.ndarray) -> bool:
+        p = np.ascontiguousarray(policy_logits, dtype=np.float32)
+        v = np.ascontiguousarray(values_rel, dtype=np.float32)
+        rc = int(
+            self._lib.splendor_mcts_v3_apply_eval(
+                self._handle,
+                p.ctypes.data_as(POINTER(c_float)),
+                v.ctypes.data_as(POINTER(c_float)),
+            )
+        )
+        if rc < 0:
+            raise RuntimeError(f"splendor_mcts_v3_apply_eval error {rc}")
+        return rc == 1
+
+    def get_result(self) -> Tuple[np.ndarray, np.ndarray, int, int]:
+        pol = np.empty((V3_ACTIONS,), dtype=np.float32)
+        vis = np.empty((V3_ACTIONS,), dtype=np.uint32)
+        chosen = c_uint32(0)
+        total = c_uint32(0)
+        rc = int(
+            self._lib.splendor_mcts_v3_get_result(
+                self._handle,
+                pol.ctypes.data_as(POINTER(c_float)),
+                vis.ctypes.data_as(POINTER(c_uint32)),
+                ctypes.byref(chosen),
+                ctypes.byref(total),
+            )
+        )
+        if rc != 0:
+            raise RuntimeError(f"splendor_mcts_v3_get_result error {rc}")
+        return pol, vis, int(chosen.value), int(total.value)
+
+    def close(self) -> None:
+        handle = getattr(self, "_handle", None)
+        if handle:
+            self._handle = None
+            lib = getattr(self, "_lib", None)
+            if lib is not None:
+                lib.splendor_mcts_v3_free(handle)
+
+    def __enter__(self) -> "MctsV3Session":
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -1001,6 +1221,31 @@ class SplendorBridge:
             ]
             L.splendor_compute_fnl_v3.restype = c_int32
 
+            L.splendor_mcts_v3_create.argtypes = [
+                POINTER(CustomStateInputV3),
+                c_uint32, c_uint32, c_uint8,
+                c_float, c_float, c_float, c_float,
+                c_uint64, POINTER(c_int32),
+            ]
+            L.splendor_mcts_v3_create.restype = c_void_p
+            L.splendor_mcts_v3_free.argtypes = [c_void_p]
+            L.splendor_mcts_v3_free.restype = None
+            L.splendor_mcts_v3_next_leaf.argtypes = [
+                c_void_p,
+                POINTER(c_float), POINTER(c_float), POINTER(c_float),
+                POINTER(c_float), POINTER(c_uint8),
+            ]
+            L.splendor_mcts_v3_next_leaf.restype = c_int32
+            L.splendor_mcts_v3_apply_eval.argtypes = [
+                c_void_p, POINTER(c_float), POINTER(c_float),
+            ]
+            L.splendor_mcts_v3_apply_eval.restype = c_int32
+            L.splendor_mcts_v3_get_result.argtypes = [
+                c_void_p,
+                POINTER(c_float), POINTER(c_uint32), POINTER(c_uint32), POINTER(c_uint32),
+            ]
+            L.splendor_mcts_v3_get_result.restype = c_int32
+
     def permute_obs_batch(self, obs: np.ndarray, perm_ids: np.ndarray) -> np.ndarray:
         """Apply S_5 color permutations to `obs (B, 34, 32)` in-place via Rust C-ABI."""
         if obs.ndim != 3 or obs.shape[1:] != (OBS_TOKENS, OBS_DIM):
@@ -1200,10 +1445,7 @@ class SplendorBridge:
         self.lib.splendor_get_v3_constants(ctypes.byref(out))
         return out
 
-    def encode_custom_state_v3(
-        self, state_dict: Dict[str, object]
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Validate custom state (incl. `starting_seat` & 90-card conservation) and emit v3 tensors."""
+    def build_custom_state_input_v3(self, state_dict: Dict[str, object]) -> "CustomStateInputV3":
         pc = int(state_dict["player_count"])
         phase_raw = state_dict.get("phase", 0)
         if isinstance(phase_raw, str):
@@ -1291,7 +1533,13 @@ class SplendorBridge:
             ltv = list(pl.get("last_take_vec", [0, 0, 0, 0, 0]))
             for c in range(5):
                 inp.players_last_take_vec[p][c] = int(ltv[c])
+        return inp
 
+    def encode_custom_state_v3(
+        self, state_dict: Dict[str, object]
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Validate custom state (incl. `starting_seat` & 90-card conservation) and emit v3 tensors."""
+        inp = self.build_custom_state_input_v3(state_dict)
         x = np.empty((V3_ENTITIES, V3_X_DIM), dtype=np.float32)
         r = np.empty((V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32)
         d = np.empty((V3_ACTIONS, V3_D_DIM), dtype=np.float32)
@@ -1310,6 +1558,32 @@ class SplendorBridge:
         if rc != 0:
             raise ValueError(f"Rust rejected custom v3 state with error code {rc}")
         return x, r, d, mask, legal
+
+    def create_mcts_v3(
+        self,
+        state_dict: Dict[str, object],
+        num_sims: int = 64,
+        max_considered: int = 8,
+        num_particles: int = 2,
+        c_visit: float = 50.0,
+        c_scale: float = 0.5,
+        gumbel_scale: float = 0.0,
+        forced_explore_frac: float = 0.15,
+        seed: int = 42,
+    ) -> "MctsV3Session":
+        """Create a real Rust multi-particle `MctsV3Search` handle for a single custom state."""
+        return MctsV3Session(
+            self,
+            state_dict,
+            num_sims=num_sims,
+            max_considered=max_considered,
+            num_particles=num_particles,
+            c_visit=c_visit,
+            c_scale=c_scale,
+            gumbel_scale=gumbel_scale,
+            forced_explore_frac=forced_explore_frac,
+            seed=seed,
+        )
 
     def compute_fnl_v3(self, x: np.ndarray, r: np.ndarray, mask: np.ndarray) -> np.ndarray:
         """Compute reference `F_nl[72, 39, 8]` via Rust C-ABI for cross-end parity checks."""
@@ -1704,6 +1978,116 @@ class SelfPlayV3Session:
             pass
 
 
+class MctsV3Session:
+    """Managed single-state real multi-particle `MctsV3Search` handle."""
+
+    def __init__(
+        self,
+        bridge: SplendorBridge,
+        state_dict: Dict[str, object],
+        num_sims: int = 64,
+        max_considered: int = 8,
+        num_particles: int = 2,
+        c_visit: float = 50.0,
+        c_scale: float = 0.5,
+        gumbel_scale: float = 0.0,
+        forced_explore_frac: float = 0.15,
+        seed: int = 42,
+    ) -> None:
+        self._bridge = bridge
+        self._lib = bridge.lib
+        inp = bridge.build_custom_state_input_v3(state_dict)
+        rc = c_int32(0)
+        self._handle = self._lib.splendor_mcts_v3_create(
+            ctypes.byref(inp),
+            c_uint32(num_sims),
+            c_uint32(max_considered),
+            c_uint8(num_particles),
+            c_float(c_visit),
+            c_float(c_scale),
+            c_float(gumbel_scale),
+            c_float(forced_explore_frac),
+            c_uint64(seed),
+            ctypes.byref(rc),
+        )
+        if not self._handle or rc.value != 0:
+            raise ValueError(f"splendor_mcts_v3_create failed with code {rc.value}")
+        self._x = np.empty((V3_ENTITIES, V3_X_DIM), dtype=np.float32)
+        self._r = np.empty((V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32)
+        self._d = np.empty((V3_ACTIONS, V3_D_DIM), dtype=np.float32)
+        self._m = np.empty((V3_ENTITIES,), dtype=np.float32)
+        self._l = np.empty((V3_ACTIONS,), dtype=np.uint8)
+
+    def next_leaf(self):
+        rc = int(
+            self._lib.splendor_mcts_v3_next_leaf(
+                self._handle,
+                self._x.ctypes.data_as(POINTER(c_float)),
+                self._r.ctypes.data_as(POINTER(c_float)),
+                self._d.ctypes.data_as(POINTER(c_float)),
+                self._m.ctypes.data_as(POINTER(c_float)),
+                self._l.ctypes.data_as(POINTER(c_uint8)),
+            )
+        )
+        if rc < 0:
+            raise RuntimeError(f"splendor_mcts_v3_next_leaf error {rc}")
+        if rc == 0:
+            return None
+        return self._x, self._r, self._d, self._m, self._l
+
+    def apply_eval(self, policy_logits: np.ndarray, values_rel: np.ndarray) -> bool:
+        p = np.ascontiguousarray(policy_logits, dtype=np.float32)
+        v = np.ascontiguousarray(values_rel, dtype=np.float32)
+        rc = int(
+            self._lib.splendor_mcts_v3_apply_eval(
+                self._handle,
+                p.ctypes.data_as(POINTER(c_float)),
+                v.ctypes.data_as(POINTER(c_float)),
+            )
+        )
+        if rc < 0:
+            raise RuntimeError(f"splendor_mcts_v3_apply_eval error {rc}")
+        return rc == 1
+
+    def get_result(self) -> Tuple[np.ndarray, np.ndarray, int, int]:
+        pol = np.empty((V3_ACTIONS,), dtype=np.float32)
+        vis = np.empty((V3_ACTIONS,), dtype=np.uint32)
+        chosen = c_uint32(0)
+        total = c_uint32(0)
+        rc = int(
+            self._lib.splendor_mcts_v3_get_result(
+                self._handle,
+                pol.ctypes.data_as(POINTER(c_float)),
+                vis.ctypes.data_as(POINTER(c_uint32)),
+                ctypes.byref(chosen),
+                ctypes.byref(total),
+            )
+        )
+        if rc != 0:
+            raise RuntimeError(f"splendor_mcts_v3_get_result error {rc}")
+        return pol, vis, int(chosen.value), int(total.value)
+
+    def close(self) -> None:
+        handle = getattr(self, "_handle", None)
+        if handle:
+            self._handle = None
+            lib = getattr(self, "_lib", None)
+            if lib is not None:
+                lib.splendor_mcts_v3_free(handle)
+
+    def __enter__(self) -> "MctsV3Session":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
 class ArenaV3Session:
     """Managed handle to Rust `ArenaV3Manager` with `starting_seat` & `K=1/K=2` support."""
 
@@ -1784,6 +2168,116 @@ class ArenaV3Session:
                 lib.splendor_arena_v3_free(handle)
 
     def __enter__(self) -> "ArenaV3Session":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+class MctsV3Session:
+    """Managed single-state real multi-particle `MctsV3Search` handle."""
+
+    def __init__(
+        self,
+        bridge: SplendorBridge,
+        state_dict: Dict[str, object],
+        num_sims: int = 64,
+        max_considered: int = 8,
+        num_particles: int = 2,
+        c_visit: float = 50.0,
+        c_scale: float = 0.5,
+        gumbel_scale: float = 0.0,
+        forced_explore_frac: float = 0.15,
+        seed: int = 42,
+    ) -> None:
+        self._bridge = bridge
+        self._lib = bridge.lib
+        inp = bridge.build_custom_state_input_v3(state_dict)
+        rc = c_int32(0)
+        self._handle = self._lib.splendor_mcts_v3_create(
+            ctypes.byref(inp),
+            c_uint32(num_sims),
+            c_uint32(max_considered),
+            c_uint8(num_particles),
+            c_float(c_visit),
+            c_float(c_scale),
+            c_float(gumbel_scale),
+            c_float(forced_explore_frac),
+            c_uint64(seed),
+            ctypes.byref(rc),
+        )
+        if not self._handle or rc.value != 0:
+            raise ValueError(f"splendor_mcts_v3_create failed with code {rc.value}")
+        self._x = np.empty((V3_ENTITIES, V3_X_DIM), dtype=np.float32)
+        self._r = np.empty((V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32)
+        self._d = np.empty((V3_ACTIONS, V3_D_DIM), dtype=np.float32)
+        self._m = np.empty((V3_ENTITIES,), dtype=np.float32)
+        self._l = np.empty((V3_ACTIONS,), dtype=np.uint8)
+
+    def next_leaf(self):
+        rc = int(
+            self._lib.splendor_mcts_v3_next_leaf(
+                self._handle,
+                self._x.ctypes.data_as(POINTER(c_float)),
+                self._r.ctypes.data_as(POINTER(c_float)),
+                self._d.ctypes.data_as(POINTER(c_float)),
+                self._m.ctypes.data_as(POINTER(c_float)),
+                self._l.ctypes.data_as(POINTER(c_uint8)),
+            )
+        )
+        if rc < 0:
+            raise RuntimeError(f"splendor_mcts_v3_next_leaf error {rc}")
+        if rc == 0:
+            return None
+        return self._x, self._r, self._d, self._m, self._l
+
+    def apply_eval(self, policy_logits: np.ndarray, values_rel: np.ndarray) -> bool:
+        p = np.ascontiguousarray(policy_logits, dtype=np.float32)
+        v = np.ascontiguousarray(values_rel, dtype=np.float32)
+        rc = int(
+            self._lib.splendor_mcts_v3_apply_eval(
+                self._handle,
+                p.ctypes.data_as(POINTER(c_float)),
+                v.ctypes.data_as(POINTER(c_float)),
+            )
+        )
+        if rc < 0:
+            raise RuntimeError(f"splendor_mcts_v3_apply_eval error {rc}")
+        return rc == 1
+
+    def get_result(self) -> Tuple[np.ndarray, np.ndarray, int, int]:
+        pol = np.empty((V3_ACTIONS,), dtype=np.float32)
+        vis = np.empty((V3_ACTIONS,), dtype=np.uint32)
+        chosen = c_uint32(0)
+        total = c_uint32(0)
+        rc = int(
+            self._lib.splendor_mcts_v3_get_result(
+                self._handle,
+                pol.ctypes.data_as(POINTER(c_float)),
+                vis.ctypes.data_as(POINTER(c_uint32)),
+                ctypes.byref(chosen),
+                ctypes.byref(total),
+            )
+        )
+        if rc != 0:
+            raise RuntimeError(f"splendor_mcts_v3_get_result error {rc}")
+        return pol, vis, int(chosen.value), int(total.value)
+
+    def close(self) -> None:
+        handle = getattr(self, "_handle", None)
+        if handle:
+            self._handle = None
+            lib = getattr(self, "_lib", None)
+            if lib is not None:
+                lib.splendor_mcts_v3_free(handle)
+
+    def __enter__(self) -> "MctsV3Session":
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:

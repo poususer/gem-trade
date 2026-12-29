@@ -524,6 +524,34 @@ impl MctsV3Search {
         max_diff
     }
 
+    /// Aggregated root visit counts per action `0..72` summed across all active particles.
+    pub fn root_action_visits(&self) -> [u32; V3_ACTIONS] {
+        let mut out = [0u32; V3_ACTIONS];
+        if !self.was_root_evaluated() {
+            return out;
+        }
+        for p in 0..self.active_particles {
+            let t = &self.trees[p];
+            let root = &t.nodes[0];
+            let start = root.edge_start as usize;
+            let len = root.edge_len as usize;
+            for e in &t.edges[start..start + len] {
+                out[e.action as usize] += e.visits;
+            }
+        }
+        out
+    }
+
+    /// Total root edge visits summed across all active particles.
+    pub fn root_total_visits(&self) -> u32 {
+        self.root_action_visits().iter().sum()
+    }
+
+    #[inline]
+    pub fn finished_action(&self) -> Option<usize> {
+        self.finished_action
+    }
+
     /// Root value conservation check across particles (for unit testing non-alternating backups).
     pub fn max_abs_value_sum_err(&self) -> f32 {
         let n = self.root_player_count as usize;

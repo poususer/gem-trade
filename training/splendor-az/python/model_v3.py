@@ -555,6 +555,7 @@ def compute_uniger_v3_losses(
     target_future4: torch.Tensor,
     sample_value_weights: Optional[torch.Tensor] = None,
     alpha_aux: float = 1.0,
+    fast_pol_weight: float = 0.0,
     val_label_smooth: float = 0.02,
     mcts_val_blend: float = 0.25,
     aux_decay: float = 1.0,
@@ -571,12 +572,17 @@ def compute_uniger_v3_losses(
     pm = (mask[:, 1:5] > 0.5).float()
     not_restart = (is_restart <= 0.5).float()
 
-    # 1. Policy loss (full search & non-forced & learner only; restart games DO contribute policy!)
+    # 1. Policy loss (full search weight=1.0, fast search weight=fast_pol_weight; non-forced & learner only; restart games DO contribute policy!)
     log_p = F.log_softmax(pol_logits, dim=-1)
     safe_pol = torch.where(legal > 0.5, target_pol, torch.zeros_like(target_pol))
     pol_ce = -(safe_pol * log_p).sum(dim=-1)
     non_forced = legal.sum(dim=-1) > 1.5
-    pol_w = (is_full > 0.5).float() * (is_learner > 0.5).float() * non_forced.float()
+    base_pol_w = torch.where(
+        is_full > 0.5,
+        torch.ones_like(is_full, dtype=torch.float32),
+        torch.full_like(is_full, float(fast_pol_weight), dtype=torch.float32),
+    )
+    pol_w = base_pol_w * (is_learner > 0.5).float() * non_forced.float()
     pol_denom = pol_w.sum()
     loss_pol = torch.where(
         pol_denom > 0.0,

@@ -304,8 +304,169 @@ class UniGERV3M0Tests(unittest.TestCase):
             res_fw = evaluate_puzzles_v3(self.bridge, _eval_v3, DEFAULT_HOLDOUT_PUZZLES_PATH, mcts_sims=0)
             res_m64 = evaluate_puzzles_v3(self.bridge, _eval_v3, DEFAULT_HOLDOUT_PUZZLES_PATH, mcts_sims=64)
             self.assertEqual(res_fw["valid"], 30)
+            self.assertEqual(res_fw["mode"], "prior")
+            self.assertEqual(res_fw["total_visits"], 0)
             self.assertEqual(res_m64["valid"], 30)
+            self.assertEqual(res_m64["mode"], "mcts")
             self.assertEqual(res_m64["mcts_sims"], 64)
+            self.assertGreater(res_m64["total_visits"], 30 * 10, "MCTS-64 must perform real visits!")
+            self.assertGreater(res_m64["min_visits"], 0, "Every puzzle must receive real MCTS visits!")
+
+    @unittest.skipUnless(HAS_TORCH, "PyTorch not installed")
+    def test_06_aux_decay_clamp_and_cli_rejection(self) -> None:
+        import torch
+        from model_v3 import UniGERV3Config, UniGERNetV3, compute_uniger_v3_losses
+        from train import build_arg_parser, run_training
+        from train_v3 import compute_aux_decay
+
+        # 1. aux_decay strictly clamped to [0.5, 1.0] even far beyond 12M decisions
+        self.assertAlmostEqual(compute_aux_decay(0, 12_000_000), 1.0, places=7)
+        self.assertAlmostEqual(compute_aux_decay(6_000_000, 12_000_000), 0.75, places=7)
+        self.assertAlmostEqual(compute_aux_decay(12_000_000, 12_000_000), 0.5, places=7)
+        self.assertAlmostEqual(compute_aux_decay(20_000_000, 12_000_000), 0.5, places=7)
+
+        # Verify loss stays strictly positive with aux contribution at 20M decisions
+        model = UniGERNetV3(UniGERV3Config()).eval()
+        bsz = 2
+        x = torch.rand(bsz, V3_ENTITIES, V3_X_DIM)
+        r = torch.rand(bsz, V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM)
+        d = torch.rand(bsz, V3_ACTIONS, V3_D_DIM)
+        m = torch.ones(bsz, V3_ENTITIES)
+        l = torch.ones(bsz, V3_ACTIONS)
+        out = model.forward_train(x, r, d, m, l, action_taken=torch.zeros(bsz, dtype=torch.long))
+        decay = compute_aux_decay(20_000_000, 12_000_000)
+        self.assertEqual(decay, 0.5)
+        losses = compute_uniger_v3_losses(
+            out=out, mask=m, legal=l,
+            target_pol=torch.full((bsz, V3_ACTIONS), 1.0 / V3_ACTIONS),
+            is_full=torch.ones(bsz), is_learner=torch.ones(bsz), is_restart=torch.zeros(bsz),
+            target_wd=torch.full((bsz, 4), 0.25), target_mcts_wd=torch.full((bsz, 4), 0.25),
+            target_sd=torch.zeros(bsz, 4), target_bd=torch.zeros(bsz, 4),
+            target_owner=torch.zeros(bsz, 17, dtype=torch.long),
+            target_next_opp=torch.zeros(bsz, dtype=torch.long),
+            target_future4=torch.zeros(bsz, 2),
+            alpha_aux=1.0, aux_decay=decay,
+        )
+        self.assertGreater(float(losses["loss_aux"].item()), 0.0)
+        self.assertGreater(float((losses["loss"] - losses["loss_main"]).item()), 0.0)
+
+        # 2. Incompatible --encoder-version 1.5 with --arch v3 must raise ValueError
+        with tempfile.TemporaryDirectory() as td:
+            args_bad_enc = build_arg_parser().parse_args(
+                ["--arch", "v3", "--encoder-version", "1.5", "--smoke-test", "--save-dir", td, "--profile", "cpu"]
+            )
+            with self.assertRaises(ValueError):
+                run_training(args_bad_enc)
+
+            # 3. Cross-arch --init-from (v1 -> v3) must raise ValueError loudly
+            fake_v1 = Path(td) / "v1_ckpt.pt"
+            torch.save({"arch_version": "v1", "model_state_dict": {}}, fake_v1)
+            args_bad_init = build_arg_parser().parse_args(
+                ["--arch", "v3", "--init-from", str(fake_v1), "--save-dir", td, "--profile", "cpu"]
+            )
+            with self.assertRaises(ValueError):
+                run_training(args_bad_init)
+
+    @unittest.skipUnless(HAS_TORCH, "PyTorch not installed")
+    def test_07_real_resume_monotone_and_corrupt_latest_fallback(self) -> None:
+        import torch
+        from train import build_arg_parser, run_training
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            base_args = [
+                "--arch", "v3", "--profile", "cpu", "--save-dir", td,
+                "--num-envs", "4", "--batch-size", "8", "--games-per-iter", "2",
+                "--steps-per-iter", "2", "--full-sims", "6", "--fast-sims", "4",
+                "--eval-every", "1", "--eval-games", "2", "--eval-parallel", "2",
+                "--buffer-capacity", "2048", "--replay-save-every", "1",
+                "--no-eval-puzzles", "--no-auto-export", "--seed", "7",
+            ]
+            # Phase 1: run 2 iterations (4 games)
+            run_training(build_arg_parser().parse_args(base_args + ["--total-games", "4"]))
+            ckpt_dir = td_p / "checkpoints"
+            latest_p = ckpt_dir / "latest.pt"
+            prev_p = ckpt_dir / "latest_prev.pt"
+            best_p = ckpt_dir / "best.pt"
+            self.assertTrue(latest_p.is_file())
+            self.assertTrue(prev_p.is_file())
+            self.assertTrue(best_p.is_file())
+            self.assertNotEqual(best_p.resolve(), prev_p.resolve())
+            self.assertTrue((td_p / "eval_report_latest.json").is_file())
+
+            c1 = torch.load(latest_p, map_location="cpu", weights_only=False)
+            self.assertEqual(c1["iteration"], 2)
+            self.assertGreaterEqual(c1["total_games"], 4)
+            self.assertGreater(c1["total_decisions"], 0)
+            self.assertGreaterEqual(c1["best_score"], 0.0)
+
+            # Phase 2: resume for 2 more iterations (8 games total)
+            run_training(build_arg_parser().parse_args(base_args + ["--total-games", "8"]))
+            c2 = torch.load(latest_p, map_location="cpu", weights_only=False)
+            self.assertEqual(c2["iteration"], 4)
+            self.assertGreater(c2["total_games"], c1["total_games"])
+            self.assertGreater(c2["total_decisions"], c1["total_decisions"])
+            self.assertGreater(c2["total_steps"], c1["total_steps"])
+
+            # Verify metrics.jsonl recorded all 4 iterations with real eval objects
+            rows = [json.loads(ln) for ln in (td_p / "metrics.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual(len(rows), 4)
+            self.assertEqual([r["iteration"] for r in rows], [1, 2, 3, 4])
+            self.assertTrue(all(r["eval"] is not None for r in rows))
+
+            # Phase 3: corrupt latest.pt -> automatic fallback to latest_prev.pt (iter=3 -> iter=5)
+            prev_iter = torch.load(prev_p, map_location="cpu", weights_only=False)["iteration"]
+            latest_p.write_bytes(b"CORRUPTED_CHECKPOINT_BYTES")
+            run_training(build_arg_parser().parse_args(base_args + ["--total-games", "10"]))
+            c3 = torch.load(latest_p, map_location="cpu", weights_only=False)
+            self.assertGreater(c3["iteration"], prev_iter)
+            self.assertGreaterEqual(c3["total_games"], 10)
+
+    @unittest.skipUnless(HAS_TORCH, "PyTorch not installed")
+    def test_08_best_update_strict_and_bank_ab_overlap(self) -> None:
+        import time
+        import torch
+        from bridge import SelfPlayV3Config
+        from train_v3 import (
+            ReplayBufferV3,
+            _collect_bank_double_buffered,
+            _update_best_if_better,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            best_p = Path(td) / "best.pt"
+            updated1, score1 = _update_best_if_better(best_p, {"tag": "first"}, 0.40, -1.0, False)
+            self.assertTrue(updated1)
+            self.assertAlmostEqual(score1, 0.40)
+            # Worse score must NOT overwrite best.pt
+            updated2, score2 = _update_best_if_better(best_p, {"tag": "worse"}, 0.25, score1, True)
+            self.assertFalse(updated2)
+            self.assertAlmostEqual(score2, 0.40)
+            self.assertEqual(torch.load(best_p, weights_only=False)["tag"], "first")
+            # Strictly better score MUST overwrite best.pt
+            updated3, score3 = _update_best_if_better(best_p, {"tag": "better"}, 0.55, score2, True)
+            self.assertTrue(updated3)
+            self.assertAlmostEqual(score3, 0.55)
+            self.assertEqual(torch.load(best_p, weights_only=False)["tag"], "better")
+
+        # True Bank A/B overlap telemetry check (no data race across multiple iterations)
+        buf = ReplayBufferV3(capacity=1024)
+        cfg = SelfPlayV3Config(num_envs=8, full_sims=6, fast_sims=4, num_threads=2, seed=99)
+
+        def _slow_uniform_eval(x, r, d, m, l):
+            time.sleep(0.002)
+            n = x.shape[0]
+            logits = np.where(l > 0, 0.0, -1e9).astype(np.float32)
+            vals = np.full((n, 4), 0.25, dtype=np.float32)
+            return logits, vals
+
+        with self.bridge.create_selfplay_v3(cfg) as sp:
+            res = _collect_bank_double_buffered(sp, _slow_uniform_eval, buf, target_games=4, max_bank_batch=4)
+        self.assertGreaterEqual(res["games"], 4)
+        self.assertGreater(res["overlap_submitted"], 10)
+        self.assertGreater(res["gpu_fg_sec"], 0.0)
+        self.assertGreater(res["rust_bg_sec"], 0.0)
+        self.assertGreater(buf.size, 20)
 
 
 if __name__ == "__main__":

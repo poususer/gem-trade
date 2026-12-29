@@ -624,5 +624,83 @@ fn test_v3_bank_ab_selfplay_restarts_aux_targets_and_c_abi() {
         let nc = splendor_arena_v3_pop_calib(arena, calib.as_mut_ptr(), 256);
         assert!(nc > 0);
         splendor_arena_v3_free(arena);
+
+        // Single-state real MctsV3 C-ABI test (used by puzzles_eval mcts_sims=64)
+        let inp = CustomStateInputV3 {
+            player_count: 2,
+            turn: 0,
+            starting_seat: 1,
+            phase: 0,
+            endgame_triggered: 0,
+            passes: 0,
+            round: 1,
+            bank: [4, 4, 4, 4, 4, 5],
+            market_ids: [0, 1, 2, 3, 40, 41, 42, 43, 70, 71, 72, 73],
+            deck_lens: [36, 26, 16],
+            noble_ids: [0, 1, 2, 255, 255],
+            noble_claimed: [-1, -1, -1, -1, -1],
+            players_chips: [[0; 6]; 4],
+            players_bonus: [[0; 5]; 4],
+            players_score: [0; 4],
+            players_bought: [0; 4],
+            players_honors: [0; 4],
+            players_reserve_len: [0; 4],
+            players_reserve_ids: [[255; 3]; 4],
+            players_reserve_blind: [[0; 3]; 4],
+            players_reserve_tiers: [[0; 3]; 4],
+            players_last_action_kind: [0; 4],
+            players_last_take_vec: [[0; 5]; 4],
+            players_bought_mask_lo: [0; 4],
+            players_bought_mask_hi: [0; 4],
+        };
+        let mut rc = -99i32;
+        let mh = splendor_mcts_v3_create(&inp, 32, 8, 2, 50.0, 0.5, 0.0, 0.15, 4242, &mut rc);
+        assert_eq!(rc, 0);
+        assert!(!mh.is_null());
+        let mut mx = vec![0.0f32; V3_X_LEN];
+        let mut mr = vec![0.0f32; V3_R_LEN];
+        let mut md = vec![0.0f32; V3_D_LEN];
+        let mut mm = vec![0.0f32; V3_ENTITIES];
+        let mut ml = vec![0u8; V3_ACTIONS];
+        let mut mlogits = vec![0.0f32; V3_ACTIONS];
+        let mvals = [0.5f32, 0.5, 0.0, 0.0];
+        let mut evals = 0u32;
+        while splendor_mcts_v3_next_leaf(
+            mh,
+            mx.as_mut_ptr(),
+            mr.as_mut_ptr(),
+            md.as_mut_ptr(),
+            mm.as_mut_ptr(),
+            ml.as_mut_ptr(),
+        ) == 1
+        {
+            for a in 0..V3_ACTIONS {
+                mlogits[a] = if ml[a] == 1 { 0.0 } else { -1e9 };
+            }
+            evals += 1;
+            let st_rc = splendor_mcts_v3_apply_eval(mh, mlogits.as_ptr(), mvals.as_ptr());
+            assert!(st_rc >= 0);
+            if st_rc == 0 {
+                break;
+            }
+        }
+        let mut out_pol = vec![0.0f32; V3_ACTIONS];
+        let mut out_vis = vec![0u32; V3_ACTIONS];
+        let mut chosen = 0u32;
+        let mut total_vis = 0u32;
+        assert_eq!(
+            splendor_mcts_v3_get_result(
+                mh,
+                out_pol.as_mut_ptr(),
+                out_vis.as_mut_ptr(),
+                &mut chosen,
+                &mut total_vis
+            ),
+            0
+        );
+        splendor_mcts_v3_free(mh);
+        assert!(evals >= 10, "expected real MCTS leaf evals, got {evals}");
+        assert!(total_vis > 0, "expected real MCTS root visits > 0");
+        assert!((out_pol.iter().sum::<f32>() - 1.0).abs() < 1e-4);
     }
 }

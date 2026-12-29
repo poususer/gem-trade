@@ -11,6 +11,9 @@ use crate::encode_v3::{
     compute_fnl_v3, encode_uniger_v3, V3_ACTIONS, V3_D_DIM, V3_D_LEN, V3_ENTITIES, V3_FNL_DIM,
     V3_R_ANCHORS, V3_R_DIM, V3_R_LEN, V3_X_DIM, V3_X_LEN,
 };
+use crate::mcts::SearchStep;
+use crate::mcts_v3::{MctsV3Params, MctsV3Search};
+use crate::rng::Rng;
 use crate::rules::{Card, GameState, NobleSlot, Phase, PlayerState, MAX_NOBLES, MAX_PLAYERS};
 use crate::selfplay::{SampleMeta, SelfPlayConfig, SelfPlayManager, SelfPlayStats};
 use crate::selfplay_v3::{SampleV3Meta, SelfPlayV3Config, SelfPlayV3Manager, SelfPlayV3Stats};
@@ -988,39 +991,20 @@ pub struct CustomStateInputV3 {
     pub players_bought_mask_hi: [u64; 4],
 }
 
-/// Validate a custom puzzle state (including arbitrary `starting_seat ∈ 0..n` and strict 90-card
-/// conservation) and encode `(X[39,32], R[39,9,8], D[72,32], mask[39], legal[72])`.
-#[no_mangle]
-pub unsafe extern "C" fn splendor_encode_custom_state_v3(
-    input: *const CustomStateInputV3,
-    out_x: *mut f32,
-    out_r: *mut f32,
-    out_d: *mut f32,
-    out_mask: *mut f32,
-    out_legal: *mut u8,
-) -> i32 {
-    if input.is_null()
-        || out_x.is_null()
-        || out_r.is_null()
-        || out_d.is_null()
-        || out_mask.is_null()
-        || out_legal.is_null()
-    {
-        return -1;
-    }
-    let inp = &*input;
+/// Validate `CustomStateInputV3` against the official 90-card/10-noble catalog & rules.
+fn validate_custom_state_v3_inner(inp: &CustomStateInputV3) -> Result<GameState, i32> {
     let n = inp.player_count as usize;
     if !(2..=4).contains(&n) {
-        return -2;
+        return Err(-2);
     }
     if inp.turn as usize >= n || inp.starting_seat as usize >= n {
-        return -3;
+        return Err(-3);
     }
     let phase = match inp.phase {
         0 => Phase::Act,
         1 => Phase::Return,
         2 => Phase::Goal,
-        _ => return -4,
+        _ => return Err(-4),
     };
 
     let mut st = GameState {
@@ -1052,7 +1036,7 @@ pub unsafe extern "C" fn splendor_encode_custom_state_v3(
     let mut tier_counts_used = [0u16; 3];
     for t in 0..3 {
         if inp.deck_lens[t] as usize > TIER_COUNTS[t] {
-            return -5;
+            return Err(-5);
         }
         st.decks[t].len = inp.deck_lens[t];
         for s in 0..4 {
@@ -1061,13 +1045,13 @@ pub unsafe extern "C" fn splendor_encode_custom_state_v3(
                 continue;
             }
             if cid as usize >= TOTAL_CARDS {
-                return -6;
+                return Err(-6);
             }
             if CARD_CATALOG[cid as usize].tier as usize != t {
-                return -7;
+                return Err(-7);
             }
             if (seen_cards & (1u128 << cid)) != 0 {
-                return -8;
+                return Err(-8);
             }
             seen_cards |= 1u128 << cid;
             tier_counts_used[t] += 1;
@@ -1079,16 +1063,16 @@ pub unsafe extern "C" fn splendor_encode_custom_state_v3(
     for ni in 0..(st.noble_count as usize) {
         let nid = inp.noble_ids[ni];
         if nid as usize >= TOTAL_NOBLES {
-            return -9;
+            return Err(-9);
         }
         if (seen_nobles & (1u16 << nid)) != 0 {
-            return -10;
+            return Err(-10);
         }
         seen_nobles |= 1u16 << nid;
         let def = &NOBLE_CATALOG[nid as usize];
         let cl = inp.noble_claimed[ni];
         if cl < -1 || cl >= inp.player_count as i8 {
-            return -11;
+            return Err(-11);
         }
         st.nobles[ni] = NobleSlot {
             id: def.id,
@@ -1118,26 +1102,26 @@ pub unsafe extern "C" fn splendor_encode_custom_state_v3(
         pl.last_action_kind = inp.players_last_action_kind[p];
         pl.last_take_vec = inp.players_last_take_vec[p];
         if pl.reserve_len > 3 {
-            return -12;
+            return Err(-12);
         }
         for c in 0..6 {
             chip_totals[c] += pl.chips[c] as u16;
         }
         if phase != Phase::Return && pl.total_chips() > 10 {
-            return -13;
+            return Err(-13);
         }
         if p == inp.turn as usize && phase == Phase::Return && pl.total_chips() <= 10 {
-            return -14;
+            return Err(-14);
         }
         for r in 0..(pl.reserve_len as usize) {
             let cid = inp.players_reserve_ids[p][r];
             let blind = inp.players_reserve_blind[p][r] != 0;
             if cid != 255 {
                 if cid as usize >= TOTAL_CARDS {
-                    return -15;
+                    return Err(-15);
                 }
                 if (seen_cards & (1u128 << cid)) != 0 {
-                    return -16;
+                    return Err(-16);
                 }
                 seen_cards |= 1u128 << cid;
                 tier_counts_used[CARD_CATALOG[cid as usize].tier as usize] += 1;
@@ -1146,11 +1130,11 @@ pub unsafe extern "C" fn splendor_encode_custom_state_v3(
                 pl.reserve[r] = card;
             } else {
                 if !blind {
-                    return -17;
+                    return Err(-17);
                 }
                 let tier = inp.players_reserve_tiers[p][r];
                 if tier > 2 {
-                    return -18;
+                    return Err(-18);
                 }
                 tier_counts_used[tier as usize] += 1;
                 let mut card = Card::EMPTY;
@@ -1164,16 +1148,16 @@ pub unsafe extern "C" fn splendor_encode_custom_state_v3(
             | ((inp.players_bought_mask_hi[p] as u128) << 64);
         let valid_cards_mask = (1u128 << TOTAL_CARDS) - 1;
         if (bought_mask & !valid_cards_mask) != 0 {
-            return -22;
+            return Err(-22);
         }
         if (bought_mask & seen_cards) != 0 {
-            return -23;
+            return Err(-23);
         }
         seen_cards |= bought_mask;
         pl.bought_mask = bought_mask;
 
         if bought_mask.count_ones() as u16 != pl.bought {
-            return -24;
+            return Err(-24);
         }
         let mut expected_bonus = [0u8; 5];
         let mut expected_pts = 0u16;
@@ -1187,7 +1171,7 @@ pub unsafe extern "C" fn splendor_encode_custom_state_v3(
             tier_counts_used[def.tier as usize] += 1;
         }
         if expected_bonus != pl.bonus {
-            return -25;
+            return Err(-25);
         }
         let mut claimed_for_p = 0u8;
         for ni in 0..(st.noble_count as usize) {
@@ -1196,27 +1180,59 @@ pub unsafe extern "C" fn splendor_encode_custom_state_v3(
             }
         }
         if claimed_for_p != pl.honors_count {
-            return -26;
+            return Err(-26);
         }
         if expected_pts + (claimed_for_p as u16) * 3 != pl.score {
-            return -27;
+            return Err(-27);
         }
         st.players[p] = pl;
     }
 
     for t in 0..3 {
         if tier_counts_used[t] + (inp.deck_lens[t] as u16) != TIER_COUNTS[t] as u16 {
-            return -28;
+            return Err(-28);
         }
     }
     for c in 0..5 {
         if chip_totals[c] != max_gems as u16 {
-            return -19;
+            return Err(-19);
         }
     }
     if chip_totals[5] != 5 {
-        return -20;
+        return Err(-20);
     }
+
+    let mut mask = [0u8; V3_ACTIONS];
+    if st.legal_mask(&mut mask) == 0 {
+        return Err(-21);
+    }
+    Ok(st)
+}
+
+/// Validate a custom puzzle state (including arbitrary `starting_seat ∈ 0..n` and strict 90-card
+/// conservation) and encode `(X[39,32], R[39,9,8], D[72,32], mask[39], legal[72])`.
+#[no_mangle]
+pub unsafe extern "C" fn splendor_encode_custom_state_v3(
+    input: *const CustomStateInputV3,
+    out_x: *mut f32,
+    out_r: *mut f32,
+    out_d: *mut f32,
+    out_mask: *mut f32,
+    out_legal: *mut u8,
+) -> i32 {
+    if input.is_null()
+        || out_x.is_null()
+        || out_r.is_null()
+        || out_d.is_null()
+        || out_mask.is_null()
+        || out_legal.is_null()
+    {
+        return -1;
+    }
+    let st = match validate_custom_state_v3_inner(&*input) {
+        Ok(s) => s,
+        Err(rc) => return rc,
+    };
 
     let x = slice::from_raw_parts_mut(out_x, V3_X_LEN);
     let r = slice::from_raw_parts_mut(out_r, V3_R_LEN);
@@ -1224,9 +1240,152 @@ pub unsafe extern "C" fn splendor_encode_custom_state_v3(
     let m = slice::from_raw_parts_mut(out_mask, V3_ENTITIES);
     let l = slice::from_raw_parts_mut(out_legal, V3_ACTIONS);
     encode_uniger_v3(&st, x, r, d, m, l);
-    let legal_cnt: usize = l.iter().map(|&v| v as usize).sum();
-    if legal_cnt == 0 {
-        return -21;
+    0
+}
+
+// ============================================================================
+// Single-State Real Multi-Particle MctsV3 Search C-ABI (for tactical puzzle eval)
+// ============================================================================
+
+pub struct MctsV3Handle {
+    search: MctsV3Search,
+    rng: Rng,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn splendor_mcts_v3_create(
+    input: *const CustomStateInputV3,
+    num_sims: u32,
+    max_considered: u32,
+    num_particles: u8,
+    c_visit: f32,
+    c_scale: f32,
+    gumbel_scale: f32,
+    forced_explore_frac: f32,
+    seed: u64,
+    out_rc: *mut i32,
+) -> *mut MctsV3Handle {
+    if input.is_null() {
+        if !out_rc.is_null() {
+            *out_rc = -1;
+        }
+        return core::ptr::null_mut();
+    }
+    let st = match validate_custom_state_v3_inner(&*input) {
+        Ok(s) => s,
+        Err(rc) => {
+            if !out_rc.is_null() {
+                *out_rc = rc;
+            }
+            return core::ptr::null_mut();
+        }
+    };
+    let mut rng = Rng::from_seed(seed);
+    let mut search = MctsV3Search::new();
+    let sims = num_sims.max(1);
+    let params = MctsV3Params {
+        num_sims: sims,
+        max_considered: max_considered.min(sims.max(2)).max(2),
+        num_particles: num_particles.clamp(1, 2),
+        c_visit,
+        c_scale,
+        gumbel_scale,
+        forced_explore_frac,
+    };
+    search.reset_from_real(&st, params, &mut rng);
+    if !out_rc.is_null() {
+        *out_rc = 0;
+    }
+    Box::into_raw(Box::new(MctsV3Handle { search, rng }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn splendor_mcts_v3_free(handle: *mut MctsV3Handle) {
+    if !handle.is_null() {
+        drop(Box::from_raw(handle));
+    }
+}
+
+/// Returns `1` when a pending leaf was written to buffers, `0` when search is done, `<0` on error.
+#[no_mangle]
+pub unsafe extern "C" fn splendor_mcts_v3_next_leaf(
+    handle: *mut MctsV3Handle,
+    out_x: *mut f32,
+    out_r: *mut f32,
+    out_d: *mut f32,
+    out_mask: *mut f32,
+    out_legal: *mut u8,
+) -> i32 {
+    if handle.is_null()
+        || out_x.is_null()
+        || out_r.is_null()
+        || out_d.is_null()
+        || out_mask.is_null()
+        || out_legal.is_null()
+    {
+        return -1;
+    }
+    let h = &mut *handle;
+    match h.search.step_if_ready() {
+        SearchStep::NeedLeaf => {
+            let x = slice::from_raw_parts_mut(out_x, V3_X_LEN);
+            let r = slice::from_raw_parts_mut(out_r, V3_R_LEN);
+            let d = slice::from_raw_parts_mut(out_d, V3_D_LEN);
+            let m = slice::from_raw_parts_mut(out_mask, V3_ENTITIES);
+            let l = slice::from_raw_parts_mut(out_legal, V3_ACTIONS);
+            h.search.write_pending_leaf_v3(x, r, d, m, l);
+            1
+        }
+        SearchStep::Done(_) => 0,
+    }
+}
+
+/// Apply NN eval for current pending leaf. Returns `1` if another leaf is needed, `0` if done.
+#[no_mangle]
+pub unsafe extern "C" fn splendor_mcts_v3_apply_eval(
+    handle: *mut MctsV3Handle,
+    policy_logits: *const f32,
+    values_rel: *const f32,
+) -> i32 {
+    if handle.is_null() || policy_logits.is_null() || values_rel.is_null() {
+        return -1;
+    }
+    let h = &mut *handle;
+    let logits = slice::from_raw_parts(policy_logits, V3_ACTIONS);
+    let vals = slice::from_raw_parts(values_rel, 4);
+    match h.search.apply_eval(logits, vals, &mut h.rng) {
+        SearchStep::NeedLeaf => 1,
+        SearchStep::Done(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn splendor_mcts_v3_get_result(
+    handle: *const MctsV3Handle,
+    out_policy_72: *mut f32,
+    out_visits_72: *mut u32,
+    out_chosen_action: *mut u32,
+    out_total_visits: *mut u32,
+) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    let h = &*handle;
+    let visits = h.search.root_action_visits();
+    let total: u32 = visits.iter().sum();
+    if !out_policy_72.is_null() {
+        let p = slice::from_raw_parts_mut(out_policy_72, V3_ACTIONS);
+        p.copy_from_slice(h.search.improved_policy());
+    }
+    if !out_visits_72.is_null() {
+        let v = slice::from_raw_parts_mut(out_visits_72, V3_ACTIONS);
+        v.copy_from_slice(&visits);
+    }
+    if !out_chosen_action.is_null() {
+        *out_chosen_action = h.search.finished_action().unwrap_or(0) as u32;
+    }
+    if !out_total_visits.is_null() {
+        *out_total_visits = total;
     }
     0
 }
