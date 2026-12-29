@@ -79,6 +79,10 @@ pub struct PlayerState {
     pub reserve: [Card; 3],
     pub reserve_len: u8,
     pub honors_count: u8,
+    /// Last public action summary: 0=none, 1=buy, 2=take, 3=reserve.
+    pub last_action_kind: u8,
+    /// Public gem colors taken on the most recent `Take` action (`[0..5]`).
+    pub last_take_vec: [u8; 5],
 }
 
 impl PlayerState {
@@ -91,6 +95,8 @@ impl PlayerState {
         reserve: [Card::EMPTY; 3],
         reserve_len: 0,
         honors_count: 0,
+        last_action_kind: 0,
+        last_take_vec: [0; 5],
     };
 
     #[inline]
@@ -381,6 +387,8 @@ impl GameState {
             let card = self.market[t][s].take().expect("empty market slot");
             self.market[t][s] = self.decks[t].pop();
             self.buy_card(seat, card);
+            self.players[seat].last_action_kind = 1;
+            self.players[seat].last_take_vec = [0; 5];
             outcome.bought_tier = t as i8;
         } else if action < 24 {
             // Reserve market card
@@ -391,6 +399,8 @@ impl GameState {
             card.blind = false;
             self.market[t][s] = self.decks[t].pop();
             self.reserve_card(seat, card);
+            self.players[seat].last_action_kind = 3;
+            self.players[seat].last_take_vec = [0; 5];
             outcome.reserved = true;
         } else if action < 27 {
             // Blind reserve
@@ -398,6 +408,8 @@ impl GameState {
             let mut card = self.decks[t].pop().expect("empty deck for blind reserve");
             card.blind = true;
             self.reserve_card(seat, card);
+            self.players[seat].last_action_kind = 3;
+            self.players[seat].last_take_vec = [0; 5];
             outcome.reserved = true;
             outcome.blind_reserved = true;
         } else if action < 30 {
@@ -412,26 +424,47 @@ impl GameState {
             p.reserve_len -= 1;
             p.reserve[p.reserve_len as usize] = Card::EMPTY;
             self.buy_card(seat, card);
+            self.players[seat].last_action_kind = 1;
+            self.players[seat].last_take_vec = [0; 5];
             outcome.bought_tier = card.tier as i8;
         } else if action < 35 {
             // Take 1
             let c = action - 30;
             self.transfer(seat, c, 1);
+            let mut tv = [0u8; 5];
+            tv[c] = 1;
+            self.players[seat].last_action_kind = 2;
+            self.players[seat].last_take_vec = tv;
         } else if action < 45 {
             // Take 2 distinct
             let (c0, c1) = PAIR_LIST[action - 35];
             self.transfer(seat, c0 as usize, 1);
             self.transfer(seat, c1 as usize, 1);
+            let mut tv = [0u8; 5];
+            tv[c0 as usize] = 1;
+            tv[c1 as usize] = 1;
+            self.players[seat].last_action_kind = 2;
+            self.players[seat].last_take_vec = tv;
         } else if action < 55 {
             // Take 3 distinct
             let (c0, c1, c2) = TRIPLE_LIST[action - 45];
             self.transfer(seat, c0 as usize, 1);
             self.transfer(seat, c1 as usize, 1);
             self.transfer(seat, c2 as usize, 1);
+            let mut tv = [0u8; 5];
+            tv[c0 as usize] = 1;
+            tv[c1 as usize] = 1;
+            tv[c2 as usize] = 1;
+            self.players[seat].last_action_kind = 2;
+            self.players[seat].last_take_vec = tv;
         } else if action < 60 {
             // Take 2 same
             let c = action - 55;
             self.transfer(seat, c, 2);
+            let mut tv = [0u8; 5];
+            tv[c] = 2;
+            self.players[seat].last_action_kind = 2;
+            self.players[seat].last_take_vec = tv;
         } else if action < 66 {
             // Return 1
             let c = action - 60;
@@ -622,6 +655,7 @@ impl GameState {
             let ch5 = permute_vec5_u8([pl.chips[0], pl.chips[1], pl.chips[2], pl.chips[3], pl.chips[4]], perm);
             pl.chips[..5].copy_from_slice(&ch5);
             pl.bonus = permute_vec5_u8(pl.bonus, perm);
+            pl.last_take_vec = permute_vec5_u8(pl.last_take_vec, perm);
             for r in 0..(pl.reserve_len as usize) {
                 perm_card(&mut pl.reserve[r]);
             }

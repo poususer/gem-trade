@@ -30,12 +30,22 @@ class ModelConfig:
     deep_ffn: int = 320
     head_hidden: int = 128
     dropout: float = 0.0
+    arch_version: str = "v1"
+    encoder_version: str = "1"
 
-    def to_dict(self) -> Dict[str, int | float]:
+    def to_dict(self) -> Dict[str, int | float | str]:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: Dict[str, int | float]) -> "ModelConfig":
+    def for_arch(cls, arch_version: str = "v1", encoder_version: str = "1.5") -> "ModelConfig":
+        av = str(arch_version).strip().lower()
+        ev = "1.5" if str(encoder_version).strip().lower() in ("1.5", "v1.5", "15", "v15", "2", "v2") else "1"
+        if av == "v2":
+            return cls(entity_layers=3, arch_version="v2", encoder_version=ev)
+        return cls(entity_layers=2, arch_version="v1", encoder_version=ev)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, int | float | str]) -> "ModelConfig":
         valid = {f.name for f in cls.__dataclass_fields__.values()}  # type: ignore[attr-defined]
         return cls(**{k: v for k, v in data.items() if k in valid})
 
@@ -165,6 +175,16 @@ class SplendorHybridNet(nn.Module):
         self.rem_turns_fc1 = nn.Linear(c.d_deep * 2, c.head_hidden)
         self.rem_turns_fc2 = nn.Linear(c.head_hidden, 1)
 
+        # v2 architecture extensions:
+        # - Deep-to-Pointer strategic feedback: projects [deep_cls_policy, deep_cls_tempo] back to d_entity
+        # - Final bought cards difference auxiliary head (reinforces 15-pt tie-breaker awareness)
+        self.is_v2 = str(c.arch_version).strip().lower() == "v2"
+        if self.is_v2:
+            self.deep_to_ptr_proj = nn.Linear(c.d_deep * 2, c.d_entity)
+            self.deep_to_ptr_norm = nn.LayerNorm(c.d_entity)
+            self.bought_diff_fc1 = nn.Linear(c.d_deep * 2, c.head_hidden)
+            self.bought_diff_fc2 = nn.Linear(c.head_hidden, 1)
+
         self._init_weights()
 
     def _init_weights(self) -> None:
@@ -177,27 +197,28 @@ class SplendorHybridNet(nn.Module):
                 nn.init.ones_(mod.weight)
                 nn.init.zeros_(mod.bias)
 
+    @torch.no_grad()
+    def zero_init_v15_feature_cols(self) -> None:
+        """
+        Zero out input projection columns corresponding to slots that were strictly 0.0 in v1
+        so warm-starting an iter-150 v1 checkpoint on v1.5 observations produces identical
+        step-0 logits/values before smoothly activating the new features.
+        """
+        self.proj_global.weight[:, 22:32].zero_()
+        self.proj_market.weight[:, 25:32].zero_()
+        self.proj_player.weight[:, 24:32].zero_()
+
     def count_parameters(self, trainable_only: bool = True) -> int:
         if trainable_only:
             return sum(p.numel() for p in self.parameters() if p.requires_grad)
         return sum(p.numel() for p in self.parameters())
 
-    def forward(
+    def _forward_core(
         self,
         obs: torch.Tensor,
         entity_mask: torch.Tensor,
         legal_mask: Optional[torch.Tensor] = None,
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """
-        Args:
-            obs: `(B, 34, 32)` float tensor
-            entity_mask: `(B, 34)` float/bool tensor (`1.0` active, `0.0` padded)
-            legal_mask: `(B, 72)` binary mask (`1` legal, `0` illegal). Optional during testing.
-
-        Returns:
-            `(policy_logits (B, 72), value_logits (B, 4), score_diff (B, 4), rem_turns (B, 1))`
-            All returned tensors are float32 for mixed-precision loss/softmax stability.
-        """
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
         bsz = obs.shape[0]
         ent_mask_f = entity_mask.to(obs.dtype)
 
@@ -228,18 +249,6 @@ class SplendorHybridNet(nn.Module):
         self_res_feat = x_ent[:, 22:25, :]   # (B, 3, d_entity)
         cls_ent = x_ent[:, 34:38, :]         # (B, 4, d_entity)
 
-        # Pointer heads conditioned on entity + CLS_POLICY
-        mkt_in = torch.cat([market_feat, cls_policy_ent.expand(-1, 12, -1)], dim=-1)
-        mkt_out = self.ptr_market_fc2(F.gelu(self.ptr_market_fc1(mkt_in)))  # (B, 12, 2)
-        buy_market_logits = mkt_out[:, :, 0]
-        res_market_logits = mkt_out[:, :, 1]
-
-        res_in = torch.cat([self_res_feat, cls_policy_ent.expand(-1, 3, -1)], dim=-1)
-        buy_res_logits = self.ptr_reserve_fc2(F.gelu(self.ptr_reserve_fc1(res_in))).squeeze(-1)
-
-        nob_in = torch.cat([noble_feat, cls_policy_ent.expand(-1, 5, -1)], dim=-1)
-        noble_logits = self.ptr_noble_fc2(F.gelu(self.ptr_noble_fc1(nob_in))).squeeze(-1)
-
         # Deep Global Decision Tower over [4 CLS, 4 Player]
         deep_tokens = torch.cat([cls_ent, player_ent], dim=1)  # (B, 8, d_entity)
         player_mask = ent_mask_f[:, 18:22]                     # (B, 4)
@@ -255,6 +264,28 @@ class SplendorHybridNet(nn.Module):
         cls_policy = x_deep[:, 2, :]
         cls_value = x_deep[:, 3, :]
         players_deep = x_deep[:, 4:8, :]
+
+        # Pointer head global conditioning:
+        # - v1/v1.5: uses entity-layer CLS_POLICY directly (zero topology change from iter 150)
+        # - v2: Deep-to-Pointer feedback fuses projected [deep_cls_policy, deep_cls_tempo]
+        if self.is_v2:
+            deep_ctx = torch.cat([cls_policy, cls_tempo], dim=-1)
+            deep_ptr_fb = self.deep_to_ptr_norm(self.deep_to_ptr_proj(deep_ctx)).unsqueeze(1)
+            ptr_ctx = cls_policy_ent + deep_ptr_fb
+        else:
+            ptr_ctx = cls_policy_ent
+
+        # Pointer heads conditioned on entity + ptr_ctx (strict slot equivariance)
+        mkt_in = torch.cat([market_feat, ptr_ctx.expand(-1, 12, -1)], dim=-1)
+        mkt_out = self.ptr_market_fc2(F.gelu(self.ptr_market_fc1(mkt_in)))  # (B, 12, 2)
+        buy_market_logits = mkt_out[:, :, 0]
+        res_market_logits = mkt_out[:, :, 1]
+
+        res_in = torch.cat([self_res_feat, ptr_ctx.expand(-1, 3, -1)], dim=-1)
+        buy_res_logits = self.ptr_reserve_fc2(F.gelu(self.ptr_reserve_fc1(res_in))).squeeze(-1)
+
+        nob_in = torch.cat([noble_feat, ptr_ctx.expand(-1, 5, -1)], dim=-1)
+        noble_logits = self.ptr_noble_fc2(F.gelu(self.ptr_noble_fc1(nob_in))).squeeze(-1)
 
         # Global non-pointer policy actions (40)
         pol_ctx = torch.cat([cls_policy, cls_global], dim=-1)
@@ -299,7 +330,34 @@ class SplendorHybridNet(nn.Module):
         rem_raw = self.rem_turns_fc2(F.gelu(self.rem_turns_fc1(tempo_ctx))).float()
         rem_turns = F.softplus(rem_raw)
 
-        return policy_logits, value_logits, score_diff, rem_turns
+        bought_diff: Optional[torch.Tensor] = None
+        if self.is_v2:
+            bd_raw = self.bought_diff_fc2(F.gelu(self.bought_diff_fc1(seat_ctx))).squeeze(-1).float()
+            bought_diff = bd_raw * player_mask.float()
+
+        return policy_logits, value_logits, score_diff, rem_turns, bought_diff
+
+    def forward(
+        self,
+        obs: torch.Tensor,
+        entity_mask: torch.Tensor,
+        legal_mask: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """
+        Backward-compatible 4-output forward pass:
+        `(policy_logits (B, 72), value_logits (B, 4), score_diff (B, 4), rem_turns (B, 1))`
+        """
+        pol, val, sd, rt, _ = self._forward_core(obs, entity_mask, legal_mask)
+        return pol, val, sd, rt
+
+    def forward_with_aux(
+        self,
+        obs: torch.Tensor,
+        entity_mask: torch.Tensor,
+        legal_mask: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
+        """Full forward pass including v2 `final_bought_diff (B, 4)` auxiliary prediction."""
+        return self._forward_core(obs, entity_mask, legal_mask)
 
     @torch.no_grad()
     def infer_probs(

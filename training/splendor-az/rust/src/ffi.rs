@@ -4,13 +4,15 @@ use core::slice;
 
 use crate::arena::{ArenaConfig, ArenaManager, ArenaSummary, CalibSample};
 use crate::bots::BotKind;
-use crate::rules::MAX_PLAYERS;
+use crate::catalog::{CARD_CATALOG, NOBLE_CATALOG, TOTAL_CARDS, TOTAL_NOBLES};
+use crate::encode::{encode_state_v, ENCODER_VERSION_V1};
+use crate::rules::{Card, GameState, NobleSlot, Phase, PlayerState, MAX_NOBLES, MAX_PLAYERS};
 use crate::selfplay::{SampleMeta, SelfPlayConfig, SelfPlayManager, SelfPlayStats};
 use crate::symmetry::{
     permute_obs_in_place, ACTION_PERM_120, ACTION_SIZE, NUM_PERMS, OBS_DIM, OBS_TOKENS,
 };
 
-pub const SPLENDOR_ABI_VERSION: u32 = 1;
+pub const SPLENDOR_ABI_VERSION: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -369,5 +371,224 @@ pub unsafe extern "C" fn splendor_bench_bots(
         seed,
         rotate_seats != 0,
     );
+    0
+}
+
+// ============================================================================
+// Custom State Validation & Encoding C-ABI (for tactical puzzle suite)
+// ============================================================================
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct CustomStateInput {
+    pub player_count: u8,
+    pub turn: u8,
+    pub phase: u8, // 0=Act, 1=Return, 2=Goal
+    pub endgame_triggered: u8,
+    pub round: u16,
+    pub encoder_version: u8,
+    pub bank: [u8; 6],
+    pub market_ids: [u8; 12],     // 255 = empty slot
+    pub deck_lens: [u8; 3],
+    pub noble_ids: [u8; 5],       // 255 = empty
+    pub noble_claimed: [i8; 5],   // -1 = unclaimed
+    pub players_chips: [[u8; 6]; 4],
+    pub players_bonus: [[u8; 5]; 4],
+    pub players_score: [u16; 4],
+    pub players_bought: [u16; 4],
+    pub players_honors: [u8; 4],
+    pub players_reserve_len: [u8; 4],
+    pub players_reserve_ids: [[u8; 3]; 4],   // 255 = empty
+    pub players_reserve_blind: [[u8; 3]; 4], // 0 or 1
+    pub players_reserve_tiers: [[u8; 3]; 4], // 0..2
+    pub players_last_action_kind: [u8; 4],   // 0=none, 1=buy, 2=take, 3=reserve
+    pub players_last_take_vec: [[u8; 5]; 4],
+}
+
+/// Validate a custom puzzle state against the real official catalog & rules,
+/// and emit `(obs[34*32], token_mask[34], legal_mask[72])`.
+/// Returns `0` on success, or a negative error code describing the invariant failure.
+#[no_mangle]
+pub unsafe extern "C" fn splendor_encode_custom_state(
+    input: *const CustomStateInput,
+    out_obs: *mut f32,
+    out_token_mask: *mut f32,
+    out_legal_mask: *mut u8,
+) -> i32 {
+    if input.is_null() || out_obs.is_null() || out_token_mask.is_null() || out_legal_mask.is_null() {
+        return -1;
+    }
+    let inp = &*input;
+    let n = inp.player_count as usize;
+    if !(2..=4).contains(&n) {
+        return -2;
+    }
+    if inp.turn as usize >= n {
+        return -3;
+    }
+    let phase = match inp.phase {
+        0 => Phase::Act,
+        1 => Phase::Return,
+        2 => Phase::Goal,
+        _ => return -4,
+    };
+
+    let mut st = GameState {
+        player_count: inp.player_count,
+        players: [PlayerState::EMPTY; MAX_PLAYERS],
+        bank: inp.bank,
+        market: [[None; 4]; 3],
+        decks: [
+            crate::rules::Deck::EMPTY,
+            crate::rules::Deck::EMPTY,
+            crate::rules::Deck::EMPTY,
+        ],
+        nobles: [NobleSlot::EMPTY; MAX_NOBLES],
+        noble_count: inp.player_count + 1,
+        turn: inp.turn,
+        round: inp.round.max(1),
+        ply: inp.round.saturating_sub(1) * (inp.player_count as u16) + (inp.turn as u16),
+        phase,
+        done: false,
+        passes: 0,
+        endgame_triggered: inp.endgame_triggered != 0,
+        winners_mask: 0,
+        perm_id: 0,
+    };
+
+    let mut seen_cards: u128 = 0;
+    for t in 0..3 {
+        if inp.deck_lens[t] > 40 {
+            return -5;
+        }
+        st.decks[t].len = inp.deck_lens[t];
+        for s in 0..4 {
+            let cid = inp.market_ids[t * 4 + s];
+            if cid == 255 {
+                continue;
+            }
+            if cid as usize >= TOTAL_CARDS {
+                return -6;
+            }
+            if CARD_CATALOG[cid as usize].tier as usize != t {
+                return -7;
+            }
+            if (seen_cards & (1u128 << cid)) != 0 {
+                return -8;
+            }
+            seen_cards |= 1u128 << cid;
+            st.market[t][s] = Some(Card::from_catalog(cid));
+        }
+    }
+
+    let mut seen_nobles: u16 = 0;
+    for ni in 0..(st.noble_count as usize) {
+        let nid = inp.noble_ids[ni];
+        if nid as usize >= TOTAL_NOBLES {
+            return -9;
+        }
+        if (seen_nobles & (1u16 << nid)) != 0 {
+            return -10;
+        }
+        seen_nobles |= 1u16 << nid;
+        let def = &NOBLE_CATALOG[nid as usize];
+        let cl = inp.noble_claimed[ni];
+        if cl < -1 || cl >= inp.player_count as i8 {
+            return -11;
+        }
+        st.nobles[ni] = NobleSlot {
+            id: def.id,
+            cost: def.cost,
+            claimed_by: cl,
+        };
+    }
+
+    let max_gems = match inp.player_count {
+        2 => 4u8,
+        3 => 5u8,
+        _ => 7u8,
+    };
+    let mut chip_totals = [0u16; 6];
+    for c in 0..6 {
+        chip_totals[c] += inp.bank[c] as u16;
+    }
+
+    for p in 0..n {
+        let mut pl = PlayerState::EMPTY;
+        pl.chips = inp.players_chips[p];
+        pl.bonus = inp.players_bonus[p];
+        pl.score = inp.players_score[p];
+        pl.bought = inp.players_bought[p];
+        pl.honors_count = inp.players_honors[p];
+        pl.reserve_len = inp.players_reserve_len[p];
+        pl.last_action_kind = inp.players_last_action_kind[p];
+        pl.last_take_vec = inp.players_last_take_vec[p];
+        if pl.reserve_len > 3 {
+            return -12;
+        }
+        for c in 0..6 {
+            chip_totals[c] += pl.chips[c] as u16;
+        }
+        if phase != Phase::Return && pl.total_chips() > 10 {
+            return -13;
+        }
+        if p == inp.turn as usize && phase == Phase::Return && pl.total_chips() <= 10 {
+            return -14;
+        }
+        for r in 0..(pl.reserve_len as usize) {
+            let cid = inp.players_reserve_ids[p][r];
+            let blind = inp.players_reserve_blind[p][r] != 0;
+            if cid != 255 {
+                if cid as usize >= TOTAL_CARDS {
+                    return -15;
+                }
+                if (seen_cards & (1u128 << cid)) != 0 {
+                    return -16;
+                }
+                seen_cards |= 1u128 << cid;
+                let mut card = Card::from_catalog(cid);
+                card.blind = blind;
+                pl.reserve[r] = card;
+            } else {
+                if !blind {
+                    return -17;
+                }
+                let tier = inp.players_reserve_tiers[p][r];
+                if tier > 2 {
+                    return -18;
+                }
+                let mut card = Card::EMPTY;
+                card.tier = tier;
+                card.blind = true;
+                pl.reserve[r] = card;
+            }
+        }
+        st.players[p] = pl;
+    }
+
+    for c in 0..5 {
+        if chip_totals[c] != max_gems as u16 {
+            return -19;
+        }
+    }
+    if chip_totals[5] != 5 {
+        return -20;
+    }
+
+    let enc_ver = if inp.encoder_version == 0 {
+        ENCODER_VERSION_V1
+    } else {
+        inp.encoder_version
+    };
+    let obs = slice::from_raw_parts_mut(out_obs, OBS_TOKENS * OBS_DIM);
+    let tm = slice::from_raw_parts_mut(out_token_mask, OBS_TOKENS);
+    let lm = slice::from_raw_parts_mut(out_legal_mask, ACTION_SIZE);
+    encode_state_v(&st, obs, tm, enc_ver);
+    let mut mask = [0u8; ACTION_SIZE];
+    let cnt = st.legal_mask(&mut mask);
+    if cnt == 0 {
+        return -21;
+    }
+    lm.copy_from_slice(&mask);
     0
 }

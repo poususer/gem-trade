@@ -172,25 +172,40 @@ class SplendorPipelineTests(unittest.TestCase):
             seed=999,
             current_temperature=1.0,
         )
-        self.assertEqual(len(eval_out["results"]), 14)
+        # 4p: 6 regular + 1 stress = 7; 2p: 5 + 1 stress = 6; 3p: 5 + 1 stress = 6; best_4p: 1 -> 20 total
+        self.assertEqual(len(eval_out["results"]), 20)
         by_name = {r["name"]: r for r in eval_out["results"]}
         for ff_name in ("focus_fire_4p", "focus_fire_3p", "focus_fire_2p"):
             self.assertIn(ff_name, by_name)
             self.assertTrue(by_name[ff_name]["is_stress_test"])
-        # Composite 4p win rate must strictly average the 4 regular 4p examiners (excluding stress tests)
+        for new_bot in ("minimalist_rush_4p", "color_lock_4p", "minimalist_rush_2p", "color_lock_3p"):
+            self.assertIn(new_bot, by_name)
+        # Composite 4p win rate must strictly average the 6 regular 4p examiners (excluding stress tests)
         expected_comp = float(
             np.mean(
                 [
                     by_name[k]["win_rate"]
-                    for k in ("big_card_rush_4p", "hate_draft_4p", "strong_rule_4p", "mixed_examiners_4p")
+                    for k in (
+                        "big_card_rush_4p",
+                        "hate_draft_4p",
+                        "strong_rule_4p",
+                        "minimalist_rush_4p",
+                        "color_lock_4p",
+                        "mixed_examiners_4p",
+                    )
                 ]
             )
         )
         self.assertAlmostEqual(eval_out["composite_4p_win_rate"], expected_comp, places=7)
         self.assertGreater(eval_out["calib_samples"], 20)
+        self.assertIn("per_pc_temperature", eval_out)
+        for k in ("2", "3", "4"):
+            self.assertIn(k, eval_out["per_pc_temperature"])
         report_text = format_examiner_report(eval_out, iteration=1)
         self.assertIn("考官评测战报", report_text)
-        self.assertIn("BigCardRush" if "BigCardRush" in report_text else "大牌直冲", report_text)
+        self.assertIn("大牌直冲", report_text)
+        self.assertIn("极简速攻", report_text)
+        self.assertIn("控色锁喉", report_text)
         self.assertIn("集火针对加试", report_text)
         self.assertIn("ECE", report_text)
 
@@ -531,14 +546,18 @@ class SplendorPipelineTests(unittest.TestCase):
             load_optimizer_state_compat,
         )
 
-        # 1. Verify hot-resume anti-memorization & policy defaults
+        # 1. Verify Wave 3 anti-memorization & KataGo deep-search defaults
         args = build_arg_parser().parse_args([])
         self.assertAlmostEqual(args.weight_decay, 0.03, places=6)
         self.assertAlmostEqual(args.ema_decay, 0.999, places=6)
-        self.assertAlmostEqual(args.c_scale, 0.15, places=6)
-        self.assertAlmostEqual(args.pfsp_fraction, 0.20, places=6)
-        self.assertAlmostEqual(args.fast_pol_weight, 0.30, places=6)
-        self.assertAlmostEqual(args.val_label_smooth, 0.10, places=6)
+        self.assertAlmostEqual(args.c_scale, 0.5, places=6)
+        self.assertAlmostEqual(args.pfsp_fraction, 0.25, places=6)
+        self.assertEqual(args.pfsp_pool_size, 24)
+        self.assertAlmostEqual(args.fast_pol_weight, 0.0, places=6)
+        self.assertAlmostEqual(args.val_label_smooth, 0.02, places=6)
+        self.assertAlmostEqual(args.mcts_val_blend, 0.25, places=6)
+        self.assertEqual(args.max_considered, 8)
+        self.assertEqual(args.encoder_version, "1.5")
         self.assertEqual(args.eval_games, 160)
 
         # 2. Verify fresh_collector captures capped unseen pure self-play samples
@@ -636,9 +655,9 @@ class SplendorPipelineTests(unittest.TestCase):
         specs = default_examiner_specs(include_2p=True, include_best=False)
         names = {s.name for s in specs}
         for req in [
-            "big_card_rush_2p", "hate_draft_2p", "strong_rule_2p", "focus_fire_2p",
-            "big_card_rush_3p", "hate_draft_3p", "strong_rule_3p", "focus_fire_3p",
-            "big_card_rush_4p", "hate_draft_4p", "strong_rule_4p", "mixed_examiners_4p", "focus_fire_4p",
+            "big_card_rush_2p", "hate_draft_2p", "strong_rule_2p", "minimalist_rush_2p", "color_lock_2p", "focus_fire_2p",
+            "big_card_rush_3p", "hate_draft_3p", "strong_rule_3p", "minimalist_rush_3p", "color_lock_3p", "focus_fire_3p",
+            "big_card_rush_4p", "hate_draft_4p", "strong_rule_4p", "minimalist_rush_4p", "color_lock_4p", "mixed_examiners_4p", "focus_fire_4p",
         ]:
             self.assertIn(req, names)
 
@@ -705,6 +724,167 @@ class SplendorPipelineTests(unittest.TestCase):
         report = format_examiner_report(eval_out, iteration=80)
         self.assertIn("多人数综合均胜率", report)
         self.assertIn("混合加权分", report)
+
+    def test_13_puzzles_40_validated_and_eval(self) -> None:
+        from puzzles_eval import evaluate_puzzles, format_puzzle_report, load_puzzles, validate_puzzles_with_bridge
+
+        puzzles = load_puzzles()
+        self.assertEqual(len(puzzles), 40)
+        encoded, errors = validate_puzzles_with_bridge(self.bridge, puzzles, encoder_version=15)
+        self.assertEqual(errors, [], f"Puzzle validation errors: {errors}")
+        self.assertEqual(len(encoded), 40)
+
+        res = evaluate_puzzles(self.bridge, _dummy_eval_fn, encoder_version=15, strict=True)
+        self.assertEqual(res["valid"], 40)
+        self.assertEqual(res["total"], 40)
+        self.assertEqual(len(res["by_category"]), 6)
+        self.assertGreaterEqual(res["top1"], 0.0)
+        self.assertLessEqual(res["top1"], 1.0)
+        self.assertGreaterEqual(res["top3"], res["top1"])
+        rpt = format_puzzle_report(res, iteration=1)
+        self.assertIn("人类高手战术题库评测", rpt)
+        self.assertIn("40/40", rpt)
+
+    def test_14_new_examiners_arena_and_elo_per_pc_temp(self) -> None:
+        from eval_calibrator import estimate_elo_delta
+
+        # Plackett-Luce Elo sanity checks
+        self.assertAlmostEqual(estimate_elo_delta(0.5, player_count=2), 0.0, places=5)
+        self.assertAlmostEqual(estimate_elo_delta(0.25, player_count=4), 0.0, places=5)
+        self.assertGreater(estimate_elo_delta(0.75, player_count=2), 180.0)
+        self.assertGreater(estimate_elo_delta(0.50, player_count=4), 180.0)
+
+        # Arena smoke test with MinimalistRush & ColorLock
+        bench = self.bridge.bench_bots(
+            player_count=4,
+            seat_kinds=(
+                BotKind.MINIMALIST_RUSH,
+                BotKind.COLOR_LOCK,
+                BotKind.STRONG_RULE,
+                BotKind.HATE_DRAFT,
+            ),
+            num_games=20,
+            seed=202603,
+            rotate_seats=True,
+        )
+        self.assertEqual(bench["games_completed"], 20)
+
+        # Anchor evaluation via run_examiner_suite
+        eval_out = run_examiner_suite(
+            bridge=self.bridge,
+            candidate_eval_fn=_dummy_eval_fn,
+            anchor_eval_fn=_dummy_eval_fn,
+            include_2p=False,
+            num_games=4,
+            max_parallel=4,
+            model_sims=4,
+            max_considered=8,
+            c_scale=0.5,
+            seed=1234,
+            encoder_version=15,
+        )
+        self.assertIn("4", eval_out["anchor_elo"])
+        self.assertIn("per_pc_temperature", eval_out)
+        self.assertIn("4", eval_out["per_pc_temperature"])
+        self.assertIn("锚点 Elo 估算", format_examiner_report(eval_out, iteration=1))
+
+    @unittest.skipUnless(HAS_TORCH, "PyTorch not installed in local environment")
+    def test_15_v1_to_v15_warmstart_and_v2_deep_to_pointer_export(self) -> None:
+        import torch
+        from export_int8 import export_checkpoint_int8
+        from model import ModelConfig, SplendorHybridNet
+
+        # 1. Verify v1 -> v1.5 warmstart zero-init guarantees exact step-0 output identity
+        torch.manual_seed(123)
+        cfg_v1 = ModelConfig.for_arch(arch_version="v1", encoder_version="1")
+        m_v1 = SplendorHybridNet(cfg_v1).eval()
+
+        obs_v1 = torch.rand(4, OBS_TOKENS, OBS_DIM)
+        # Strictly zero out the v1.5 slots to simulate a v1 observation
+        obs_v1[:, 0, 22:32] = 0.0
+        obs_v1[:, 1:13, 25:32] = 0.0
+        obs_v1[:, 18:22, 24:32] = 0.0
+        tm = torch.ones(4, OBS_TOKENS)
+        lm = torch.ones(4, ACTION_SIZE)
+
+        obs_v15 = obs_v1.clone()
+        obs_v15[:, 0, 22:32] = torch.rand(4, 10)
+        obs_v15[:, 1:13, 25:32] = torch.rand(4, 12, 7)
+        obs_v15[:, 18:22, 24:32] = torch.rand(4, 4, 8)
+
+        cfg_v15 = ModelConfig.for_arch(arch_version="v1", encoder_version="1.5")
+        m_v15 = SplendorHybridNet(cfg_v15).eval()
+        m_v15.load_state_dict(m_v1.state_dict(), strict=True)
+        m_v15.zero_init_v15_feature_cols()
+        m_v1.zero_init_v15_feature_cols()
+
+        with torch.no_grad():
+            p1, v1, _, _ = m_v1(obs_v1, tm, lm)
+            p15, v15, _, _ = m_v15(obs_v15, tm, lm)
+        self.assertLess(float((p1 - p15).abs().max().item()), 1e-5)
+        self.assertLess(float((v1 - v15).abs().max().item()), 1e-5)
+
+        # 2. Verify v2 Deep-to-Pointer forward/backward + bought_diff aux head + TD/MCTS blend loss
+        cfg_v2 = ModelConfig.for_arch(arch_version="v2", encoder_version="1.5")
+        self.assertEqual(cfg_v2.entity_layers, 3)
+        m_v2 = SplendorHybridNet(cfg_v2)
+        n_v2_params = m_v2.count_parameters()
+        self.assertGreater(n_v2_params, m_v1.count_parameters())
+        pol, val, sd, rt, bd = m_v2.forward_with_aux(obs_v15, tm, lm)
+        self.assertEqual(pol.shape, (4, ACTION_SIZE))
+        self.assertEqual(val.shape, (4, 4))
+        self.assertEqual(bd.shape, (4, 4))
+
+        # TD/MCTS blend must only apply on is_full=1 rows
+        target_wd = torch.tensor([[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]])
+        target_mcts = torch.tensor([[0.25, 0.25, 0.25, 0.25]] * 4)
+        is_full_all0 = torch.zeros(4)
+        loss_no_blend, _, lv_no_blend, _, _ = compute_az_losses(
+            pol, val, sd, rt, tm, lm,
+            torch.full((4, ACTION_SIZE), 1.0 / ACTION_SIZE),
+            is_full_all0, torch.ones(4), target_wd, torch.zeros(4, 4), torch.ones(4),
+            fast_pol_weight=0.0, val_label_smooth=0.02, target_mcts_wd=None, mcts_val_blend=0.25,
+            bd_pred=bd, target_final_bought=torch.tensor([[5.0, 6.0, 7.0, 8.0]] * 4),
+        )
+        _, _, lv_fast_with_mcts, _, _ = compute_az_losses(
+            pol, val, sd, rt, tm, lm,
+            torch.full((4, ACTION_SIZE), 1.0 / ACTION_SIZE),
+            is_full_all0, torch.ones(4), target_wd, torch.zeros(4, 4), torch.ones(4),
+            fast_pol_weight=0.0, val_label_smooth=0.02, target_mcts_wd=target_mcts, mcts_val_blend=0.25,
+            bd_pred=bd, target_final_bought=torch.tensor([[5.0, 6.0, 7.0, 8.0]] * 4),
+        )
+        self.assertAlmostEqual(float(lv_no_blend.item()), float(lv_fast_with_mcts.item()), places=6)
+        loss_no_blend.backward()
+
+        # 3. Verify v2 INT8 export writes format/encoderVersion/perPcTemperature & golden JSON
+        with tempfile.TemporaryDirectory() as td:
+            ckpt_p = Path(td) / "v2_best.pt"
+            torch.save(
+                {
+                    "model_state_dict": m_v2.state_dict(),
+                    "model_config": cfg_v2.to_dict(),
+                    "arch_version": "v2",
+                    "encoder_version": "1.5",
+                    "iteration": 10,
+                    "total_games": 1000,
+                    "total_steps": 500,
+                    "best_score": 0.65,
+                    "temperature": 1.35,
+                    "per_pc_temperature": {"2": 1.1, "3": 1.3, "4": 1.5},
+                },
+                ckpt_p,
+            )
+            exp = export_checkpoint_int8(ckpt_p, Path(td) / "out", prefix="v2_test", verify_accuracy=True, export_golden=True)
+            self.assertEqual(exp["format"], "splendor-hybrid-int8-v2")
+            self.assertEqual(exp["perPcTemperature"]["2"], 1.1)
+            self.assertTrue(Path(exp["golden_path"]).is_file())
+            golden = json.loads(Path(exp["golden_path"]).read_text(encoding="utf-8"))
+            self.assertEqual(golden["format"], "splendor-hybrid-int8-v2")
+            self.assertEqual(len(golden["samples"]), 2)
+            meta = json.loads(Path(exp["meta_path"]).read_text(encoding="utf-8"))
+            self.assertEqual(meta["format"], "splendor-hybrid-int8-v2")
+            self.assertEqual(meta["perPcTemperature"]["4"], 1.5)
+            self.assertGreater(meta["quant_verification"]["top1_agreement"], 0.90)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ use std::time::Instant;
 use splendor_az::arena::{run_pure_bot_arena, ArenaConfig, ArenaSummary, CalibSample};
 use splendor_az::bots::BotKind;
 use splendor_az::catalog::{CARD_CATALOG, NOBLE_CATALOG, TOTAL_CARDS, TOTAL_NOBLES};
-use splendor_az::encode::encode_state;
+use splendor_az::encode::{encode_state, encode_state_v, ENCODER_VERSION_V15};
 use splendor_az::ffi::*;
 use splendor_az::mcts::{MctsParams, MctsSearch, SearchStep};
 use splendor_az::rng::Rng;
@@ -301,6 +301,8 @@ fn test_batched_gumbel_selfplay_and_playout_cap() {
         prob_3p: 0.1,
         prob_4p: 0.7,
         seed: 31415,
+        encoder_version: 1,
+        _pad: [0; 7],
     };
     let mut sp = SelfPlayManager::new(cfg);
     let max_b = 8;
@@ -488,7 +490,7 @@ fn test_three_examiner_bots_and_thousand_game_benchmark() {
 #[test]
 fn test_c_abi_and_arena_external_model_calib() {
     unsafe {
-        assert_eq!(splendor_abi_version(), 1);
+        assert_eq!(splendor_abi_version(), 2);
         let mut consts = SplendorConstants {
             abi_version: 0,
             obs_tokens: 0,
@@ -522,6 +524,8 @@ fn test_c_abi_and_arena_external_model_calib() {
             c_scale: 1.0,
             gumbel_scale: 0.0,
             seed: 4242,
+            encoder_version: ENCODER_VERSION_V15,
+            _pad: [0; 7],
         };
         let arena = splendor_arena_create(&cfg);
         assert!(!arena.is_null());
@@ -737,6 +741,7 @@ fn test_single_legal_action_mcts_root_evaluated_flag() {
         c_visit: 50.0,
         c_scale: 1.0,
         gumbel_scale: 0.0,
+        encoder_version: 1,
     };
     let mut mcts = MctsSearch::new();
     mcts.reset(st, params);
@@ -754,4 +759,293 @@ fn test_single_legal_action_mcts_root_evaluated_flag() {
     let _ = mcts.apply_eval(&logits, &vals, &mut rng);
     assert!(mcts.was_root_evaluated());
     assert!((mcts.root_value_rel()[0] - 0.7).abs() < 1e-6);
+}
+
+#[test]
+fn test_v15_120_color_permutation_equivariance() {
+    let mut rng = Rng::from_seed(202615);
+    let mut tested_states = 0usize;
+
+    for pc in [2u8, 3, 4] {
+        let mut st = GameState::new(pc, &mut rng);
+        for step in 0..65 {
+            if st.done {
+                break;
+            }
+            let mut mask = [0u8; ACTION_SIZE];
+            let legal_cnt = st.legal_mask(&mut mask);
+            assert!(legal_cnt > 0);
+
+            let mut obs = vec![0.0f32; OBS_TOKENS * OBS_DIM];
+            let mut tm = [0.0f32; OBS_TOKENS];
+            encode_state_v(&st, &mut obs, &mut tm, ENCODER_VERSION_V15);
+
+            // Check v15 Global [22..32] is actually populated and bounded in [0, 1]
+            for j in 22..32 {
+                assert!(
+                    (0.0..=1.0).contains(&obs[j]),
+                    "v15 global[{j}] out of bounds: {}",
+                    obs[j]
+                );
+            }
+
+            let pick = rng.gen_usize(legal_cnt);
+            let mut act = 0usize;
+            let mut seen = 0usize;
+            for a in 0..ACTION_SIZE {
+                if mask[a] == 1 {
+                    if seen == pick {
+                        act = a;
+                        break;
+                    }
+                    seen += 1;
+                }
+            }
+
+            let mut next_st = st;
+            next_st.step(act);
+
+            if step % 11 == 0 {
+                for p in 0..NUM_PERMS {
+                    let st_p = st.permute(p);
+                    let mut obs_p = vec![0.0f32; OBS_TOKENS * OBS_DIM];
+                    let mut tm_p = [0.0f32; OBS_TOKENS];
+                    encode_state_v(&st_p, &mut obs_p, &mut tm_p, ENCODER_VERSION_V15);
+                    assert_eq!(tm_p, tm);
+
+                    let mut expected_obs_p = obs.clone();
+                    permute_obs_in_place(&mut expected_obs_p, p);
+                    assert_eq!(obs_p, expected_obs_p, "v15 obs mismatch at perm {p}");
+
+                    let act_p = ACTION_PERM_120[p][act] as usize;
+                    let mut step_of_perm = st_p;
+                    step_of_perm.step(act_p);
+                    let perm_of_step = next_st.permute(p);
+                    assert_eq!(step_of_perm, perm_of_step, "v15 step equivariance failed at perm {p}");
+                }
+                tested_states += 1;
+            }
+            st = next_st;
+        }
+    }
+    assert!(tested_states >= 12);
+}
+
+#[test]
+fn test_v15_privacy_zero_leakage() {
+    let mut rng = Rng::from_seed(99915);
+    let mut st = GameState::new(4, &mut rng);
+
+    // Seat 0 blind reserves T3, Seat 1 blind reserves T2, Seat 2 takes 3 gems
+    st.step(26);
+    st.step(25);
+    assert_eq!(st.turn, 2);
+    // Verify last public action summaries recorded without leaking blind card face
+    assert_eq!(st.players[0].last_action_kind, 3);
+    assert_eq!(st.players[0].last_take_vec, [0; 5]);
+    assert_eq!(st.players[1].last_action_kind, 3);
+
+    let mut obs1 = vec![0.0f32; OBS_TOKENS * OBS_DIM];
+    let mut tm1 = [0.0f32; OBS_TOKENS];
+    encode_state_v(&st, &mut obs1, &mut tm1, ENCODER_VERSION_V15);
+
+    // Tamper with hidden deck orders and opponent blind reserve faces + IDs
+    let mut tampered = st;
+    tampered.players[0].reserve[0].id = 89;
+    tampered.players[0].reserve[0].cost = [9, 9, 9, 9, 9];
+    tampered.players[0].reserve[0].points = 99;
+    tampered.players[0].reserve[0].bonus = 4;
+    tampered.players[1].reserve[0].id = 69;
+    tampered.players[1].reserve[0].cost = [8, 8, 8, 8, 8];
+    tampered.players[1].reserve[0].points = 55;
+    tampered.players[1].reserve[0].bonus = 3;
+    tampered.decks[0].cards.reverse();
+    tampered.decks[1].cards.reverse();
+    tampered.decks[2].cards.reverse();
+
+    let mut obs2 = vec![0.0f32; OBS_TOKENS * OBS_DIM];
+    let mut tm2 = [0.0f32; OBS_TOKENS];
+    encode_state_v(&tampered, &mut obs2, &mut tm2, ENCODER_VERSION_V15);
+    assert_eq!(obs1, obs2, "v15 encoder leaked hidden deck or opponent blind reserve!");
+    assert_eq!(tm1, tm2);
+
+    // Also verify Global [22..32] is invariant to moving cards between deck & opponent blind reserve
+    // of the same tier (because neither is in seen_mask!).
+    let mut obs3 = vec![0.0f32; OBS_TOKENS * OBS_DIM];
+    let mut tm3 = [0.0f32; OBS_TOKENS];
+    let mut swapped = st;
+    let c_res = swapped.players[0].reserve[0];
+    let c_deck = swapped.decks[2].cards[0];
+    swapped.players[0].reserve[0] = c_deck;
+    swapped.players[0].reserve[0].blind = true;
+    swapped.decks[2].cards[0] = c_res;
+    encode_state_v(&swapped, &mut obs3, &mut tm3, ENCODER_VERSION_V15);
+    assert_eq!(obs1, obs3, "v15 residual deck stats leaked opponent blind reserve identity!");
+}
+
+#[test]
+fn test_new_examiner_bots_minimalist_and_color_lock() {
+    for pc in [2u8, 3, 4] {
+        let sum = run_pure_bot_arena(
+            pc,
+            [
+                BotKind::MinimalistRush,
+                BotKind::ColorLock,
+                BotKind::StrongRule,
+                BotKind::HateDraft,
+            ],
+            80,
+            20260 + pc as u64,
+            true,
+        );
+        assert_eq!(sum.games_completed, 80);
+        let avg_rounds = sum.total_rounds_sum / (sum.games_completed as f64);
+        assert!(avg_rounds > 10.0 && avg_rounds < 45.0, "pc={pc} avg_rounds={avg_rounds}");
+    }
+
+    // MinimalistRush should buy significantly fewer T1 cards than StrongRule
+    let bench = run_pure_bot_arena(
+        4,
+        [
+            BotKind::MinimalistRush,
+            BotKind::ColorLock,
+            BotKind::StrongRule,
+            BotKind::BigCardRush,
+        ],
+        200,
+        777888,
+        true,
+    );
+    assert_eq!(bench.games_completed, 200);
+    let min_b = bench.seats[0];
+    let lock_b = bench.seats[1];
+    let str_b = bench.seats[2];
+    let min_t23 = (min_b.tier2_buys + min_b.tier3_buys) as f64
+        / (min_b.tier1_buys + min_b.tier2_buys + min_b.tier3_buys).max(1) as f64;
+    let str_t23 = (str_b.tier2_buys + str_b.tier3_buys) as f64
+        / (str_b.tier1_buys + str_b.tier2_buys + str_b.tier3_buys).max(1) as f64;
+    assert!(
+        min_t23 > str_t23,
+        "MinimalistRush T2+T3 ratio ({min_t23:.3}) should exceed StrongRule ({str_t23:.3})"
+    );
+    assert!(lock_b.wins > 0.0 && min_b.wins > 0.0);
+}
+
+#[test]
+fn test_root_mcts_win_probs_normalization() {
+    let cfg = SelfPlayConfig {
+        num_envs: 8,
+        full_sims: 24,
+        fast_sims: 8,
+        full_prob: 0.5,
+        max_considered: 8,
+        c_visit: 50.0,
+        c_scale: 0.5,
+        gumbel_scale: 1.0,
+        temp_threshold_ply: 16,
+        high_temp: 1.0,
+        low_temp: 0.25,
+        prob_2p: 0.3,
+        prob_3p: 0.2,
+        prob_4p: 0.5,
+        seed: 424215,
+        encoder_version: ENCODER_VERSION_V15,
+        _pad: [0; 7],
+    };
+    let mut sp = SelfPlayManager::new(cfg);
+    let max_b = 8;
+    let mut obs = vec![0.0f32; max_b * OBS_TOKENS * OBS_DIM];
+    let mut tm = vec![0.0f32; max_b * OBS_TOKENS];
+    let mut lm = vec![0u8; max_b * ACTION_SIZE];
+    let mut logits = vec![0.0f32; max_b * ACTION_SIZE];
+    let mut vals = vec![0.0f32; max_b * 4];
+
+    let mut iters = 0usize;
+    while sp.stats().games_finished < 12 && iters < 20_000 {
+        let n = sp.collect_leaves(&mut obs, &mut tm, &mut lm, max_b);
+        if n == 0 {
+            break;
+        }
+        for i in 0..n {
+            let pc = (0..3)
+                .position(|k| obs[i * OBS_TOKENS * OBS_DIM + 9 + k] > 0.5)
+                .unwrap_or(2)
+                + 2;
+            for a in 0..ACTION_SIZE {
+                logits[i * ACTION_SIZE + a] = if lm[i * ACTION_SIZE + a] == 1 { 0.0 } else { -1e9 };
+            }
+            let u = 1.0 / (pc as f32);
+            for s in 0..4 {
+                vals[i * 4 + s] = if s < pc { u } else { 0.0 };
+            }
+        }
+        sp.apply_evals(&logits[..n * ACTION_SIZE], &vals[..n * 4], n)
+            .unwrap();
+        iters += 1;
+    }
+
+    assert!(sp.stats().games_finished >= 12);
+    let mut s_obs = vec![0.0f32; 64 * OBS_TOKENS * OBS_DIM];
+    let mut s_tm = vec![0.0f32; 64 * OBS_TOKENS];
+    let mut s_lm = vec![0u8; 64 * ACTION_SIZE];
+    let mut s_pol = vec![0.0f32; 64 * ACTION_SIZE];
+    let mut s_meta = vec![SampleMeta::default(); 64];
+    let popped = sp.pop_samples(&mut s_obs, &mut s_tm, &mut s_lm, &mut s_pol, &mut s_meta, 64);
+    assert_eq!(popped, 64);
+    for i in 0..popped {
+        let pc = s_meta[i].player_count as usize;
+        let mp = s_meta[i].root_mcts_win_probs;
+        let mp_sum: f32 = mp.iter().sum();
+        assert!((mp_sum - 1.0).abs() < 1e-4, "root_mcts_win_probs sum = {mp_sum}");
+        for s in 0..4 {
+            assert!(mp[s] >= 0.0);
+            if s >= pc {
+                assert_eq!(mp[s], 0.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn test_custom_state_encoder_validation() {
+    let mut inp = CustomStateInput {
+        player_count: 2,
+        turn: 0,
+        phase: 0,
+        endgame_triggered: 0,
+        round: 5,
+        encoder_version: ENCODER_VERSION_V15,
+        bank: [4, 4, 4, 4, 4, 5],
+        market_ids: [0, 1, 2, 3, 40, 41, 42, 43, 70, 71, 72, 73],
+        deck_lens: [36, 26, 16],
+        noble_ids: [0, 1, 2, 255, 255],
+        noble_claimed: [-1, -1, -1, -1, -1],
+        players_chips: [[0; 6]; 4],
+        players_bonus: [[0; 5]; 4],
+        players_score: [0; 4],
+        players_bought: [0; 4],
+        players_honors: [0; 4],
+        players_reserve_len: [0; 4],
+        players_reserve_ids: [[255; 3]; 4],
+        players_reserve_blind: [[0; 3]; 4],
+        players_reserve_tiers: [[0; 3]; 4],
+        players_last_action_kind: [0; 4],
+        players_last_take_vec: [[0; 5]; 4],
+    };
+    let mut obs = vec![0.0f32; OBS_TOKENS * OBS_DIM];
+    let mut tm = vec![0.0f32; OBS_TOKENS];
+    let mut lm = vec![0u8; ACTION_SIZE];
+    let rc = unsafe {
+        splendor_encode_custom_state(&inp, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr())
+    };
+    assert_eq!(rc, 0);
+    assert!(lm.iter().any(|&x| x == 1));
+    assert!(obs[31] > 0.0); // v15 residual total fraction populated
+
+    // Duplicate market card should fail validation
+    inp.market_ids[1] = 0;
+    let rc_dup = unsafe {
+        splendor_encode_custom_state(&inp, obs.as_mut_ptr(), tm.as_mut_ptr(), lm.as_mut_ptr())
+    };
+    assert!(rc_dup < 0);
 }

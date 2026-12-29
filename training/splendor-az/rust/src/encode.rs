@@ -2,8 +2,12 @@
 //! Outputs `[34, 32]` f32 tokens + `[34]` f32 token mask.
 //! Strictly never accesses `state.decks` card contents or opponent blind reserved card internals.
 
+use crate::catalog::CARD_CATALOG;
 use crate::rules::{Card, GameState, Phase, PlayerState};
-use crate::symmetry::{OBS_DIM, OBS_TOKENS};
+use crate::symmetry::{OBS_DIM, OBS_TOKENS, PERMS_120};
+
+pub const ENCODER_VERSION_V1: u8 = 1;
+pub const ENCODER_VERSION_V15: u8 = 15;
 
 #[inline]
 fn encode_card_features(
@@ -77,10 +81,55 @@ fn encode_card_features(
     dst[23] = if ref_player.score + gain >= 15 { 1.0 } else { 0.0 };
 }
 
-/// Encode `state` from `state.turn`'s perspective into `out_obs[34*32]` and `out_mask[34]`.
+#[inline]
+fn player_triggers_noble(state: &GameState, pl: &PlayerState, bonus_color: u8) -> bool {
+    for ni in 0..(state.noble_count as usize) {
+        let noble = &state.nobles[ni];
+        if noble.claimed_by >= 0 {
+            continue;
+        }
+        let mut ok = true;
+        for c in 0..5 {
+            let b = pl.bonus[c] + u8::from(c == bonus_color as usize);
+            if b < noble.cost[c] {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
+fn player_card_deficit(card: &Card, pl: &PlayerState) -> u16 {
+    let mut shortage_sum = 0u16;
+    for c in 0..5 {
+        let discounted = card.cost[c].saturating_sub(pl.bonus[c]);
+        shortage_sum += discounted.saturating_sub(pl.chips[c]) as u16;
+    }
+    shortage_sum.saturating_sub(pl.chips[5] as u16)
+}
+
+/// Encode `state` from `state.turn`'s perspective into `out_obs[34*32]` and `out_mask[34]`
+/// using legacy `encoder_version = 1`.
 pub fn encode_state(state: &GameState, out_obs: &mut [f32], out_mask: &mut [f32]) {
+    encode_state_v(state, out_obs, out_mask, ENCODER_VERSION_V1);
+}
+
+/// Encode `state` with explicit `encoder_version` (`1` for legacy v1, `15` for v1.5).
+/// Strictly never accesses `state.decks` card contents or opponent blind reserved card faces.
+pub fn encode_state_v(
+    state: &GameState,
+    out_obs: &mut [f32],
+    out_mask: &mut [f32],
+    encoder_version: u8,
+) {
     debug_assert_eq!(out_obs.len(), OBS_TOKENS * OBS_DIM);
     debug_assert_eq!(out_mask.len(), OBS_TOKENS);
+    let is_v15 = encoder_version >= ENCODER_VERSION_V15;
 
     out_obs.fill(0.0);
     out_mask.fill(0.0);
@@ -111,6 +160,74 @@ pub fn encode_state(state: &GameState, out_obs: &mut [f32], out_mask: &mut [f32]
     let excess = self_player.total_chips().saturating_sub(10);
     out_obs[21] = (excess as f32) / 3.0;
 
+    if is_v15 {
+        // Publicly inferable residual deck statistics (strictly NEVER reads `state.decks` cards
+        // or opponent blind reserve faces). Uses public catalog minus visible market, bought cards,
+        // own reserves, and opponents' public reserves.
+        let mut seen_mask: u128 = 0;
+        for t in 0..3 {
+            for s in 0..4 {
+                if let Some(card) = state.market[t][s] {
+                    seen_mask |= 1u128 << card.id;
+                }
+            }
+        }
+        for p_idx in 0..n_players {
+            let pl = &state.players[p_idx];
+            seen_mask |= pl.bought_mask;
+            for r in 0..(pl.reserve_len as usize) {
+                let card = pl.reserve[r];
+                if p_idx == turn_seat || !card.blind {
+                    seen_mask |= 1u128 << card.id;
+                }
+            }
+        }
+        let perm = &PERMS_120[state.perm_id as usize];
+        let mut rem_t0_hi = 0u32;
+        let mut rem_t1_hi = 0u32;
+        let mut rem_t2_hi = 0u32;
+        let mut rem_big3 = 0u32;
+        let mut rem_total = 0u32;
+        let mut rem_bonus = [0u32; 5];
+        for def in &CARD_CATALOG {
+            if (seen_mask & (1u128 << def.id)) != 0 {
+                continue;
+            }
+            rem_total += 1;
+            match def.tier {
+                0 => {
+                    if def.points >= 1 {
+                        rem_t0_hi += 1;
+                    }
+                }
+                1 => {
+                    if def.points >= 2 {
+                        rem_t1_hi += 1;
+                    }
+                }
+                _ => {
+                    if def.points >= 4 {
+                        rem_t2_hi += 1;
+                    }
+                }
+            }
+            if def.points >= 3 {
+                rem_big3 += 1;
+            }
+            let b_perm = perm[def.bonus as usize] as usize;
+            rem_bonus[b_perm] += 1;
+        }
+        // Global [22..32] (10 slots previously zero-padded in v1)
+        out_obs[22] = (rem_t0_hi as f32) / 5.0;
+        out_obs[23] = (rem_t1_hi as f32) / 20.0;
+        out_obs[24] = (rem_t2_hi as f32) / 15.0;
+        for c in 0..5 {
+            out_obs[25 + c] = (rem_bonus[c] as f32) / 18.0;
+        }
+        out_obs[30] = (rem_big3 as f32) / 25.0;
+        out_obs[31] = (rem_total as f32) / 90.0;
+    }
+
     // --- Tokens 1..13: Market Cards ---
     for t in 0..3 {
         for s in 0..4 {
@@ -125,6 +242,60 @@ pub fn encode_state(state: &GameState, out_obs: &mut [f32], out_mask: &mut [f32]
                     state,
                     true,
                 );
+                if is_v15 {
+                    // Market [25..32]: explicit opponent threat summary (all S_5-invariant)
+                    let mut min_opp_def = u16::MAX;
+                    let mut any_opp_can_buy = false;
+                    let mut any_opp_lethal = false;
+                    let mut any_opp_noble = false;
+                    let mut any_opp_1away_lethal = false;
+                    let mut nearest_threat_off = 0usize;
+                    let mut opps_within_2 = 0u16;
+                    for off in 1..n_players {
+                        let opp = &state.players[(turn_seat + off) % n_players];
+                        let d = player_card_deficit(card, opp);
+                        let nob = player_triggers_noble(state, opp, card.bonus);
+                        let gain = card.points as u16 + if nob { 3 } else { 0 };
+                        let reaches_15 = opp.score + gain >= 15;
+                        if d < min_opp_def {
+                            min_opp_def = d;
+                        }
+                        if d == 0 {
+                            any_opp_can_buy = true;
+                            if reaches_15 {
+                                any_opp_lethal = true;
+                            }
+                        }
+                        if d <= 1 && reaches_15 {
+                            any_opp_1away_lethal = true;
+                        }
+                        if d <= 1 && nearest_threat_off == 0 {
+                            nearest_threat_off = off;
+                        }
+                        if d <= 2 {
+                            opps_within_2 += 1;
+                        }
+                        if nob {
+                            any_opp_noble = true;
+                        }
+                    }
+                    let def_norm = if min_opp_def == u16::MAX {
+                        1.0
+                    } else {
+                        ((min_opp_def as f32) / 10.0).min(1.0)
+                    };
+                    out_obs[base + 25] = def_norm;
+                    out_obs[base + 26] = if any_opp_can_buy { 1.0 } else { 0.0 };
+                    out_obs[base + 27] = if any_opp_lethal { 1.0 } else { 0.0 };
+                    out_obs[base + 28] = if any_opp_noble { 1.0 } else { 0.0 };
+                    out_obs[base + 29] = if nearest_threat_off > 0 {
+                        1.0 - ((nearest_threat_off - 1) as f32) / 3.0
+                    } else {
+                        0.0
+                    };
+                    out_obs[base + 30] = (opps_within_2 as f32) / 3.0;
+                    out_obs[base + 31] = if any_opp_1away_lethal { 1.0 } else { 0.0 };
+                }
             }
         }
     }
@@ -196,6 +367,18 @@ pub fn encode_state(state: &GameState, out_obs: &mut [f32], out_mask: &mut [f32]
             0.0
         };
         out_obs[base + 20 + off] = 1.0;
+        if is_v15 {
+            // Player [24..32]: last public action intent (buy/take/reserve one-hot + take vec)
+            match pl.last_action_kind {
+                1 => out_obs[base + 24] = 1.0,
+                2 => out_obs[base + 25] = 1.0,
+                3 => out_obs[base + 26] = 1.0,
+                _ => {}
+            }
+            for c in 0..5 {
+                out_obs[base + 27 + c] = (pl.last_take_vec[c] as f32) / 2.0;
+            }
+        }
     }
 
     // --- Tokens 22..34: Reserved Cards (4 players x 3 slots) ---

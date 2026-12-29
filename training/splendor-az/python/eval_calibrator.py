@@ -12,8 +12,21 @@ from bridge import (
     ArenaConfig,
     BotKind,
     CALIB_SAMPLE_DTYPE,
+    ENCODER_VERSION_V1,
     SplendorBridge,
+    parse_encoder_version,
 )
+
+
+def estimate_elo_delta(win_rate: float, player_count: int = 2) -> float:
+    """
+    Estimate Bradley-Terry / Plackett-Luce Elo difference for 1 candidate vs (pc - 1) anchors.
+    Returns 0.0 when win_rate == 1 / player_count.
+    """
+    p = float(np.clip(win_rate, 0.005, 0.995))
+    pc = max(int(player_count), 2)
+    odds = (pc - 1) * (p / (1.0 - p))
+    return float(400.0 * np.log10(odds))
 
 EvalFn = Callable[[np.ndarray, np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray]]
 
@@ -221,7 +234,11 @@ class ExaminerSpec:
     is_stress_test: bool = False
 
 
-def default_examiner_specs(include_2p: bool = False, include_best: bool = False) -> List[ExaminerSpec]:
+def default_examiner_specs(
+    include_2p: bool = False,
+    include_best: bool = False,
+    include_anchor: bool = False,
+) -> List[ExaminerSpec]:
     specs = [
         ExaminerSpec(
             name="big_card_rush_4p",
@@ -242,10 +259,22 @@ def default_examiner_specs(include_2p: bool = False, include_best: bool = False)
             seat_kinds=(0, int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
         ),
         ExaminerSpec(
-            name="mixed_examiners_4p",
-            label_zh="4p 三大考官混战",
+            name="minimalist_rush_4p",
+            label_zh="4p 极简速攻考官 (1v3)",
             player_count=4,
-            seat_kinds=(0, int(BotKind.BIG_CARD_RUSH), int(BotKind.HATE_DRAFT), int(BotKind.STRONG_RULE)),
+            seat_kinds=(0, int(BotKind.MINIMALIST_RUSH), int(BotKind.MINIMALIST_RUSH), int(BotKind.MINIMALIST_RUSH)),
+        ),
+        ExaminerSpec(
+            name="color_lock_4p",
+            label_zh="4p 控色锁喉考官 (1v3)",
+            player_count=4,
+            seat_kinds=(0, int(BotKind.COLOR_LOCK), int(BotKind.COLOR_LOCK), int(BotKind.COLOR_LOCK)),
+        ),
+        ExaminerSpec(
+            name="mixed_examiners_4p",
+            label_zh="4p 五大考官混战",
+            player_count=4,
+            seat_kinds=(0, int(BotKind.MINIMALIST_RUSH), int(BotKind.COLOR_LOCK), int(BotKind.HATE_DRAFT)),
         ),
         ExaminerSpec(
             name="focus_fire_4p",
@@ -277,6 +306,18 @@ def default_examiner_specs(include_2p: bool = False, include_best: bool = False)
                     seat_kinds=(0, int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
                 ),
                 ExaminerSpec(
+                    name="minimalist_rush_2p",
+                    label_zh="2p 极简速攻考官 (1v1)",
+                    player_count=2,
+                    seat_kinds=(0, int(BotKind.MINIMALIST_RUSH), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
+                ),
+                ExaminerSpec(
+                    name="color_lock_2p",
+                    label_zh="2p 控色锁喉考官 (1v1)",
+                    player_count=2,
+                    seat_kinds=(0, int(BotKind.COLOR_LOCK), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
+                ),
+                ExaminerSpec(
                     name="big_card_rush_3p",
                     label_zh="3p 大牌直冲考官 (1v2)",
                     player_count=3,
@@ -293,6 +334,18 @@ def default_examiner_specs(include_2p: bool = False, include_best: bool = False)
                     label_zh="3p 均衡规则考官 (1v2)",
                     player_count=3,
                     seat_kinds=(0, int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE), int(BotKind.STRONG_RULE)),
+                ),
+                ExaminerSpec(
+                    name="minimalist_rush_3p",
+                    label_zh="3p 极简速攻考官 (1v2)",
+                    player_count=3,
+                    seat_kinds=(0, int(BotKind.MINIMALIST_RUSH), int(BotKind.MINIMALIST_RUSH), int(BotKind.STRONG_RULE)),
+                ),
+                ExaminerSpec(
+                    name="color_lock_3p",
+                    label_zh="3p 控色锁喉考官 (1v2)",
+                    player_count=3,
+                    seat_kinds=(0, int(BotKind.COLOR_LOCK), int(BotKind.COLOR_LOCK), int(BotKind.STRONG_RULE)),
                 ),
                 ExaminerSpec(
                     name="focus_fire_2p",
@@ -320,6 +373,35 @@ def default_examiner_specs(include_2p: bool = False, include_best: bool = False)
                 vs_best_model=True,
             )
         )
+    if include_anchor:
+        specs.append(
+            ExaminerSpec(
+                name="anchor_model_4p",
+                label_zh="4p 锚点模型对抗 (1v3)",
+                player_count=4,
+                seat_kinds=(0, 0, 0, 0),
+                vs_best_model=True,
+            )
+        )
+        if include_2p:
+            specs.extend(
+                [
+                    ExaminerSpec(
+                        name="anchor_model_2p",
+                        label_zh="2p 锚点模型对抗 (1v1)",
+                        player_count=2,
+                        seat_kinds=(0, 0, 0, 0),
+                        vs_best_model=True,
+                    ),
+                    ExaminerSpec(
+                        name="anchor_model_3p",
+                        label_zh="3p 锚点模型对抗 (1v2)",
+                        player_count=3,
+                        seat_kinds=(0, 0, 0, 0),
+                        vs_best_model=True,
+                    ),
+                ]
+            )
     return specs
 
 
@@ -331,8 +413,10 @@ def run_single_arena(
     num_games: int = 120,
     max_parallel: int = 48,
     model_sims: int = 96,
+    max_considered: int = 16,
     c_scale: float = 0.15,
     seed: int = 12345,
+    encoder_version: object = ENCODER_VERSION_V1,
 ) -> Tuple[Dict[str, object], np.ndarray]:
     """Run one seat-rotated Arena match and return `(summary_dict, calib_samples)`."""
     cfg = ArenaConfig(
@@ -343,11 +427,12 @@ def run_single_arena(
         num_games=num_games,
         max_parallel=min(max_parallel, max(num_games, 1)),
         model_sims=model_sims,
-        max_considered=16,
+        max_considered=max_considered,
         c_visit=50.0,
         c_scale=c_scale,
         gumbel_scale=0.0,
         seed=seed,
+        encoder_version=parse_encoder_version(encoder_version),
     )
     calib_chunks: List[np.ndarray] = []
     with bridge.create_arena(cfg) as arena:
@@ -399,26 +484,34 @@ def run_examiner_suite(
     bridge: SplendorBridge,
     candidate_eval_fn: EvalFn,
     best_eval_fn: Optional[EvalFn] = None,
+    anchor_eval_fn: Optional[EvalFn] = None,
     include_2p: bool = False,
     num_games: int = 160,
     max_parallel: int = 48,
     model_sims: int = 96,
-    c_scale: float = 0.15,
+    max_considered: int = 8,
+    c_scale: float = 0.5,
     seed: int = 2026,
     current_temperature: float = 1.0,
+    encoder_version: object = ENCODER_VERSION_V1,
 ) -> Dict[str, object]:
     """
-    Evaluate candidate model against all examiners + optional historical best checkpoint
-    with strict seat rotation, and fit/measure win-rate calibration temperature `T` & ECE.
+    Evaluate candidate model against all 5+ examiners (+ FocusFire stress test + optional
+    historical best / frozen anchor checkpoints) with strict seat rotation, and fit/measure
+    win-rate calibration temperature `T`, `per_pc_temperature`, ECE, and anchor Elo delta.
     """
     specs = default_examiner_specs(
         include_2p=include_2p,
         include_best=(best_eval_fn is not None),
+        include_anchor=(anchor_eval_fn is not None),
     )
     results = []
     all_calib: List[np.ndarray] = []
+    anchor_elo: Dict[str, Dict[str, float]] = {}
 
     for idx, spec in enumerate(specs):
+        is_anchor = spec.name.startswith("anchor_model_")
+        opp_fn = anchor_eval_fn if is_anchor else best_eval_fn
         if spec.vs_best_model or spec.is_stress_test:
             g = min(num_games, max(num_games // 2, 40))
         elif spec.player_count < 4:
@@ -429,40 +522,50 @@ def run_examiner_suite(
             bridge=bridge,
             spec=spec,
             candidate_eval_fn=candidate_eval_fn,
-            best_eval_fn=best_eval_fn,
+            best_eval_fn=opp_fn,
             num_games=g,
             max_parallel=max_parallel,
             model_sims=model_sims,
+            max_considered=max_considered,
             c_scale=c_scale,
             seed=seed + idx * 1009,
+            encoder_version=encoder_version,
         )
         cand = summary["seats"][0]
-        # When vs_best_model, only keep role 0 calib samples for candidate calibration.
-        # Stress tests (e.g. FocusFire 1v3 collusion) are excluded from calibration so normal win-rate
-        # temperature scaling is not skewed by adversarial collusion.
+        if is_anchor:
+            elo_d = estimate_elo_delta(float(cand["win_rate"]), spec.player_count)
+            anchor_elo[str(spec.player_count)] = {
+                "win_rate": float(cand["win_rate"]),
+                "elo_delta": float(elo_d),
+                "games": int(summary["games_completed"]),
+            }
+        # When vs_best_model or anchor, only keep role 0 calib samples for candidate calibration.
+        # Stress tests (e.g. FocusFire 1v3 collusion) are excluded from calibration.
         if not spec.is_stress_test:
             if spec.vs_best_model and len(calib) > 0:
                 calib = calib[calib["role_idx"] == 0]
             if len(calib) > 0:
                 all_calib.append(calib)
 
-        results.append(
-            {
-                "name": spec.name,
-                "label_zh": spec.label_zh,
-                "player_count": spec.player_count,
-                "is_stress_test": spec.is_stress_test,
-                "games": summary["games_completed"],
-                "avg_rounds": summary["avg_rounds"],
-                "win_rate": cand["win_rate"],
-                "avg_score": cand["avg_score"],
-                "tier1_ratio": cand["tier1_ratio"],
-                "tier2_ratio": cand["tier2_ratio"],
-                "tier3_ratio": cand["tier3_ratio"],
-                "reserve_rate": cand["reserve_rate"],
-                "nobles_per_game": cand["nobles"] / max(cand["games"], 1),
-            }
-        )
+        row: Dict[str, object] = {
+            "name": spec.name,
+            "label_zh": spec.label_zh,
+            "player_count": spec.player_count,
+            "is_stress_test": spec.is_stress_test,
+            "is_anchor": is_anchor,
+            "games": summary["games_completed"],
+            "avg_rounds": summary["avg_rounds"],
+            "win_rate": cand["win_rate"],
+            "avg_score": cand["avg_score"],
+            "tier1_ratio": cand["tier1_ratio"],
+            "tier2_ratio": cand["tier2_ratio"],
+            "tier3_ratio": cand["tier3_ratio"],
+            "reserve_rate": cand["reserve_rate"],
+            "nobles_per_game": cand["nobles"] / max(cand["games"], 1),
+        }
+        if is_anchor:
+            row["elo_delta"] = anchor_elo[str(spec.player_count)]["elo_delta"]
+        results.append(row)
 
     calib_all = (
         np.concatenate(all_calib, axis=0)
@@ -480,13 +583,14 @@ def run_examiner_suite(
     else:
         cur_ece = calib_metrics["before"]
 
-    # Composite per-player-count examiner scores (excludes stress-test collusion & best_checkpoint)
+    # Composite per-player-count examiner scores (excludes stress-test collusion, best & anchor)
     def _pc_composite(pc: int) -> Optional[float]:
         wrs = [
             r["win_rate"]
             for r in results
             if r["player_count"] == pc
             and not r["name"].startswith("best_checkpoint_")
+            and not r["name"].startswith("anchor_model_")
             and not r.get("is_stress_test", False)
         ]
         return float(np.mean(wrs)) if wrs else None
@@ -510,8 +614,13 @@ def run_examiner_suite(
     else:
         composite_mixed = composite_wr
 
-    # Per-player-count calibration breakdown so 2p (50% base) / 3p (33% base) / 4p (25% base) stay observable
+    # Per-player-count calibration breakdown & exported per_pc_temperature
     per_pc_calib: Dict[str, Dict[str, float]] = {}
+    per_pc_temperature: Dict[str, float] = {
+        "2": float(fitted_t),
+        "3": float(fitted_t),
+        "4": float(fitted_t),
+    }
     if len(calib_all) > 0:
         for pc in (2, 3, 4):
             sub = calib_all[calib_all["player_count"] == pc]
@@ -523,6 +632,7 @@ def run_examiner_suite(
                     "ece_raw": float(m_pc["before"]["ece"]),
                     "ece_fitted": float(m_pc["after"]["ece"]),
                 }
+                per_pc_temperature[str(pc)] = float(t_pc)
 
     return {
         "results": results,
@@ -533,12 +643,14 @@ def run_examiner_suite(
         "calib_samples": int(len(calib_all)),
         "current_temperature": float(current_temperature),
         "fitted_temperature": float(fitted_t),
+        "per_pc_temperature": per_pc_temperature,
         "ece_raw": float(calib_metrics["before"]["ece"]),
         "ece_current_temp": float(cur_ece["ece"]),
         "ece_fitted": float(calib_metrics["after"]["ece"]),
         "brier_raw": float(calib_metrics["before"]["brier"]),
         "brier_fitted": float(calib_metrics["after"]["brier"]),
         "per_pc_calib": per_pc_calib,
+        "anchor_elo": anchor_elo,
     }
 
 
@@ -573,6 +685,13 @@ def format_examiner_report(eval_out: Dict[str, object], iteration: Optional[int]
             f"多人数综合均胜率: 2p={p2_s} | 3p={p3_s} | 4p={eval_out['composite_4p_win_rate']*100:.2f}% | "
             f"混合加权分={mix_s}"
         )
+    anchor_elo = eval_out.get("anchor_elo") or {}
+    if anchor_elo:
+        elo_parts = [
+            f"{pc}p: {info['elo_delta']:+.0f} Elo ({info['win_rate']*100:.1f}%)"
+            for pc, info in sorted(anchor_elo.items())
+        ]
+        lines.append("锚点 Elo 估算: " + " | ".join(elo_parts))
     lines.append(
         f"4p考官综合均胜率: {eval_out['composite_4p_win_rate']*100:.2f}% | "
         f"校准样本: {eval_out['calib_samples']} | "

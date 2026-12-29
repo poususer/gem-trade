@@ -16,6 +16,8 @@ pub enum BotKind {
     StrongRule = 3,
     Random = 4,
     FocusFire = 5,
+    MinimalistRush = 6,
+    ColorLock = 7,
 }
 
 impl BotKind {
@@ -27,6 +29,8 @@ impl BotKind {
             3 => Some(Self::StrongRule),
             4 => Some(Self::Random),
             5 => Some(Self::FocusFire),
+            6 => Some(Self::MinimalistRush),
+            7 => Some(Self::ColorLock),
             _ => None,
         }
     }
@@ -182,6 +186,8 @@ pub fn choose_bot_action_with_target(
         BotKind::HateDraft => decide_hate_draft(state, &mask),
         BotKind::StrongRule | BotKind::ExternalModel => decide_strong_rule(state, &mask),
         BotKind::FocusFire => decide_focus_fire(state, &mask, target_seat),
+        BotKind::MinimalistRush => decide_minimalist_rush(state, &mask),
+        BotKind::ColorLock => decide_color_lock(state, &mask),
     }
 }
 
@@ -987,4 +993,375 @@ fn sum_take_block(color_block: &[f32; 5], action: usize) -> f32 {
     } else {
         0.0
     }
+}
+
+// ============================================================================
+// Examiner 5: MinimalistRushBot (极简大牌直冲流考官)
+// ============================================================================
+
+/// Skips low-efficiency 0-pt Tier 1 cards, rushes Tier 2/3 3-5 pt cards, and
+/// actively reserves high-value targets for gold to finish in minimal card count.
+fn decide_minimalist_rush(state: &GameState, mask: &[u8; ACTION_SIZE]) -> usize {
+    let seat = state.turn as usize;
+    let p = &state.players[seat];
+
+    if state.phase == Phase::Goal {
+        return mask.iter().position(|&m| m == 1).unwrap();
+    }
+
+    // Score visible target cards by points-per-card efficiency (strongly favoring 3-5 pt)
+    let mut targets: Vec<(usize, Card, f32, u16)> = Vec::with_capacity(15);
+    for t in 0..3 {
+        for s in 0..4 {
+            if let Some(c) = state.market[t][s] {
+                if c.points >= 2 || triggers_noble(state, p, c.bonus) || (c.points == 1 && p.score >= 11) {
+                    let d = card_deficit(&c.cost, &p.bonus, &p.chips);
+                    let nob = if triggers_noble(state, p, c.bonus) { 3.0 } else { 0.0 };
+                    let eff = (c.points as f32 + nob) * 18.0
+                        + (c.tier as f32) * 5.0
+                        + if c.points >= 4 { 16.0 } else if c.points == 3 { 9.0 } else { 0.0 }
+                        - (d as f32) * 3.0;
+                    targets.push((t * 4 + s, c, eff.max(1.0), d));
+                }
+            }
+        }
+    }
+    for r in 0..(p.reserve_len as usize) {
+        let c = p.reserve[r];
+        let d = card_deficit(&c.cost, &p.bonus, &p.chips);
+        let nob = if triggers_noble(state, p, c.bonus) { 3.0 } else { 0.0 };
+        let eff = (c.points as f32 + nob) * 20.0 + (c.tier as f32) * 6.0 + 18.0 - (d as f32) * 2.5;
+        targets.push((27 + r, c, eff.max(1.0), d));
+    }
+
+    let chip_progress = |chips: &[u8; 6]| -> f32 {
+        let mut gains = [0.0f32; 15];
+        let mut g_len = 0usize;
+        for &(_, ref c, val, cur_d) in &targets {
+            let next_d = card_deficit(&c.cost, &p.bonus, chips);
+            gains[g_len] = val * (1.0 / (1.0 + next_d as f32) - 1.0 / (1.0 + cur_d as f32));
+            g_len += 1;
+        }
+        if state.phase == Phase::Return {
+            return gains[..g_len].iter().sum();
+        }
+        let total_next: u16 = chips.iter().map(|&x| x as u16).sum();
+        let overflow_pen = if total_next > 10 {
+            (total_next - 10) as f32 * 2.2
+        } else {
+            0.0
+        };
+        gains[..g_len].sort_by(|a, b| b.total_cmp(a));
+        let top0 = if g_len > 0 { gains[0] } else { 0.0 };
+        let top1 = if g_len > 1 { gains[1] } else { 0.0 };
+        top0 + 0.45 * top1 - overflow_pen
+    };
+
+    let mut best_act = 0usize;
+    let mut best_score = f32::NEG_INFINITY;
+
+    for a in 0..ACTION_SIZE {
+        if mask[a] == 0 {
+            continue;
+        }
+        let s = match state.phase {
+            Phase::Return => {
+                let c = a - 60;
+                let mut next = p.chips;
+                next[c] -= 1;
+                let gold_pen = if c == 5 { -250.0 } else { 0.0 };
+                chip_progress(&next) + gold_pen + if c < 5 { (p.chips[c] as f32) * 0.02 } else { 0.0 }
+            }
+            Phase::Act => {
+                if a < 12 || (27..30).contains(&a) {
+                    let card = action_card(state, seat, a).unwrap();
+                    let nob = triggers_noble(state, p, card.bonus);
+                    let gained = card.points as u16 + if nob { 3 } else { 0 };
+                    if p.score + gained >= 15 {
+                        // Prefer fewer cards bought on tie-breaker (already minimal!)
+                        10_000.0 + (gained as f32) * 25.0 + if a >= 27 { 2.0 } else { 0.0 }
+                    } else if card.points >= 3 || nob {
+                        let pay = p.pay_amounts(&card);
+                        let pay_sum: u16 = pay.iter().map(|&x| x as u16).sum();
+                        110.0 + (gained as f32) * 32.0 - (pay_sum as f32) * 0.8 + if a >= 27 { 12.0 } else { 0.0 }
+                    } else if card.points == 2 {
+                        let pay = p.pay_amounts(&card);
+                        let pay_sum: u16 = pay.iter().map(|&x| x as u16).sum();
+                        78.0 + (card.tier as f32) * 4.0 - (pay_sum as f32) * 1.1 + if a >= 27 { 6.0 } else { 0.0 }
+                    } else if card.points == 1 {
+                        // Only take 1-pt cards when very cheap or closing endgame
+                        let cost_sum: u16 = card.cost.iter().map(|&x| x as u16).sum();
+                        if p.score >= 12 || cost_sum <= 4 {
+                            28.0 - (cost_sum as f32) * 1.5
+                        } else {
+                            -20.0
+                        }
+                    } else {
+                        // Minimalist: strongly skip 0-pt Tier 1 cards unless completely stuck
+                        if p.total_chips() >= 9 && card.cost.iter().sum::<u8>() <= 3 {
+                            -5.0
+                        } else {
+                            -65.0
+                        }
+                    }
+                } else if (12..24).contains(&a) {
+                    let idx = a - 12;
+                    if mask[idx] == 1 {
+                        -20.0
+                    } else {
+                        let card = action_card(state, seat, a).unwrap();
+                        let d = card_deficit(&card.cost, &p.bonus, &p.chips);
+                        let can_gold = state.bank[5] > 0 && p.total_chips() < 10;
+                        let gold_val = if can_gold { 14.0 } else { 0.0 };
+                        let slot_pen = (p.reserve_len as f32) * 6.0;
+                        if card.points >= 4 && d <= 4 {
+                            34.0 + (card.points as f32) * 6.0 + gold_val - (d as f32) * 3.0 - slot_pen
+                        } else if card.points == 3 && d <= 3 {
+                            24.0 + gold_val - (d as f32) * 3.0 - slot_pen
+                        } else if card.points == 2 && d <= 2 && can_gold && p.reserve_len == 0 {
+                            16.0 + gold_val - (d as f32) * 2.5
+                        } else {
+                            -18.0
+                        }
+                    }
+                } else if (24..27).contains(&a) {
+                    // Occasional Tier 2/3 blind reserve when gold is available and market lacks big cards
+                    let t = a - 24;
+                    if t >= 1 && state.bank[5] > 0 && p.reserve_len < 2 && p.total_chips() < 10 {
+                        8.0 + (t as f32) * 3.0
+                    } else {
+                        -35.0
+                    }
+                } else if let Some(next_chips) = apply_take_to_chips(&p.chips, a) {
+                    let cnt = take_count(a);
+                    let same2_bonus = if (55..60).contains(&a) {
+                        let c = a - 55;
+                        let needs_many = targets
+                            .iter()
+                            .filter(|&&(_, ref card, _, d)| d <= 5 && card.cost[c].saturating_sub(p.bonus[c]) >= 3)
+                            .count();
+                        if needs_many > 0 { 4.0 } else { 0.0 }
+                    } else {
+                        0.0
+                    };
+                    12.0 + chip_progress(&next_chips) + cnt * 1.1 + same2_bonus
+                } else {
+                    -100.0
+                }
+            }
+            Phase::Goal => 0.0,
+        };
+        if s > best_score {
+            best_score = s;
+            best_act = a;
+        }
+    }
+    best_act
+}
+
+// ============================================================================
+// Examiner 6: ColorLockBot (控色锁喉流考官)
+// ============================================================================
+
+/// Tracks the leading opponent's scarce gem colors and aggressively locks the bank
+/// (draining 1-2 remaining gems or taking 2-same) and reserves their key threat cards.
+fn decide_color_lock(state: &GameState, mask: &[u8; ACTION_SIZE]) -> usize {
+    let seat = state.turn as usize;
+    let n = state.player_count as usize;
+    let p = &state.players[seat];
+
+    if state.phase == Phase::Goal {
+        return mask.iter().position(|&m| m == 1).unwrap();
+    }
+
+    // Identify leading opponent (score desc, bought asc, bonus desc)
+    let mut leader_seat = (seat + 1) % n;
+    let mut best_key = (0u16, u16::MAX, 0u16);
+    for off in 1..n {
+        let s = (seat + off) % n;
+        let opp = &state.players[s];
+        let key = (opp.score, u16::MAX - opp.bought, opp.total_bonus());
+        if key > best_key {
+            best_key = key;
+            leader_seat = s;
+        }
+    }
+    let leader = &state.players[leader_seat];
+
+    // Track leader's urgent scarce colors and lockable market cards
+    let mut color_lock_val = [0.0f32; 5];
+    let mut market_lock_threat = [0.0f32; 12];
+    let mut market_lock_crit = [false; 12];
+
+    for t in 0..3 {
+        for s in 0..4 {
+            if let Some(card) = state.market[t][s] {
+                let (rem, _) = card_shortage(&card.cost, &leader.bonus, &leader.chips);
+                let l_def = card_deficit(&card.cost, &leader.bonus, &leader.chips);
+                let l_nob = triggers_noble(state, leader, card.bonus);
+                let l_wins = leader.score + card.points as u16 + if l_nob { 3 } else { 0 } >= 15;
+                let idx = t * 4 + s;
+                if l_def <= 2 && (card.points >= 2 || l_nob || l_wins) {
+                    let th = (if l_def == 0 { 26.0 } else if l_def == 1 { 15.0 } else { 8.0 })
+                        + (card.points as f32) * 5.5
+                        + if l_nob { 16.0 } else { 0.0 }
+                        + if l_wins { 60.0 } else { 0.0 };
+                    market_lock_threat[idx] = th;
+                    market_lock_crit[idx] = l_wins || (l_def == 0 && (card.points >= 3 || l_nob));
+                }
+                if l_def <= 3 {
+                    let urgency = (4 - l_def) as f32 * (1.0 + card.points as f32 * 0.4);
+                    for c in 0..5 {
+                        if rem[c] > 0 && state.bank[c] > 0 {
+                            let bank_mult = match state.bank[c] {
+                                1 => 2.2,
+                                2 => 1.7,
+                                3 => 1.1,
+                                4 => 1.4, // draining from 4->2 blocks take-2-same!
+                                _ => 0.6,
+                            };
+                            let val = (urgency * bank_mult).min(12.0);
+                            if val > color_lock_val[c] {
+                                color_lock_val[c] = val;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Also factor in leader's public reserved cards
+    for r in 0..(leader.reserve_len as usize) {
+        let card = leader.reserve[r];
+        if card.blind {
+            continue;
+        }
+        let (rem, _) = card_shortage(&card.cost, &leader.bonus, &leader.chips);
+        let l_def = card_deficit(&card.cost, &leader.bonus, &leader.chips);
+        if l_def <= 4 {
+            let urgency = (5 - l_def) as f32 * (1.3 + card.points as f32 * 0.5);
+            for c in 0..5 {
+                if rem[c] > 0 && state.bank[c] > 0 {
+                    let bank_mult = if state.bank[c] <= 2 { 2.4 } else { 1.3 };
+                    let val = (urgency * bank_mult).min(14.0);
+                    if val > color_lock_val[c] {
+                        color_lock_val[c] = val;
+                    }
+                }
+            }
+        }
+    }
+
+    let (vis_cards, _) = collect_visible_cards(state, seat);
+    let mut own_val = [0.0f32; 15];
+    let mut own_def = [0u16; 15];
+    for i in 0..15 {
+        if let Some(c) = vis_cards[i] {
+            own_def[i] = card_deficit(&c.cost, &p.bonus, &p.chips);
+            own_val[i] = strong_card_value(state, p, &c, i >= 12) * 0.9;
+        }
+    }
+
+    let chip_progress = |chips: &[u8; 6]| -> f32 {
+        let mut gains = [0.0f32; 15];
+        let mut g_len = 0usize;
+        for i in 0..15 {
+            if let Some(c) = vis_cards[i] {
+                let next_d = card_deficit(&c.cost, &p.bonus, chips);
+                gains[g_len] =
+                    own_val[i].max(1.0) * (1.0 / (1.0 + next_d as f32) - 1.0 / (1.0 + own_def[i] as f32));
+                g_len += 1;
+            }
+        }
+        if state.phase == Phase::Return {
+            return gains[..g_len].iter().sum();
+        }
+        let total_next: u16 = chips.iter().map(|&x| x as u16).sum();
+        let overflow_pen = if total_next > 10 {
+            (total_next - 10) as f32 * 1.8
+        } else {
+            0.0
+        };
+        gains[..g_len].sort_by(|a, b| b.total_cmp(a));
+        let top0 = if g_len > 0 { gains[0] } else { 0.0 };
+        let top1 = if g_len > 1 { gains[1] } else { 0.0 };
+        top0 + 0.3 * top1 - overflow_pen
+    };
+
+    let mut best_act = 0usize;
+    let mut best_score = f32::NEG_INFINITY;
+
+    for a in 0..ACTION_SIZE {
+        if mask[a] == 0 {
+            continue;
+        }
+        let s = match state.phase {
+            Phase::Return => {
+                let c = a - 60;
+                let mut next = p.chips;
+                next[c] -= 1;
+                let gold_pen = if c == 5 { -220.0 } else { 0.0 };
+                // Avoid returning scarce colors that the leader desperately needs
+                let lock_keep = if c < 5 { -color_lock_val[c] * 1.8 } else { 0.0 };
+                chip_progress(&next) + gold_pen + lock_keep
+            }
+            Phase::Act => {
+                if a < 12 || (27..30).contains(&a) {
+                    let card = action_card(state, seat, a).unwrap();
+                    let nob = triggers_noble(state, p, card.bonus);
+                    let gained = card.points as u16 + if nob { 3 } else { 0 };
+                    if p.score + gained >= 15 {
+                        10_000.0 + (gained as f32) * 20.0
+                    } else {
+                        let idx = if a < 12 { a } else { 12 + (a - 27) };
+                        let th = if a < 12 { market_lock_threat[a] } else { 0.0 };
+                        // Buying a card returns chips to the bank — slightly penalize returning locked colors
+                        let pay = p.pay_amounts(&card);
+                        let release_pen: f32 = (0..5)
+                            .map(|c| if pay[c] > 0 && state.bank[c] <= 1 { color_lock_val[c] * 0.45 } else { 0.0 })
+                            .sum();
+                        30.0 + own_val[idx] + th * 0.9 - release_pen + if a >= 27 { 5.0 } else { 0.0 }
+                    }
+                } else if (12..24).contains(&a) {
+                    let idx = a - 12;
+                    if mask[idx] == 1 {
+                        -15.0
+                    } else {
+                        let th = market_lock_threat[idx];
+                        let is_crit = market_lock_crit[idx];
+                        let can_gold = state.bank[5] > 0 && p.total_chips() < 10;
+                        let gold_val = if can_gold { 14.0 } else { 0.0 };
+                        let slot_pen = (p.reserve_len as f32) * 11.0;
+                        if is_crit {
+                            th * 1.15 + gold_val - slot_pen - (own_def[idx] as f32) * 1.5
+                        } else if th > 12.0 && p.reserve_len < 2 && can_gold {
+                            th * 0.85 + gold_val - slot_pen - (own_def[idx] as f32) * 2.0
+                        } else {
+                            -12.0
+                        }
+                    }
+                } else if (24..27).contains(&a) {
+                    -32.0
+                } else if let Some(next_chips) = apply_take_to_chips(&p.chips, a) {
+                    let lock_gain = sum_take_block(&color_lock_val, a);
+                    let same2_choke = if (55..60).contains(&a) {
+                        let c = a - 55;
+                        // Taking 2 same when bank==4 or 5 leaves <=3 and locks take-2-same for leader
+                        if state.bank[c] <= 5 { color_lock_val[c] * 0.8 } else { 0.0 }
+                    } else {
+                        0.0
+                    };
+                    8.0 + chip_progress(&next_chips) + take_count(a) * 0.7 + lock_gain * 1.15 + same2_choke
+                } else {
+                    -100.0
+                }
+            }
+            Phase::Goal => 0.0,
+        };
+        if s > best_score {
+            best_score = s;
+            best_act = a;
+        }
+    }
+    best_act
 }

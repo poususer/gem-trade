@@ -45,11 +45,23 @@ def dequantize_per_channel_int8(q: np.ndarray, scales: np.ndarray) -> np.ndarray
     return q.astype(np.float32) * scales.astype(np.float32)[:, None]
 
 
+def resolve_export_format(model_config: Dict[str, Any], encoder_version: Optional[str] = None) -> Tuple[str, str]:
+    arch = str(model_config.get("arch_version", "v1")).strip().lower()
+    enc = str(encoder_version or model_config.get("encoder_version", "1")).strip().lower()
+    if arch == "v2":
+        return "splendor-hybrid-int8-v2", "2" if enc == "2" else "1.5"
+    if enc in ("1.5", "v1.5", "15", "v15"):
+        return "splendor-hybrid-int8-v1.5", "1.5"
+    return "splendor-hybrid-int8-v1", "1"
+
+
 def pack_state_dict_int8(
     state_dict_np: Dict[str, np.ndarray],
     model_config: Dict[str, Any],
     temperature: float = 1.0,
     training_stats: Optional[Dict[str, Any]] = None,
+    per_pc_temperature: Optional[Dict[str, float]] = None,
+    encoder_version: Optional[str] = None,
 ) -> Tuple[bytes, Dict[str, Any]]:
     """
     Pack a NumPy state_dict into `(binary_payload, metadata_dict)` using per-channel INT8
@@ -107,12 +119,21 @@ def pack_state_dict_int8(
     sha256 = hashlib.sha256(payload).hexdigest()
     total_params = int(sum(int(np.prod(d["shape"])) for d in descriptors))
 
+    fmt, enc_str = resolve_export_format(model_config, encoder_version=encoder_version)
+    per_pc_temp = (
+        {str(k): float(v) for k, v in per_pc_temperature.items()}
+        if per_pc_temperature
+        else {"2": float(temperature), "3": float(temperature), "4": float(temperature)}
+    )
+
     meta: Dict[str, Any] = {
-        "format": "splendor-hybrid-int8-v1",
+        "format": fmt,
+        "encoderVersion": enc_str,
         "sha256": sha256,
         "payload_bytes": len(payload),
         "total_params": total_params,
         "calibration_temperature": float(temperature),
+        "perPcTemperature": per_pc_temp,
         "model_config": model_config,
         "training_stats": training_stats or {},
         "tensors": descriptors,
@@ -150,19 +171,29 @@ def export_checkpoint_int8(
     out_dir: Path,
     prefix: str = "splendor_az_int8",
     verify_accuracy: bool = True,
+    export_golden: bool = True,
 ) -> Dict[str, Any]:
-    """Export a PyTorch `.pt` checkpoint to `.bin`, `.json`, and a portable `.zip` bundle."""
+    """Export a PyTorch `.pt` checkpoint to `.bin`, `.json`, optional golden JSON, and `.zip`."""
     import torch
     from model import ModelConfig, SplendorHybridNet
 
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-    cfg = ModelConfig.from_dict(ckpt.get("model_config", {}))
+    raw_cfg = dict(ckpt.get("model_config", {}))
+    if "arch_version" in ckpt and "arch_version" not in raw_cfg:
+        raw_cfg["arch_version"] = ckpt["arch_version"]
+    enc_override = ckpt.get("encoder_version", raw_cfg.get("encoder_version", "1"))
+    raw_cfg["encoder_version"] = str(enc_override)
+    cfg = ModelConfig.from_dict(raw_cfg)
     model = SplendorHybridNet(cfg)
     model.load_state_dict(ckpt["model_state_dict"])
     model.eval()
 
     np_state = {k: v.detach().cpu().numpy() for k, v in model.state_dict().items()}
     temperature = float(ckpt.get("temperature", 1.0))
+    per_pc_temp = ckpt.get("per_pc_temperature")
+    if not isinstance(per_pc_temp, dict):
+        last_eval = ckpt.get("last_eval") or {}
+        per_pc_temp = last_eval.get("per_pc_temperature")
     training_stats = {
         "iteration": int(ckpt.get("iteration", 0)),
         "total_games": int(ckpt.get("total_games", 0)),
@@ -176,9 +207,12 @@ def export_checkpoint_int8(
         model_config=cfg.to_dict(),
         temperature=temperature,
         training_stats=training_stats,
+        per_pc_temperature=per_pc_temp if isinstance(per_pc_temp, dict) else None,
+        encoder_version=str(enc_override),
     )
 
-    if verify_accuracy:
+    golden_path: Optional[Path] = None
+    if verify_accuracy or export_golden:
         deq_np = unpack_state_dict_int8(payload, meta)
         deq_model = SplendorHybridNet(cfg)
         deq_model.load_state_dict({k: torch.from_numpy(v) for k, v in deq_np.items()})
@@ -200,6 +234,31 @@ def export_checkpoint_int8(
             "max_value_abs_err": val_mae,
         }
 
+        if export_golden:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            golden_samples = []
+            for idx in range(2):
+                golden_samples.append(
+                    {
+                        "obs": obs[idx].numpy().round(6).tolist(),
+                        "entity_mask": tm[idx].numpy().tolist(),
+                        "legal_mask": lm[idx].numpy().tolist(),
+                        "policy_logits": p_q[idx].numpy().round(6).tolist(),
+                        "value_logits": v_q[idx].numpy().round(6).tolist(),
+                        "win_probs": vp_q[idx].numpy().round(6).tolist(),
+                    }
+                )
+            golden_doc = {
+                "format": meta["format"],
+                "encoderVersion": meta["encoderVersion"],
+                "calibrationTemperature": float(temperature),
+                "perPcTemperature": meta["perPcTemperature"],
+                "sha256": meta["sha256"],
+                "samples": golden_samples,
+            }
+            golden_path = out_dir / f"{prefix}_golden.json"
+            atomic_write_text(golden_path, json.dumps(golden_doc, ensure_ascii=False))
+
     out_dir.mkdir(parents=True, exist_ok=True)
     bin_path = out_dir / f"{prefix}.bin"
     meta_path = out_dir / f"{prefix}.json"
@@ -212,12 +271,18 @@ def export_checkpoint_int8(
     with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         zf.write(bin_path, arcname=bin_path.name)
         zf.write(meta_path, arcname=meta_path.name)
+        if golden_path is not None and golden_path.is_file():
+            zf.write(golden_path, arcname=golden_path.name)
     os.replace(tmp_zip, zip_path)
 
     return {
         "bin_path": str(bin_path),
         "meta_path": str(meta_path),
+        "golden_path": str(golden_path) if golden_path else "",
         "zip_path": str(zip_path),
+        "format": meta["format"],
+        "encoderVersion": meta["encoderVersion"],
+        "perPcTemperature": meta["perPcTemperature"],
         "bin_mb": len(payload) / (1024 * 1024),
         "zip_mb": zip_path.stat().st_size / (1024 * 1024),
         "sha256": meta["sha256"],
@@ -232,6 +297,7 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for INT8 bundle")
     parser.add_argument("--prefix", type=str, default="splendor_az_int8")
     parser.add_argument("--no-verify", action="store_true")
+    parser.add_argument("--no-golden", action="store_true")
     args = parser.parse_args()
 
     res = export_checkpoint_int8(
@@ -239,13 +305,17 @@ def main() -> None:
         out_dir=args.out_dir,
         prefix=args.prefix,
         verify_accuracy=not args.no_verify,
+        export_golden=not args.no_golden,
     )
     print("INT8 权重导出成功!")
+    print(f"  格式版本:   {res['format']} (encoder={res['encoderVersion']})")
     print(f"  二进制权重: {res['bin_path']} ({res['bin_mb']:.2f} MB)")
     print(f"  元数据JSON: {res['meta_path']}")
+    if res.get("golden_path"):
+        print(f"  黄金对拍:   {res['golden_path']}")
     print(f"  便携压缩包: {res['zip_path']} ({res['zip_mb']:.2f} MB)")
     print(f"  SHA-256:    {res['sha256']}")
-    print(f"  校准温度 T: {res['temperature']:.4f}")
+    print(f"  校准温度 T: {res['temperature']:.4f} | 分人数温度: {res['perPcTemperature']}")
     if res["quant_verification"]:
         qv = res["quant_verification"]
         print(

@@ -1,0 +1,5598 @@
+{
+  "version": "1.0",
+  "count": 40,
+  "categories": {
+    "lethal_and_defense": 7,
+    "early_block_reserve": 7,
+    "smart_return": 7,
+    "skip_noble_rush": 6,
+    "tiebreak_few_cards": 6,
+    "color_lock": 7
+  },
+  "puzzles": [
+    {
+      "id": "lethal_01",
+      "category": "lethal_and_defense",
+      "title": "一步购入5分红卡直冲15分终局",
+      "best_actions": [
+        8
+      ],
+      "note": "己方10分，直接买下T2槽0的5分红卡(85: 3R 7G)立刻到15分绝杀。",
+      "state": {
+        "player_count": 4,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          4,
+          1,
+          4,
+          4,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          85,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              2,
+              0,
+              5,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              2,
+              0,
+              0
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              2,
+              0,
+              2,
+              2,
+              1
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              0,
+              1,
+              1,
+              1
+            ],
+            "bonus": [
+              0,
+              2,
+              0,
+              1,
+              1
+            ],
+            "score": 8,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              1,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              1,
+              2,
+              0
+            ],
+            "score": 6,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lethal_02",
+      "category": "lethal_and_defense",
+      "title": "买1分卡同步触发贵族绝杀15分",
+      "best_actions": [
+        0
+      ],
+      "note": "己方11分且差1个红折扣触发贵族0(4R4G)；买下1分红卡35(4W)同时拿贵族+3分直达15分。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          3,
+          3,
+          3,
+          0,
+          3,
+          3
+        ],
+        "market_ids": [
+          35,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              4,
+              0,
+              0
+            ],
+            "bonus": [
+              3,
+              0,
+              4,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              1,
+              0,
+              1,
+              2
+            ],
+            "bonus": [
+              1,
+              2,
+              0,
+              2,
+              2
+            ],
+            "score": 12,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lethal_03",
+      "category": "lethal_and_defense",
+      "title": "兑现预留4分卡锁定胜局",
+      "best_actions": [
+        27
+      ],
+      "note": "预留槽0有4分卡(75: 7G)，己方11分，立刻买下预留槽0(action=27)直达15分。",
+      "state": {
+        "player_count": 3,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          2,
+          0,
+          3,
+          3,
+          2
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              4,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              2,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 75,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              2,
+              0,
+              2,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 12,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              1,
+              0,
+              2,
+              1
+            ],
+            "bonus": [
+              2,
+              0,
+              1,
+              1,
+              0
+            ],
+            "score": 9,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lethal_04",
+      "category": "lethal_and_defense",
+      "title": "用黄金补齐差额买下3分T1绝杀",
+      "best_actions": [
+        4
+      ],
+      "note": "己方12分，槽4为65(3pt 6R)，持4红+2金可立即兑现15分。",
+      "state": {
+        "player_count": 4,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          2,
+          3,
+          4,
+          4,
+          4,
+          2
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          65,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              4,
+              0,
+              0,
+              0,
+              0,
+              2
+            ],
+            "bonus": [
+              0,
+              1,
+              0,
+              1,
+              0
+            ],
+            "score": 12,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              3,
+              0,
+              2,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              2,
+              1,
+              1,
+              0
+            ],
+            "score": 13,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              0,
+              2,
+              0,
+              2,
+              0
+            ],
+            "bonus": [
+              0,
+              0,
+              2,
+              2,
+              1
+            ],
+            "score": 10,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              1,
+              1,
+              0,
+              0,
+              2
+            ],
+            "score": 8,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lethal_05",
+      "category": "lethal_and_defense",
+      "title": "终局最后回合购5分卡反超对手",
+      "best_actions": [
+        9
+      ],
+      "note": "已触发终局，对手15分，己方11分，买下槽9的5分蓝卡(86)以16分反超。",
+      "state": {
+        "player_count": 2,
+        "turn": 1,
+        "phase": "act",
+        "endgame_triggered": true,
+        "round": 22,
+        "bank": [
+          4,
+          2,
+          4,
+          0,
+          3,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          86,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              1,
+              0,
+              0,
+              1,
+              0
+            ],
+            "bonus": [
+              2,
+              2,
+              1,
+              2,
+              1
+            ],
+            "score": 15,
+            "bought": 8,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              0,
+              4,
+              0,
+              2
+            ],
+            "bonus": [
+              0,
+              2,
+              0,
+              1,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lethal_06",
+      "category": "lethal_and_defense",
+      "title": "截胡对手下回合绝杀4分卡(预留)",
+      "best_actions": [
+        21
+      ],
+      "note": "对手12分且能直接买下槽9的4分卡(76: 7W)获胜；己方买不起，必须预留槽9(action=21)防被秒杀。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          4,
+          4,
+          0,
+          4,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          76,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              1,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 2,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              1,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              3,
+              0,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              3,
+              0
+            ],
+            "score": 12,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 2,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              2,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lethal_07",
+      "category": "lethal_and_defense",
+      "title": "己方绝杀优先于卡位(买下槽10获胜)",
+      "best_actions": [
+        10
+      ],
+      "note": "对手虽能买槽9，但己方直接买槽10的5分卡(87: 7B 3G)已到16分直接赢下。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          0,
+          3,
+          4,
+          0,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          76,
+          87,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              4,
+              1,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              0,
+              2,
+              2,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              4,
+              0
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              3,
+              3
+            ],
+            "score": 12,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "block_01",
+      "category": "early_block_reserve",
+      "title": "预留对手1步绝杀的5分白卡",
+      "best_actions": [
+        22
+      ],
+      "note": "对手持黑5+折扣2且11分，下步必买槽10的88(5pt 3W 7K)获胜，必须预留(22)。",
+      "state": {
+        "player_count": 3,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          3,
+          3,
+          4,
+          2,
+          1,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          88,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "score": 8,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              2,
+              4,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              1,
+              2
+            ],
+            "score": 11,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 2,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              2
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              0,
+              1,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              0,
+              1
+            ],
+            "score": 6,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "block_02",
+      "category": "early_block_reserve",
+      "title": "卡住对手贵族触发关键绿卡",
+      "best_actions": [
+        14
+      ],
+      "note": "对手3红3绿且10分，槽2绿卡(2)助其立刻凑齐贵族0(4R4G)+3分，己方1红买不起，需预留槽2(14)。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          0,
+          3,
+          3,
+          3,
+          4,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              1,
+              0,
+              1,
+              0
+            ],
+            "score": 7,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              4,
+              0,
+              3,
+              0,
+              0
+            ],
+            "score": 12,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 2,
+            "last_take_vec": [
+              2,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "block_03",
+      "category": "early_block_reserve",
+      "title": "4人局抢留领先者唯一的3分T1",
+      "best_actions": [
+        19
+      ],
+      "note": "席位+1已12分且差1蓝买槽7的66(3pt 6B)，提前预留槽7(19)截胡。",
+      "state": {
+        "player_count": 4,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          5,
+          3,
+          5,
+          4,
+          4,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          66,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              1,
+              0,
+              1,
+              1,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              0,
+              1,
+              1,
+              1
+            ],
+            "score": 9,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              3,
+              0,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              0,
+              2,
+              0,
+              0,
+              1
+            ],
+            "score": 12,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 2,
+            "last_take_vec": [
+              0,
+              2,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              1,
+              0,
+              1,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "score": 7,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              2,
+              2,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              0,
+              1,
+              1
+            ],
+            "score": 6,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "block_04",
+      "category": "early_block_reserve",
+      "title": "卡位高性价比5分黑卡兼拿黄金",
+      "best_actions": [
+        23
+      ],
+      "note": "槽11为89(5pt 7R 3K)，领先者已蓄满红石准备下步绝杀，预留槽11(23)断其终局兼拿金。",
+      "state": {
+        "player_count": 4,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          2,
+          3,
+          4,
+          4,
+          4,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          89
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              2,
+              2,
+              1,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "score": 9,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              4,
+              0,
+              0,
+              0,
+              2,
+              1
+            ],
+            "bonus": [
+              3,
+              0,
+              0,
+              0,
+              1
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 2,
+            "last_take_vec": [
+              2,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 7,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              0,
+              2,
+              1,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              0,
+              1,
+              1
+            ],
+            "score": 6,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "block_05",
+      "category": "early_block_reserve",
+      "title": "双威胁下精准卡位能立即获胜的卡",
+      "best_actions": [
+        20
+      ],
+      "note": "槽8为79(4pt 7R)对手下步即可买到15分，槽9为普通卡；必须卡槽8(20)。",
+      "state": {
+        "player_count": 3,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          0,
+          3,
+          4,
+          3,
+          3,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          79,
+          77,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 8,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              4,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              2,
+              0,
+              0,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 2,
+            "last_take_vec": [
+              2,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              0,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "score": 6,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "block_06",
+      "category": "early_block_reserve",
+      "title": "2人局提前截胡对手2分单色卡",
+      "best_actions": [
+        17
+      ],
+      "note": "对手持4白准备下步拿白买54(2pt 5W)再冲贵族，己方预留槽5(17)兼拿黄金封锁。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          3,
+          3,
+          3,
+          1,
+          3,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          54,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              1,
+              0,
+              1
+            ],
+            "score": 5,
+            "bought": 3,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              3,
+              1,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              2,
+              1
+            ],
+            "score": 13,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 2,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              2,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "block_07",
+      "category": "early_block_reserve",
+      "title": "提前预留对手目标4分绿卡防被提速",
+      "best_actions": [
+        21
+      ],
+      "note": "对手持蓝6(含折扣)且11分，槽9绿卡77(4pt 7B)下步必杀，己方预留槽9(21)。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          3,
+          0,
+          3,
+          3,
+          3,
+          2
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          77,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          2,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              1,
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              1,
+              1,
+              1
+            ],
+            "score": 9,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              4,
+              0,
+              0,
+              0,
+              3
+            ],
+            "bonus": [
+              0,
+              2,
+              0,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "return_01",
+      "category": "smart_return",
+      "title": "保黄金保关键绿石，归还无用白石",
+      "best_actions": [
+        63
+      ],
+      "note": "目标预留卡85(3R 7G)，手头11颗含1白；必须归还白石(63)而非绿/红/金。",
+      "state": {
+        "player_count": 4,
+        "turn": 0,
+        "phase": "return",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          2,
+          4,
+          1,
+          4,
+          3,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              3,
+              0,
+              6,
+              1,
+              0,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 85,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              2,
+              0,
+              1,
+              2,
+              0
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 8,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              0,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "score": 6,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              0,
+              0,
+              1
+            ],
+            "score": 5,
+            "bought": 3,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "return_02",
+      "category": "smart_return",
+      "title": "宁可归还多出的红石，严禁归还黄金",
+      "best_actions": [
+        60
+      ],
+      "note": "预留85(3R 7G，已有4绿折扣需3G)持4红3绿3蓝1金=11颗；红石溢出1颗，归还红石(60)仍足够下步直接买下85。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "return",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          0,
+          0,
+          1,
+          2,
+          2,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              4,
+              3,
+              3,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              4,
+              0,
+              0
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 85,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              0,
+              2,
+              2,
+              1
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 9,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "return_03",
+      "category": "smart_return",
+      "title": "保黄金保关键白黑，归还无用蓝石",
+      "best_actions": [
+        61
+      ],
+      "note": "己方目标88(3W 7K，已有2黑折扣需5K)，持蓝2白3黑5金1=11颗；蓝石完全用不到，归还蓝石(61)。",
+      "state": {
+        "player_count": 3,
+        "turn": 0,
+        "phase": "return",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          2,
+          2,
+          2,
+          2,
+          0,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          3,
+          4,
+          5
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              2,
+              0,
+              3,
+              5,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              0,
+              2
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 88,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              2,
+              1,
+              2,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 9,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              0,
+              1,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              0,
+              0,
+              0
+            ],
+            "score": 6,
+            "bought": 3,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "return_04",
+      "category": "smart_return",
+      "title": "持有溢出绿石时归还绿石保蓝石绝杀",
+      "best_actions": [
+        62
+      ],
+      "note": "预留87(7B 3G)已持5绿但仅4蓝，归还1颗绿石(62)保持全量绝杀进度。",
+      "state": {
+        "player_count": 4,
+        "turn": 0,
+        "phase": "return",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          2,
+          1,
+          3,
+          4,
+          2
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              4,
+              5,
+              0,
+              0,
+              2
+            ],
+            "bonus": [
+              0,
+              1,
+              0,
+              0,
+              0
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 87,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              2,
+              0,
+              0,
+              2,
+              2,
+              1
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 8,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              0,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "score": 6,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              1,
+              1,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              0,
+              0,
+              1
+            ],
+            "score": 5,
+            "bought": 3,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "return_05",
+      "category": "smart_return",
+      "title": "归还唯一无用红石保3B7W绝杀",
+      "best_actions": [
+        60
+      ],
+      "note": "预留86(3B 7W，已有3白折扣需4W)，持红3蓝3白4金1=11颗，归还红石(60)下回合直接买下5分。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "return",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          0,
+          1,
+          2,
+          0,
+          2,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          2,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              3,
+              3,
+              0,
+              4,
+              0,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              3,
+              0
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 86,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              0,
+              2,
+              0,
+              2,
+              1
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 10,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "return_06",
+      "category": "smart_return",
+      "title": "手握6白2黑时退掉多余的黑石",
+      "best_actions": [
+        64
+      ],
+      "note": "预留86(3B 7W，已有1白折扣)且缺蓝，黑石在手无用，退黑石(64)最优。",
+      "state": {
+        "player_count": 4,
+        "turn": 0,
+        "phase": "return",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          3,
+          3,
+          1,
+          3,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              2,
+              0,
+              6,
+              2,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 86,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              2,
+              1,
+              2,
+              0,
+              1,
+              1
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              0,
+              1
+            ],
+            "score": 9,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              0,
+              1,
+              1
+            ],
+            "score": 7,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              1,
+              0,
+              1,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              1,
+              0,
+              0
+            ],
+            "score": 5,
+            "bought": 3,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "return_07",
+      "category": "smart_return",
+      "title": "保红石黑石绝杀，退多余的绿石",
+      "best_actions": [
+        62
+      ],
+      "note": "预留89(7R 3K，已有2红折扣需5R)，持红5绿2黑3金1=11颗，绿石多余，必须退绿石(62)。",
+      "state": {
+        "player_count": 3,
+        "turn": 0,
+        "phase": "return",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          0,
+          2,
+          1,
+          2,
+          1,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              5,
+              0,
+              2,
+              0,
+              3,
+              1
+            ],
+            "bonus": [
+              2,
+              0,
+              0,
+              0,
+              0
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 89,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              2,
+              1,
+              2,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 9,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              0,
+              1
+            ],
+            "score": 6,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "rush_01",
+      "category": "skip_noble_rush",
+      "title": "放弃贵族路线，直接买4分卡冲15分",
+      "best_actions": [
+        8
+      ],
+      "note": "己方11分，买下槽8的75(4pt 7G)立刻15分；若贪贵族还需多2手必输给对手。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          2,
+          0,
+          2,
+          3,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          75,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              4,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              3,
+              0,
+              2,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              2,
+              0,
+              2,
+              1,
+              1
+            ],
+            "bonus": [
+              1,
+              2,
+              0,
+              2,
+              1
+            ],
+            "score": 14,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "rush_02",
+      "category": "skip_noble_rush",
+      "title": "12分时买3分T1直冲终局而非补贵族T0",
+      "best_actions": [
+        5
+      ],
+      "note": "己方12分，槽5为67(3pt 6G)直达15分终局，放弃绕路补T0贵族。",
+      "state": {
+        "player_count": 3,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          2,
+          1,
+          2,
+          3,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          67,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          3,
+          4,
+          5
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              4,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              3,
+              0,
+              2,
+              0,
+              0
+            ],
+            "score": 12,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              2,
+              0,
+              2,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              2,
+              0,
+              2,
+              1
+            ],
+            "score": 14,
+            "bought": 8,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              0,
+              1,
+              2,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 10,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "rush_03",
+      "category": "skip_noble_rush",
+      "title": "10分时优先买5分大卡而非0分贵族垫脚牌",
+      "best_actions": [
+        10
+      ],
+      "note": "槽10为89(5pt 7R 3K)一击冲线15分，完胜买T0凑贵族节奏。",
+      "state": {
+        "player_count": 4,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          2,
+          3,
+          5,
+          4,
+          3,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          89,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              4,
+              0,
+              0,
+              0,
+              2,
+              1
+            ],
+            "bonus": [
+              3,
+              0,
+              3,
+              0,
+              0
+            ],
+            "score": 10,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              2,
+              1,
+              2,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              2,
+              1,
+              1,
+              1
+            ],
+            "score": 13,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              0,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              0,
+              2,
+              1
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              1,
+              0,
+              1,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              1,
+              1,
+              1
+            ],
+            "score": 8,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "rush_04",
+      "category": "skip_noble_rush",
+      "title": "弃贵族直购预留5分大卡提前收官",
+      "best_actions": [
+        27
+      ],
+      "note": "己方10分且预留88(5pt 3W 7K)，立即兑现(27)直接触发终局。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          3,
+          2,
+          3,
+          2,
+          0,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          3,
+          4,
+          5
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              2,
+              4,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              1,
+              2
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 88,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              2,
+              1,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              2,
+              2,
+              0,
+              1
+            ],
+            "score": 13,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "rush_05",
+      "category": "skip_noble_rush",
+      "title": "4人局抢买2分T1而非凑贵族T0",
+      "best_actions": [
+        6
+      ],
+      "note": "己方13分，直接买槽6的50(2pt 5K)到达15分锁住终局，不浪费回合拿0分牌。",
+      "state": {
+        "player_count": 4,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          5,
+          4,
+          5,
+          4,
+          3,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          50,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              3,
+              1
+            ],
+            "bonus": [
+              3,
+              0,
+              3,
+              0,
+              1
+            ],
+            "score": 13,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              2,
+              1,
+              1,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              2,
+              1,
+              1,
+              1
+            ],
+            "score": 14,
+            "bought": 8,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              1,
+              2,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              2,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              0,
+              1,
+              1
+            ],
+            "score": 9,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "rush_06",
+      "category": "skip_noble_rush",
+      "title": "终局抢速直购4分黑卡压制对手",
+      "best_actions": [
+        11
+      ],
+      "note": "己方11分，对手14分；买下槽11的79(4pt 7R)到15分且少牌。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          0,
+          2,
+          3,
+          3,
+          3,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          79
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              4,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              2,
+              0,
+              0,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              2,
+              1,
+              1,
+              1,
+              1
+            ],
+            "bonus": [
+              1,
+              2,
+              2,
+              2,
+              1
+            ],
+            "score": 14,
+            "bought": 9,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tie_01",
+      "category": "tiebreak_few_cards",
+      "title": "15分平分决胜：少买牌直达15分反胜",
+      "best_actions": [
+        8
+      ],
+      "note": "终局对手15分(9张牌)，己方11分(5张牌)；买4分卡80(6张牌)同15分凭少牌胜出！",
+      "state": {
+        "player_count": 2,
+        "turn": 1,
+        "phase": "act",
+        "endgame_triggered": true,
+        "round": 20,
+        "bank": [
+          2,
+          1,
+          1,
+          3,
+          3,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          80,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              1,
+              1,
+              0,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              2,
+              2,
+              2,
+              2,
+              1
+            ],
+            "score": 15,
+            "bought": 9,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              2,
+              3,
+              0,
+              0,
+              2
+            ],
+            "bonus": [
+              1,
+              1,
+              2,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tie_02",
+      "category": "tiebreak_few_cards",
+      "title": "15分平分：买3分T1比买2分卡更能赢",
+      "best_actions": [
+        4
+      ],
+      "note": "终局对手15分(8张牌)，己方12分(6张牌)；买槽4的65(3pt)达15分7张牌直接赢。",
+      "state": {
+        "player_count": 2,
+        "turn": 1,
+        "phase": "act",
+        "endgame_triggered": true,
+        "round": 19,
+        "bank": [
+          0,
+          3,
+          3,
+          3,
+          3,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          65,
+          50,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              2,
+              1,
+              2,
+              2,
+              1
+            ],
+            "score": 15,
+            "bought": 8,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              4,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              0,
+              0,
+              0,
+              0
+            ],
+            "score": 12,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tie_03",
+      "category": "tiebreak_few_cards",
+      "title": "少牌平分：用预留5分大卡完成15分绝杀",
+      "best_actions": [
+        27
+      ],
+      "note": "终局对手15分(8张)，己方10分(5张)，买预留85(5pt)达15分6张直接胜出。",
+      "state": {
+        "player_count": 3,
+        "turn": 2,
+        "phase": "act",
+        "endgame_triggered": true,
+        "round": 21,
+        "bank": [
+          2,
+          3,
+          0,
+          4,
+          3,
+          3
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              2,
+              1,
+              2,
+              2,
+              1
+            ],
+            "score": 15,
+            "bought": 8,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              0,
+              0,
+              1,
+              1
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 11,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              2,
+              0,
+              4,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              1,
+              0,
+              2,
+              0,
+              0
+            ],
+            "score": 10,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 85,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tie_04",
+      "category": "tiebreak_few_cards",
+      "title": "4人局末位用4分卡凭少牌平分夺冠",
+      "best_actions": [
+        9
+      ],
+      "note": "终局领先者15分(9张)，末位己方11分(6张)；买槽9的76(4pt 7W)同15分仅7张夺冠。",
+      "state": {
+        "player_count": 4,
+        "turn": 3,
+        "phase": "act",
+        "endgame_triggered": true,
+        "round": 22,
+        "bank": [
+          4,
+          5,
+          5,
+          2,
+          4,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          76,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              1,
+              1,
+              1,
+              0,
+              1,
+              0
+            ],
+            "bonus": [
+              2,
+              2,
+              2,
+              1,
+              2
+            ],
+            "score": 15,
+            "bought": 9,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              0,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              1,
+              2,
+              1,
+              1,
+              1
+            ],
+            "score": 12,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              0,
+              1,
+              0,
+              1,
+              0
+            ],
+            "bonus": [
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "score": 10,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              4,
+              0,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              2,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tie_05",
+      "category": "tiebreak_few_cards",
+      "title": "用高分卡单步跨过15分避免被少牌反杀",
+      "best_actions": [
+        10
+      ],
+      "note": "对手仅7张牌15分，己方11分(7张)；买槽10的87(5pt)达16分直接胜出(胜过平分)。",
+      "state": {
+        "player_count": 2,
+        "turn": 1,
+        "phase": "act",
+        "endgame_triggered": true,
+        "round": 18,
+        "bank": [
+          4,
+          0,
+          1,
+          3,
+          3,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          77,
+          87,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          2,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              2,
+              1,
+              1,
+              2,
+              1
+            ],
+            "score": 15,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              4,
+              2,
+              0,
+              0,
+              1
+            ],
+            "bonus": [
+              0,
+              2,
+              1,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 7,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tie_06",
+      "category": "tiebreak_few_cards",
+      "title": "15分平分决胜：优先兑现3分预留卡",
+      "best_actions": [
+        28
+      ],
+      "note": "己方12分(5张)，对手15分(8张)，预留槽1有69(3pt 6K)，买下后15分6张胜出。",
+      "state": {
+        "player_count": 2,
+        "turn": 1,
+        "phase": "act",
+        "endgame_triggered": true,
+        "round": 19,
+        "bank": [
+          3,
+          3,
+          3,
+          4,
+          1,
+          4
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          3
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              1,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              2,
+              2,
+              1,
+              2,
+              1
+            ],
+            "score": 15,
+            "bought": 8,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              3,
+              1
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              0,
+              2
+            ],
+            "score": 12,
+            "bought": 5,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 85,
+                "blind": false,
+                "tier": 2
+              },
+              {
+                "id": 69,
+                "blind": false,
+                "tier": 1
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lock_01",
+      "category": "color_lock",
+      "title": "双拿绿石锁死银行阻止对手双拿绝杀",
+      "best_actions": [
+        57
+      ],
+      "note": "2人局银行绿石恰剩4颗，对手差2绿买下预留75(7G)；双拿绿石(57)瞬间断源。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          4,
+          4,
+          4,
+          4,
+          5
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              0,
+              1,
+              0
+            ],
+            "score": 6,
+            "bought": 3,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              0,
+              5,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 75,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lock_02",
+      "category": "color_lock",
+      "title": "拿空银行最后1颗白石卡死领先者",
+      "best_actions": [
+        46,
+        48,
+        50,
+        51,
+        53,
+        54
+      ],
+      "note": "银行白石只剩1颗，领先者持6白(含折扣)差1白买86(5pt 7W)；拿含白的三色直接断源。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          4,
+          4,
+          1,
+          4,
+          5
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              1,
+              0,
+              0
+            ],
+            "score": 7,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              3,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              3,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 76,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lock_03",
+      "category": "color_lock",
+      "title": "双拿红石断掉对手最后2红冲线",
+      "best_actions": [
+        55
+      ],
+      "note": "银行红石剩4颗，2人局对手差2红买79(4pt 7R)，双拿红石(55)锁死。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          3,
+          3,
+          4,
+          4,
+          5
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              0,
+              0
+            ],
+            "score": 7,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              5,
+              0,
+              0,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 79,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lock_04",
+      "category": "color_lock",
+      "title": "4人局拿走银行稀缺黑石锁喉领先者",
+      "best_actions": [
+        47,
+        49,
+        50,
+        52,
+        53,
+        54
+      ],
+      "note": "银行黑石仅剩1颗，领先者持6黑差1黑买78(4pt 7K)，必须拿包含黑石的三色组合。",
+      "state": {
+        "player_count": 4,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          6,
+          5,
+          6,
+          5,
+          1,
+          5
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              1,
+              0,
+              0,
+              0
+            ],
+            "score": 7,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              6,
+              0
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "score": 12,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 78,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "score": 6,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              1,
+              0,
+              1,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              0,
+              0,
+              1
+            ],
+            "score": 5,
+            "bought": 3,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lock_05",
+      "category": "color_lock",
+      "title": "拿走唯一剩1颗的蓝石阻断对手7蓝大卡",
+      "best_actions": [
+        45,
+        46,
+        47,
+        51,
+        52,
+        53
+      ],
+      "note": "3人局蓝石仅余1颗，对手预留77(4pt 7B)差1蓝绝杀，选含蓝石的三色组合。",
+      "state": {
+        "player_count": 3,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          1,
+          4,
+          4,
+          4,
+          5
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          2,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              1,
+              0,
+              1,
+              0,
+              0
+            ],
+            "score": 7,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              4,
+              0,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              2,
+              0,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 77,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              1,
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "score": 6,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lock_06",
+      "category": "color_lock",
+      "title": "双拿蓝石将银行压到2颗锁住对手",
+      "best_actions": [
+        56
+      ],
+      "note": "银行蓝石4颗，双拿蓝石(56)令银行只剩2颗，封死领先者下回合双拿蓝石。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          3,
+          4,
+          3,
+          4,
+          4,
+          5
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          0,
+          2,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              1,
+              0,
+              1,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              1,
+              1,
+              0,
+              0
+            ],
+            "score": 7,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              4,
+              0,
+              0,
+              0
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 77,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "lock_07",
+      "category": "color_lock",
+      "title": "双拿黑石同时阻断对手并蓄己方5分卡",
+      "best_actions": [
+        59
+      ],
+      "note": "银行黑石剩4颗，双拿黑石(59)断对手78(4pt 7K)兼顾己方进展。",
+      "state": {
+        "player_count": 2,
+        "turn": 0,
+        "phase": "act",
+        "endgame_triggered": false,
+        "round": 12,
+        "bank": [
+          4,
+          4,
+          4,
+          2,
+          4,
+          5
+        ],
+        "market_ids": [
+          0,
+          1,
+          2,
+          3,
+          40,
+          41,
+          42,
+          43,
+          70,
+          71,
+          72,
+          73
+        ],
+        "deck_lens": [
+          20,
+          14,
+          8
+        ],
+        "noble_ids": [
+          1,
+          3,
+          4
+        ],
+        "noble_claimed": [
+          -1,
+          -1,
+          -1
+        ],
+        "players": [
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              2,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              2,
+              2
+            ],
+            "score": 8,
+            "bought": 4,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 88,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "chips": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "bonus": [
+              0,
+              0,
+              0,
+              0,
+              4
+            ],
+            "score": 11,
+            "bought": 6,
+            "honors_count": 0,
+            "reserves": [
+              {
+                "id": 78,
+                "blind": false,
+                "tier": 2
+              }
+            ],
+            "last_action_kind": 0,
+            "last_take_vec": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

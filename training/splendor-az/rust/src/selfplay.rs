@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use crate::encode::encode_state;
+use crate::encode::{encode_state_v, ENCODER_VERSION_V1};
 use crate::mcts::{MctsParams, MctsSearch, SearchStep};
 use crate::rng::Rng;
 use crate::rules::GameState;
@@ -26,6 +26,9 @@ pub struct SelfPlayConfig {
     pub prob_3p: f32,
     pub prob_4p: f32,
     pub seed: u64,
+    /// Encoder version: `1` (legacy v1) or `15` (v1.5 zero-slot enriched features).
+    pub encoder_version: u8,
+    pub _pad: [u8; 7],
 }
 
 impl Default for SelfPlayConfig {
@@ -46,6 +49,8 @@ impl Default for SelfPlayConfig {
             prob_3p: 0.1,
             prob_4p: 0.7,
             seed: 42,
+            encoder_version: ENCODER_VERSION_V1,
+            _pad: [0; 7],
         }
     }
 }
@@ -68,6 +73,8 @@ pub struct SampleMeta {
     pub turns_left: f32,
     /// Relative final bought cards count in `[self, +1, +2, +3]`.
     pub final_bought: [f32; 4],
+    /// Root MCTS improved win probability distribution `[self, +1, +2, +3]` summing to 1.0.
+    pub root_mcts_win_probs: [f32; 4],
 }
 
 #[repr(C)]
@@ -89,6 +96,8 @@ struct PendingTurnSample {
     token_mask: [f32; OBS_TOKENS],
     legal_mask: [u8; ACTION_SIZE],
     policy: [f32; ACTION_SIZE],
+    root_mcts_win_probs: [f32; 4],
+    root_evaluated: bool,
     turn_seat: u8,
     is_full_search: u8,
     round: u16,
@@ -284,13 +293,21 @@ impl SelfPlayManager {
         let slot = &mut self.envs[env_idx];
         let mut obs = vec![0.0f32; OBS_TOKENS * OBS_DIM];
         let mut token_mask = [0.0f32; OBS_TOKENS];
-        encode_state(&slot.real_state, &mut obs, &mut token_mask);
+        encode_state_v(&slot.real_state, &mut obs, &mut token_mask, self.cfg.encoder_version);
+        let root_evaluated = slot.mcts.was_root_evaluated();
+        let root_mcts_win_probs = if root_evaluated {
+            slot.mcts.root_mcts_win_probs_rel()
+        } else {
+            [0.0; 4]
+        };
 
         slot.turn_buffer.push(PendingTurnSample {
             obs,
             token_mask,
             legal_mask: *slot.mcts.root_legal_mask(),
             policy: *slot.mcts.improved_policy(),
+            root_mcts_win_probs,
+            root_evaluated,
             turn_seat: slot.real_state.turn,
             is_full_search: u8::from(slot.current_is_full),
             round: slot.real_state.round,
@@ -354,6 +371,11 @@ impl SelfPlayManager {
                 final_bought[off] = st.players[s].bought as f32;
             }
             let turns_left = (total_plies.saturating_sub(sample.ply) as f32) / (n as f32);
+            let root_mcts_win_probs = if sample.root_evaluated {
+                sample.root_mcts_win_probs
+            } else {
+                winners_dist
+            };
 
             self.ready_samples.push_back(ReadySample {
                 obs: sample.obs,
@@ -371,6 +393,7 @@ impl SelfPlayManager {
                     score_diff,
                     turns_left,
                     final_bought,
+                    root_mcts_win_probs,
                 },
             });
             self.stats.total_samples_emitted += 1;
@@ -449,6 +472,7 @@ fn start_turn_search(cfg: &SelfPlayConfig, slot: &mut EnvSlot) {
         c_visit: cfg.c_visit,
         c_scale: cfg.c_scale,
         gumbel_scale: cfg.gumbel_scale * temp,
+        encoder_version: cfg.encoder_version,
     };
     slot.mcts.reset(det_state, params);
 }

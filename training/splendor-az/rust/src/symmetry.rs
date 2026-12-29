@@ -199,9 +199,10 @@ pub fn permute_obs_in_place(obs: &mut [f32], perm_id: usize) {
     }
     let perm = &PERMS_120[perm_id];
 
-    // Token 0: Global [0..5] bank, [16..21] bank >= 4
+    // Token 0: Global [0..5] bank, [16..21] bank >= 4, [25..30] v1.5 remaining bonus counts
     permute_vec5_f32(&mut obs[0..5], perm);
     permute_vec5_f32(&mut obs[16..21], perm);
+    permute_vec5_f32(&mut obs[25..30], perm);
 
     // Tokens 1..13: Market cards [0..5] cost, [5..10] bonus, [14..19] shortage
     for slot in 1..13 {
@@ -218,11 +219,12 @@ pub fn permute_obs_in_place(obs: &mut [f32], perm_id: usize) {
         permute_vec5_f32(&mut obs[base + 5..base + 10], perm);
     }
 
-    // Tokens 18..22: Players [0..5] chips, [6..11] bonus
+    // Tokens 18..22: Players [0..5] chips, [6..11] bonus, [27..32] v1.5 last_take_vec
     for slot in 18..22 {
         let base = slot * OBS_DIM;
         permute_vec5_f32(&mut obs[base..base + 5], perm);
         permute_vec5_f32(&mut obs[base + 6..base + 11], perm);
+        permute_vec5_f32(&mut obs[base + 27..base + 32], perm);
     }
 
     // Tokens 22..34: Reserved cards [0..5] cost, [5..10] bonus, [14..19] shortage
