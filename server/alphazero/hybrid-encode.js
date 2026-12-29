@@ -121,7 +121,11 @@ export function encodeHybridState(state, outObs, outMask) {
   outObs[12] = Math.min(1.0, (round - 1) / 30.0);
   const endgame = Boolean(state.finalRound || state.players.some((p) => (p.score || 0) >= 15));
   outObs[13] = endgame ? 1.0 : 0.0;
-  outObs[14] = (nPlayers - 1 - turnSeat) / 3.0;
+  const startingSeat = Number.isInteger(state.startingSeat)
+    ? ((state.startingSeat % nPlayers) + nPlayers) % nPlayers
+    : 0;
+  const relTurnIdx = (turnSeat - startingSeat + nPlayers) % nPlayers;
+  outObs[14] = (nPlayers - 1 - relTurnIdx) / 3.0;
   outObs[15] = state.phase === "return" ? 0.5 : state.phase === "goal" ? 1.0 : 0.0;
   const excess = Math.max(0, sumArr(selfPlayer.chips) - 10);
   outObs[21] = excess / 3.0;
@@ -357,8 +361,9 @@ export function makeHybridScratch(playerCount) {
 /**
  * Evaluate a SimState with the Hybrid Transformer and return `{ priors, value }`
  * aligned 1-to-1 with `legalActions` (same contract as V80's `evaluateNodePriors`).
+ * Pass `{ valueTemperature: 1.0 }` during MCTS search to preserve sharp unsmoothed discrimination.
  */
-export function evaluateHybridNodePriors(state, legalActions, evaluator, scratch) {
+export function evaluateHybridNodePriors(state, legalActions, evaluator, scratch, evalOptions = null) {
   const playerCount = state.players.length;
   const sc = scratch?.obs?.length === HYBRID_OBS_TOKENS * HYBRID_OBS_DIM ? scratch : makeHybridScratch(playerCount);
   const { obs, entityMask, legalMask, policy } = sc;
@@ -392,7 +397,15 @@ export function evaluateHybridNodePriors(state, legalActions, evaluator, scratch
     legalMask[71] = 1.0;
   }
 
-  evaluator.evaluateInto(obs, entityMask, legalMask, policy, outValue, playerCount);
+  const tempOverride =
+    evalOptions && Number.isFinite(evalOptions.valueTemperature) && evalOptions.valueTemperature > 0
+      ? evalOptions.valueTemperature
+      : undefined;
+  if (tempOverride !== undefined) {
+    evaluator.evaluateInto(obs, entityMask, legalMask, policy, outValue, playerCount, tempOverride);
+  } else {
+    evaluator.evaluateInto(obs, entityMask, legalMask, policy, outValue, playerCount);
+  }
 
   for (let p = 0; p < playerCount; p++) {
     if (!Number.isFinite(outValue[p])) {

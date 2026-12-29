@@ -2,9 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-import { createGame, actions, view } from "../server/game.js";
+import { createGame, actions, play, view } from "../server/game.js";
 import { analyzePosition, decideLocalAi, getLocalAiTier } from "../server/local-ai.js";
-import { getHybridEvaluator, HYBRID_OBS_DIM, HYBRID_OBS_TOKENS } from "../server/alphazero/hybrid-net.js";
+import {
+  getHybridEvaluator,
+  HYBRID_OBS_DIM,
+  HYBRID_OBS_TOKENS,
+  scaleWinProbsByTemperature,
+} from "../server/alphazero/hybrid-net.js";
 import { encodeHybridState, mapActionToHybridIndex } from "../server/alphazero/hybrid-encode.js";
 import { determinizeViewState, sanitizeViewState } from "../server/alphazero/encode.js";
 
@@ -163,5 +168,82 @@ test("Hybrid 编码器 goal 阶段贵族选择动作在 2/3/4 人下全部命中
       const idx = mapActionToHybridIndex(g, a);
       assert.ok(idx >= 66 && idx <= 70, `${pc}p goal action ${a.id} 应命中 66..70，实际 ${idx}`);
     }
+  }
+});
+
+test("Hybrid 编码器随机先手 startingSeat != 0 时 outObs[14] 精确反映本轮剩余行动席位数", () => {
+  for (const pc of [2, 3, 4]) {
+    for (let startingSeat = 0; startingSeat < pc; startingSeat++) {
+      for (let relIdx = 0; relIdx < pc; relIdx++) {
+        const g = createGame(undefined, pc);
+        g.startingSeat = startingSeat;
+        g.turn = (startingSeat + relIdx) % pc;
+        const sim = determinizeViewState(sanitizeViewState(view(g, g.turn), g.turn), g.turn);
+        const obs = new Float32Array(HYBRID_OBS_TOKENS * HYBRID_OBS_DIM);
+        const mask = new Float32Array(HYBRID_OBS_TOKENS);
+        encodeHybridState(sim, obs, mask);
+        const expected = (pc - 1 - relIdx) / 3.0;
+        assert.ok(
+          Math.abs(obs[14] - expected) < 1e-6,
+          `pc=${pc} startingSeat=${startingSeat} turn=${g.turn}: expected ${expected}, got ${obs[14]}`,
+        );
+      }
+    }
+  }
+});
+
+test("温度校准与搜索解耦：T=1.0 搜索保持锐利判别，展示缩放保留 1/N 与 100%/0% 不动点", async () => {
+  const evaluator = await getHybridEvaluator();
+  const uniform4 = scaleWinProbsByTemperature([0.25, 0.25, 0.25, 0.25], 4, 2.2);
+  for (const p of uniform4) assert.ok(Math.abs(p - 0.25) < 1e-6);
+  const forced2 = scaleWinProbsByTemperature([1, 0], 2, 2.2);
+  assert.equal(forced2[0], 1);
+  assert.equal(forced2[1], 0);
+  const sharp = scaleWinProbsByTemperature([0.8, 0.2], 2, 1.0);
+  const soft = scaleWinProbsByTemperature([0.8, 0.2], 2, evaluator.temperature);
+  assert.ok(sharp[0] > soft[0] && soft[0] > 0.5);
+});
+
+test("超 10 颗宝石复合归还分析：act 阶段超限拿石附带合法 followUpReturn，return 阶段输出完整 returnPlan", async () => {
+  const g = createGame(undefined, 2);
+  g.players[0].chips = [3, 3, 2, 1, 0, 0]; // 9 chips total
+  const legalAct = actions(g);
+  const overTake = legalAct.find((a) => a.type === "take" && a.cs.length === 3);
+  assert.ok(overTake, "应存在拿 3 色超 10 颗的合法动作");
+
+  const actAnalysis = await analyzePosition(g, 0, {
+    backend: "hybrid",
+    sims: 8,
+    queryActionId: overTake.id,
+  });
+  assert.equal(actAnalysis.phase, "act");
+  assert.equal(actAnalysis.meta.targetSims, 8);
+  assert.ok(actAnalysis.queriedAction, "queriedAction 应存在");
+  const fur = actAnalysis.queriedAction.followUpReturn;
+  assert.ok(fur, "超 10 颗拿取动作必须附带 followUpReturn 归还建议");
+  assert.equal(fur.overflow, 2, "9+3-10 应超出 2 颗");
+  assert.equal(fur.counts.reduce((a, b) => a + b, 0), 2, "归还总数必须等于超出颗数");
+  assert.match(fur.label, /^归还 /);
+
+  const postTakeChips = [...g.players[0].chips];
+  for (const c of overTake.cs) postTakeChips[c] += 1;
+  for (let c = 0; c < 6; c++) {
+    assert.ok(fur.counts[c] <= postTakeChips[c], `色 ${c} 归还数 ${fur.counts[c]} 不得超过持有 ${postTakeChips[c]}`);
+  }
+
+  play(g, overTake.id);
+  assert.equal(g.phase, "return");
+  const retLegal = actions(g);
+  const retAnalysis = await analyzePosition(g, 0, { backend: "hybrid", sims: 8 });
+  assert.equal(retAnalysis.phase, "return");
+  assert.ok(retAnalysis.candidates.length >= 1);
+  for (const cand of retAnalysis.candidates) {
+    assert.ok(retLegal.some((a) => a.id === cand.actionId), `归还候选 ${cand.actionId} 必须与单颗动作对齐`);
+  }
+  assert.ok(retAnalysis.returnPlan, "归还阶段应返回完整 returnPlan");
+  assert.equal(retAnalysis.returnPlan.overflow, 2);
+  assert.equal(retAnalysis.returnPlan.counts.reduce((a, b) => a + b, 0), 2);
+  for (let c = 0; c < 6; c++) {
+    assert.ok(retAnalysis.returnPlan.counts[c] <= g.players[0].chips[c]);
   }
 });

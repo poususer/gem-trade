@@ -2,6 +2,11 @@
 
 export const DEFAULT_LOCAL_AI_MODEL = "rule-bot";
 
+export const WINRATE_DEPTH_PROFILES = Object.freeze({
+  fast: Object.freeze({ id: "fast", label: "常规", sims: 32, universes: 1, jsFallbackSims: 32, jsFallbackUniverses: 1, v80Sims: 200, v80Universes: 1 }),
+  deep: Object.freeze({ id: "deep", label: "深度", sims: 64, universes: 1, jsFallbackSims: 64, jsFallbackUniverses: 1, v80Sims: 400, v80Universes: 2 }),
+});
+
 export const LOCAL_AI_TIERS = Object.freeze([
   Object.freeze({
     id: "rule-novice",

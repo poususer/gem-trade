@@ -1,6 +1,6 @@
-import { LOCAL_AI_TIERS, localAiLabel } from "../server/local-ai-catalog.js";
+import { LOCAL_AI_TIERS, WINRATE_DEPTH_PROFILES, localAiLabel } from "../server/local-ai-catalog.js";
 import type { ModelGroup } from "./model-search";
-import { colors, labels, standaloneBuild, type Action, type AiFault, type Card, type FirstPlayerMode, type Game, type GoalSlot, type ModelChoice, type PlayerCount, type ReserveCard, type Seat, type WinRateAnalysis, type WinRateCandidate } from "./types";
+import { colors, labels, standaloneBuild, type Action, type AiFault, type Card, type FirstPlayerMode, type Game, type GoalSlot, type ModelChoice, type PlayerCount, type ReserveCard, type ReturnSuggestion, type Seat, type WinRateAnalysis, type WinRateCandidate } from "./types";
 
 /**
  * 横竖双模牌桌共用的文案表与格式化函数。
@@ -804,6 +804,22 @@ export function findCandidateWinRate(
   return analysis.candidates.find((cand) => cand.actionId === actionId) ?? null;
 }
 
+export function formatWinRateDepthButton(depth: "fast" | "deep", overrideSims?: number): string {
+  const profile = depth === "deep" ? WINRATE_DEPTH_PROFILES.deep : WINRATE_DEPTH_PROFILES.fast;
+  const sims = Number.isFinite(overrideSims) && (overrideSims ?? 0) > 0 ? Math.trunc(overrideSims!) : profile.sims;
+  return `${profile.label} (${sims})`;
+}
+
+export function formatFollowUpReturnHint(suggestion: ReturnSuggestion | null | undefined): string {
+  if (!suggestion?.label) return "";
+  return `随后${suggestion.label}`;
+}
+
+export function formatReturnPlanBanner(plan: ReturnSuggestion | null | undefined): string {
+  if (!plan?.label) return "";
+  return `AZ 推荐：${plan.label}`;
+}
+
 export function formatHoveredWinRateHint(
   analysis: WinRateAnalysis | null | undefined,
   entries: ReadonlyArray<{ prefix?: string; actionId?: string }>,
@@ -813,7 +829,9 @@ export function formatHoveredWinRateHint(
   for (const entry of entries) {
     const hit = findCandidateWinRate(analysis, entry.actionId);
     if (!hit) continue;
-    const summary = `${formatWinRatePercent(hit.winRate)} (${formatWinRateDelta(hit.delta)})`;
+    const base = `${formatWinRatePercent(hit.winRate)} (${formatWinRateDelta(hit.delta)})`;
+    const ret = formatFollowUpReturnHint(hit.followUpReturn);
+    const summary = ret ? `${base} · ${ret}` : base;
     parts.push(entry.prefix ? `${entry.prefix} ${summary}` : summary);
   }
   return parts.length ? `AZ 评估：${parts.join(" · ")}` : "";

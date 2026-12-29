@@ -73,7 +73,9 @@ function terminalRates(game) {
 
 function evaluate(sim, evaluator, scratch, legal = publicActions(sim)) {
   if (sim.done) return { rates: terminalRates(sim), priors: [] };
-  const { value, priors } = evaluateHybridNodePriors(sim, legal, evaluator, scratch);
+  const { value, priors } = evaluateHybridNodePriors(sim, legal, evaluator, scratch, {
+    valueTemperature: evaluator.temperature,
+  });
   const absolute = Array.from(value);
   value.forEach((v, i) => { absolute[(sim.turn + i) % value.length] = v; });
   return { rates: normalizeWinRates(absolute), priors };

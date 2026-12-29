@@ -6,7 +6,10 @@ import {
   ALPHAZERO_ASSESSMENT_NOTE,
   formatActionTypeLabel,
   formatCandidateSource,
+  formatFollowUpReturnHint,
+  formatReturnPlanBanner,
   formatWinRateDelta,
+  formatWinRateDepthButton,
   formatWinRateMeta,
   formatWinRatePercent,
   groupLegalActionsForDropdown,
@@ -82,6 +85,26 @@ const queried = computed<WinRateCandidate | null>(() =>
   props.isExactCurrent && visibleAnalysis.value ? (visibleAnalysis.value.queriedAction ?? null) : null,
 );
 
+const returnPlan = computed(() =>
+  props.isExactCurrent && props.game.phase === "return" && visibleAnalysis.value
+    ? (visibleAnalysis.value.returnPlan ?? null)
+    : null,
+);
+
+const fastDepthLabel = computed(() =>
+  formatWinRateDepthButton(
+    "fast",
+    props.depth === "fast" ? visibleAnalysis.value?.meta.targetSims : undefined,
+  ),
+);
+
+const deepDepthLabel = computed(() =>
+  formatWinRateDepthButton(
+    "deep",
+    props.depth === "deep" ? visibleAnalysis.value?.meta.targetSims : undefined,
+  ),
+);
+
 const metaLine = computed(() => {
   if (props.loading || !props.isExactCurrent || !visibleAnalysis.value) return "正在基于当前视角推演局势…";
   return formatWinRateMeta(visibleAnalysis.value.meta);
@@ -127,7 +150,7 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
               :aria-pressed="depth === 'fast'"
               @click="emit('set-depth', 'fast')"
             >
-              常规 (200)
+              {{ fastDepthLabel }}
             </button>
             <button
               type="button"
@@ -135,7 +158,7 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
               :aria-pressed="depth === 'deep'"
               @click="emit('set-depth', 'deep')"
             >
-              深度 (400)
+              {{ deepDepthLabel }}
             </button>
           </div>
           <button type="button" :disabled="loading" @click="emit('refresh')">刷新</button>
@@ -199,9 +222,12 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
           <span class="wr-type-tag">{{ formatActionTypeLabel(queried.type) }}</span>
           <strong class="wr-cand-label">{{ queried.label }}</strong>
           <span class="wr-source-tag" :class="`is-${queried.source}`">
-            {{ queried.source === "shallow" ? "1-ply 浅评" : formatCandidateSource(queried.source) }}
+            {{ queried.source === "shallow" ? "浅评" : formatCandidateSource(queried.source) }}
           </span>
         </div>
+        <p v-if="queried.followUpReturn" class="wr-followup-return">
+          {{ formatFollowUpReturnHint(queried.followUpReturn) }}
+        </p>
         <div class="wr-cand-metrics">
           <span class="wr-metric">走后评估 <b>{{ formatWinRatePercent(queried.winRate) }}</b></span>
           <span class="wr-delta" :class="`is-${deltaTone(queried.delta)}`">
@@ -230,6 +256,13 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
         </div>
       </div>
 
+      <div v-if="returnPlan" class="wr-return-plan" role="status">
+        <strong>{{ formatReturnPlanBanner(returnPlan) }}</strong>
+        <span v-if="returnPlan.overflow > 1" class="wr-return-plan-sub">
+          （共超 {{ returnPlan.overflow }} 颗，按下方依次归还即可）
+        </span>
+      </div>
+
       <p v-if="game.done" class="wr-empty">对局已结束，展示终局精确结果。</p>
       <p v-else-if="!isMyTurn" class="wr-empty">
         当前为 {{ seatName(game.turn) }} 的回合；轮到你行动时将展示 Top-6 推荐走法与 Δ%。
@@ -251,6 +284,9 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
               <strong class="wr-cand-label">{{ cand.label }}</strong>
               <span class="wr-source-tag" :class="`is-${cand.source}`">{{ formatCandidateSource(cand.source) }}</span>
             </div>
+            <p v-if="cand.followUpReturn" class="wr-followup-return">
+              {{ formatFollowUpReturnHint(cand.followUpReturn) }}
+            </p>
             <div class="wr-visit-track" :title="`访问占比 ${formatWinRatePercent(cand.visitShare)}（${cand.visits} 次）`">
               <span class="wr-visit-fill" :style="{ width: `${Math.max(4, Math.min(100, cand.visitShare))}%` }"></span>
               <small>访问 {{ cand.visits }} 次 · {{ formatWinRatePercent(cand.visitShare) }}</small>
@@ -618,6 +654,34 @@ function deltaTone(delta: number): "up" | "down" | "flat" {
 .wr-empty {
   color: #b8c3a2;
   font-size: 12.5px;
+}
+
+.wr-followup-return {
+  margin: 3px 0 4px;
+  padding: 2px 7px;
+  width: fit-content;
+  border-radius: 4px;
+  border: 1px solid #e8c97a44;
+  background: #33240f;
+  color: #f6d98a;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.wr-return-plan {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid #e8c97a66;
+  background: #2f230f;
+  color: #ffe49e;
+  font-size: 12.5px;
+}
+
+.wr-return-plan-sub {
+  color: #c8d2b4;
+  font-size: 11.5px;
+  margin-left: 4px;
 }
 
 .wr-privacy-note {

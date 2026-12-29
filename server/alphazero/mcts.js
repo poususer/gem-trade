@@ -512,64 +512,256 @@ function toWinRate(qVal) {
   return Math.max(0, Math.min(1, (qVal + 1) / 2));
 }
 
-function findImmediateSoloWinBuy(rootState, rootLegal, sanitizedView = null) {
-  const playerCount = rootState.players.length;
-  const startingSeat = Number.isInteger(rootState.startingSeat)
-    ? ((rootState.startingSeat % playerCount) + playerCount) % playerCount
+function canAffordCard(player, card) {
+  if (!card || !Array.isArray(card.cost)) return false;
+  let goldNeed = 0;
+  for (let c = 0; c < 5; c++) {
+    const need = Math.max(0, (card.cost[c] ?? 0) - (player.bonus?.[c] ?? 0));
+    const have = player.chips?.[c] ?? 0;
+    if (have < need) goldNeed += need - have;
+  }
+  return goldNeed <= (player.chips?.[5] ?? 0);
+}
+
+/**
+ * Sound, privacy-safe upper bound on a remaining opponent's score after their single
+ * remaining turn in the final round. Strictly uses public `sanitized` state plus
+ * worst-case upper bounds for any newly flipped deck card or hidden blind reserve.
+ */
+function conservativeFinalTurnMaxScore(
+  sanitized,
+  oppSeat,
+  isImmediateNext,
+  removedMarketCardId,
+  flippedDeckTier,
+) {
+  const opp = sanitized.players[oppSeat];
+  const hasGoals = Array.isArray(sanitized.goals) && sanitized.goals.length > 0;
+  const maxNoblePts = hasGoals ? 3 : 0;
+
+  if (isImmediateNext) {
+    let maxBuyPts = 0;
+    for (let t = 0; t < 3; t++) {
+      const row = sanitized.market?.[t] ?? [];
+      for (let i = 0; i < row.length; i++) {
+        const card = row[i];
+        if (!card || card.id === removedMarketCardId) continue;
+        if (canAffordCard(opp, card) && (card.points ?? 0) > maxBuyPts) {
+          maxBuyPts = card.points;
+        }
+      }
+    }
+    if (flippedDeckTier >= 0 && (sanitized.decks?.[flippedDeckTier] ?? 0) > 0) {
+      const tierMaxPts = flippedDeckTier === 2 ? 5 : flippedDeckTier === 1 ? 3 : 1;
+      if (tierMaxPts > maxBuyPts) maxBuyPts = tierMaxPts;
+    }
+    const rawReserves = Array.isArray(opp?.reserve) ? opp.reserve : [];
+    for (let i = 0; i < rawReserves.length; i++) {
+      const card = rawReserves[i];
+      if (!card) continue;
+      if (card.hidden) {
+        if (5 > maxBuyPts) maxBuyPts = 5;
+      } else if (canAffordCard(opp, card) && (card.points ?? 0) > maxBuyPts) {
+        maxBuyPts = card.points;
+      }
+    }
+    return (opp.score ?? 0) + maxBuyPts + maxNoblePts;
+  }
+
+  return (opp.score ?? 0) + 5 + maxNoblePts;
+}
+
+/**
+ * Detect deterministic 1-move forced solo wins for `turn` using ONLY public `sanitized`
+ * information (zero dependence on RNG determinization, hidden reserves, or deck order).
+ * Returns a Set of action IDs that guarantee a 100.0% solo win.
+ */
+export function findDeterministicForcedWins(sanitized, legal) {
+  const forcedWinIds = new Set();
+  if (!sanitized || sanitized.done || !Array.isArray(legal) || legal.length === 0) {
+    return forcedWinIds;
+  }
+
+  const playerCount = sanitized.players?.length ?? 0;
+  if (playerCount < 2) return forcedWinIds;
+
+  const turn = sanitized.turn ?? 0;
+  const player = sanitized.players[turn];
+  if (!player) return forcedWinIds;
+
+  const startingSeat = Number.isInteger(sanitized.startingSeat)
+    ? ((sanitized.startingSeat % playerCount) + playerCount) % playerCount
     : 0;
-  const isLastSeatOfRound = (rootState.turn + 1) % playerCount === startingSeat;
-  if (rootState.phase !== "act" || !isLastSeatOfRound) {
-    return null;
-  }
-  const seat = rootState.turn;
-  const player = rootState.players[seat];
-  const rawReserve = sanitizedView?.players?.[seat]?.reserve ?? null;
-  let bestAction = null;
-  let bestMargin = -Infinity;
+  const nextTurn = (turn + 1) % playerCount;
+  const closesRound = nextTurn === startingSeat;
 
+  for (let i = 0; i < legal.length; i++) {
+    const action = legal[i];
+    if (action.type !== "buy" && action.type !== "goal") continue;
+
+    let myScore = player.score ?? 0;
+    let myBought = player.bought ?? 0;
+    let removedMarketCardId = null;
+    let flippedDeckTier = -1;
+
+    if (action.type === "buy") {
+      if (sanitized.phase !== "act") continue;
+      let card = null;
+      let marketTier = -1;
+      for (let t = 0; t < 3 && !card; t++) {
+        const hit = (sanitized.market?.[t] ?? []).find((c) => c?.id === action.target);
+        if (hit) {
+          card = hit;
+          marketTier = t;
+        }
+      }
+      if (!card) {
+        const resHit = (player.reserve ?? []).find((c) => c && !c.hidden && c.id === action.target);
+        if (resHit) card = resHit;
+      }
+      if (!card) continue;
+
+      const nextBonus = [...(player.bonus ?? [0, 0, 0, 0, 0])];
+      if (card.bonus >= 0 && card.bonus < 5) nextBonus[card.bonus]++;
+      const eligibleGoals = (sanitized.goals ?? []).filter((goal) =>
+        goal.cost.every((need, color) => nextBonus[color] >= need),
+      );
+      const nobleGain = eligibleGoals.length > 0 ? 3 : 0;
+      myScore += (card.points ?? 0) + nobleGain;
+      myBought += 1;
+      if (marketTier >= 0) {
+        removedMarketCardId = card.id;
+        flippedDeckTier = marketTier;
+      }
+    } else if (action.type === "goal") {
+      if (sanitized.phase !== "goal") continue;
+      const targetId =
+        action.target ??
+        (typeof action.id === "string" && action.id.startsWith("goal:")
+          ? action.id.slice("goal:".length)
+          : action.id);
+      const goal = (sanitized.goals ?? []).find((g) => g.id === targetId || g.id === action.id);
+      if (!goal) continue;
+      myScore += goal.points ?? 3;
+    }
+
+    const anyReached15 =
+      myScore >= 15 ||
+      sanitized.players.some((p, idx) => idx !== turn && (p.score ?? 0) >= 15);
+    if (!anyReached15) continue;
+
+    if (closesRound) {
+      let soloWin = true;
+      for (let seatIdx = 0; seatIdx < playerCount; seatIdx++) {
+        if (seatIdx === turn) continue;
+        const opp = sanitized.players[seatIdx];
+        const oppScore = opp.score ?? 0;
+        const oppBought = opp.bought ?? 0;
+        if (oppScore > myScore || (oppScore === myScore && oppBought <= myBought)) {
+          soloWin = false;
+          break;
+        }
+      }
+      if (soloWin) forcedWinIds.add(action.id);
+      continue;
+    }
+
+    if (myScore < 15) continue;
+
+    const remainingSeats = new Set();
+    let cursor = nextTurn;
+    while (cursor !== startingSeat) {
+      remainingSeats.add(cursor);
+      cursor = (cursor + 1) % playerCount;
+    }
+
+    let guaranteedSoloWin = true;
+    for (let seatIdx = 0; seatIdx < playerCount; seatIdx++) {
+      if (seatIdx === turn) continue;
+      if (!remainingSeats.has(seatIdx)) {
+        const opp = sanitized.players[seatIdx];
+        const oppScore = opp.score ?? 0;
+        const oppBought = opp.bought ?? 0;
+        if (oppScore > myScore || (oppScore === myScore && oppBought <= myBought)) {
+          guaranteedSoloWin = false;
+          break;
+        }
+      } else {
+        const maxOppScore = conservativeFinalTurnMaxScore(
+          sanitized,
+          seatIdx,
+          seatIdx === nextTurn,
+          removedMarketCardId,
+          flippedDeckTier,
+        );
+        if (maxOppScore >= myScore) {
+          guaranteedSoloWin = false;
+          break;
+        }
+      }
+    }
+
+    if (guaranteedSoloWin) {
+      forcedWinIds.add(action.id);
+    }
+  }
+
+  return forcedWinIds;
+}
+
+function pickBestForcedWinAction(rootState, rootLegal, sanitizedView) {
+  const forcedIds = findDeterministicForcedWins(sanitizedView, rootLegal);
+  if (!forcedIds.size) return null;
+  let best = null;
+  let bestKey = -Infinity;
+  const player = rootState.players[rootState.turn];
   for (const action of rootLegal) {
-    if (action.type !== "buy") continue;
-    let card = null;
-    for (let t = 0; t < 3 && !card; t++) {
-      card = rootState.market[t]?.find((c) => c?.id === action.target) ?? null;
-    }
-    if (!card) {
-      // Never trigger deterministic solo-win shortcut on a determinized hidden opponent reserve.
-      if (rawReserve) {
-        const visibleRes = rawReserve.find((c) => c && !c.hidden && c.id === action.target);
-        if (!visibleRes) continue;
+    if (!forcedIds.has(action.id)) continue;
+    let pts = 0;
+    if (action.type === "goal") {
+      pts = 3;
+    } else if (action.type === "buy") {
+      let card = null;
+      for (let t = 0; t < 3 && !card; t++) {
+        card = rootState.market[t]?.find((c) => c?.id === action.target) ?? null;
       }
-      card = player.reserve.find((c) => c?.id === action.target) ?? null;
+      if (!card) card = player.reserve.find((c) => c?.id === action.target) ?? null;
+      pts = card?.points ?? 0;
     }
-    if (!card) continue;
-
-    const nextBonus = [...player.bonus];
-    if (card.bonus >= 0 && card.bonus < 5) nextBonus[card.bonus]++;
-    const triggersNoble = rootState.goals.some((goal) =>
-      goal.cost.every((need, color) => nextBonus[color] >= need),
-    );
-    const nextScore = player.score + card.points + (triggersNoble ? 3 : 0);
-    if (nextScore < 15) continue;
-
-    const nextBought = player.bought + 1;
-    let soloWin = true;
-    for (let i = 0; i < rootState.players.length; i++) {
-      if (i === seat) continue;
-      const opp = rootState.players[i];
-      if (opp.score > nextScore || (opp.score === nextScore && opp.bought <= nextBought)) {
-        soloWin = false;
-        break;
-      }
-    }
-    if (!soloWin) continue;
-
-    const margin = nextScore * 100 - nextBought;
-    if (margin > bestMargin) {
-      bestMargin = margin;
-      bestAction = action;
+    const key = pts * 10 + (action.type === "goal" ? 1 : 0);
+    if (key > bestKey) {
+      bestKey = key;
+      best = action;
     }
   }
-  return bestAction;
+  return best;
+}
+
+/** Build a compact deterministic key for intra-universe MCTS transposition caching. */
+function buildSimCacheKey(sim) {
+  let key = `${sim.turn}|${sim.phase}|${sim.round}|${sim.startingSeat ?? 0}|${sim.bank.join(",")}|`;
+  for (let t = 0; t < 3; t++) {
+    const row = sim.market[t];
+    for (let s = 0; s < 4; s++) {
+      key += row[s] ? row[s].id : "_";
+      key += ",";
+    }
+  }
+  key += "|";
+  const slots = sim.nobleSlots;
+  for (let i = 0; i < slots.length; i++) {
+    key += slots[i].ownerSeat;
+    key += ",";
+  }
+  for (let p = 0; p < sim.players.length; p++) {
+    const pl = sim.players[p];
+    key += `|${pl.score}:${pl.bought}:${pl.chips.join("")}:${pl.bonus.join("")}:`;
+    for (let r = 0; r < pl.reserve.length; r++) {
+      const c = pl.reserve[r];
+      key += c.blind && p !== sim.turn ? `B${c.tier},` : `${c.id},`;
+    }
+  }
+  return key;
 }
 
 /**
@@ -601,7 +793,12 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
       ? await getHybridEvaluator()
       : await getV80Evaluator(playerCount));
   const isHybrid = evaluator?.kind === "hybrid";
-  const evalPriorsFn = isHybrid ? evaluateHybridNodePriors : evaluateNodePriors;
+  // Inside MCTS search, Hybrid always uses sharp T=1.0 values (matching training & terminal ±1 scale).
+  const searchEvalOptions = isHybrid ? { valueTemperature: 1.0 } : null;
+  const useEvalCache = options.useEvalCache ?? isHybrid;
+  // Hybrid was trained with single-chip return steps; align tree nodes to single-chip returns.
+  const treeBatchReturns = isHybrid ? false : batchReturns;
+  const rootBatchReturns = isHybrid ? false : batchReturns;
   const yieldEverySims = Math.max(1, options.yieldEverySims ?? (isHybrid ? 1 : 3));
   if (signal?.aborted) throw createAbortError();
   await yieldToEventLoop();
@@ -628,6 +825,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
   let rootQSum = 0;
   let rootTrees = 0;
   const sampleStates = [];
+  const rootNodes = [];
 
   const recordRootTree = (root) => {
     rootQSum += root.qSelf;
@@ -679,17 +877,33 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
 
     const rootState = determinizeViewState(sanitized, seat, rng);
     sampleStates.push(rootState);
-    const rootLegal = playableSimActions(rootState, batchReturns);
+    const rootLegal = playableSimActions(rootState, rootBatchReturns);
     if (!rootLegal.length) {
       throw new Error("No legal actions available in MCTS root");
     }
 
-    const { priors, value: rootVal } = evalPriorsFn(
-      rootState,
-      rootLegal,
-      evaluator,
-      scratch,
-    );
+    const evalCache = useEvalCache ? new Map() : null;
+    const evalNodePriors = (state, legal) => {
+      if (evalCache) {
+        const cacheKey = buildSimCacheKey(state);
+        const hit = evalCache.get(cacheKey);
+        if (hit && hit.priors.length === legal.length) {
+          return hit;
+        }
+        const res = isHybrid
+          ? evaluateHybridNodePriors(state, legal, evaluator, scratch, searchEvalOptions)
+          : evaluateNodePriors(state, legal, evaluator, scratch);
+        if (evalCache.size < 1024) {
+          evalCache.set(cacheKey, res);
+        }
+        return res;
+      }
+      return isHybrid
+        ? evaluateHybridNodePriors(state, legal, evaluator, scratch, searchEvalOptions)
+        : evaluateNodePriors(state, legal, evaluator, scratch);
+    };
+
+    const { priors, value: rootVal } = evalNodePriors(rootState, rootLegal);
 
     const rootVVec = new Float64Array(playerCount);
     for (let off = 0; off < playerCount; off++) {
@@ -716,10 +930,11 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
         child: null,
       })),
     };
+    rootNodes.push(root);
 
-    // Single legal action or guaranteed final-turn solo-win fast path after root eval.
+    // Single legal action or guaranteed deterministic solo-win fast path after root eval.
     const lethalWinAction = rootLegal.length > 1
-      ? findImmediateSoloWinBuy(rootState, rootLegal, sanitized)
+      ? pickBestForcedWinAction(rootState, rootLegal, sanitized)
       : null;
     if (rootLegal.length === 1 || lethalWinAction) {
       const targetEdge = lethalWinAction
@@ -808,8 +1023,8 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
         if (!cur.vTerminal) cur.vTerminal = terminalValuesForTurn(cur.state);
         leafValue = cur.vTerminal;
       } else {
-        const legal = playableSimActions(cur.state, true);
-        const evalRes = evalPriorsFn(cur.state, legal, evaluator, scratch);
+        const legal = playableSimActions(cur.state, treeBatchReturns);
+        const evalRes = evalNodePriors(cur.state, legal);
         if (!cur.expanded) {
           cur.expanded = true;
           cur.qSelf = evalRes.value[0];
@@ -874,10 +1089,80 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
     rootVVec: totalRootVVec,
     rootVCount: totalRootVCount,
     sampleStates,
+    rootNodes,
     evaluator,
     totalCompletedSims,
     softTimeout,
     elapsedMs: Math.round(performance.now() - searchStart),
+  };
+}
+
+/**
+ * Extract a complete optimal multi-chip return sequence starting from a `phase==="return"` node,
+ * following highest-visit tree edges and falling back to highest-prior legal single-chip returns.
+ */
+function aggregateBatchReturnFromTree(rootNode, firstSingleAction) {
+  const counts = [0, 0, 0, 0, 0, 0];
+  const sim = cloneSimState(rootNode.state);
+  let curNode = rootNode;
+
+  const firstEdge = curNode.edges?.find((e) => e.action.id === firstSingleAction.id) ?? null;
+  if (firstSingleAction.c != null && sim.players[sim.turn].chips[firstSingleAction.c] > 0) {
+    counts[firstSingleAction.c] += 1;
+    simPlay(sim, firstSingleAction);
+    curNode = firstEdge?.child ?? null;
+  }
+
+  let guard = 0;
+  while (sim.phase === "return" && !sim.done && guard < 4) {
+    guard++;
+    const chips = sim.players[sim.turn].chips;
+    let chosenEdge = null;
+    if (curNode?.edges?.length) {
+      for (const edge of curNode.edges) {
+        const c = edge.action?.c;
+        if (c == null || chips[c] <= 0) continue;
+        if (
+          !chosenEdge ||
+          edge.n > chosenEdge.n ||
+          (edge.n === chosenEdge.n && edge.q > chosenEdge.q) ||
+          (edge.n === chosenEdge.n && edge.q === chosenEdge.q && edge.prior > chosenEdge.prior)
+        ) {
+          chosenEdge = edge;
+        }
+      }
+    }
+    if (chosenEdge) {
+      counts[chosenEdge.action.c] += 1;
+      simPlay(sim, chosenEdge.action);
+      curNode = chosenEdge.child ?? null;
+      continue;
+    }
+    // Fallback: pick any available non-gold chip first, else gold
+    let fallbackColor = -1;
+    for (let c = 0; c < 5; c++) {
+      if (chips[c] > 0) {
+        fallbackColor = c;
+        break;
+      }
+    }
+    if (fallbackColor < 0 && chips[5] > 0) fallbackColor = 5;
+    if (fallbackColor < 0) break;
+    counts[fallbackColor] += 1;
+    simPlay(sim, { type: "return", id: `return:${fallbackColor}`, c: fallbackColor });
+    curNode = null;
+  }
+
+  const label =
+    "归还 " +
+    counts
+      .map((count, color) => (count ? `${colors[color]}×${count}` : ""))
+      .filter(Boolean)
+      .join("、");
+  return {
+    id: "return:" + counts.join(""),
+    label,
+    counts,
   };
 }
 
@@ -889,17 +1174,35 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
   const temp = options.temp ?? 0;
   const rng = typeof options.rng === "function" ? options.rng : Math.random;
   const tierLabel = options.tierLabel ?? "AlphaZero";
+  const wantBatchReturn = options.batchReturns !== false;
 
   const {
     aggregated,
     rootTrees,
     rootQSum,
+    rootNodes,
     totalCompletedSims,
     softTimeout,
     elapsedMs,
   } = await runRootMcts(gameOrView, seat, options, signal);
 
   const chosenEntry = pickActionByTemperature(aggregated, temp, rng);
+  let chosenActionId = chosenEntry.action.id;
+  let chosenActionLabel = chosenEntry.action.label;
+
+  // When Hybrid searched return phase step-by-step but caller requested batch return action ID:
+  const primaryRoot = rootNodes?.[0];
+  if (
+    wantBatchReturn &&
+    primaryRoot?.state?.phase === "return" &&
+    !chosenEntry.action.counts &&
+    total(primaryRoot.state.players[primaryRoot.state.turn].chips) - 10 >= 1
+  ) {
+    const batch = aggregateBatchReturnFromTree(primaryRoot, chosenEntry.action);
+    chosenActionId = batch.id;
+    chosenActionLabel = batch.label;
+  }
+
   const totalVisits = aggregated.reduce((acc, item) => acc + item.visits, 0);
   const avgRootQ = rootTrees > 0 ? rootQSum / rootTrees : 0;
   const winRate = toWinRate(
@@ -926,10 +1229,10 @@ export async function searchMcts(gameOrView, seat, options = {}, signal) {
     : `${tierLabel}（${totalCompletedSims} 步推演，局势评估 ${(winRate * 100).toFixed(0)}%）`;
 
   return {
-    actionId: chosenEntry.action.id,
+    actionId: chosenActionId,
     engine: "alphazero",
     degraded: softTimeout,
-    summary: `${summaryPrefix}建议：${chosenEntry.action.label}`,
+    summary: `${summaryPrefix}建议：${chosenActionLabel}`,
     thinking: thinkingLines.join("\n"),
     stats: {
       sims: totalCompletedSims,

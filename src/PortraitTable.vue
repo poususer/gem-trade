@@ -58,6 +58,7 @@ import {
   formatReservePillText,
   formatReservePillTitle,
   formatReserveReadyHint,
+  formatReturnPlanBanner,
   formatSeatName,
   formatSeatStatus,
   formatSelectedReserveBlock,
@@ -65,6 +66,7 @@ import {
   formatTakeGuide,
   formatThoughtModel,
   formatTurnStatus,
+  formatWinRateDelta,
   rescueModelGroups,
   resolveNobleSlots,
 } from "./table-copy";
@@ -1040,6 +1042,49 @@ const hoveredWinRateHint = computed(() => {
   return "";
 });
 
+const activeReturnPlan = computed(() => {
+  if (!returnPhase.value || !showWinRateAccess.value || !props.winrateEnabled ||
+      !props.winrateExact || !props.winrateAnalysis) {
+    return null;
+  }
+  return props.winrateAnalysis.returnPlan ?? null;
+});
+
+const returnPlanBanner = computed(() => formatReturnPlanBanner(activeReturnPlan.value));
+
+const returnCandidateByColor = computed(() => {
+  const map = new Map<number, { delta: number; isTop: boolean }>();
+  if (!returnPhase.value || !showWinRateAccess.value || !props.winrateEnabled ||
+      !props.winrateExact || !props.winrateAnalysis) {
+    return map;
+  }
+  props.winrateAnalysis.candidates.forEach((cand, idx) => {
+    if (cand.actionId.startsWith("return:")) {
+      const c = Number(cand.actionId.slice("return:".length));
+      if (Number.isInteger(c) && c >= 0 && c < 6) {
+        map.set(c, { delta: cand.delta, isTop: idx === 0 });
+      }
+    }
+  });
+  return map;
+});
+
+function returnRecCount(color: number): number {
+  const planCount = activeReturnPlan.value?.counts?.[color] ?? 0;
+  if (planCount > 0) return planCount;
+  return returnCandidateByColor.value.get(color)?.isTop ? 1 : 0;
+}
+
+function returnButtonTitle(color: number): string {
+  const info = returnCandidateByColor.value.get(color);
+  const rec = returnRecCount(color);
+  if (!info && rec <= 0) return `归还 ${colors[color]}`;
+  const parts = [`归还 ${colors[color]}`];
+  if (rec > 0) parts.push(`AZ 推荐 ×${rec}`);
+  if (info) parts.push(`胜率变化 ${formatWinRateDelta(info.delta)}`);
+  return parts.join(" · ");
+}
+
 const menu = ref<InstanceType<typeof TableMenu> | null>(null);
 const sheet = ref<TableSheet | null>(null);
 const lastAction = computed(() => game.value?.log.at(-1));
@@ -1353,15 +1398,23 @@ defineExpose({
             <template v-if="returnPhase">
               <h2>{{ TABLE_COPY.phases.returnTitle }}</h2>
               <p>{{ TABLE_COPY.phases.returnGuide(overflow) }}</p>
+              <p v-if="showWinRateAccess && winrateEnabled" class="dl-phase-az-plan" :class="{ 'is-empty': !returnPlanBanner }" role="status">
+                {{ returnPlanBanner || "\u00a0" }}
+              </p>
               <div class="dl-buttons">
                 <button
                   v-for="action in returnActions"
                   :key="action.id"
                   type="button"
+                  :class="{ 'is-az-rec': returnRecCount(action.c!) > 0 }"
+                  :title="returnButtonTitle(action.c!)"
                   :disabled="!!actionBlock"
                   @click="act(action)"
                 >
                   <img :src="gemImages[action.c!]" :alt="colors[action.c!]" />{{ TABLE_COPY.buttons.returnChipPrefix }}{{ player.chips[action.c!] }}
+                  <span v-if="returnRecCount(action.c!) > 0" class="dl-return-rec-badge">
+                    推荐{{ returnRecCount(action.c!) > 1 ? `×${returnRecCount(action.c!)}` : "" }}
+                  </span>
                 </button>
               </div>
             </template>
