@@ -399,7 +399,21 @@ export function simPlay(sim, actionOrId) {
     sim.phase = "return";
     return;
   }
-  if (sim.goals.some((o) => o.cost.every((n, c) => p.bonus[c] >= n))) {
+  const eligibleGoals = sim.goals.filter((o) => o.cost.every((n, c) => p.bonus[c] >= n));
+  if (eligibleGoals.length === 1) {
+    const claimed = eligibleGoals[0];
+    const goalIdx = sim.goals.indexOf(claimed);
+    if (goalIdx >= 0) sim.goals.splice(goalIdx, 1);
+    p.honors.push(claimed.name);
+    p.score += 3;
+    const slot = sim.nobleSlots?.find(
+      (s) => s.ownerSeat < 0 && (s.noble.id === claimed.id || s.noble.name === claimed.name),
+    );
+    if (slot) slot.ownerSeat = seat;
+    advanceSim(sim);
+    return;
+  }
+  if (eligibleGoals.length >= 2) {
     sim.phase = "goal";
     return;
   }

@@ -279,37 +279,51 @@ test("超十归还与规则 AI 同回合两笔事件保持顺序", () => {
   );
 });
 
-test("单贵族进入待领阶段、多贵族选择均产生 noble 段", () => {
+test("单贵族自动来访产生 after 阶段 noble 段，多贵族选择进入待领阶段并产生 noble 段", () => {
   const single = prepare();
   const soleGoal = { id: "single-goal", name: "单贵族", cost: [0, 0, 0, 0, 0] };
   single.goals = [soleGoal];
+  single.goalSlots = [{ ...soleGoal, claimedBy: null }];
   single.market[0][0] = card("goal-trigger", { name: "触发牌", bonus: -1 });
   play(single, "buy:goal-trigger");
-  assert.equal(single.phase, "goal");
-  assert.equal(movesOf(lastEvent(single), "noble").length, 0);
-  play(single, "goal:" + soleGoal.id);
-  const singleNoble = lastEvent(single);
-  assert.equal(singleNoble.kind, "goal");
-  assert.equal(singleNoble.moves[0].from, "noble:" + soleGoal.id);
-  assert.equal(singleNoble.moves[0].to, "seat:0:honors");
-  assert.equal(singleNoble.moves[0].piece.goal.name, soleGoal.name);
+  assert.equal(single.phase, "act");
+  assert.equal(single.turn, 1);
+  const singleEvent = lastEvent(single);
+  assert.equal(singleEvent.kind, "buy");
+  const autoNobles = movesOf(singleEvent, "noble");
+  assert.equal(autoNobles.length, 1);
+  assert.equal(autoNobles[0].phase, "after");
+  assert.equal(autoNobles[0].from, "noble:" + soleGoal.id);
+  assert.equal(autoNobles[0].to, "seat:0:honors");
+  assert.equal(autoNobles[0].piece.goal.name, soleGoal.name);
   assert.deepEqual(single.players[0].honors, [soleGoal.name]);
+  assert.equal(single.players[0].score, 3);
+  assert.equal(single.goalSlots[0].claimedBy, 0);
+  assert.equal(single.log.at(-1).type, "goal");
+  assert.equal(single.log.at(-1).goal.id, soleGoal.id);
 
   const multiple = prepare();
   multiple.players[0].bonus.fill(4);
-  multiple.phase = "goal";
   const goals = [
     { id: "choice-a", name: "贵族甲", cost: [1, 0, 0, 0, 0] },
     { id: "choice-b", name: "贵族乙", cost: [0, 1, 0, 0, 0] },
   ];
-  multiple.goals = goals;
+  multiple.goals = [...goals];
+  multiple.goalSlots = goals.map((g) => ({ ...g, claimedBy: null }));
+  multiple.market[0][0] = card("multi-trigger", { name: "双贵族触发牌", bonus: -1 });
+  play(multiple, "buy:multi-trigger");
+  assert.equal(multiple.phase, "goal");
+  assert.equal(multiple.turn, 0);
+  assert.equal(movesOf(lastEvent(multiple), "noble").length, 0);
   const selectedGoal = goals[1];
   play(multiple, "goal:" + selectedGoal.id);
   const pluralNoble = lastEvent(multiple);
   assert.equal(pluralNoble.kind, "goal");
+  assert.equal(pluralNoble.moves[0].phase, "primary");
   assert.equal(pluralNoble.moves[0].piece.goal.id, selectedGoal.id);
   assert.equal(multiple.goals.length, 1);
   assert.equal(multiple.goals[0].id, goals[0].id);
+  assert.equal(multiple.turn, 1);
 });
 
 test("重新开局更换 gameId 并重置流转环", () => {

@@ -80,7 +80,7 @@ test("真实 Hybrid 2 席自然并列、非零首席、超 60 步、贵族与盲
   assert.ok(game.seq > 60);
   assert.equal(game.endedEarly, undefined);
   assert.deepEqual(game.winners, [0, 1]);
-  assert.ok(kinds.has("goal") && kinds.has("blind-buy"));
+  assert.ok(game.players.some((p) => p.honors.length > 0) && kinds.has("blind-buy"));
   const history = getReviewHistory(game);
   assert.equal(history.ids.length, game.seq);
   assert.equal(history.opening.startingSeat, 1);

@@ -464,11 +464,15 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
     const refillLead = moves.some((m) => m.variant === "buyCard" && m.phase !== "refill")
       ? buyHold + (context.compressed ? 80 : 160)
       : (context.compressed ? 80 : 160);
+    const afterLead = refillLead + (context.compressed ? 100 : 180);
 
     moves.forEach((move, index) => {
       const fromRect = this.resolveSourceRect(move, context, index);
       const toRect = this.resolveTargetRect(move, context, index);
-      const startAt = now + index * stagger + (move.phase === "refill" ? refillLead : 0);
+      const startAt =
+        now +
+        index * stagger +
+        (move.phase === "refill" ? refillLead : move.phase === "after" ? afterLead : 0);
       if (isGemMove(move) && !fromRect.fallback && !toRect.fallback) {
         this.queueGemMove(batch, event, move, context, fromRect, toRect, startAt);
       } else {

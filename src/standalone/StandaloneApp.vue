@@ -207,6 +207,8 @@ function sound({ seat, kind, moves }: TransitionEvent) {
   else if (kind === "take") playCue("take-confirm", { seat });
   else if (kind === "return") playCue("return-gem", { seat });
   else if (kind === "goal") playCue("noble-visit", { seat });
+  if (kind !== "goal" && moves.some(move => move.piece.kind === "noble"))
+    playCue("noble-visit", { seat, delay: animationStyle.value === "reduced" ? 0.24 : seat === room.value?.me ? 0.48 : 0.64 });
 }
 
 type Flight = {

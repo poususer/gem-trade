@@ -538,22 +538,59 @@ export function play(g, seatOrId, actionId) {
       phase: "primary",
     });
   }
-  if (moves.length) recordTransition(g, seat, kind, moves);
-  if (g.phase === "act") g.passes = a.type === "pass" ? g.passes + 1 : 0;
-  if (a.type === "goal") {
-    const i = g.goals.indexOf(claimedGoal);
-    p.honors.push(g.goals.splice(i, 1)[0].name);
-    const claimedSlot = g.goalSlots?.find((slot) => slot.id === claimedGoal.id);
+  const applyNobleClaim = (goal) => {
+    const idx = g.goals.indexOf(goal);
+    if (idx >= 0) g.goals.splice(idx, 1);
+    p.honors.push(goal.name);
+    const claimedSlot = g.goalSlots?.find((slot) => slot.id === goal.id);
     if (claimedSlot) claimedSlot.claimedBy = seat;
     p.score += 3;
+  };
+  if (g.phase === "act") g.passes = a.type === "pass" ? g.passes + 1 : 0;
+  if (a.type === "goal") {
+    if (moves.length) recordTransition(g, seat, kind, moves);
+    applyNobleClaim(claimedGoal);
     advance(g);
     return;
   }
   if (total(p.chips) > 10) {
+    if (moves.length) recordTransition(g, seat, kind, moves);
     g.phase = "return";
     return;
   }
-  if (g.goals.some((o) => o.cost.every((n, c) => p.bonus[c] >= n))) {
+  const eligibleGoals = g.goals.filter((o) =>
+    o.cost.every((n, c) => p.bonus[c] >= n),
+  );
+  if (eligibleGoals.length === 1) {
+    const autoGoal = eligibleGoals[0];
+    applyNobleClaim(autoGoal);
+    g.log.push({
+      seat,
+      label: autoGoal.name,
+      type: "goal",
+      round: g.round,
+      goal: {
+        id: autoGoal.id,
+        name: autoGoal.name,
+        cost: [...autoGoal.cost],
+      },
+    });
+    g.logSeq = (g.logSeq ?? 0) + 1;
+    if (g.log.length > 60) g.log.shift();
+    moves.push({
+      from: `noble:${autoGoal.id}`,
+      to: `seat:${seat}:honors`,
+      piece: { kind: "noble", goal: autoGoal },
+      variant: "noble",
+      phase: moves.length ? "after" : "primary",
+    });
+    if (kind === "pass") kind = "goal";
+    recordTransition(g, seat, kind, moves);
+    advance(g);
+    return;
+  }
+  if (moves.length) recordTransition(g, seat, kind, moves);
+  if (eligibleGoals.length >= 2) {
     g.phase = "goal";
     return;
   }

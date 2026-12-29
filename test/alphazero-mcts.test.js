@@ -444,10 +444,28 @@ test("特殊规则边界：超 10 筹码先验底噪、满 10 盲留拿金、含
   );
   assert.ok(actions(multiRet).some((a) => a.id === singleRes.actionId));
 
-  // 4. Multi-noble goal selection
+  // 4. Multi-noble goal selection + single-noble auto-claim parity between play() and simPlay()
+  const singleGoalReal = createGame(makeRng(10), 4);
+  const sole = singleGoalReal.goals[0];
+  singleGoalReal.goals = [sole];
+  singleGoalReal.goalSlots = [{ ...sole, claimedBy: null }];
+  singleGoalReal.players[0].bonus = [...sole.cost, 0];
+  const singleGoalSim = createSimStateFromView(view(singleGoalReal, 0), 0, makeRng(10));
+  play(singleGoalReal, "take:012");
+  simPlay(singleGoalSim, "take:012");
+  assert.equal(singleGoalReal.phase, "act");
+  assert.equal(singleGoalSim.phase, "act");
+  assert.equal(singleGoalSim.turn, singleGoalReal.turn);
+  assert.equal(singleGoalSim.players[0].score, singleGoalReal.players[0].score);
+  assert.deepEqual(singleGoalSim.players[0].honors, singleGoalReal.players[0].honors);
+
   const multiGoal = createGame(makeRng(10), 4);
   multiGoal.players[0].bonus = [4, 4, 4, 4, 4, 0];
-  multiGoal.phase = "goal";
+  const multiGoalSim = createSimStateFromView(view(multiGoal, 0), 0, makeRng(10));
+  play(multiGoal, "take:012");
+  simPlay(multiGoalSim, "take:012");
+  assert.equal(multiGoal.phase, "goal");
+  assert.equal(multiGoalSim.phase, "goal");
   const goalLegal = actions(multiGoal);
   assert.ok(goalLegal.length >= 2);
   const goalRes = await decideLocalAi(multiGoal, 0, { model: "alphazero-lite" }, undefined, {
