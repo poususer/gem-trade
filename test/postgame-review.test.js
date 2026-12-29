@@ -283,6 +283,8 @@ test("公网真实 WS 快照恢复、首帧鉴权、独立限流、共享取消�
   host.send({ type: "restart_game" });
   await host.wait((f) => f.event === "state" && f.game === null);
   const replacement = await connect(0);
+  // Wait >1s so the per-room review_game bucket (1 req/s, burst 4) refills after fast WASM bursts.
+  await delay(1100);
   replacement.send({ type: "review_game", ...r, requestId: "stale" });
   await replacement.wait((f) => f.event === "review_error" && f.code === "STALE");
   // Ensure `other`'s 0.2 req/s review bucket has refilled after fast WASM review completion.
