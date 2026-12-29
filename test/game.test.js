@@ -84,6 +84,25 @@ test("末席领取贵族奖励达到 15 分后结算，同分时购牌较少者�
   assert.equal(g.done, true);
   assert.deepEqual(g.winners, [3]);
 });
+test("仅满足 1 位贵族时回合结束自动发放并结算，同时满足 ≥2 位贵族时才进入选择阶段", () => {
+  const g = createGame();
+  const sole = g.goals[0];
+  g.goals = [sole];
+  g.goalSlots = [{ ...sole, claimedBy: null }];
+  g.turn = 3;
+  g.players[3].score = 12;
+  g.players[3].bonus = [...sole.cost, 0];
+  g.players[2].score = 15;
+  g.players[2].bought = 1;
+  play(g, "take:012");
+  assert.equal(g.phase, "act");
+  assert.equal(g.players[3].score, 15);
+  assert.deepEqual(g.players[3].honors, [sole.name]);
+  assert.equal(g.goals.length, 0);
+  assert.equal(g.goalSlots[0].claimedBy, 3);
+  assert.equal(g.done, true);
+  assert.deepEqual(g.winners, [3]);
+});
 test("基础牌局使用 90 张发展牌与五项公开奖励，并拒绝旧订单动作", () => {
   const g = createGame();
   assert.deepEqual(g.market.map((row) => row.length), [4, 4, 4]);

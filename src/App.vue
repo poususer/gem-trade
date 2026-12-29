@@ -708,6 +708,18 @@ function playTransitionSound(event: TransitionEvent) {
         : 0.54;
     playCue("card-flip", { seat, muted: muted.value, delay });
   }
+  // 单贵族自动来访：在主动作/补牌后延迟播贵族音效，与 after 阶段飞行同步。
+  if (
+    event.kind !== "goal" &&
+    event.moves.some((move) => move.piece.kind === "noble")
+  ) {
+    const delay = animationStyle.value === "reduced"
+      ? 0.24
+      : event.seat === me.value
+        ? 0.48
+        : 0.64;
+    playCue("noble-visit", { seat, muted: muted.value, delay });
+  }
 }
 
 // 轮到我方行动：仅在回合从他人切到自己时触发一次；刷新 / 重连的首次快照不响。

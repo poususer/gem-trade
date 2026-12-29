@@ -82,7 +82,21 @@ test("贵族优先取石并买下补色牌，同时优先买到 15 分的牌", (
   const action = choice(game, "贵族优先");
   assert.equal(action.id, "buy:noble-color");
   play(game, action.id);
-  assert.equal(choice(game, "贵族优先").id, "goal:near");
+  // 单贵族满足条件时自动来访，直接加 3 分并推进回合
+  assert.equal(game.phase, "act");
+  assert.equal(game.turn, 1);
+  assert.deepEqual(game.players[0].honors, ["最近贵族"]);
+  assert.equal(game.players[0].score, 3);
+
+  // 同回合同时满足 2 位贵族时，仍进入 goal 阶段由策略挑选 1 位
+  const multi = board(card("filler", [2, 0, 0, 0, 0]));
+  multi.goals = [
+    { id: "near-a", name: "贵族甲", cost: [0, 3, 0, 0, 0] },
+    { id: "near-b", name: "贵族乙", cost: [0, 3, 0, 0, 0] },
+  ];
+  multi.players[0].bonus[1] = 3;
+  multi.phase = "goal";
+  assert.match(choice(multi, "贵族优先").id, /^goal:near-[ab]$/);
 
   const win = board(
     card("noble-color", [0, 0, 0, 0, 0], { bonus: 1 }),
