@@ -11,7 +11,7 @@ import { WebSocket } from "ws";
 import { actions, createGame, endGameEarly, play, view } from "../server/game.js";
 import { getReviewHistory, restoreReviewHistory, reviewTerminal } from "../server/review-history.js";
 import { postgameReview } from "../server/alphazero/postgame-review.js";
-import { getHybridEvaluator } from "../server/alphazero/hybrid-net.js";
+import { getHybridBackend } from "../server/alphazero/hybrid-backend.js";
 import { deserializeRoom, saveRoomsSnapshot, serializeRoom } from "../server/room-snapshot.js";
 import { createLocalRoomSession } from "../src/standalone/local-room.ts";
 
@@ -70,7 +70,7 @@ function room(game, code = "REVIEWTEST") {
 }
 
 test("真实 Hybrid 2 席自然并列、非零首席、超 60 步、贵族与盲留买入", async (t) => {
-  const evaluator = await getHybridEvaluator();
+  const evaluator = await getHybridBackend();
   const forward = evaluator.evaluateInto;
   let forwardCalls = 0;
   evaluator.evaluateInto = (...args) => { forwardCalls++; return forward(...args); };
@@ -288,7 +288,8 @@ test("公网真实 WS 快照恢复、首帧鉴权、独立限流、共享取消�
   await other.wait((f) => f.event === "review_progress" && f.requestId === "cancel-last");
   other.send({ type: "cancel_review", ...otherR, requestId: "cancel-last" });
   await other.wait((f) => f.event === "review_cancelled" && f.requestId === "cancel-last");
-  await delay(3100);
+  // Wait >5s so `other`'s 0.2 req/s review bucket refills even with fast WASM review turnaround.
+  await delay(5100);
   assert.equal(other.frames.some((f) => f.event === "review_result" && f.requestId === "cancel-last"), false);
   other.send({ type: "review_game", ...otherR, requestId: "replaced-active" });
   await other.wait((f) => f.event === "review_progress" && f.requestId === "replaced-active");

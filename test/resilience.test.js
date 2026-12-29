@@ -1345,8 +1345,8 @@ test("联机发布五档目录，兼容旧选座，三种难度分别走完实�
   await assign(host, 1, "builtin", "rule-novice");
   await add(2, "alphazero-master");
   const duplicate = await add(3, "alphazero-master");
-  assert.equal(duplicate.seats[2].name, "AlphaZero · 64 步");
-  assert.equal(duplicate.seats[3].name, "AlphaZero · 64 步 · 2");
+  assert.equal(duplicate.seats[2].name, "AlphaZero · 320 步");
+  assert.equal(duplicate.seats[3].name, "AlphaZero · 320 步 · 2");
   await assign(host, 3, "builtin", "alphazero-pro");
 
   const started = await start(host);
@@ -1355,7 +1355,7 @@ test("联机发布五档目录，兼容旧选座，三种难度分别走完实�
     (frame) => frame.aiThoughts?.[0].some((thought) => thought.status === "done"),
   );
   const advised = advice.aiThoughts[0].at(-1);
-  assert.match(advised.summary, /AlphaZero · 8 步.*局势评估/);
+  assert.match(advised.summary, /AlphaZero · 32 步.*局势评估/);
   assert.match(advised.thinking, /访问 .*评估/);
   assert.ok(started.game.actions.some(({ id }) => id === advised.actionId));
 
@@ -1370,7 +1370,7 @@ test("联机发布五档目录，兼容旧选座，三种难度分别走完实�
   assert.deepEqual(played.map(({ model, status }) => [model, status]), [
     ["alphazero-lite", "done"], ["rule-novice", "done"], ["alphazero-master", "done"], ["alphazero-pro", "done"],
   ]);
-  assert.match(played[2].summary, /AlphaZero · 64 步.*局势评估/);
+  assert.match(played[2].summary, /AlphaZero · 320 步.*局势评估/);
   assert.match(played[3].thinking, /推演.*局势评估/);
   assert.equal(round.aiFault, null);
 });
@@ -1425,7 +1425,7 @@ test("联机故障救援可切轻量档，盲留席的 AlphaZero 托管与参谋
   assert.ok(paused.rescueModels.some(({ provider, model }) => provider === "ollama" && model === "healthy"));
   const recovered = await host.command(rescue(paused, "switch", { provider: "builtin", model: "alphazero-lite" }),
     (frame) => frame.game?.turn === 0 && frame.game.round === 2);
-  assert.equal(recovered.seats[2].name, "AlphaZero · 8 步");
+  assert.equal(recovered.seats[2].name, "AlphaZero · 32 步");
   assert.match(recovered.aiThoughts[2].at(-1).summary, /局势评估/);
   assert.equal(recovered.aiFault, null);
 
