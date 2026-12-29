@@ -1,7 +1,7 @@
 //! Gumbel AlphaZero (Sequential Halving + Completed-Q Interior Selection) MCTS engine.
 //! Supports non-blocking step-by-step batched leaf collection for GPU inference.
 
-use crate::encode::encode_state;
+use crate::encode::{encode_state_v, ENCODER_VERSION_V1};
 use crate::rng::Rng;
 use crate::rules::GameState;
 use crate::symmetry::{ACTION_SIZE, OBS_DIM, OBS_TOKENS};
@@ -13,6 +13,7 @@ pub struct MctsParams {
     pub c_visit: f32,
     pub c_scale: f32,
     pub gumbel_scale: f32,
+    pub encoder_version: u8,
 }
 
 impl Default for MctsParams {
@@ -23,6 +24,7 @@ impl Default for MctsParams {
             c_visit: 50.0,
             c_scale: 0.1,
             gumbel_scale: 1.0,
+            encoder_version: ENCODER_VERSION_V1,
         }
     }
 }
@@ -169,6 +171,52 @@ impl MctsSearch {
         rel
     }
 
+    /// Root MCTS improved win probability distribution in relative seat order `[self, +1, +2, +3]`.
+    /// Combines the root NN estimate with all backed-up edge values so it always sums to 1.0.
+    #[inline]
+    pub fn root_mcts_win_probs_rel(&self) -> [f32; 4] {
+        let root = &self.nodes[0];
+        if !root.expanded {
+            return [0.0; 4];
+        }
+        let turn = root.state.turn as usize;
+        let n = root.state.player_count as usize;
+        let start = root.edge_start as usize;
+        let len = root.edge_len as usize;
+
+        let mut sum = [0.0f32; 4];
+        for s in 0..n {
+            sum[s] = root.value_est[s];
+        }
+        let mut total_visits = 0u32;
+        for e in &self.edges[start..start + len] {
+            total_visits += e.visits;
+            for s in 0..n {
+                sum[s] += e.value_sum[s];
+            }
+        }
+        let denom = (1.0f32 + total_visits as f32).max(1.0);
+        let mut rel = [0.0f32; 4];
+        let mut norm_sum = 0.0f32;
+        for off in 0..n {
+            let v = (sum[(turn + off) % n] / denom).max(0.0);
+            rel[off] = v;
+            norm_sum += v;
+        }
+        if norm_sum > 1e-6 {
+            let inv = 1.0 / norm_sum;
+            for v in rel.iter_mut().take(n) {
+                *v *= inv;
+            }
+        } else {
+            let u = 1.0 / (n as f32);
+            for v in rel.iter_mut().take(n) {
+                *v = u;
+            }
+        }
+        rel
+    }
+
     /// Encode the currently pending leaf into `obs[34*32]`, `token_mask[34]`, `legal_mask[72]`.
     pub fn write_pending_leaf(
         &self,
@@ -182,7 +230,7 @@ impl MctsSearch {
 
         let leaf_idx = self.pending_leaf_node.expect("no pending leaf") as usize;
         let state = &self.nodes[leaf_idx].state;
-        encode_state(state, out_obs, out_token_mask);
+        encode_state_v(state, out_obs, out_token_mask, self.params.encoder_version);
         let mut mask = [0u8; ACTION_SIZE];
         state.legal_mask(&mut mask);
         out_legal_mask.copy_from_slice(&mask);

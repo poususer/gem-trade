@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use crate::bots::{choose_bot_action_with_target, BotKind};
+use crate::encode::ENCODER_VERSION_V1;
 use crate::mcts::{MctsParams, MctsSearch, SearchStep};
 use crate::rng::Rng;
 use crate::rules::{ActionOutcome, GameState};
@@ -24,6 +25,9 @@ pub struct ArenaConfig {
     pub c_scale: f32,
     pub gumbel_scale: f32,
     pub seed: u64,
+    /// Encoder version: `1` (legacy v1) or `15` (v1.5).
+    pub encoder_version: u8,
+    pub _pad: [u8; 7],
 }
 
 impl Default for ArenaConfig {
@@ -41,6 +45,8 @@ impl Default for ArenaConfig {
             c_scale: 0.1,
             gumbel_scale: 0.0,
             seed: 12345,
+            encoder_version: ENCODER_VERSION_V1,
+            _pad: [0; 7],
         }
     }
 }
@@ -458,6 +464,7 @@ fn prepare_turn_for_cfg(cfg: &ArenaConfig, slot: &mut GameSlot) {
             c_visit: cfg.c_visit,
             c_scale: cfg.c_scale,
             gumbel_scale: cfg.gumbel_scale,
+            encoder_version: cfg.encoder_version,
         };
         slot.mcts.reset(det, params);
     }
@@ -489,6 +496,8 @@ pub fn run_pure_bot_arena(
         c_scale: 0.1,
         gumbel_scale: 0.0,
         seed,
+        encoder_version: ENCODER_VERSION_V1,
+        _pad: [0; 7],
     };
     let mut arena = ArenaManager::new(cfg);
     let mut dummy_obs = vec![0.0f32; OBS_TOKENS * OBS_DIM];
@@ -521,6 +530,8 @@ mod tests {
             c_scale: 0.1,
             gumbel_scale: 0.0,
             seed: 123,
+            encoder_version: ENCODER_VERSION_V1,
+            _pad: [0; 7],
         };
         let mut arena = ArenaManager::new(cfg);
 

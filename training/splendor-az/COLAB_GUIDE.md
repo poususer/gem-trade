@@ -1,63 +1,49 @@
-# Google Colab 零门槛保姆级云端炼丹指南（完全没用过也能 3 分钟跑起来）
+# Google Colab 零门槛云端训练指南（Wave 3 · 冲刺人类高手全局涌现智能）
 
-这套云端训练套件把所有复杂配置都做成了“一键点击”：你不需要懂 Python、Linux 或服务器，只需要一个 **Google 账号** 和浏览器即可。整个训练过程会自动把进度保存到你的 **Google 云盘（Google Drive）**，就算 Colab 免费版到时间断连或不小心关掉网页，重新点一遍也能**从上次断点自动接着练**！
-
----
-
-## 第一步：一键打开云端笔记本
-
-点击下面这个链接（如果页面提示“需要登录”，登录你的 Google 账号即可）：
-
-👉 **[点击这里在 Google Colab 中打开训练笔记本](https://colab.research.google.com/github/poususer/gem-trade/blob/feat/superhuman-az-trainer/training/splendor-az/colab_train.ipynb)**
-
-> **提示**：请确保目标分支（`feat/superhuman-az-trainer` 或合入后的 `main`）已推送到 GitHub 后，再点击上方 `Open in Colab` 一键打开；如果已合入主分支，可以把网址里的 `feat/superhuman-az-trainer` 换成 `main`（并在第 2 格的 `BRANCH` 参数栏同步修改分支名）。
+本指南对应 `feat/superhuman-az-trainer-v2`（`Notebook v3.0`），提供两条清晰平滑的训练路径：**路径 A（从 iter 150 零浪费热续训 `v1.5`）** 与 **路径 B（从零训练 `v2` Deep-to-Pointer 架构）**。所有进度均通过原子写盘自动保存在你的 **Google 云盘（Google Drive）** 中，断网或关机后重跑第 1→2→3 格即可无缝续训。
 
 ---
 
-## 第二步：切换为 GPU 显卡模式（最关键的一步！）
+## 一、打开笔记本与选卡
 
-打开网页后，**一定要先选显卡**，否则默认 CPU 会慢 100 倍：
-
-1. 点击顶部菜单栏的 **「代码执行程序」**（英文版叫 **Runtime**）。
-2. 点击 **「更改运行时类型」**（**Change runtime type**）。
-3. 在 **「硬件加速器」**（**Hardware accelerator**）下面，选择 **T4 GPU**（免费版就有）或 **L4 GPU / A100 GPU**（Colab Pro 更快）。
-4. 点击右下角 **「保存」**（**Save**）。
-
----
-
-## 第三步：按顺序运行 4 个方框（或点“全部运行”）
-
-页面里有 4 个带 **▶ 播放按钮** 的代码方框，从上到下依次点击即可：
-
-1. **第 1 格（挂载 Google 云盘 & 检测 GPU）**
-   - 点方框左上角 **▶**，会弹出窗口问你是否允许访问 Google 云盘。
-   - **全部点「连接到 Google 云端硬盘」→ 选择你的账号 → 点「允许 / 继续」**。
-   - 看到绿色输出 `✅ 已挂载云盘` 和 `检测到 GPU: Tesla T4 ...` 就对了！
-2. **第 2 格（拉取代码 & 20 秒编译极速引擎 & 5 秒自检）**
-   - 点 **▶**，它会自动从 GitHub 拉取代码、用 20 秒安装 Rust 编译器并编好极速引擎，然后自动跑一个 5 秒钟的“全链路小测试”。
-   - 看到 **`✅ 自检全部通过，可以开始正式炼丹！`** 就说明一切 100% 就绪。
-3. **第 3 格（一键开练 / 自动断点续训）**
-   - 默认参数已经调好：`MODE = 4p`（先主攻 4 人局）、`TARGET_GAMES = 250000`（25 万局破茧版；如果用 L4/A100 可改成 `1000000`）。
-   - 点 **▶** 开始训练。屏幕上会不断刷新每轮速度和中文**考官战报**（对阵三大魔鬼考官与历史最佳模型的胜率、均分、1/2/3 级牌占比、预留率、平均回合数、胜率校准温度 `T` 和 `ECE`）。
+1. 打开 `training/splendor-az/colab_train.ipynb`（分支 `feat/superhuman-az-trainer-v2`）。
+2. 点击菜单 **「代码执行程序」→「更改运行时类型」→「硬件加速器」**：
+   - **A100 GPU**：默认 `full_sims=512`（最推荐，适合路径 B 300k~500k 局冲刺）。
+   - **L4 GPU**：默认 `full_sims=384`。
+   - **T4 GPU**：默认 `full_sims=256`。
 
 ---
 
-## 第四步：断连 / 关机后如何接着练？
+## 二、两条训练路径如何选（第 3 格 `TRAIN_PATH` 开关）
 
-Google Colab 免费版连续跑几小时后可能会自动断开连接，**完全不用慌**：
-- 你的所有模型进度、最优模型、回放数据都已通过**原子写盘**实时保存在你的 Google 云盘 `MyDrive/gem-trade-az/checkpoints/` 里。
-- 下次重新打开 Colab 网页（记得确认右上角连上了 GPU），只需要重新依次点击 **第 1 格 ▶ → 第 2 格 ▶ → 第 3 格 ▶**，第 3 格会自动打印：
-  `🔄 从断点续训: ... | 已练 XX 轮, XXXX 局`
-  直接无缝接着往下练！
+### 路径 A：`A_warmstart_v15`（推荐先跑，零浪费热续训）
+- **适用**：已有 `iter 150` 的 `best.pt`（或 `latest.pt`），想以最低成本验证深搜 + 修正训练信号 + `v1.5` 视野增强的提分幅度。
+- **自动完成**：
+  - 复用 `34×32` 原全零槽位填入：公开残余牌堆统计、市场牌显式对手威胁、各席上步公开意图（严格 $S_5$ 等变、零盲牌泄露）；
+  - 安全将新增特征输入列置零，保证热启动第 0 步输出与 `iter 150` 完全一致；
+  - 默认启用 KataGo 配方：`fast_pol_weight=0.0`、`val_label_smooth=0.02`、`max_considered=8`、`c_scale=0.5`、`mcts_val_blend=0.25`、PFSP 池 `24`。
+- **填写**：若从独立 `best.pt` 热启动，将路径填入 `INIT_FROM_CKPT`（留空则自动续训云盘既有 `latest.pt`）；可选填 `ANCHOR_CKPT` 指向冻结的 `v1-iter150 best.pt` 以追踪相对 Elo。
+
+### 路径 B：`B_fresh_v2`（架构跃升，冲刺天花板）
+- **适用**：在路径 A 验证收益后，或直接用 A100/L4 冲刺 **300k~500k 局**。
+- **架构升级**：`entity_layers=3` + **Deep-to-Pointer 战略回传**（4 层深层塔的 `cls_policy` 与 `cls_tempo` 投影融合进所有 Pointer 头）+ `final_bought_diff` 辅助头（强化 15 分少牌平分决胜）。
+- **存档隔离**：自动写入云盘子目录 `MyDrive/gem-trade-az/v2/`，绝不覆盖路径 A 权重。
 
 ---
 
-## 第五步：何时算炼成？怎么一键下载模型？
+## 三、如何判断是否涌现人类高手级棋力？
 
-重点看第 3 格每隔几轮打印的 **中文考官战报**：
-- **初见成效**：对 `BigCardRush`（大牌直冲）、`HateDraft`（卡位预留）、`StrongRule` 胜率均稳定 **> 45%–55%**，平均完赛回合从早期的 28+ 降到 **21–24 回合**。
-- **超人封板线**：4p 三大考官综合均胜率 **≥ 60%**，且校准后 **ECE ≤ 0.03**（预测胜率和真实胜率几乎对齐）。
+每 `EVAL_EVERY` 轮自动输出三份核心报表：
+1. **考官战报（全席位轮换）**：包含原有考官 + **极简速攻 `MinimalistRush`** + **控色锁喉 `ColorLock`** + 集火围剿加试。
+2. **锚点 Elo 估算**：若配置了 `ANCHOR_CKPT`，直接输出 2p / 3p / 4p 相对 `v1-iter150` 的 Plackett-Luce Elo 净胜。
+3. **40 道人类高手战术题库**：覆盖一步绝杀与防反超、提前卡位截胡、超 10 颗反直觉归还、弃贵族抢速终局、15 分少牌平分决胜、控色断源 6 大概念，直接打印 Top-1 / Top-3 命中率。
 
-练得满意后，点击 **第 4 格 ▶（一键导出 INT8 轻量权重并下载）**：
-- 它会自动把模型压缩成约 **1.6 MB** 的 `splendor_az_int8_bundle.zip`（含 `.bin` 权重 + 校准温度 `T` 与 SHA-256 元数据），先存到你的云盘 `MyDrive/gem-trade-az/exports/`，随后**浏览器自动弹出下载**到你本地电脑。
-- 把下载好的 `splendor_az_int8_bundle.zip` 交给开发者（维里奈）即可回接进 `gem-trade` 双端使用！
+---
+
+## 四、一键导出 INT8 权重包与黄金对拍样本
+
+运行第 4 格（确保 `EXPORT_PATH` 与训练路径一致），自动产出：
+- `splendor_az_int8.bin`（INT8 量化权重）
+- `splendor_az_int8.json`（含 `format`: `splendor-hybrid-int8-v1` / `splendor-hybrid-int8-v1.5` / `splendor-hybrid-int8-v2`、`archVersion`、`encoderVersion`、`perPcTemperature` 与 SHA-256）
+- `splendor_az_int8_golden.json`（供主仓 JS / WASM SIMD 引擎数值对拍）
+- `splendor_az_int8_bundle.zip`（便携打包并自动触发下载）

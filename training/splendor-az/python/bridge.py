@@ -24,12 +24,29 @@ from typing import Dict, Iterable, Optional, Sequence, Tuple
 
 import numpy as np
 
-ABI_VERSION = 1
+ABI_VERSION = 2
 OBS_TOKENS = 34
 OBS_DIM = 32
 ACTION_SIZE = 72
 NUM_PERMS = 120
 MAX_PLAYERS = 4
+ENCODER_VERSION_V1 = 1
+ENCODER_VERSION_V15 = 15
+
+
+def parse_encoder_version(val: object) -> int:
+    """Normalize CLI/config encoder version (`1`, `'1'`, `1.5`, `'1.5'`, `15`) to C-ABI u8 (`1` or `15`)."""
+    s = str(val).strip().lower()
+    if s in ("1", "1.0", "v1"):
+        return ENCODER_VERSION_V1
+    if s in ("1.5", "v1.5", "15", "v15", "2", "2.0", "v2"):
+        return ENCODER_VERSION_V15
+    raise ValueError(f"Unsupported encoder_version: {val!r} (expected 1 or 1.5)")
+
+
+def format_encoder_version(val: object) -> str:
+    """Format encoder version to canonical string ('1' or '1.5')."""
+    return "1.5" if parse_encoder_version(val) >= ENCODER_VERSION_V15 else "1"
 
 
 class BotKind(IntEnum):
@@ -41,6 +58,8 @@ class BotKind(IntEnum):
     STRONG_RULE = 3
     RANDOM = 4
     FOCUS_FIRE = 5
+    MINIMALIST_RUSH = 6
+    COLOR_LOCK = 7
 
 
 BOT_KIND_NAMES = {
@@ -50,6 +69,8 @@ BOT_KIND_NAMES = {
     BotKind.STRONG_RULE: "StrongRule",
     BotKind.RANDOM: "Random",
     BotKind.FOCUS_FIRE: "FocusFire",
+    BotKind.MINIMALIST_RUSH: "MinimalistRush",
+    BotKind.COLOR_LOCK: "ColorLock",
 }
 
 
@@ -81,6 +102,8 @@ class SelfPlayConfig(Structure):
         ("prob_3p", c_float),
         ("prob_4p", c_float),
         ("seed", c_uint64),
+        ("encoder_version", c_uint8),
+        ("_pad", c_uint8 * 7),
     ]
 
     def __init__(
@@ -100,6 +123,7 @@ class SelfPlayConfig(Structure):
         prob_3p: float = 0.1,
         prob_4p: float = 0.7,
         seed: int = 42,
+        encoder_version: int = ENCODER_VERSION_V1,
     ) -> None:
         super().__init__(
             num_envs=num_envs,
@@ -117,6 +141,8 @@ class SelfPlayConfig(Structure):
             prob_3p=prob_3p,
             prob_4p=prob_4p,
             seed=seed,
+            encoder_version=parse_encoder_version(encoder_version),
+            _pad=(c_uint8 * 7)(0, 0, 0, 0, 0, 0, 0),
         )
 
 
@@ -132,6 +158,7 @@ class SampleMeta(Structure):
         ("score_diff", c_float * 4),
         ("turns_left", c_float),
         ("final_bought", c_float * 4),
+        ("root_mcts_win_probs", c_float * 4),
     ]
 
 
@@ -148,6 +175,7 @@ SAMPLE_META_DTYPE = np.dtype(
             "score_diff",
             "turns_left",
             "final_bought",
+            "root_mcts_win_probs",
         ],
         "formats": [
             np.uint8,
@@ -160,13 +188,14 @@ SAMPLE_META_DTYPE = np.dtype(
             (np.float32, 4),
             np.float32,
             (np.float32, 4),
+            (np.float32, 4),
         ],
-        "offsets": [0, 1, 2, 3, 4, 6, 8, 24, 40, 44],
-        "itemsize": 60,
+        "offsets": [0, 1, 2, 3, 4, 6, 8, 24, 40, 44, 60],
+        "itemsize": 76,
     },
     align=True,
 )
-assert ctypes.sizeof(SampleMeta) == SAMPLE_META_DTYPE.itemsize == 60
+assert ctypes.sizeof(SampleMeta) == SAMPLE_META_DTYPE.itemsize == 76
 
 
 class SelfPlayStats(Structure):
@@ -197,6 +226,8 @@ class ArenaConfig(Structure):
         ("c_scale", c_float),
         ("gumbel_scale", c_float),
         ("seed", c_uint64),
+        ("encoder_version", c_uint8),
+        ("_pad", c_uint8 * 7),
     ]
 
     def __init__(
@@ -213,6 +244,7 @@ class ArenaConfig(Structure):
         c_scale: float = 0.1,
         gumbel_scale: float = 0.0,
         seed: int = 12345,
+        encoder_version: int = ENCODER_VERSION_V1,
     ) -> None:
         sk = list(seat_kinds)
         if len(sk) < 4:
@@ -231,7 +263,38 @@ class ArenaConfig(Structure):
             c_scale=c_scale,
             gumbel_scale=gumbel_scale,
             seed=seed,
+            encoder_version=parse_encoder_version(encoder_version),
+            _pad=(c_uint8 * 7)(0, 0, 0, 0, 0, 0, 0),
         )
+
+
+class CustomStateInput(Structure):
+    _fields_ = [
+        ("player_count", c_uint8),
+        ("turn", c_uint8),
+        ("phase", c_uint8),
+        ("endgame_triggered", c_uint8),
+        ("round", c_uint16),
+        ("encoder_version", c_uint8),
+        ("bank", c_uint8 * 6),
+        ("market_ids", c_uint8 * 12),
+        ("deck_lens", c_uint8 * 3),
+        ("noble_ids", c_uint8 * 5),
+        ("noble_claimed", ctypes.c_int8 * 5),
+        ("players_chips", (c_uint8 * 6) * 4),
+        ("players_bonus", (c_uint8 * 5) * 4),
+        ("players_score", c_uint16 * 4),
+        ("players_bought", c_uint16 * 4),
+        ("players_honors", c_uint8 * 4),
+        ("players_reserve_len", c_uint8 * 4),
+        ("players_reserve_ids", (c_uint8 * 3) * 4),
+        ("players_reserve_blind", (c_uint8 * 3) * 4),
+        ("players_reserve_tiers", (c_uint8 * 3) * 4),
+        ("players_last_action_kind", c_uint8 * 4),
+        ("players_last_take_vec", (c_uint8 * 5) * 4),
+        ("players_bought_mask_lo", c_uint64 * 4),
+        ("players_bought_mask_hi", c_uint64 * 4),
+    ]
 
 
 class SeatMetrics(Structure):
@@ -859,6 +922,14 @@ class SplendorBridge:
         ]
         L.splendor_bench_bots.restype = c_int32
 
+        L.splendor_encode_custom_state.argtypes = [
+            POINTER(CustomStateInput),
+            POINTER(c_float),
+            POINTER(c_float),
+            POINTER(c_uint8),
+        ]
+        L.splendor_encode_custom_state.restype = c_int32
+
     def permute_obs_batch(self, obs: np.ndarray, perm_ids: np.ndarray) -> np.ndarray:
         """Apply S_5 color permutations to `obs (B, 34, 32)` in-place via Rust C-ABI."""
         if obs.ndim != 3 or obs.shape[1:] != (OBS_TOKENS, OBS_DIM):
@@ -933,3 +1004,116 @@ class SplendorBridge:
 
     def create_arena(self, cfg: Optional[ArenaConfig] = None) -> ArenaSession:
         return ArenaSession(self, cfg)
+
+    def encode_custom_state(
+        self, state_dict: Dict[str, object], encoder_version: object = ENCODER_VERSION_V15
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Validate a custom puzzle/test game state via the real Rust catalog & rules engine
+        and return `(obs[34, 32], token_mask[34], legal_mask[72])`.
+        Raises `ValueError` if any game-state invariant fails.
+        """
+        pc = int(state_dict["player_count"])
+        phase_raw = state_dict.get("phase", 0)
+        if isinstance(phase_raw, str):
+            phase_map = {"act": 0, "return": 1, "goal": 2}
+            phase = phase_map[phase_raw.lower()]
+        else:
+            phase = int(phase_raw)
+
+        inp = CustomStateInput()
+        inp.player_count = pc
+        inp.turn = int(state_dict.get("turn", 0))
+        inp.phase = phase
+        inp.endgame_triggered = 1 if state_dict.get("endgame_triggered", False) else 0
+        inp.round = int(state_dict.get("round", 1))
+        inp.encoder_version = parse_encoder_version(encoder_version)
+
+        bank = list(state_dict["bank"])
+        for c in range(6):
+            inp.bank[c] = int(bank[c])
+
+        mkt = list(state_dict["market_ids"])
+        for i in range(12):
+            v = mkt[i]
+            inp.market_ids[i] = 255 if v is None else int(v)
+
+        dl = list(state_dict.get("deck_lens", [36, 26, 16]))
+        for t in range(3):
+            inp.deck_lens[t] = int(dl[t])
+
+        nobles = list(state_dict.get("noble_ids", []))
+        nob_claimed = list(state_dict.get("noble_claimed", [-1] * 5))
+        for i in range(5):
+            inp.noble_ids[i] = 255 if i >= len(nobles) or nobles[i] is None else int(nobles[i])
+            inp.noble_claimed[i] = -1 if i >= len(nob_claimed) else int(nob_claimed[i])
+
+        players = list(state_dict["players"])
+        if len(players) != pc:
+            raise ValueError(f"Expected {pc} players, got {len(players)}")
+        for p in range(4):
+            inp.players_reserve_len[p] = 0
+            inp.players_last_action_kind[p] = 0
+            inp.players_bought_mask_lo[p] = 0
+            inp.players_bought_mask_hi[p] = 0
+            for r in range(3):
+                inp.players_reserve_ids[p][r] = 255
+                inp.players_reserve_blind[p][r] = 0
+                inp.players_reserve_tiers[p][r] = 0
+            if p >= len(players):
+                continue
+            pl = players[p]
+            chips = list(pl["chips"])
+            bonus = list(pl["bonus"])
+            for c in range(6):
+                inp.players_chips[p][c] = int(chips[c])
+            for c in range(5):
+                inp.players_bonus[p][c] = int(bonus[c])
+            inp.players_score[p] = int(pl.get("score", 0))
+            bought_cards = list(pl.get("bought_cards", []))
+            bmask = 0
+            for raw_cid in bought_cards:
+                cid = int(raw_cid)
+                if cid < 0 or cid >= 90:
+                    raise ValueError(f"Player {p} has invalid bought card id: {cid}")
+                bit = 1 << cid
+                if bmask & bit:
+                    raise ValueError(f"Player {p} has duplicate bought card id: {cid}")
+                bmask |= bit
+            inp.players_bought_mask_lo[p] = bmask & 0xFFFFFFFFFFFFFFFF
+            inp.players_bought_mask_hi[p] = (bmask >> 64) & 0xFFFFFFFFFFFFFFFF
+            inp.players_bought[p] = int(pl.get("bought", len(bought_cards)))
+            inp.players_honors[p] = int(pl.get("honors_count", 0))
+            reserves = list(pl.get("reserves", []))
+            if len(reserves) > 3:
+                raise ValueError(f"Player {p} has {len(reserves)} reserves (max 3)")
+            inp.players_reserve_len[p] = len(reserves)
+            for r, r_item in enumerate(reserves):
+                if isinstance(r_item, dict):
+                    cid = r_item.get("id")
+                    inp.players_reserve_ids[p][r] = 255 if cid is None else int(cid)
+                    inp.players_reserve_blind[p][r] = 1 if r_item.get("blind", False) else 0
+                    inp.players_reserve_tiers[p][r] = int(r_item.get("tier", 0))
+                else:
+                    inp.players_reserve_ids[p][r] = int(r_item)
+                    inp.players_reserve_blind[p][r] = 0
+                    inp.players_reserve_tiers[p][r] = 0
+            inp.players_last_action_kind[p] = int(pl.get("last_action_kind", 0))
+            ltv = list(pl.get("last_take_vec", [0, 0, 0, 0, 0]))
+            for c in range(5):
+                inp.players_last_take_vec[p][c] = int(ltv[c])
+
+        obs = np.empty((OBS_TOKENS, OBS_DIM), dtype=np.float32)
+        tm = np.empty((OBS_TOKENS,), dtype=np.float32)
+        lm = np.empty((ACTION_SIZE,), dtype=np.uint8)
+        rc = int(
+            self.lib.splendor_encode_custom_state(
+                ctypes.byref(inp),
+                obs.ctypes.data_as(POINTER(c_float)),
+                tm.ctypes.data_as(POINTER(c_float)),
+                lm.ctypes.data_as(POINTER(c_uint8)),
+            )
+        )
+        if rc != 0:
+            raise ValueError(f"Rust rejected custom state with error code {rc}")
+        return obs, tm, lm
