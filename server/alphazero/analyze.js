@@ -351,7 +351,7 @@ function evaluateReturnContinuation(
 
 /**
  * Extract an optimal multi-chip return plan from a `phase==="return"` MCTS node.
- * Returns `{ suggestion, hasVisitedReturnEdge }`.
+ * Returns `{ suggestion, hasVisitedReturnEdge, reachedPostReturnByMcts }`.
  */
 function extractReturnPlanFromNode(
   startNode,
@@ -402,7 +402,7 @@ function extractReturnPlanFromNode(
     }
 
     if (chosenEdge) {
-      if (chosenEdge.n > 0) hasVisitedReturnEdge = true;
+      if (chosenEdge.n > 0 && chosenEdge.child) hasVisitedReturnEdge = true;
       else allFromMcts = false;
       counts[chosenEdge.action.c] += 1;
       simPlay(sim, chosenEdge.action);
@@ -429,13 +429,19 @@ function extractReturnPlanFromNode(
 
   const label = formatReturnCountsLabel(counts);
   if (!label) return null;
+  const reachedPostReturnByMcts =
+    allFromMcts &&
+    hasVisitedReturnEdge &&
+    (sim.phase !== "return" || sim.done) &&
+    Boolean(curNode && (curNode.expanded || curNode.terminal));
   return {
     hasVisitedReturnEdge,
+    reachedPostReturnByMcts,
     suggestion: {
       counts,
       label,
       overflow,
-      source: allFromMcts && hasVisitedReturnEdge ? "mcts" : "shallow",
+      source: reachedPostReturnByMcts ? "mcts" : "shallow",
     },
   };
 }
@@ -881,8 +887,20 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
       return false;
     };
 
+    const returnStepLeavesInReturnPhase = (action) => {
+      if (sanitized.phase !== "return" || action.type !== "return") return false;
+      if (action.counts) return false;
+      return sumChips(sanitized.players[turn]?.chips) - 1 > 10;
+    };
+
     const buildCandidate = (entry, isDirectQuery = false) => {
-      const cached = candidateCache.get(entry.action.id);
+      const triggersOverflow = actionTriggersOverflowReturn(entry.action);
+      const staysInReturn = returnStepLeavesInReturnPhase(entry.action);
+      const cacheKey =
+        triggersOverflow || staysInReturn
+          ? `${entry.action.id}:${isDirectQuery ? "q" : "k"}`
+          : entry.action.id;
+      const cached = candidateCache.get(cacheKey);
       if (cached) return cached;
 
       let result;
@@ -907,16 +925,17 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
         let winRate = edgeWinRates[turn] ?? 0;
         let followUpReturn = null;
 
-        if (actionTriggersOverflowReturn(entry.action)) {
+        if (triggersOverflow || staysInReturn) {
           if (!shallowScratch) shallowScratch = makeScratch(playerCount, backend);
           const childNode = findBestChildNodeForAction(entry.action.id);
           const extracted = childNode
             ? extractReturnPlanFromNode(childNode, mctsRes.evaluator, shallowScratch, backend)
             : null;
-          if (extracted && extracted.hasVisitedReturnEdge && entry.visits >= 2) {
-            followUpReturn = extracted.suggestion;
+          if (extracted && extracted.reachedPostReturnByMcts) {
+            if (triggersOverflow) followUpReturn = extracted.suggestion;
           } else {
-            // Edge only touched `phase==="return"` without expanding return moves: evaluate post-return!
+            // Tree did not expand all return steps to a post-return leaf (`phase !== "return"`):
+            // evaluate the complete post-return continuation and override winRate accordingly.
             const postActStates = mctsRes.sampleStates.map((st) => {
               const copy = cloneSimState(st);
               simPlay(copy, entry.action);
@@ -934,8 +953,8 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
             );
             if (cont) {
               winRate = cont.winRate;
-              followUpReturn = cont.followUpReturn;
-            } else if (extracted) {
+              if (triggersOverflow) followUpReturn = cont.followUpReturn;
+            } else if (extracted && triggersOverflow) {
               followUpReturn = extracted.suggestion;
             }
           }
@@ -969,7 +988,7 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
           isDirectQuery,
         );
       }
-      candidateCache.set(entry.action.id, result);
+      candidateCache.set(cacheKey, result);
       return result;
     };
 
@@ -999,11 +1018,33 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
         backend,
         topActionId,
       );
-      if (extracted) {
+      if (extracted?.reachedPostReturnByMcts) {
         returnPlan = {
           ...extracted.suggestion,
           winRate: candidates[0]?.winRate ?? turnWinRate,
         };
+      } else {
+        const cont = evaluateReturnContinuation(
+          mctsRes.sampleStates,
+          turn,
+          mctsRes.evaluator,
+          shallowScratch,
+          signal,
+          backend,
+          displayTemperature,
+          4,
+        );
+        if (cont) {
+          returnPlan = {
+            ...cont.followUpReturn,
+            winRate: cont.winRate,
+          };
+        } else if (extracted) {
+          returnPlan = {
+            ...extracted.suggestion,
+            winRate: candidates[0]?.winRate ?? turnWinRate,
+          };
+        }
       }
     }
 

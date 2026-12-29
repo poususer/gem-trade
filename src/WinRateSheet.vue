@@ -94,14 +94,18 @@ const returnPlan = computed(() =>
 const fastDepthLabel = computed(() =>
   formatWinRateDepthButton(
     "fast",
-    props.depth === "fast" ? visibleAnalysis.value?.meta.targetSims : undefined,
+    !props.loading && props.isExactCurrent && props.depth === "fast"
+      ? visibleAnalysis.value?.meta.targetSims
+      : undefined,
   ),
 );
 
 const deepDepthLabel = computed(() =>
   formatWinRateDepthButton(
     "deep",
-    props.depth === "deep" ? visibleAnalysis.value?.meta.targetSims : undefined,
+    !props.loading && props.isExactCurrent && props.depth === "deep"
+      ? visibleAnalysis.value?.meta.targetSims
+      : undefined,
   ),
 );
 
