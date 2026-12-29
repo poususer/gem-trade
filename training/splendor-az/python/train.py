@@ -1417,6 +1417,22 @@ def load_state_dict_compat(
 
 
 def run_training(args: argparse.Namespace) -> None:
+    arch_req = str(getattr(args, "arch_version", "v1")).strip().lower()
+    ev_explicit = bool(getattr(args, "_encoder_version_explicit", False))
+    ev_str = str(getattr(args, "encoder_version", "1.5")).strip().lower()
+    if arch_req == "v3":
+        if ev_explicit and ev_str != "3":
+            raise ValueError(f"--arch v3 requires --encoder-version 3 (got {args.encoder_version!r})")
+        args.encoder_version = "3"
+    elif ev_str == "3":
+        raise ValueError(f"--arch {arch_req} does not support --encoder-version 3")
+
+    if arch_req == "v3":
+        from train_v3 import run_training_v3
+
+        run_training_v3(args)
+        return
+
     import torch
     from model import ModelConfig, SplendorHybridNet
 
@@ -2023,24 +2039,34 @@ def run_training(args: argparse.Namespace) -> None:
         )
 
 
+class _TrackExplicitEncoder(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        setattr(namespace, "_encoder_version_explicit", True)
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Splendor Superhuman AlphaZero Trainer")
     p.add_argument("--save-dir", type=Path, default=Path("./runs/splendor-az"))
     p.add_argument("--lib-path", type=Path, default=None)
-    p.add_argument("--arch-version", choices=["v1", "v2"], default="v1")
-    p.add_argument("--encoder-version", choices=["1", "1.5"], default="1.5")
+    p.add_argument("--arch-version", "--arch", dest="arch_version", choices=["v1", "v2", "v3"], default="v1")
+    p.add_argument("--encoder-version", choices=["1", "1.5", "3"], default="1.5", action=_TrackExplicitEncoder)
+    p.add_argument("--no-compile", action="store_true", help="Disable torch.compile CUDA graph capture for v3")
+    p.add_argument("--no-auto-export", action="store_true", help="Skip automatic INT8 export when v3 finishes naturally")
     p.add_argument("--init-from", type=Path, default=None, help="Optional checkpoint for zero-waste warm-start (e.g. iter 150 best.pt)")
-    p.add_argument("--anchor-ckpt", type=Path, default=None, help="Optional frozen anchor checkpoint for Elo gating")
+    p.add_argument("--anchor-ckpt", "--anchor", dest="anchor_ckpt", type=Path, default=None, help="Optional frozen anchor checkpoint for Elo gating")
     p.add_argument("--eval-puzzles", dest="eval_puzzles", action="store_true", default=True)
     p.add_argument("--no-eval-puzzles", dest="eval_puzzles", action="store_false")
     p.add_argument("--mode", choices=["4p", "mixed"], default="4p")
     p.add_argument("--mixed-probs", type=str, default="0.30,0.20,0.50")
     p.add_argument("--profile", choices=["auto", "a100", "l4", "t4", "cpu"], default="auto")
-    p.add_argument("--total-games", type=int, default=250_000)
+    p.add_argument("--total-games", "--target-games", dest="total_games", type=int, default=250_000)
+    p.add_argument("--target-decisions", type=int, default=12_000_000)
     p.add_argument("--games-per-iter", type=int, default=600)
     p.add_argument("--eval-every", type=int, default=5)
     p.add_argument("--eval-games", type=int, default=160)
-    p.add_argument("--buffer-capacity", type=int, default=500_000)
+    p.add_argument("--buffer-capacity", "--replay-cap", dest="buffer_capacity", type=int, default=500_000)
+    p.add_argument("--replay-save-every", type=int, default=5, help="Persist compressed replay buffer every N iters (plus final)")
     p.add_argument("--pfsp-pool-size", type=int, default=24)
     p.add_argument("--pfsp-snapshot-every", type=int, default=5)
     p.add_argument("--pfsp-fraction", type=float, default=0.25)

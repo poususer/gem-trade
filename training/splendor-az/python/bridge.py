@@ -634,6 +634,7 @@ class SelfPlaySession:
             pass
 
 
+
 class ArenaSession:
     """Managed handle to a Rust `ArenaManager` with seat rotation & calibration output."""
 
@@ -768,6 +769,7 @@ class ArenaSession:
             self.close()
         except Exception:
             pass
+
 
 
 class SplendorBridge:
@@ -929,6 +931,102 @@ class SplendorBridge:
             POINTER(c_uint8),
         ]
         L.splendor_encode_custom_state.restype = c_int32
+
+        # v3 C-ABI symbols (optional check via hasattr for backward safety)
+        if hasattr(L, "splendor_v3_abi_version"):
+            L.splendor_v3_abi_version.argtypes = []
+            L.splendor_v3_abi_version.restype = c_uint32
+
+            L.splendor_get_v3_constants.argtypes = [POINTER(SplendorV3Constants)]
+            L.splendor_get_v3_constants.restype = None
+
+            L.splendor_selfplay_v3_create.argtypes = [POINTER(SelfPlayV3Config)]
+            L.splendor_selfplay_v3_create.restype = c_void_p
+            L.splendor_selfplay_v3_free.argtypes = [c_void_p]
+            L.splendor_selfplay_v3_free.restype = None
+            L.splendor_selfplay_v3_set_curriculum.argtypes = [c_void_p, c_uint32, c_uint32, c_float]
+            L.splendor_selfplay_v3_set_curriculum.restype = None
+            L.splendor_selfplay_collect_leaves_v3.argtypes = [
+                c_void_p, c_uint32,
+                POINTER(c_float), POINTER(c_float), POINTER(c_float),
+                POINTER(c_float), POINTER(c_uint8),
+                POINTER(c_uint8), POINTER(c_uint32), c_size_t,
+            ]
+            L.splendor_selfplay_collect_leaves_v3.restype = c_size_t
+            L.splendor_selfplay_apply_evals_v3.argtypes = [
+                c_void_p, c_uint32, POINTER(c_float), POINTER(c_float), c_size_t,
+            ]
+            L.splendor_selfplay_apply_evals_v3.restype = c_int32
+            L.splendor_selfplay_v3_pending_samples.argtypes = [c_void_p]
+            L.splendor_selfplay_v3_pending_samples.restype = c_size_t
+            L.splendor_selfplay_v3_pop_samples.argtypes = [
+                c_void_p,
+                POINTER(c_float), POINTER(c_float), POINTER(c_float),
+                POINTER(c_float), POINTER(c_uint8), POINTER(c_float),
+                POINTER(SampleV3Meta), c_size_t,
+            ]
+            L.splendor_selfplay_v3_pop_samples.restype = c_size_t
+            L.splendor_selfplay_v3_stats.argtypes = [c_void_p, POINTER(SelfPlayV3Stats)]
+            L.splendor_selfplay_v3_stats.restype = None
+
+            L.splendor_arena_v3_create.argtypes = [POINTER(ArenaV3Config)]
+            L.splendor_arena_v3_create.restype = c_void_p
+            L.splendor_arena_v3_free.argtypes = [c_void_p]
+            L.splendor_arena_v3_free.restype = None
+            L.splendor_arena_collect_leaves_v3.argtypes = [
+                c_void_p,
+                POINTER(c_float), POINTER(c_float), POINTER(c_float),
+                POINTER(c_float), POINTER(c_uint8),
+                POINTER(c_uint8), c_size_t,
+            ]
+            L.splendor_arena_collect_leaves_v3.restype = c_size_t
+            L.splendor_arena_apply_evals_v3.argtypes = [
+                c_void_p, POINTER(c_float), POINTER(c_float), c_size_t,
+            ]
+            L.splendor_arena_apply_evals_v3.restype = c_int32
+            L.splendor_arena_v3_is_done.argtypes = [c_void_p]
+            L.splendor_arena_v3_is_done.restype = c_uint8
+            L.splendor_arena_v3_get_summary.argtypes = [c_void_p, POINTER(ArenaSummary)]
+            L.splendor_arena_v3_get_summary.restype = None
+            L.splendor_arena_v3_pop_calib.argtypes = [c_void_p, POINTER(CalibSample), c_size_t]
+            L.splendor_arena_v3_pop_calib.restype = c_size_t
+
+            L.splendor_encode_custom_state_v3.argtypes = [
+                POINTER(CustomStateInputV3),
+                POINTER(c_float), POINTER(c_float), POINTER(c_float),
+                POINTER(c_float), POINTER(c_uint8),
+            ]
+            L.splendor_encode_custom_state_v3.restype = c_int32
+
+            L.splendor_compute_fnl_v3.argtypes = [
+                POINTER(c_float), POINTER(c_float), POINTER(c_float), POINTER(c_float),
+            ]
+            L.splendor_compute_fnl_v3.restype = c_int32
+
+            L.splendor_mcts_v3_create.argtypes = [
+                POINTER(CustomStateInputV3),
+                c_uint32, c_uint32, c_uint8,
+                c_float, c_float, c_float, c_float,
+                c_uint64, POINTER(c_int32),
+            ]
+            L.splendor_mcts_v3_create.restype = c_void_p
+            L.splendor_mcts_v3_free.argtypes = [c_void_p]
+            L.splendor_mcts_v3_free.restype = None
+            L.splendor_mcts_v3_next_leaf.argtypes = [
+                c_void_p,
+                POINTER(c_float), POINTER(c_float), POINTER(c_float),
+                POINTER(c_float), POINTER(c_uint8),
+            ]
+            L.splendor_mcts_v3_next_leaf.restype = c_int32
+            L.splendor_mcts_v3_apply_eval.argtypes = [
+                c_void_p, POINTER(c_float), POINTER(c_float),
+            ]
+            L.splendor_mcts_v3_apply_eval.restype = c_int32
+            L.splendor_mcts_v3_get_result.argtypes = [
+                c_void_p,
+                POINTER(c_float), POINTER(c_uint32), POINTER(c_uint32), POINTER(c_uint32),
+            ]
+            L.splendor_mcts_v3_get_result.restype = c_int32
 
     def permute_obs_batch(self, obs: np.ndarray, perm_ids: np.ndarray) -> np.ndarray:
         """Apply S_5 color permutations to `obs (B, 34, 32)` in-place via Rust C-ABI."""
@@ -1117,3 +1215,749 @@ class SplendorBridge:
         if rc != 0:
             raise ValueError(f"Rust rejected custom state with error code {rc}")
         return obs, tm, lm
+
+    def create_selfplay_v3(self, cfg: Optional["SelfPlayV3Config"] = None) -> "SelfPlayV3Session":
+        return SelfPlayV3Session(self, cfg)
+
+    def create_arena_v3(self, cfg: Optional["ArenaV3Config"] = None) -> "ArenaV3Session":
+        return ArenaV3Session(self, cfg)
+
+    def get_v3_constants(self) -> "SplendorV3Constants":
+        out = SplendorV3Constants()
+        self.lib.splendor_get_v3_constants(ctypes.byref(out))
+        return out
+
+    def build_custom_state_input_v3(self, state_dict: Dict[str, object]) -> "CustomStateInputV3":
+        pc = int(state_dict["player_count"])
+        phase_raw = state_dict.get("phase", 0)
+        if isinstance(phase_raw, str):
+            phase = {"act": 0, "return": 1, "goal": 2}[phase_raw.lower()]
+        else:
+            phase = int(phase_raw)
+
+        inp = CustomStateInputV3()
+        inp.player_count = pc
+        inp.turn = int(state_dict.get("turn", 0))
+        inp.starting_seat = int(state_dict.get("starting_seat", 0))
+        inp.phase = phase
+        inp.endgame_triggered = 1 if state_dict.get("endgame_triggered", False) else 0
+        inp.passes = int(state_dict.get("passes", 0))
+        inp.round = int(state_dict.get("round", 1))
+
+        bank = list(state_dict["bank"])
+        for c in range(6):
+            inp.bank[c] = int(bank[c])
+
+        mkt = list(state_dict["market_ids"])
+        for i in range(12):
+            v = mkt[i]
+            inp.market_ids[i] = 255 if v is None else int(v)
+
+        dl = list(state_dict.get("deck_lens", [36, 26, 16]))
+        for t in range(3):
+            inp.deck_lens[t] = int(dl[t])
+
+        nobles = list(state_dict.get("noble_ids", []))
+        nob_claimed = list(state_dict.get("noble_claimed", [-1] * 5))
+        for i in range(5):
+            inp.noble_ids[i] = 255 if i >= len(nobles) or nobles[i] is None else int(nobles[i])
+            inp.noble_claimed[i] = -1 if i >= len(nob_claimed) else int(nob_claimed[i])
+
+        players = list(state_dict["players"])
+        if len(players) != pc:
+            raise ValueError(f"Expected {pc} players, got {len(players)}")
+        for p in range(4):
+            inp.players_reserve_len[p] = 0
+            inp.players_last_action_kind[p] = 0
+            inp.players_bought_mask_lo[p] = 0
+            inp.players_bought_mask_hi[p] = 0
+            for r in range(3):
+                inp.players_reserve_ids[p][r] = 255
+                inp.players_reserve_blind[p][r] = 0
+                inp.players_reserve_tiers[p][r] = 0
+            if p >= len(players):
+                continue
+            pl = players[p]
+            for c in range(6):
+                inp.players_chips[p][c] = int(pl["chips"][c])
+            for c in range(5):
+                inp.players_bonus[p][c] = int(pl["bonus"][c])
+            inp.players_score[p] = int(pl.get("score", 0))
+            bought_cards = list(pl.get("bought_cards", []))
+            bmask = 0
+            for raw_cid in bought_cards:
+                cid = int(raw_cid)
+                if cid < 0 or cid >= 90:
+                    raise ValueError(f"Player {p} invalid bought card id: {cid}")
+                bit = 1 << cid
+                if bmask & bit:
+                    raise ValueError(f"Player {p} duplicate bought card id: {cid}")
+                bmask |= bit
+            inp.players_bought_mask_lo[p] = bmask & 0xFFFFFFFFFFFFFFFF
+            inp.players_bought_mask_hi[p] = (bmask >> 64) & 0xFFFFFFFFFFFFFFFF
+            inp.players_bought[p] = int(pl.get("bought", len(bought_cards)))
+            inp.players_honors[p] = int(pl.get("honors_count", 0))
+            reserves = list(pl.get("reserves", []))
+            if len(reserves) > 3:
+                raise ValueError(f"Player {p} has {len(reserves)} reserves (max 3)")
+            inp.players_reserve_len[p] = len(reserves)
+            for r, r_item in enumerate(reserves):
+                if isinstance(r_item, dict):
+                    cid = r_item.get("id")
+                    inp.players_reserve_ids[p][r] = 255 if cid is None else int(cid)
+                    inp.players_reserve_blind[p][r] = 1 if r_item.get("blind", False) else 0
+                    inp.players_reserve_tiers[p][r] = int(r_item.get("tier", 0))
+                else:
+                    inp.players_reserve_ids[p][r] = int(r_item)
+                    inp.players_reserve_blind[p][r] = 0
+                    inp.players_reserve_tiers[p][r] = 0
+            inp.players_last_action_kind[p] = int(pl.get("last_action_kind", 0))
+            ltv = list(pl.get("last_take_vec", [0, 0, 0, 0, 0]))
+            for c in range(5):
+                inp.players_last_take_vec[p][c] = int(ltv[c])
+        return inp
+
+    def encode_custom_state_v3(
+        self, state_dict: Dict[str, object]
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Validate custom state (incl. `starting_seat` & 90-card conservation) and emit v3 tensors."""
+        inp = self.build_custom_state_input_v3(state_dict)
+        x = np.empty((V3_ENTITIES, V3_X_DIM), dtype=np.float32)
+        r = np.empty((V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32)
+        d = np.empty((V3_ACTIONS, V3_D_DIM), dtype=np.float32)
+        mask = np.empty((V3_ENTITIES,), dtype=np.float32)
+        legal = np.empty((V3_ACTIONS,), dtype=np.uint8)
+        rc = int(
+            self.lib.splendor_encode_custom_state_v3(
+                ctypes.byref(inp),
+                x.ctypes.data_as(POINTER(c_float)),
+                r.ctypes.data_as(POINTER(c_float)),
+                d.ctypes.data_as(POINTER(c_float)),
+                mask.ctypes.data_as(POINTER(c_float)),
+                legal.ctypes.data_as(POINTER(c_uint8)),
+            )
+        )
+        if rc != 0:
+            raise ValueError(f"Rust rejected custom v3 state with error code {rc}")
+        return x, r, d, mask, legal
+
+    def create_mcts_v3(
+        self,
+        state_dict: Dict[str, object],
+        num_sims: int = 64,
+        max_considered: int = 8,
+        num_particles: int = 2,
+        c_visit: float = 50.0,
+        c_scale: float = 0.5,
+        gumbel_scale: float = 0.0,
+        forced_explore_frac: float = 0.15,
+        seed: int = 42,
+    ) -> "MctsV3Session":
+        """Create a real Rust multi-particle `MctsV3Search` handle for a single custom state."""
+        return MctsV3Session(
+            self,
+            state_dict,
+            num_sims=num_sims,
+            max_considered=max_considered,
+            num_particles=num_particles,
+            c_visit=c_visit,
+            c_scale=c_scale,
+            gumbel_scale=gumbel_scale,
+            forced_explore_frac=forced_explore_frac,
+            seed=seed,
+        )
+
+    def compute_fnl_v3(self, x: np.ndarray, r: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        """Compute reference `F_nl[72, 39, 8]` via Rust C-ABI for cross-end parity checks."""
+        xc = np.ascontiguousarray(x, dtype=np.float32)
+        rc_ = np.ascontiguousarray(r, dtype=np.float32)
+        mc = np.ascontiguousarray(mask, dtype=np.float32)
+        out = np.empty((V3_ACTIONS, V3_ENTITIES, V3_FNL_DIM), dtype=np.float32)
+        err = int(
+            self.lib.splendor_compute_fnl_v3(
+                xc.ctypes.data_as(POINTER(c_float)),
+                rc_.ctypes.data_as(POINTER(c_float)),
+                mc.ctypes.data_as(POINTER(c_float)),
+                out.ctypes.data_as(POINTER(c_float)),
+            )
+        )
+        if err != 0:
+            raise RuntimeError(f"splendor_compute_fnl_v3 failed with code {err}")
+        return out
+
+
+# ============================================================================
+# UniGER-Net v3-Extreme C-ABI types & sessions (ABI v3)
+# ============================================================================
+
+V3_ABI_VERSION = 3
+V3_ENTITIES = 39
+V3_X_DIM = 32
+V3_R_ANCHORS = 9
+V3_R_DIM = 8
+V3_ACTIONS = 72
+V3_D_DIM = 32
+V3_FNL_DIM = 8
+
+
+class SplendorV3Constants(Structure):
+    _fields_ = [
+        ("v3_abi_version", c_uint32),
+        ("entities", c_uint32),
+        ("x_dim", c_uint32),
+        ("r_anchors", c_uint32),
+        ("r_dim", c_uint32),
+        ("actions", c_uint32),
+        ("d_dim", c_uint32),
+        ("fnl_dim", c_uint32),
+    ]
+
+
+class SelfPlayV3Config(Structure):
+    _fields_ = [
+        ("num_envs", c_uint32),
+        ("full_sims", c_uint32),
+        ("fast_sims", c_uint32),
+        ("full_prob", c_float),
+        ("max_considered", c_uint32),
+        ("num_particles_full", c_uint8),
+        ("num_threads", c_uint8),
+        ("_pad0", c_uint8 * 2),
+        ("c_visit", c_float),
+        ("c_scale", c_float),
+        ("gumbel_scale", c_float),
+        ("forced_explore_frac", c_float),
+        ("restart_prob", c_float),
+        ("temp_threshold_ply", c_uint32),
+        ("high_temp", c_float),
+        ("low_temp", c_float),
+        ("prob_2p", c_float),
+        ("prob_3p", c_float),
+        ("prob_4p", c_float),
+        ("seed", c_uint64),
+    ]
+
+    def __init__(
+        self,
+        num_envs: int = 64,
+        full_sims: int = 64,
+        fast_sims: int = 12,
+        full_prob: float = 0.25,
+        max_considered: int = 8,
+        num_particles_full: int = 2,
+        num_threads: int = 0,
+        c_visit: float = 50.0,
+        c_scale: float = 0.5,
+        gumbel_scale: float = 1.0,
+        forced_explore_frac: float = 0.15,
+        restart_prob: float = 0.0,
+        temp_threshold_ply: int = 16,
+        high_temp: float = 1.15,
+        low_temp: float = 0.40,
+        prob_2p: float = 0.30,
+        prob_3p: float = 0.20,
+        prob_4p: float = 0.50,
+        seed: int = 42,
+    ) -> None:
+        super().__init__(
+            num_envs=num_envs,
+            full_sims=full_sims,
+            fast_sims=fast_sims,
+            full_prob=full_prob,
+            max_considered=max_considered,
+            num_particles_full=num_particles_full,
+            num_threads=num_threads,
+            _pad0=(c_uint8 * 2)(0, 0),
+            c_visit=c_visit,
+            c_scale=c_scale,
+            gumbel_scale=gumbel_scale,
+            forced_explore_frac=forced_explore_frac,
+            restart_prob=restart_prob,
+            temp_threshold_ply=temp_threshold_ply,
+            high_temp=high_temp,
+            low_temp=low_temp,
+            prob_2p=prob_2p,
+            prob_3p=prob_3p,
+            prob_4p=prob_4p,
+            seed=seed,
+        )
+
+
+class SampleV3Meta(Structure):
+    _fields_ = [
+        ("player_count", c_uint8),
+        ("turn_seat", c_uint8),
+        ("starting_seat", c_uint8),
+        ("is_full_search", c_uint8),
+        ("is_restart", c_uint8),
+        ("env_mod12", c_uint8),
+        ("next_opp_family", c_uint8),
+        ("future4_high_card", c_uint8),
+        ("future4_noble", c_uint8),
+        ("action_taken", c_uint8),
+        ("round", c_uint16),
+        ("total_rounds", c_uint16),
+        ("owner_targets", c_uint8 * 17),
+        ("_pad", c_uint8 * 1),
+        ("winners_dist", c_float * 4),
+        ("score_diff", c_float * 4),
+        ("bought_diff", c_float * 4),
+        ("root_mcts_win_probs", c_float * 4),
+        ("turns_left", c_float),
+    ]
+
+
+SAMPLE_V3_META_DTYPE = np.dtype(
+    {
+        "names": [
+            "player_count", "turn_seat", "starting_seat", "is_full_search",
+            "is_restart", "env_mod12", "next_opp_family", "future4_high_card",
+            "future4_noble", "action_taken", "round", "total_rounds",
+            "owner_targets", "winners_dist", "score_diff", "bought_diff",
+            "root_mcts_win_probs", "turns_left",
+        ],
+        "formats": [
+            np.uint8, np.uint8, np.uint8, np.uint8,
+            np.uint8, np.uint8, np.uint8, np.uint8,
+            np.uint8, np.uint8, np.uint16, np.uint16,
+            (np.uint8, 17), (np.float32, 4), (np.float32, 4), (np.float32, 4),
+            (np.float32, 4), np.float32,
+        ],
+        "offsets": [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12,
+            14, 32, 48, 64, 80, 96,
+        ],
+        "itemsize": 100,
+    },
+    align=True,
+)
+assert ctypes.sizeof(SampleV3Meta) == SAMPLE_V3_META_DTYPE.itemsize == 100
+
+
+class SelfPlayV3Stats(Structure):
+    _fields_ = [
+        ("games_finished", c_uint64),
+        ("restart_games_finished", c_uint64),
+        ("anchor_pool_size", c_uint64),
+        ("total_samples_emitted", c_uint64),
+        ("total_leaves_evaluated", c_uint64),
+        ("games_2p", c_uint64),
+        ("games_3p", c_uint64),
+        ("games_4p", c_uint64),
+        ("avg_rounds_2p", c_double),
+        ("avg_rounds_3p", c_double),
+        ("avg_rounds_4p", c_double),
+    ]
+
+
+class ArenaV3Config(Structure):
+    _fields_ = [
+        ("player_count", c_uint8),
+        ("seat_kinds", c_uint8 * 4),
+        ("rotate_seats", c_uint8),
+        ("record_calib", c_uint8),
+        ("num_particles", c_uint8),
+        ("num_games", c_uint32),
+        ("max_parallel", c_uint32),
+        ("model_sims", c_uint32),
+        ("max_considered", c_uint32),
+        ("c_visit", c_float),
+        ("c_scale", c_float),
+        ("gumbel_scale", c_float),
+        ("forced_explore_frac", c_float),
+        ("seed", c_uint64),
+    ]
+
+    def __init__(
+        self,
+        player_count: int = 4,
+        seat_kinds: Sequence[int] = (0, 1, 1, 1),
+        rotate_seats: bool = True,
+        record_calib: bool = True,
+        num_particles: int = 1,
+        num_games: int = 80,
+        max_parallel: int = 32,
+        model_sims: int = 64,
+        max_considered: int = 8,
+        c_visit: float = 50.0,
+        c_scale: float = 0.5,
+        gumbel_scale: float = 0.0,
+        forced_explore_frac: float = 0.15,
+        seed: int = 12345,
+    ) -> None:
+        sk = list(seat_kinds)
+        if len(sk) < 4:
+            sk = sk + [int(BotKind.STRONG_RULE)] * (4 - len(sk))
+        kinds_arr = (c_uint8 * 4)(*[int(x) for x in sk[:4]])
+        super().__init__(
+            player_count=player_count,
+            seat_kinds=kinds_arr,
+            rotate_seats=1 if rotate_seats else 0,
+            record_calib=1 if record_calib else 0,
+            num_particles=num_particles,
+            num_games=num_games,
+            max_parallel=max_parallel,
+            model_sims=model_sims,
+            max_considered=max_considered,
+            c_visit=c_visit,
+            c_scale=c_scale,
+            gumbel_scale=gumbel_scale,
+            forced_explore_frac=forced_explore_frac,
+            seed=seed,
+        )
+
+
+class CustomStateInputV3(Structure):
+    _fields_ = [
+        ("player_count", c_uint8),
+        ("turn", c_uint8),
+        ("starting_seat", c_uint8),
+        ("phase", c_uint8),
+        ("endgame_triggered", c_uint8),
+        ("passes", c_uint8),
+        ("round", c_uint16),
+        ("bank", c_uint8 * 6),
+        ("market_ids", c_uint8 * 12),
+        ("deck_lens", c_uint8 * 3),
+        ("noble_ids", c_uint8 * 5),
+        ("noble_claimed", ctypes.c_int8 * 5),
+        ("players_chips", (c_uint8 * 6) * 4),
+        ("players_bonus", (c_uint8 * 5) * 4),
+        ("players_score", c_uint16 * 4),
+        ("players_bought", c_uint16 * 4),
+        ("players_honors", c_uint8 * 4),
+        ("players_reserve_len", c_uint8 * 4),
+        ("players_reserve_ids", (c_uint8 * 3) * 4),
+        ("players_reserve_blind", (c_uint8 * 3) * 4),
+        ("players_reserve_tiers", (c_uint8 * 3) * 4),
+        ("players_last_action_kind", c_uint8 * 4),
+        ("players_last_take_vec", (c_uint8 * 5) * 4),
+        ("players_bought_mask_lo", c_uint64 * 4),
+        ("players_bought_mask_hi", c_uint64 * 4),
+    ]
+
+
+class SelfPlayV3Session:
+    """Managed Bank A / Bank B double-buffered handle to Rust `SelfPlayV3Manager`."""
+
+    def __init__(self, bridge: SplendorBridge, cfg: Optional[SelfPlayV3Config] = None) -> None:
+        self._bridge = bridge
+        self._lib = bridge.lib
+        self.cfg = cfg if cfg is not None else SelfPlayV3Config()
+        self._handle = self._lib.splendor_selfplay_v3_create(ctypes.byref(self.cfg))
+        if not self._handle:
+            raise RuntimeError("splendor_selfplay_v3_create returned NULL")
+
+        bank_cap = max((int(self.cfg.num_envs) + 1) // 2, 1)
+        self._bank_cap = bank_cap
+        self._bx = [np.empty((bank_cap, V3_ENTITIES, V3_X_DIM), dtype=np.float32) for _ in range(2)]
+        self._br = [np.empty((bank_cap, V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32) for _ in range(2)]
+        self._bd = [np.empty((bank_cap, V3_ACTIONS, V3_D_DIM), dtype=np.float32) for _ in range(2)]
+        self._bm = [np.empty((bank_cap, V3_ENTITIES), dtype=np.float32) for _ in range(2)]
+        self._bl = [np.empty((bank_cap, V3_ACTIONS), dtype=np.uint8) for _ in range(2)]
+        self._bseats = [np.empty((bank_cap,), dtype=np.uint8) for _ in range(2)]
+        self._bids = [np.empty((bank_cap,), dtype=np.uint32) for _ in range(2)]
+
+    def set_curriculum(self, full_sims: int, fast_sims: int, restart_prob: float) -> None:
+        if self._handle:
+            self._lib.splendor_selfplay_v3_set_curriculum(
+                self._handle, c_uint32(full_sims), c_uint32(fast_sims), c_float(restart_prob)
+            )
+
+    def collect_leaves_bank(self, bank_id: int, max_batch: Optional[int] = None):
+        b = int(bank_id) & 1
+        batch = self._bank_cap if max_batch is None else min(int(max_batch), self._bank_cap)
+        n = int(
+            self._lib.splendor_selfplay_collect_leaves_v3(
+                self._handle,
+                c_uint32(b),
+                self._bx[b].ctypes.data_as(POINTER(c_float)),
+                self._br[b].ctypes.data_as(POINTER(c_float)),
+                self._bd[b].ctypes.data_as(POINTER(c_float)),
+                self._bm[b].ctypes.data_as(POINTER(c_float)),
+                self._bl[b].ctypes.data_as(POINTER(c_uint8)),
+                self._bseats[b].ctypes.data_as(POINTER(c_uint8)),
+                self._bids[b].ctypes.data_as(POINTER(c_uint32)),
+                c_size_t(batch),
+            )
+        )
+        return (
+            self._bx[b][:n],
+            self._br[b][:n],
+            self._bd[b][:n],
+            self._bm[b][:n],
+            self._bl[b][:n],
+            self._bseats[b][:n],
+            self._bids[b][:n],
+        )
+
+    def apply_evals_bank(self, bank_id: int, policy_logits: np.ndarray, values: np.ndarray) -> None:
+        b = int(bank_id) & 1
+        p_arr = _as_f32_c(policy_logits, (V3_ACTIONS,))
+        v_arr = _as_f32_c(values, (4,))
+        rc = int(
+            self._lib.splendor_selfplay_apply_evals_v3(
+                self._handle,
+                c_uint32(b),
+                p_arr.ctypes.data_as(POINTER(c_float)),
+                v_arr.ctypes.data_as(POINTER(c_float)),
+                c_size_t(p_arr.shape[0]),
+            )
+        )
+        if rc != 0:
+            raise RuntimeError(f"splendor_selfplay_apply_evals_v3 failed with code {rc}")
+
+    def pending_samples(self) -> int:
+        return int(self._lib.splendor_selfplay_v3_pending_samples(self._handle))
+
+    def pop_samples(self, max_samples: int = 2048):
+        cap = max(int(max_samples), 1)
+        x = np.empty((cap, V3_ENTITIES, V3_X_DIM), dtype=np.float32)
+        r = np.empty((cap, V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32)
+        d = np.empty((cap, V3_ACTIONS, V3_D_DIM), dtype=np.float32)
+        m = np.empty((cap, V3_ENTITIES), dtype=np.float32)
+        l = np.empty((cap, V3_ACTIONS), dtype=np.uint8)
+        pol = np.empty((cap, V3_ACTIONS), dtype=np.float32)
+        meta = np.empty((cap,), dtype=SAMPLE_V3_META_DTYPE)
+        n = int(
+            self._lib.splendor_selfplay_v3_pop_samples(
+                self._handle,
+                x.ctypes.data_as(POINTER(c_float)),
+                r.ctypes.data_as(POINTER(c_float)),
+                d.ctypes.data_as(POINTER(c_float)),
+                m.ctypes.data_as(POINTER(c_float)),
+                l.ctypes.data_as(POINTER(c_uint8)),
+                pol.ctypes.data_as(POINTER(c_float)),
+                meta.ctypes.data_as(POINTER(SampleV3Meta)),
+                c_size_t(cap),
+            )
+        )
+        return x[:n], r[:n], d[:n], m[:n], l[:n], pol[:n], meta[:n]
+
+    def stats(self) -> SelfPlayV3Stats:
+        out = SelfPlayV3Stats()
+        self._lib.splendor_selfplay_v3_stats(self._handle, ctypes.byref(out))
+        return out
+
+    def close(self) -> None:
+        handle = getattr(self, "_handle", None)
+        if handle:
+            self._handle = None
+            lib = getattr(self, "_lib", None)
+            if lib is not None:
+                lib.splendor_selfplay_v3_free(handle)
+
+    def __enter__(self) -> "SelfPlayV3Session":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+
+class ArenaV3Session:
+    """Managed handle to Rust `ArenaV3Manager` with `starting_seat` & `K=1/K=2` support."""
+
+    def __init__(self, bridge: SplendorBridge, cfg: Optional[ArenaV3Config] = None) -> None:
+        self._bridge = bridge
+        self._lib = bridge.lib
+        self.cfg = cfg if cfg is not None else ArenaV3Config()
+        self._handle = self._lib.splendor_arena_v3_create(ctypes.byref(self.cfg))
+        if not self._handle:
+            raise RuntimeError("splendor_arena_v3_create returned NULL")
+        cap = max(min(int(self.cfg.max_parallel), max(int(self.cfg.num_games), 1)), 1)
+        self._cap = cap
+        self._x = np.empty((cap, V3_ENTITIES, V3_X_DIM), dtype=np.float32)
+        self._r = np.empty((cap, V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32)
+        self._d = np.empty((cap, V3_ACTIONS, V3_D_DIM), dtype=np.float32)
+        self._m = np.empty((cap, V3_ENTITIES), dtype=np.float32)
+        self._l = np.empty((cap, V3_ACTIONS), dtype=np.uint8)
+        self._roles = np.empty((cap,), dtype=np.uint8)
+
+    def collect_leaves(self, max_batch: Optional[int] = None):
+        batch = self._cap if max_batch is None else min(int(max_batch), self._cap)
+        n = int(
+            self._lib.splendor_arena_collect_leaves_v3(
+                self._handle,
+                self._x.ctypes.data_as(POINTER(c_float)),
+                self._r.ctypes.data_as(POINTER(c_float)),
+                self._d.ctypes.data_as(POINTER(c_float)),
+                self._m.ctypes.data_as(POINTER(c_float)),
+                self._l.ctypes.data_as(POINTER(c_uint8)),
+                self._roles.ctypes.data_as(POINTER(c_uint8)),
+                c_size_t(batch),
+            )
+        )
+        return self._x[:n], self._r[:n], self._d[:n], self._m[:n], self._l[:n], self._roles[:n]
+
+    def apply_evals(self, policy_logits: np.ndarray, values: np.ndarray) -> None:
+        p_arr = _as_f32_c(policy_logits, (V3_ACTIONS,))
+        v_arr = _as_f32_c(values, (4,))
+        rc = int(
+            self._lib.splendor_arena_apply_evals_v3(
+                self._handle,
+                p_arr.ctypes.data_as(POINTER(c_float)),
+                v_arr.ctypes.data_as(POINTER(c_float)),
+                c_size_t(p_arr.shape[0]),
+            )
+        )
+        if rc != 0:
+            raise RuntimeError(f"splendor_arena_apply_evals_v3 failed with code {rc}")
+
+    def is_done(self) -> bool:
+        return bool(self._lib.splendor_arena_v3_is_done(self._handle))
+
+    def summary(self) -> Dict[str, object]:
+        out = ArenaSummary()
+        self._lib.splendor_arena_v3_get_summary(self._handle, ctypes.byref(out))
+        return parse_arena_summary(out)
+
+    def drain_calib(self, chunk_size: int = 8192) -> np.ndarray:
+        chunks = []
+        while True:
+            buf = np.empty((chunk_size,), dtype=CALIB_SAMPLE_DTYPE)
+            n = int(
+                self._lib.splendor_arena_v3_pop_calib(
+                    self._handle, buf.ctypes.data_as(POINTER(CalibSample)), c_size_t(chunk_size)
+                )
+            )
+            if n == 0:
+                break
+            chunks.append(buf[:n].copy())
+        return np.concatenate(chunks, axis=0) if chunks else np.empty((0,), dtype=CALIB_SAMPLE_DTYPE)
+
+    def close(self) -> None:
+        handle = getattr(self, "_handle", None)
+        if handle:
+            self._handle = None
+            lib = getattr(self, "_lib", None)
+            if lib is not None:
+                lib.splendor_arena_v3_free(handle)
+
+    def __enter__(self) -> "ArenaV3Session":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+class MctsV3Session:
+    """Managed single-state real multi-particle `MctsV3Search` handle."""
+
+    def __init__(
+        self,
+        bridge: SplendorBridge,
+        state_dict: Dict[str, object],
+        num_sims: int = 64,
+        max_considered: int = 8,
+        num_particles: int = 2,
+        c_visit: float = 50.0,
+        c_scale: float = 0.5,
+        gumbel_scale: float = 0.0,
+        forced_explore_frac: float = 0.15,
+        seed: int = 42,
+    ) -> None:
+        self._bridge = bridge
+        self._lib = bridge.lib
+        inp = bridge.build_custom_state_input_v3(state_dict)
+        rc = c_int32(0)
+        self._handle = self._lib.splendor_mcts_v3_create(
+            ctypes.byref(inp),
+            c_uint32(num_sims),
+            c_uint32(max_considered),
+            c_uint8(num_particles),
+            c_float(c_visit),
+            c_float(c_scale),
+            c_float(gumbel_scale),
+            c_float(forced_explore_frac),
+            c_uint64(seed),
+            ctypes.byref(rc),
+        )
+        if not self._handle or rc.value != 0:
+            raise ValueError(f"splendor_mcts_v3_create failed with code {rc.value}")
+        self._x = np.empty((V3_ENTITIES, V3_X_DIM), dtype=np.float32)
+        self._r = np.empty((V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32)
+        self._d = np.empty((V3_ACTIONS, V3_D_DIM), dtype=np.float32)
+        self._m = np.empty((V3_ENTITIES,), dtype=np.float32)
+        self._l = np.empty((V3_ACTIONS,), dtype=np.uint8)
+
+    def next_leaf(self):
+        rc = int(
+            self._lib.splendor_mcts_v3_next_leaf(
+                self._handle,
+                self._x.ctypes.data_as(POINTER(c_float)),
+                self._r.ctypes.data_as(POINTER(c_float)),
+                self._d.ctypes.data_as(POINTER(c_float)),
+                self._m.ctypes.data_as(POINTER(c_float)),
+                self._l.ctypes.data_as(POINTER(c_uint8)),
+            )
+        )
+        if rc < 0:
+            raise RuntimeError(f"splendor_mcts_v3_next_leaf error {rc}")
+        if rc == 0:
+            return None
+        return self._x, self._r, self._d, self._m, self._l
+
+    def apply_eval(self, policy_logits: np.ndarray, values_rel: np.ndarray) -> bool:
+        p = np.ascontiguousarray(policy_logits, dtype=np.float32)
+        v = np.ascontiguousarray(values_rel, dtype=np.float32)
+        rc = int(
+            self._lib.splendor_mcts_v3_apply_eval(
+                self._handle,
+                p.ctypes.data_as(POINTER(c_float)),
+                v.ctypes.data_as(POINTER(c_float)),
+            )
+        )
+        if rc < 0:
+            raise RuntimeError(f"splendor_mcts_v3_apply_eval error {rc}")
+        return rc == 1
+
+    def get_result(self) -> Tuple[np.ndarray, np.ndarray, int, int]:
+        pol = np.empty((V3_ACTIONS,), dtype=np.float32)
+        vis = np.empty((V3_ACTIONS,), dtype=np.uint32)
+        chosen = c_uint32(0)
+        total = c_uint32(0)
+        rc = int(
+            self._lib.splendor_mcts_v3_get_result(
+                self._handle,
+                pol.ctypes.data_as(POINTER(c_float)),
+                vis.ctypes.data_as(POINTER(c_uint32)),
+                ctypes.byref(chosen),
+                ctypes.byref(total),
+            )
+        )
+        if rc != 0:
+            raise RuntimeError(f"splendor_mcts_v3_get_result error {rc}")
+        return pol, vis, int(chosen.value), int(total.value)
+
+    def close(self) -> None:
+        handle = getattr(self, "_handle", None)
+        if handle:
+            self._handle = None
+            lib = getattr(self, "_lib", None)
+            if lib is not None:
+                lib.splendor_mcts_v3_free(handle)
+
+    def __enter__(self) -> "MctsV3Session":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
