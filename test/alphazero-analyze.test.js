@@ -511,7 +511,8 @@ test("2/3/4 人默认 200 sims 局势评估基准耗时与 <=10ms 事件循环�
 });
 
 test("超10颗已访边未展开至归还完毕时走完整归还落点估值，且 returnPlan 与 queryActionId(R=4) 缓存不互串", async () => {
-  const { mapActionToHybridIndex, HYBRID_ACTION_SIZE } = await import("../server/alphazero/hybrid-encode.js");
+  const { mapActionToHybridIndex } = await import("../server/alphazero/hybrid-encode.js");
+  const { HYBRID_ACTION_SIZE } = await import("../server/alphazero/hybrid-net.js");
 
   // 1. Blocker 1 repro: overflow=2 take action gets visits=2 (return subtree only visits 1st return step,
   //    never reaching phase!=="return"). Its winRate MUST reflect the post-return evaluation, not mid-return edge Q.
@@ -587,24 +588,62 @@ test("超10颗已访边未展开至归还完毕时走完整归还落点估值，
     `Expected post-return winRate (~85%), got ${cand1.winRate}% (stale mid-return Q would be ~50%)`,
   );
 
-  // Also test phase="return" with overflow=2 and sims=1 (cannot reach phase!=="return" via visited edges)
+  // 1b. Blocker 1 follow-up: act overflow=2 with sims=3 (visits=3 reaches post-return leaf so source="mcts",
+  //     but visits 1 & 2 stopped inside phase="return"): winRate MUST still be pure post-return (~85%), NOT diluted ~61.7%!
+  const resReached = await analyzePosition(g1, 0, {
+    backend: "hybrid",
+    sims: 3,
+    universes: 1,
+    topK: 6,
+    evaluator: mockEval1,
+    rng: makeRng(7),
+  });
+  const candReached = resReached.candidates.find((c) => c.actionId === overTake.id);
+  assert.ok(candReached, "Expected overTake in Top-K at sims=3");
+  assert.equal(candReached.visits, 3);
+  assert.equal(candReached.followUpReturn?.source, "mcts");
+  assert.ok(
+    candReached.winRate > 80,
+    `Expected undiluted post-return winRate (~85%) at sims=3, got ${candReached.winRate}%`,
+  );
+
+  // Also test phase="return" with overflow=2 at sims=1 (shallow) and sims=2 (mcts reached post-return):
+  // both MUST report pure post-return winRate (~85%), never diluted 50% mid-return Q.
   const gRet = createGame(makeRng(1234), 2);
   gRet.startingSeat = 0;
   gRet.turn = 0;
   gRet.players[0].chips = [3, 3, 2, 2, 2, 0]; // 12 chips, overflow=2
   gRet.phase = "return";
-  const resRet = await analyzePosition(gRet, 0, {
+  const resRet1 = await analyzePosition(gRet, 0, {
     backend: "hybrid",
     sims: 1,
     universes: 1,
     evaluator: mockEval1,
     rng: makeRng(8),
   });
-  assert.ok(resRet.returnPlan, "Expected returnPlan in phase=return");
-  assert.equal(resRet.returnPlan.source, "shallow");
+  assert.ok(resRet1.returnPlan, "Expected returnPlan in phase=return (sims=1)");
+  assert.equal(resRet1.returnPlan.source, "shallow");
   assert.ok(
-    resRet.returnPlan.winRate > 75,
-    `Expected returnPlan.winRate (~85%) from post-return continuation, got ${resRet.returnPlan.winRate}%`,
+    resRet1.returnPlan.winRate > 80,
+    `Expected returnPlan.winRate (~85%) at sims=1, got ${resRet1.returnPlan.winRate}%`,
+  );
+
+  const resRet2 = await analyzePosition(gRet, 0, {
+    backend: "hybrid",
+    sims: 2,
+    universes: 1,
+    evaluator: mockEval1,
+    rng: makeRng(8),
+  });
+  assert.ok(resRet2.returnPlan, "Expected returnPlan in phase=return (sims=2)");
+  assert.equal(resRet2.returnPlan.source, "mcts");
+  assert.ok(
+    resRet2.returnPlan.winRate > 80,
+    `Expected undiluted returnPlan.winRate (~85%) at sims=2, got ${resRet2.returnPlan.winRate}%`,
+  );
+  assert.ok(
+    (resRet2.candidates[0]?.winRate ?? 0) > 80,
+    `Expected undiluted top return candidate winRate (~85%) at sims=2, got ${resRet2.candidates[0]?.winRate}%`,
   );
 
   // 2. Blocker 2 repro: candidateCache must NOT share Top-K (R=2) result with queryActionId (R=4).

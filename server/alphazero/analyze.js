@@ -248,47 +248,25 @@ function scoreReturnPriorColors(state, evaluator, scratch, backend) {
  * Expand a `phase==="return"` post-act position by evaluating top-R legal return combinations
  * after full return completion, returning `{ winRate, followUpReturn }`.
  */
-function evaluateReturnContinuation(
+function evaluateReturnCombos(
   postActStates,
+  comboCountsList,
   turn,
   evaluator,
   scratch,
   signal,
   backend,
   displayTemperature,
-  maxCombos = 2,
 ) {
-  if (signal?.aborted) throw createAbortError();
-  const refState = postActStates[0];
-  const playerCount = refState.players.length;
-  const chips = refState.players[turn].chips;
-  const overflow = sumChips(chips) - 10;
-  if (overflow <= 0 || overflow > 4) return null;
-
-  const combos = enumerateLegalReturnCombos(chips, overflow);
-  if (!combos.length) return null;
-
-  const colorPriors = scoreReturnPriorColors(refState, evaluator, scratch, backend);
-  const scored = combos.map((counts) => {
-    let score = 1.0;
-    for (let c = 0; c < 6; c++) {
-      if (counts[c] > 0) score *= Math.pow(Math.max(colorPriors[c], 1e-4), counts[c]);
-    }
-    return { counts, score };
-  });
-  scored.sort((a, b) => b.score - a.score);
-
-  const limit = overflow === 1 ? Math.min(scored.length, 6) : Math.min(scored.length, Math.max(1, maxCombos));
-  let bestCounts = scored[0].counts;
+  const playerCount = postActStates[0].players.length;
+  let bestCounts = comboCountsList[0];
   let bestWinRate = -1;
 
-  // Build post-return states across combos & universes, then evaluate in one SIMD batch when available
   const comboStates = [];
   const nnStates = [];
   const nnLegals = [];
-  const nnMeta = [];
-  for (let i = 0; i < limit; i++) {
-    const counts = scored[i].counts;
+  for (let i = 0; i < comboCountsList.length; i++) {
+    const counts = comboCountsList[i];
     const perU = [];
     for (let u = 0; u < postActStates.length; u++) {
       if (signal?.aborted) throw createAbortError();
@@ -298,7 +276,6 @@ function evaluateReturnContinuation(
       if (!postRet.done) {
         nnStates.push(postRet);
         nnLegals.push(playableSimActions(postRet, backend !== "hybrid"));
-        nnMeta.push({ comboIdx: i, uIdx: u });
       }
     }
     comboStates.push(perU);
@@ -310,7 +287,7 @@ function evaluateReturnContinuation(
   }
 
   let nnCursor = 0;
-  for (let i = 0; i < limit; i++) {
+  for (let i = 0; i < comboCountsList.length; i++) {
     if (signal?.aborted) throw createAbortError();
     const absSum = new Float64Array(playerCount);
     for (let u = 0; u < postActStates.length; u++) {
@@ -334,12 +311,57 @@ function evaluateReturnContinuation(
     const wr = edgeWinRates[turn] ?? 0;
     if (wr > bestWinRate) {
       bestWinRate = wr;
-      bestCounts = scored[i].counts;
+      bestCounts = comboCountsList[i];
     }
   }
 
+  return { bestCounts, bestWinRate: bestWinRate >= 0 ? bestWinRate : 0 };
+}
+
+function evaluateReturnContinuation(
+  postActStates,
+  turn,
+  evaluator,
+  scratch,
+  signal,
+  backend,
+  displayTemperature,
+  maxCombos = 2,
+) {
+  if (signal?.aborted) throw createAbortError();
+  const refState = postActStates[0];
+  const chips = refState.players[turn].chips;
+  const overflow = sumChips(chips) - 10;
+  if (overflow <= 0 || overflow > 4) return null;
+
+  const combos = enumerateLegalReturnCombos(chips, overflow);
+  if (!combos.length) return null;
+
+  const colorPriors = scoreReturnPriorColors(refState, evaluator, scratch, backend);
+  const scored = combos.map((counts) => {
+    let score = 1.0;
+    for (let c = 0; c < 6; c++) {
+      if (counts[c] > 0) score *= Math.pow(Math.max(colorPriors[c], 1e-4), counts[c]);
+    }
+    return { counts, score };
+  });
+  scored.sort((a, b) => b.score - a.score);
+
+  const limit = overflow === 1 ? Math.min(scored.length, 6) : Math.min(scored.length, Math.max(1, maxCombos));
+  const topCountsList = scored.slice(0, limit).map((s) => s.counts);
+  const { bestCounts, bestWinRate } = evaluateReturnCombos(
+    postActStates,
+    topCountsList,
+    turn,
+    evaluator,
+    scratch,
+    signal,
+    backend,
+    displayTemperature,
+  );
+
   return {
-    winRate: bestWinRate >= 0 ? bestWinRate : 0,
+    winRate: bestWinRate,
     followUpReturn: {
       counts: bestCounts,
       label: formatReturnCountsLabel(bestCounts),
@@ -931,16 +953,28 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
           const extracted = childNode
             ? extractReturnPlanFromNode(childNode, mctsRes.evaluator, shallowScratch, backend)
             : null;
+          const postActStates = mctsRes.sampleStates.map((st) => {
+            const copy = cloneSimState(st);
+            simPlay(copy, entry.action);
+            return copy;
+          });
           if (extracted && extracted.reachedPostReturnByMcts) {
             if (triggersOverflow) followUpReturn = extracted.suggestion;
+            // Evaluate the exact post-return state reached by `extracted.suggestion.counts` so early
+            // visits that terminated inside `phase === "return"` never dilute `winRate`.
+            winRate = evaluateReturnCombos(
+              postActStates,
+              [extracted.suggestion.counts],
+              turn,
+              mctsRes.evaluator,
+              shallowScratch,
+              signal,
+              backend,
+              displayTemperature,
+            ).bestWinRate;
           } else {
             // Tree did not expand all return steps to a post-return leaf (`phase !== "return"`):
             // evaluate the complete post-return continuation and override winRate accordingly.
-            const postActStates = mctsRes.sampleStates.map((st) => {
-              const copy = cloneSimState(st);
-              simPlay(copy, entry.action);
-              return copy;
-            });
             const cont = evaluateReturnContinuation(
               postActStates,
               turn,
@@ -1019,9 +1053,19 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
         topActionId,
       );
       if (extracted?.reachedPostReturnByMcts) {
+        const planWinRate = evaluateReturnCombos(
+          mctsRes.sampleStates,
+          [extracted.suggestion.counts],
+          turn,
+          mctsRes.evaluator,
+          shallowScratch,
+          signal,
+          backend,
+          displayTemperature,
+        ).bestWinRate;
         returnPlan = {
           ...extracted.suggestion,
-          winRate: candidates[0]?.winRate ?? turnWinRate,
+          winRate: planWinRate,
         };
       } else {
         const cont = evaluateReturnContinuation(
