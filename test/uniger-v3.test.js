@@ -18,6 +18,7 @@ import {
   V3_R_DIM,
   V3_X_DIM,
   buildActionPermForColorPerm,
+  computeCanonicalColorPerm,
   encodeUniGerV3,
   permuteV3Inputs,
 } from "../server/alphazero/uniger-v3-encode.js";
@@ -612,4 +613,143 @@ test("M0-端到端联调：UniGER-Net v3-Extreme 经由 hybrid-backend 无缝贯
   }
   assert.ok(sawCurve, "postgameReview with v3 did not emit review_curve");
   assert.ok(sawComplete, "postgameReview with v3 did not emit review_result");
+});
+
+test("M0-审查回归：S5 对称破平规范帧绝对唯一、120× evaluateUniGerV3Canonical 零漂移、WASM 畸形 mask/descriptor 安全拒绝", async () => {
+  // 1. Synthetic state where colors 0 and 1 have identical X & non-CC R, differing only in R[5+c, 4+c2, ch=3..7]
+  const synX = new Float32Array(V3_ENTITIES * V3_X_DIM);
+  const synR = new Float32Array(V3_ENTITIES * V3_R_ANCHORS * V3_R_DIM);
+  const synD = new Float32Array(V3_ACTIONS * V3_D_DIM);
+  const synM = new Float32Array(V3_ENTITIES);
+  const synL = new Float32Array(V3_ACTIONS);
+  synM[0] = 1;
+  synM[1] = 1;
+  synM[2] = 1;
+  for (let c = 0; c < 5; c++) synM[5 + c] = 1;
+  synL[30] = 1;
+  synL[31] = 1;
+  // Asymmetric directed edge on ch=4 between 0 and 1 (0->2 = 0.7, 1->3 = 0.7, 2->0 = 0.2, 3->1 = 0.9)
+  synR[((5 + 0) * V3_R_ANCHORS + (4 + 2)) * V3_R_DIM + 4] = 0.7;
+  synR[((5 + 1) * V3_R_ANCHORS + (4 + 3)) * V3_R_DIM + 4] = 0.7;
+  synR[((5 + 2) * V3_R_ANCHORS + (4 + 0)) * V3_R_DIM + 5] = 0.2;
+  synR[((5 + 3) * V3_R_ANCHORS + (4 + 1)) * V3_R_DIM + 5] = 0.9;
+  // Also test exact 2-color cycle tie (0->1 = 1.0, 1->0 = 0.0) swapped 0<->1
+  const synX2 = new Float32Array(synX.length);
+  const synR2 = new Float32Array(synR.length);
+  const synD2 = new Float32Array(synD.length);
+  const synM2 = new Float32Array(synM.length);
+  const synL2 = new Float32Array(synL.length);
+  // Pure directed tie: only R[5+0, 4+1, 4] = 1.0
+  const tieR = new Float32Array(V3_ENTITIES * V3_R_ANCHORS * V3_R_DIM);
+  tieR[((5 + 0) * V3_R_ANCHORS + (4 + 1)) * V3_R_DIM + 4] = 1.0;
+  const swap01 = [1, 0, 2, 3, 4];
+  permuteV3Inputs(swap01, synX, tieR, synD, synM, synL, synX2, synR2, synD2, synM2, synL2);
+
+  const c1 = computeCanonicalColorPerm(synX, tieR);
+  const c2 = computeCanonicalColorPerm(synX2, synR2);
+  const canX1 = new Float32Array(synX.length), canR1 = new Float32Array(tieR.length), canD1 = new Float32Array(synD.length), canM1 = new Float32Array(synM.length), canL1 = new Float32Array(synL.length);
+  const canX2 = new Float32Array(synX.length), canR2 = new Float32Array(tieR.length), canD2 = new Float32Array(synD.length), canM2 = new Float32Array(synM.length), canL2 = new Float32Array(synL.length);
+  permuteV3Inputs(c1.perm, synX, tieR, synD, synM, synL, canX1, canR1, canD1, canM1, canL1);
+  permuteV3Inputs(c2.perm, synX2, synR2, synD2, synM2, synL2, canX2, canR2, canD2, canM2, canL2);
+  assert.deepEqual(canR1, canR2, "Swapping colors 0<->1 must yield byte-identical canonical R");
+
+  // Also test exact automorphism-free directed tie where colors 0 and 1 have IDENTICAL individual multisets (e.g. 0->1=1, 1->2=1, 2->0=1)
+  const cycR = new Float32Array(V3_ENTITIES * V3_R_ANCHORS * V3_R_DIM);
+  cycR[((5 + 0) * V3_R_ANCHORS + (4 + 1)) * V3_R_DIM + 4] = 1.0;
+  cycR[((5 + 1) * V3_R_ANCHORS + (4 + 2)) * V3_R_DIM + 4] = 1.0;
+  cycR[((5 + 2) * V3_R_ANCHORS + (4 + 0)) * V3_R_DIM + 4] = 1.0;
+  const { perm: baseCycPerm } = computeCanonicalColorPerm(synX, cycR);
+  const baseCycR = new Float32Array(cycR.length);
+  permuteV3Inputs(baseCycPerm, synX, cycR, synD, synM, synL, canX1, baseCycR, canD1, canM1, canL1);
+  for (const p of [[1, 0, 2, 3, 4], [2, 3, 4, 0, 1], [4, 2, 0, 3, 1]]) {
+    permuteV3Inputs(p, synX, cycR, synD, synM, synL, synX2, synR2, synD2, synM2, synL2);
+    const { perm: cp } = computeCanonicalColorPerm(synX2, synR2);
+    permuteV3Inputs(cp, synX2, synR2, synD2, synM2, synL2, canX2, canR2, canD2, canM2, canL2);
+    assert.deepEqual(canR2, baseCycR, "Directed 3-cycle canonical R must be identical across all S5 renamings");
+  }
+
+  // 2. Full 120x S5 equivariance via canonical-frame evaluator (`evaluateUniGerV3Canonical` equivalent)
+  const { payload, meta } = buildSyntheticV3Artifact(31415);
+  const wasmInst = await instantiateWasm();
+  const wasmEval = createWasmUniGerV3Evaluator(wasmInst, payload, meta);
+  const g = createGame(makeRng(654), 4);
+  const sim = determinizeViewState(view(g, 0), 0, makeRng(11));
+  const legal = simActions(sim, false);
+  const X0 = new Float32Array(V3_ENTITIES * V3_X_DIM);
+  const R0 = new Float32Array(V3_ENTITIES * V3_R_ANCHORS * V3_R_DIM);
+  const D0 = new Float32Array(V3_ACTIONS * V3_D_DIM);
+  const M0 = new Float32Array(V3_ENTITIES);
+  const L0 = new Float32Array(V3_ACTIONS);
+  encodeUniGerV3(sim, X0, R0, D0, M0, L0, legal);
+  const baseCanon = evaluateUniGerV3Canonical(sim, legal, wasmEval, 1.0);
+
+  const Xp = new Float32Array(X0.length), Rp = new Float32Array(R0.length), Dp = new Float32Array(D0.length), Mp = new Float32Array(M0.length), Lp = new Float32Array(L0.length);
+  const cX = new Float32Array(X0.length), cR = new Float32Array(R0.length), cD = new Float32Array(D0.length), cM = new Float32Array(M0.length), cL = new Float32Array(L0.length);
+  let maxCanonPolDiff = 0;
+  let maxCanonWinDiff = 0;
+  for (const perm of allS5Perms()) {
+    const actMap1 = permuteV3Inputs(perm, X0, R0, D0, M0, L0, Xp, Rp, Dp, Mp, Lp);
+    const { perm: cp } = computeCanonicalColorPerm(Xp, Rp);
+    const actMap2 = permuteV3Inputs(cp, Xp, Rp, Dp, Mp, Lp, cX, cR, cD, cM, cL);
+    const raw = wasmEval.evaluateRaw(cX, cR, cD, cM, cL, 4, 1.0);
+    for (let oldA = 0; oldA < V3_ACTIONS; oldA++) {
+      const pVal = raw.policyProbs[actMap2[actMap1[oldA]]];
+      const diff = Math.abs(pVal - baseCanon.policyProbs[oldA]);
+      if (diff > maxCanonPolDiff) maxCanonPolDiff = diff;
+    }
+    for (let s = 0; s < 4; s++) {
+      const wd = Math.abs(raw.winProbs[s] - baseCanon.winProbs[s]);
+      if (wd > maxCanonWinDiff) maxCanonWinDiff = wd;
+    }
+  }
+  assert.ok(maxCanonPolDiff < 1e-6, `120x canonical policy drift: ${maxCanonPolDiff}`);
+  assert.ok(maxCanonWinDiff < 1e-6, `120x canonical win drift: ${maxCanonWinDiff}`);
+
+  // 3. WASM malformed mask boundary test (mask[0]=0, mask[1]=0, and B=32 full-active with last sample mask[1]=0)
+  const badM = Float32Array.from(M0);
+  badM[1] = 0;
+  const rBad1 = wasmEval.evaluateRaw(X0, R0, D0, badM, L0, 4, 1.0);
+  assert.ok(rBad1.policyProbs.every(Number.isFinite));
+  badM[0] = 0;
+  const rBad0 = wasmEval.evaluateRaw(X0, R0, D0, badM, L0, 4, 1.0);
+  assert.ok(rBad0.policyProbs.every(Number.isFinite));
+
+  const B32 = wasmEval.maxBatch;
+  const x32 = new Float32Array(B32 * X0.length);
+  const r32 = new Float32Array(B32 * R0.length);
+  const d32 = new Float32Array(B32 * D0.length);
+  const m32 = new Float32Array(B32 * M0.length).fill(1.0);
+  const l32 = new Float32Array(B32 * L0.length);
+  for (let b = 0; b < B32; b++) {
+    x32.set(X0, b * X0.length);
+    r32.set(R0, b * R0.length);
+    d32.set(D0, b * D0.length);
+    l32.set(L0, b * L0.length);
+  }
+  m32[(B32 - 1) * V3_ENTITIES + 1] = 0; // last sample missing p0 at max batch
+  m32[(B32 - 1) * V3_ENTITIES + 0] = 0; // and missing global
+  const outP32 = new Float32Array(B32 * V3_ACTIONS);
+  const outV32 = new Float32Array(B32 * 4);
+  wasmEval.evaluateBatch(B32, x32, r32, d32, m32, l32, outP32, outV32, 4, 1.0);
+  assert.ok(outP32.every(Number.isFinite));
+  assert.ok(outV32.every(Number.isFinite));
+
+  // 4. WASM malformed descriptor overflow probe: rows=0x80000000, cols=0 must return error without trapping
+  const exp = wasmInst.exports;
+  const evilDescs = new Uint32Array(V3_CANONICAL_TENSOR_NAMES.length * 5);
+  evilDescs[0] = 1; // is_int8
+  evilDescs[1] = 0x80000000; // rows overflowing rows*2 in u32/usize wasm32
+  evilDescs[2] = 0; // cols
+  evilDescs[3] = 0;
+  evilDescs[4] = 0;
+  const pPtr = exp.alloc_u8(16);
+  const dPtr = exp.alloc_u32(evilDescs.length);
+  try {
+    new Uint32Array(exp.memory.buffer, dPtr, evilDescs.length).set(evilDescs);
+    const rc = exp.init_v3_model(pPtr, 16, dPtr, evilDescs.length);
+    assert.notEqual(rc, 0, "Malformed overflow descriptor must return non-zero error code");
+  } finally {
+    exp.free_u8(pPtr, 16);
+    exp.free_u32(dPtr, evilDescs.length);
+  }
 });

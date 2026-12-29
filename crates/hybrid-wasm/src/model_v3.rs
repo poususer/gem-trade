@@ -124,8 +124,9 @@ fn decode_tensor(
         if offset.checked_add(numel).map_or(true, |e| e > payload.len()) {
             return Err(-3);
         }
+        let scale_bytes = rows.checked_mul(2).ok_or(-4)?;
         if scale_offset
-            .checked_add(rows * 2)
+            .checked_add(scale_bytes)
             .map_or(true, |e| e > payload.len())
         {
             return Err(-4);
@@ -168,6 +169,9 @@ fn next_tensor(
     let is_int8 = descs[base];
     let rows = descs[base + 1] as usize;
     let cols = descs[base + 2] as usize;
+    if rows.checked_mul(cols) != Some(expected_numel) {
+        return Err(-8);
+    }
     let offset = descs[base + 3] as usize;
     let scale_offset = descs[base + 4] as usize;
     let t = decode_tensor(payload, is_int8, rows, cols, offset, scale_offset)?;
@@ -726,12 +730,22 @@ impl UniGerV3Model {
         for b in 0..batch_size {
             let r0 = ent_starts[b];
             let g_off = b * (V3_D_MODEL * 2);
-            self.act_g_in[g_off..g_off + V3_D_MODEL]
-                .copy_from_slice(&self.h_pack[r0 * V3_D_MODEL..(r0 + 1) * V3_D_MODEL]);
-            let p0_loc = slot_to_local[b][1] as usize;
-            let p0_row = r0 + p0_loc;
-            self.act_g_in[g_off + V3_D_MODEL..g_off + V3_D_MODEL * 2]
-                .copy_from_slice(&self.h_pack[p0_row * V3_D_MODEL..(p0_row + 1) * V3_D_MODEL]);
+            let g_loc = slot_to_local[b][0];
+            if g_loc != 255 {
+                let g_row = r0 + (g_loc as usize);
+                self.act_g_in[g_off..g_off + V3_D_MODEL]
+                    .copy_from_slice(&self.h_pack[g_row * V3_D_MODEL..(g_row + 1) * V3_D_MODEL]);
+            } else {
+                self.act_g_in[g_off..g_off + V3_D_MODEL].fill(0.0);
+            }
+            let p0_loc = slot_to_local[b][1];
+            if p0_loc != 255 {
+                let p0_row = r0 + (p0_loc as usize);
+                self.act_g_in[g_off + V3_D_MODEL..g_off + V3_D_MODEL * 2]
+                    .copy_from_slice(&self.h_pack[p0_row * V3_D_MODEL..(p0_row + 1) * V3_D_MODEL]);
+            } else {
+                self.act_g_in[g_off + V3_D_MODEL..g_off + V3_D_MODEL * 2].fill(0.0);
+            }
         }
         gemm_nt_rows_act(
             &self.act_g_in[..batch_size * (V3_D_MODEL * 2)],
@@ -1148,7 +1162,7 @@ impl UniGerV3Model {
                 }
             }
             val_counts[b] = np;
-            let h0_slice = &self.h_pack[r0 * V3_D_MODEL..(r0 + 1) * V3_D_MODEL];
+            let g_loc = slot_to_local[b][0];
             for pi in 0..np {
                 let dst = (total_val + pi) * (V3_D_MODEL * 3);
                 let hp_row = active_p[pi];
@@ -1171,8 +1185,13 @@ impl UniGerV3Model {
                 if np <= 1 {
                     opp_dst.fill(0.0);
                 }
-                self.val_in_pack[dst + V3_D_MODEL * 2..dst + V3_D_MODEL * 3]
-                    .copy_from_slice(h0_slice);
+                if g_loc != 255 {
+                    let g_row = r0 + (g_loc as usize);
+                    self.val_in_pack[dst + V3_D_MODEL * 2..dst + V3_D_MODEL * 3]
+                        .copy_from_slice(&self.h_pack[g_row * V3_D_MODEL..(g_row + 1) * V3_D_MODEL]);
+                } else {
+                    self.val_in_pack[dst + V3_D_MODEL * 2..dst + V3_D_MODEL * 3].fill(0.0);
+                }
             }
             total_val += np;
         }

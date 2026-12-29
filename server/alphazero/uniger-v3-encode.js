@@ -1232,51 +1232,140 @@ export function encodeUniGerV3(
   }
 }
 
+function compareIntTuples(a, b) {
+  const len = a.length;
+  for (let i = 0; i < len; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+function enumeratePermutations(items) {
+  if (items.length <= 1) return [items.slice()];
+  const out = [];
+  const used = new Uint8Array(items.length);
+  const cur = [];
+  const dfs = () => {
+    if (cur.length === items.length) {
+      out.push(cur.slice());
+      return;
+    }
+    for (let i = 0; i < items.length; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      cur.push(items[i]);
+      dfs();
+      cur.pop();
+      used[i] = 0;
+    }
+  };
+  dfs();
+  return out;
+}
+
 /**
  * Compute canonical color permutation `perm[oldC] = newC` from (X, R) strictly using color-equivariant
- * integer/float columns so all 120 S5 color renamings produce the exact same canonical frame
- * (eliminating floating-point summation-order tie-breaking drift).
+ * signatures + label-independent lexicographic canonicalization over tied color equivalence classes,
+ * so ALL 120 S5 color renamings produce the exact same canonical `(X, R)` with zero label tie-break drift.
  */
 export function computeCanonicalColorPerm(X, R) {
-  // Build deterministic tuple signature for each color c in 0..4 from X[5+c] and aggregated R[:, 4+c]
+  const q = (v) => Math.round(v * 10000);
   const sigs = [];
   for (let c = 0; c < 5; c++) {
     const key = [];
     const xBase = (5 + c) * V3_X_DIM;
-    for (let k = 6; k < V3_X_DIM; k++) key.push(Math.round(X[xBase + k] * 10000));
-    // Add ordered card/noble/player relation signatures (slot order is invariant under S5!)
-    for (let i = 1; i < V3_ENTITIES; i++) {
-      if (i >= 5 && i < 10) continue; // color-color self/other handled below
+    for (let k = 0; k < V3_X_DIM; k++) key.push(q(X[xBase + k]));
+    // Non-color entities -> color c (slot order is S5-invariant)
+    for (let i = 0; i < V3_ENTITIES; i++) {
+      if (i >= 5 && i < 10) continue;
       const rOff = (i * V3_R_ANCHORS + (4 + c)) * V3_R_DIM;
-      for (let k = 0; k < V3_R_DIM; k++) key.push(Math.round(R[rOff + k] * 10000));
+      for (let k = 0; k < V3_R_DIM; k++) key.push(q(R[rOff + k]));
     }
-    // Multiset of outgoing color-color relations (sorted, S5-invariant per c)
+    // Self color->color diagonal (all 8 channels, collision-free)
+    const diagOff = ((5 + c) * V3_R_ANCHORS + (4 + c)) * V3_R_DIM;
+    for (let k = 0; k < V3_R_DIM; k++) key.push(q(R[diagOff + k]));
+    // Collision-free sorted multiset of outgoing & incoming off-diagonal Color->Color 8-tuples
     const ccOut = [];
+    const ccIn = [];
     for (let c2 = 0; c2 < 5; c2++) {
-      const rOff = ((5 + c) * V3_R_ANCHORS + (4 + c2)) * V3_R_DIM;
-      ccOut.push(
-        Math.round(R[rOff + 0] * 10000) * 100000 +
-          Math.round(R[rOff + 1] * 10000) * 1000 +
-          Math.round(R[rOff + 2] * 10000),
-      );
+      if (c2 === c) continue;
+      const outOff = ((5 + c) * V3_R_ANCHORS + (4 + c2)) * V3_R_DIM;
+      const inOff = ((5 + c2) * V3_R_ANCHORS + (4 + c)) * V3_R_DIM;
+      const oTup = [];
+      const iTup = [];
+      for (let k = 0; k < V3_R_DIM; k++) {
+        oTup.push(q(R[outOff + k]));
+        iTup.push(q(R[inOff + k]));
+      }
+      ccOut.push(oTup);
+      ccIn.push(iTup);
     }
-    ccOut.sort((a, b) => a - b);
-    for (const v of ccOut) key.push(v);
+    ccOut.sort(compareIntTuples);
+    ccIn.sort(compareIntTuples);
+    for (const t of ccOut) for (let k = 0; k < V3_R_DIM; k++) key.push(t[k]);
+    for (const t of ccIn) for (let k = 0; k < V3_R_DIM; k++) key.push(t[k]);
     sigs.push({ c, key });
   }
 
-  sigs.sort((a, b) => {
-    const len = a.key.length;
-    for (let i = 0; i < len; i++) {
-      if (a.key[i] !== b.key[i]) return a.key[i] - b.key[i];
+  sigs.sort((a, b) => compareIntTuples(a.key, b.key));
+
+  // Group into exact equivalence classes (for almost all Splendor boards, 5 singletons -> O(1) fast path)
+  const groups = [];
+  for (let i = 0; i < 5; i++) {
+    if (groups.length === 0 || compareIntTuples(sigs[i - 1].key, sigs[i].key) !== 0) {
+      groups.push([sigs[i].c]);
+    } else {
+      groups[groups.length - 1].push(sigs[i].c);
     }
-    return a.c - b.c;
-  });
+  }
+
+  let bestInv = null;
+  if (groups.length === 5) {
+    bestInv = [sigs[0].c, sigs[1].c, sigs[2].c, sigs[3].c, sigs[4].c];
+  } else {
+    // Label-independent tie-breaking: among all permutations respecting class order,
+    // pick the one that lexicographically minimizes the full permuted Color->Color R[5..10, 4..9, 0..8].
+    const groupPerms = groups.map((g) => enumeratePermutations(g));
+    const cand = new Uint8Array(5);
+    let bestVec = null;
+
+    const evalCandidate = () => {
+      const vec = new Int32Array(5 * 5 * V3_R_DIM);
+      let idx = 0;
+      for (let nc1 = 0; nc1 < 5; nc1++) {
+        const oc1 = cand[nc1];
+        for (let nc2 = 0; nc2 < 5; nc2++) {
+          const oc2 = cand[nc2];
+          const rOff = ((5 + oc1) * V3_R_ANCHORS + (4 + oc2)) * V3_R_DIM;
+          for (let k = 0; k < V3_R_DIM; k++) vec[idx++] = q(R[rOff + k]);
+        }
+      }
+      if (!bestVec || compareIntTuples(vec, bestVec) < 0) {
+        bestVec = vec;
+        bestInv = Array.from(cand);
+      }
+    };
+
+    const dfsGroups = (gi, pos) => {
+      if (gi === groupPerms.length) {
+        evalCandidate();
+        return;
+      }
+      const perms = groupPerms[gi];
+      const len = groups[gi].length;
+      for (let pi = 0; pi < perms.length; pi++) {
+        const p = perms[pi];
+        for (let k = 0; k < len; k++) cand[pos + k] = p[k];
+        dfsGroups(gi + 1, pos + len);
+      }
+    };
+    dfsGroups(0, 0);
+  }
 
   const perm = new Uint8Array(5); // perm[oldC] = newC
   const invPerm = new Uint8Array(5); // invPerm[newC] = oldC
   for (let newC = 0; newC < 5; newC++) {
-    const oldC = sigs[newC].c;
+    const oldC = bestInv[newC];
     perm[oldC] = newC;
     invPerm[newC] = oldC;
   }

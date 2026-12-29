@@ -388,7 +388,7 @@ async function getDefaultJsEvaluator() {
  * Construct a v1 or UniGER-Net v3-Extreme evaluator from an explicit payload + meta pair.
  * Supports `"auto"` (WASM SIMD with JS fallback), `"wasm"`, and `"js"`.
  */
-export async function createHybridEvaluatorFromArtifact(payloadBytes, meta, modeOverride = "auto") {
+export async function createHybridEvaluatorFromArtifact(payloadBytes, meta, modeOverride = null) {
   const mode = modeOverride ?? getConfiguredAccelMode();
   if (isUniGerV3Meta(meta)) {
     if (mode === "js" || (!isWasmSimdSupported() && mode !== "wasm")) {

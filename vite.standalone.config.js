@@ -3,8 +3,8 @@ import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
-const weightsHead = readFileSync(resolve("server/alphazero/weights-hybrid.js"), "utf8").slice(0, 4096);
-const isV3Weights = weightsHead.includes('"format":"splendor-hybrid-int8-v3"');
+const weightsHead = readFileSync(resolve("server/alphazero/weights-hybrid.js"), "utf8").slice(0, 8192);
+const isV3Weights = /["']format["']\s*:\s*["']splendor-hybrid-int8-v3["']/.test(weightsHead);
 
 export default defineConfig({
   plugins: [vue()],
