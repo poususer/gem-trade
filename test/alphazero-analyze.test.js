@@ -509,3 +509,229 @@ test("2/3/4 人默认 200 sims 局势评估基准耗时与 <=10ms 事件循环�
     assert.ok(maxSliceMs <= 10, `单次事件循环阻塞超标: ${maxSliceMs.toFixed(1)}ms`);
   }
 });
+
+test("超10颗已访边未展开至归还完毕时走完整归还落点估值，且 returnPlan 与 queryActionId(R=4) 缓存不互串", async () => {
+  const { mapActionToHybridIndex } = await import("../server/alphazero/hybrid-encode.js");
+  const { HYBRID_ACTION_SIZE } = await import("../server/alphazero/hybrid-net.js");
+
+  // 1. Blocker 1 repro: overflow=2 take action gets visits=2 (return subtree only visits 1st return step,
+  //    never reaching phase!=="return"). Its winRate MUST reflect the post-return evaluation, not mid-return edge Q.
+  const g1 = createGame(makeRng(1234), 2);
+  g1.startingSeat = 0;
+  g1.turn = 0;
+  g1.players[0].chips = [3, 3, 2, 1, 0, 0]; // 9 chips -> take 3 => 12 chips (overflow = 2)
+  g1.bank = [4, 4, 4, 4, 4, 5];
+  const overTake = actions(g1).find((a) => a.type === "take" && a.cs.length === 3);
+  assert.ok(overTake, "Expected a 3-gem take action");
+  const overIdx = mapActionToHybridIndex(g1, overTake);
+
+  // Synthetic Hybrid evaluator:
+  // - At root (turn=0, chips total=9): boost overTake prior on the first 2 visits, then prefer another move
+  // - During phase="return" (turn=0, chips total>10): return neutral value [0.0, 0.0] (50.0% winRate)
+  // - After return completes (turn=1, opponent to move): return [-0.7, +0.7] from seat1 perspective => seat0=+0.7 (~85.0%)
+  const mockEval1 = {
+    kind: "hybrid",
+    accel: "js",
+    maxBatch: 1,
+    temperature: 1.0,
+    evaluateInto(obs, _em, lm, outPol, outVal, pc) {
+      outPol.fill(0);
+      let legalCount = 0;
+      for (let i = 0; i < HYBRID_ACTION_SIZE; i++) if (lm[i]) legalCount++;
+      const uni = legalCount > 0 ? 1 / legalCount : 0;
+      for (let i = 0; i < HYBRID_ACTION_SIZE; i++) if (lm[i]) outPol[i] = uni;
+
+      // obs[5] is phase===return flag (1.0 in return phase, 0.0 in act phase);
+      // obs[15] is player0 chip count/10 when seat0 is turn; easier: check legalMask return range [45..50]
+      const isReturn = obs[15] === 0.5;
+      const turnIsSeat0 = obs[14] > 0.1; // 2p startingSeat=0 -> obs[14]=1/3 for seat 0, 0 for seat 1
+
+      if (isReturn) {
+        // Mid-return state: neutral [0, 0] -> 50%
+        outVal[0] = 0.0;
+        outVal[1] = 0.0;
+        // Policy output is probabilities; return slots in Hybrid are 60..65
+        for (let c = 0; c < 6; c++) if (lm[60 + c]) outPol[60 + c] = 0.05;
+        if (lm[62]) outPol[62] = 0.8;
+      } else if (turnIsSeat0) {
+        // Root act state: strongly favor overTake so sims=2 puts both visits on overTake
+        for (let i = 0; i < HYBRID_ACTION_SIZE; i++) if (lm[i]) outPol[i] = 0.0001;
+        if (lm[overIdx]) outPol[overIdx] = 0.99;
+        outVal[0] = 0.0;
+        outVal[1] = 0.0;
+      } else {
+        // Post-return state (opponent seat 1 to move): seat 1 losing (-0.7), seat 0 winning (+0.7) -> 85%
+        outVal[0] = -0.7;
+        outVal[1] = 0.7;
+      }
+      for (let i = 2; i < pc; i++) outVal[i] = 0;
+    },
+  };
+
+  // Run sims=2 so overTake gets visits=2 (visit 1: take->return overflow=2; visit 2: return:2->return overflow=1; NEVER reaches act!)
+  const resIncomplete = await analyzePosition(g1, 0, {
+    backend: "hybrid",
+    sims: 2,
+    universes: 1,
+    topK: 6,
+    queryActionId: overTake.id,
+    evaluator: mockEval1,
+    rng: makeRng(7),
+  });
+  const cand1 = resIncomplete.candidates.find((c) => c.actionId === overTake.id);
+  assert.ok(cand1, "Expected overTake in Top-K candidates");
+  assert.equal(cand1.visits, 2, "Expected visits=2 stopping inside phase=return");
+  assert.ok(cand1.followUpReturn, "Expected followUpReturn populated");
+  assert.equal(cand1.followUpReturn.source, "shallow", "Incomplete return subtree must fall back to shallow continuation");
+  assert.ok(
+    cand1.winRate > 75,
+    `Expected post-return winRate (~85%), got ${cand1.winRate}% (stale mid-return Q would be ~50%)`,
+  );
+
+  // 1b. Blocker 1 follow-up: act overflow=2 with sims=3 (visits=3 reaches post-return leaf so source="mcts",
+  //     but visits 1 & 2 stopped inside phase="return"): winRate MUST still be pure post-return (~85%), NOT diluted ~61.7%!
+  const resReached = await analyzePosition(g1, 0, {
+    backend: "hybrid",
+    sims: 3,
+    universes: 1,
+    topK: 6,
+    evaluator: mockEval1,
+    rng: makeRng(7),
+  });
+  const candReached = resReached.candidates.find((c) => c.actionId === overTake.id);
+  assert.ok(candReached, "Expected overTake in Top-K at sims=3");
+  assert.equal(candReached.visits, 3);
+  assert.equal(candReached.followUpReturn?.source, "mcts");
+  assert.ok(
+    candReached.winRate > 80,
+    `Expected undiluted post-return winRate (~85%) at sims=3, got ${candReached.winRate}%`,
+  );
+
+  // Also test phase="return" with overflow=2 at sims=1 (shallow) and sims=2 (mcts reached post-return):
+  // both MUST report pure post-return winRate (~85%), never diluted 50% mid-return Q.
+  const gRet = createGame(makeRng(1234), 2);
+  gRet.startingSeat = 0;
+  gRet.turn = 0;
+  gRet.players[0].chips = [3, 3, 2, 2, 2, 0]; // 12 chips, overflow=2
+  gRet.phase = "return";
+  const resRet1 = await analyzePosition(gRet, 0, {
+    backend: "hybrid",
+    sims: 1,
+    universes: 1,
+    evaluator: mockEval1,
+    rng: makeRng(8),
+  });
+  assert.ok(resRet1.returnPlan, "Expected returnPlan in phase=return (sims=1)");
+  assert.equal(resRet1.returnPlan.source, "shallow");
+  assert.ok(
+    resRet1.returnPlan.winRate > 80,
+    `Expected returnPlan.winRate (~85%) at sims=1, got ${resRet1.returnPlan.winRate}%`,
+  );
+
+  const resRet2 = await analyzePosition(gRet, 0, {
+    backend: "hybrid",
+    sims: 2,
+    universes: 1,
+    evaluator: mockEval1,
+    rng: makeRng(8),
+  });
+  assert.ok(resRet2.returnPlan, "Expected returnPlan in phase=return (sims=2)");
+  assert.equal(resRet2.returnPlan.source, "mcts");
+  assert.ok(
+    resRet2.returnPlan.winRate > 80,
+    `Expected undiluted returnPlan.winRate (~85%) at sims=2, got ${resRet2.returnPlan.winRate}%`,
+  );
+  assert.ok(
+    (resRet2.candidates[0]?.winRate ?? 0) > 80,
+    `Expected undiluted top return candidate winRate (~85%) at sims=2, got ${resRet2.candidates[0]?.winRate}%`,
+  );
+
+  // 2. Blocker 2 repro: candidateCache must NOT share Top-K (R=2) result with queryActionId (R=4).
+  //    Make the 3rd/4th return combo (by prior product) have much higher post-return value than the top 2.
+  //    Seat 0 has chips [2, 2, 2, 2, 1, 0] (9) + take:012 => [3, 3, 3, 2, 1, 0] (12, overflow=2).
+  //    Color priors in return phase: c0=0.40, c1=0.30, c2=0.15, c3=0.10, c4=0.05.
+  //    Top 2 pair combos by prior product: (c0,c0)=0.16, (c0,c1)=0.12.
+  //    3rd/4th combos include (c1,c1)=0.09 and (c0,c2)=0.06.
+  //    Give post-return state where player0 returned (c0,c2) (so chips[0]=2, chips[2]=2) a huge +0.9 value,
+  //    while top 2 combos get -0.5 value!
+  const g2 = createGame(makeRng(2026), 2);
+  g2.startingSeat = 0;
+  g2.turn = 0;
+  g2.players[0].chips = [2, 2, 2, 2, 1, 0];
+  g2.bank = [4, 4, 4, 4, 4, 5];
+  const take012 = actions(g2).find((a) => a.id === "take:012");
+  assert.ok(take012, "Expected take:012 legal");
+  const take012Idx = mapActionToHybridIndex(g2, take012);
+
+  const mockEval2 = {
+    kind: "hybrid",
+    accel: "js",
+    maxBatch: 1,
+    temperature: 1.0,
+    evaluateInto(obs, _em, lm, outPol, outVal) {
+      outPol.fill(0);
+      const isReturn = obs[15] === 0.5;
+      const turnIsSeat0 = obs[14] > 0.1;
+
+      if (isReturn) {
+        // Policy output is probabilities; return slots in Hybrid are 60..65.
+        // Pair products: (c0,c0)=0.16, (c0,c1)=0.12, (c1,c1)=0.09, (c0,c2)=0.06
+        const priors = [0.40, 0.30, 0.15, 0.10, 0.05, 0.0];
+        for (let c = 0; c < 6; c++) if (lm[60 + c]) outPol[60 + c] = priors[c];
+        outVal[0] = 0.0;
+        outVal[1] = 0.0;
+      } else if (turnIsSeat0) {
+        // Put firstOther highest (visited by sims=1) and take:012 second highest (lands in Top-K with visits=0)
+        for (let i = 0; i < HYBRID_ACTION_SIZE; i++) if (lm[i]) outPol[i] = 0.0001;
+        let firstOther = -1;
+        for (let i = 0; i < HYBRID_ACTION_SIZE; i++) {
+          if (lm[i] && i !== take012Idx) {
+            firstOther = i;
+            break;
+          }
+        }
+        if (firstOther >= 0) outPol[firstOther] = 0.6;
+        if (lm[take012Idx]) outPol[take012Idx] = 0.35;
+        outVal[0] = 0.0;
+        outVal[1] = 0.0;
+      } else {
+        // Post-return state (seat 1's turn): opponent seat 0 is Token 19 (slot = 18 + 1), chips[0..4] at base+0..4 / 7.0.
+        const base = 19 * 32;
+        const c0 = Math.round(obs[base + 0] * 7);
+        const c1 = Math.round(obs[base + 1] * 7);
+        const c2 = Math.round(obs[base + 2] * 7);
+        // After take:012, before return chips are [3,3,3,2,1,0].
+        // Returning (c0,c2) leaves [2,3,2,2,1,0].
+        if (c0 === 2 && c1 === 3 && c2 === 2) {
+          outVal[0] = -0.9; // seat 1 losing -> seat 0 winning (~95%)
+          outVal[1] = 0.9;
+        } else {
+          outVal[0] = 0.5; // seat 1 winning -> seat 0 losing (~25%)
+          outVal[1] = -0.5;
+        }
+      }
+    },
+  };
+
+  const resCache = await analyzePosition(g2, 0, {
+    backend: "hybrid",
+    sims: 1,
+    universes: 1,
+    topK: 6,
+    queryActionId: take012.id,
+    evaluator: mockEval2,
+    rng: makeRng(9),
+  });
+  const topKEntry = resCache.candidates.find((c) => c.actionId === take012.id);
+  assert.ok(topKEntry, "Expected take:012 in Top-K candidates");
+  assert.ok(resCache.queriedAction, "Expected queriedAction for take:012");
+  assert.ok(
+    topKEntry.winRate < 40,
+    `Top-K (R=2) should only see the top-2 combos (~25%), got ${topKEntry.winRate}%`,
+  );
+  assert.ok(
+    resCache.queriedAction.winRate > 85,
+    `Direct query (R=4) must NOT reuse Top-K R=2 cache and should discover the 4th combo (~95%), got ${resCache.queriedAction.winRate}%`,
+  );
+  assert.deepEqual(resCache.queriedAction.followUpReturn?.counts, [1, 0, 1, 0, 0, 0]);
+});

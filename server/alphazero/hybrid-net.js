@@ -16,6 +16,59 @@ const NUM_CLS_TOKENS = 4;
 const ENT_TOTAL_TOKENS = HYBRID_OBS_TOKENS + NUM_CLS_TOKENS; // 38
 const DEEP_TOTAL_TOKENS = 8; // 4 CLS + 4 Players
 
+/**
+ * Multi-player symmetric temperature scaling on win probability vectors.
+ * Preserves 1/N uniform fixed points and exact 1.0/0.0 terminal/forced-win fixed points.
+ */
+export function scaleWinProbsByTemperature(probs, playerCount, temperature) {
+  const n = Math.min(playerCount ?? probs.length, probs.length);
+  const out = new Float64Array(n);
+  if (n <= 0) return out;
+  const T = Number.isFinite(temperature) && temperature > 1e-4 ? temperature : 1.0;
+
+  let sum = 0;
+  let maxP = -1;
+  for (let i = 0; i < n; i++) {
+    const p = Number(probs[i]);
+    const clean = Number.isFinite(p) && p > 0 ? p : 0;
+    out[i] = clean;
+    sum += clean;
+    if (clean > maxP) maxP = clean;
+  }
+  if (sum <= 1e-12) {
+    out.fill(1 / n);
+    return out;
+  }
+  const invSum = 1 / sum;
+  for (let i = 0; i < n; i++) out[i] *= invSum;
+  maxP *= invSum;
+
+  // Preserve deterministic 100% / 0% wins and T ≈ 1 identity
+  if (Math.abs(T - 1.0) < 1e-5 || maxP >= 1.0 - 1e-9) {
+    return out;
+  }
+
+  const invT = 1 / T;
+  let maxLog = -Infinity;
+  const logs = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const l = Math.log(Math.max(out[i], 1e-9)) * invT;
+    logs[i] = l;
+    if (l > maxLog) maxLog = l;
+  }
+  let eSum = 0;
+  for (let i = 0; i < n; i++) {
+    const e = Math.exp(logs[i] - maxLog);
+    out[i] = e;
+    eSum += e;
+  }
+  if (eSum > 0) {
+    const invE = 1 / eSum;
+    for (let i = 0; i < n; i++) out[i] *= invE;
+  }
+  return out;
+}
+
 const INV_SQRT2 = Math.SQRT1_2;
 
 /** Fast high-precision erf approximation (Abramowitz & Stegun 7.1.26, max err < 1.5e-7). */
@@ -312,7 +365,7 @@ export function createHybridEvaluator(tensors, meta = WEIGHTS_HYBRID_META) {
     }
   }
 
-  function forwardCore(obs, entityMask, legalMask) {
+  function forwardCore(obs, entityMask, legalMask, valueTemp = temperature) {
     // 1. Project active entity tokens + add entity_type_emb + entity_in_norm
     let activeEntCount = 0;
     for (let t = 0; t < HYBRID_OBS_TOKENS; t++) {
@@ -476,8 +529,9 @@ export function createHybridEvaluator(tensors, meta = WEIGHTS_HYBRID_META) {
       if (rawV > maxVal) maxVal = rawV;
     }
 
-    // Calibrated win probabilities via softmax(valueLogits / T)
-    const invT = 1 / temperature;
+    // Calibrated (display) or raw T=1.0 (search) win probabilities via softmax(valueLogits / valueTemp)
+    const activeTemp = Number.isFinite(valueTemp) && valueTemp > 1e-4 ? valueTemp : temperature;
+    const invT = 1 / activeTemp;
     let vSum = 0;
     for (let s = 0; s < 4; s++) {
       if (!deepMask[4 + s]) {
@@ -492,8 +546,8 @@ export function createHybridEvaluator(tensors, meta = WEIGHTS_HYBRID_META) {
     for (let s = 0; s < 4; s++) winProbs[s] *= invVSum;
   }
 
-  function evaluateInto(obs, entityMask, legalMask, outPolicyProbs, outValueVec, playerCount) {
-    forwardCore(obs, entityMask, legalMask);
+  function evaluateInto(obs, entityMask, legalMask, outPolicyProbs, outValueVec, playerCount, tempOverride = temperature) {
+    forwardCore(obs, entityMask, legalMask, tempOverride);
 
     let maxP = -1e30;
     for (let a = 0; a < HYBRID_ACTION_SIZE; a++) {
@@ -510,16 +564,20 @@ export function createHybridEvaluator(tensors, meta = WEIGHTS_HYBRID_META) {
       for (let a = 0; a < HYBRID_ACTION_SIZE; a++) outPolicyProbs[a] *= invP;
     }
 
-    // Map calibrated win probability p in [0, 1] linearly to [-1, 1] (2p - 1) for MCTS & WinRateBar compatibility.
+    // Map win probability p in [0, 1] linearly to [-1, 1] (2p - 1) for MCTS & WinRateBar compatibility.
     for (let s = 0; s < playerCount; s++) {
       outValueVec[s] = 2 * winProbs[s] - 1;
     }
   }
 
-  function evaluateRaw(obs, entityMask, legalMask, playerCount = 4) {
+  function evaluateRaw(obs, entityMask, legalMask, playerCount = 4, options = null) {
     const policyProbs = new Float32Array(HYBRID_ACTION_SIZE);
     const valueVec = new Float32Array(playerCount);
-    evaluateInto(obs, entityMask, legalMask, policyProbs, valueVec, playerCount);
+    const temp =
+      options && Number.isFinite(options.temperature) && options.temperature > 0
+        ? options.temperature
+        : temperature;
+    evaluateInto(obs, entityMask, legalMask, policyProbs, valueVec, playerCount, temp);
     return {
       policyProbs,
       winProbs: Float32Array.from(winProbs.subarray(0, playerCount)),
@@ -530,6 +588,7 @@ export function createHybridEvaluator(tensors, meta = WEIGHTS_HYBRID_META) {
 
   return {
     kind: "hybrid",
+    accel: "js",
     meta,
     temperature,
     evaluateInto,

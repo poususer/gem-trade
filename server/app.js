@@ -21,7 +21,7 @@ import {
   setOutboundGuard,
 } from "./models.js";
 import { decideByRules, ruleBot, ruleBotSeatName } from "./rule-bot.js";
-import { analyzePosition, decideLocalAi } from "./local-ai.js";
+import { computeAnalyzePosition, computeDecideLocalAi } from "./alphazero/compute-client.js";
 import { isAsyncLocalAi, localAiLabel, normalizeBuiltinModel } from "./local-ai-catalog.js";
 import { handleModelConfigApi } from "./config-api.js";
 import { loadRoomsSnapshot, saveRoomsSnapshot } from "./room-snapshot.js";
@@ -263,7 +263,7 @@ function pumpWinrateQueue(r) {
     .runHeavy(
       "analyze_winrate",
       () =>
-        analyzePosition(
+        computeAnalyzePosition(
           sanitizedView,
           nextEntry.viewerSeat,
           {
@@ -1223,8 +1223,8 @@ function runInference(r, attempts = 0) {
           const decision = await security.runHeavy(
             "turn_fallback",
             () =>
-              decideLocalAi(
-                r.game,
+              computeDecideLocalAi(
+                view(r.game, seatIndex),
                 seatIndex,
                 { provider: ruleBot.provider, model: targetModel, ...fallbackOptions },
                 inference.controller.signal,

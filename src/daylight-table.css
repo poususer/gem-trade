@@ -1825,8 +1825,34 @@
   to { opacity: 1; }
 }
 :is(.dl-table, .pt-table) .dl-phase p { margin: 3px 0; font-size: 12px; }
+:is(.dl-table, .pt-table) .dl-phase-az-plan {
+  min-height: 18px;
+  line-height: 18px;
+  overflow: hidden;
+  color: #215b4b;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+:is(.dl-table, .pt-table) .dl-phase-az-plan.is-empty {
+  visibility: hidden;
+}
 .dl-phase .dl-buttons { margin-top: 5px; }
 .dl-phase button img { width: 19px; height: 19px; object-fit: contain; }
+:is(.dl-table, .pt-table) .dl-phase .dl-buttons button.is-az-rec {
+  border-color: #b78428;
+  box-shadow: 0 0 0 1px #e2b85b88, inset 0 1px 0 #fff5d4;
+  background: linear-gradient(180deg, #fff8e2, #f2dfac);
+}
+.dl-return-rec-badge {
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #215b4b;
+  color: #f9ebc4;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+}
 
 @media (min-width: 761px) and (max-width: 1050px) {
   .dl-table .dl-seat { grid-template-columns: 76px minmax(0, 1fr); padding: 4px 6px; gap: 4px; }

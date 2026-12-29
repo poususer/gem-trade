@@ -107,6 +107,26 @@ test("胜率回包匹配校验严格拦截过期 seq、异局 gameId 与异席 v
     copy.formatHoveredWinRateHint(valid, [{ actionId: "take:012" }]),
     "AZ 评估：42.0% (-2.5%)",
   );
+  assert.equal(
+    copy.formatHoveredWinRateHint(
+      {
+        ...valid,
+        queriedAction: {
+          ...valid.queriedAction,
+          followUpReturn: { counts: [0, 0, 1, 0, 0, 0], label: "归还 翡翠×1", overflow: 1, source: "shallow" },
+        },
+      },
+      [{ actionId: "take:012" }],
+    ),
+    "AZ 评估：42.0% (-2.5%) · 随后归还 翡翠×1",
+  );
+  assert.equal(copy.formatWinRateDepthButton("fast"), "常规 (160)");
+  assert.equal(copy.formatWinRateDepthButton("deep"), "深度 (400)");
+  assert.equal(copy.formatWinRateDepthButton("fast", 32), "常规 (32)");
+  assert.equal(
+    copy.formatReturnPlanBanner({ counts: [1, 0, 0, 1, 0, 0], label: "归还 红晶×1、月白×1", overflow: 2, source: "mcts" }),
+    "AZ 推荐：归还 红晶×1、月白×1",
+  );
 
   const grouped = copy.groupLegalActionsForDropdown([
     { id: "buy:c1", type: "buy", label: "买牌" },
@@ -259,8 +279,13 @@ test("UI 控件一致性与隐私/零权重边界扫描", async () => {
   assert.match(byName["WinRateBar.vue"], /hasData && analysis\?\.meta\.degraded/);
   assert.match(byName["WinRateBar.vue"], /ALPHAZERO_ANALYSIS_LABEL/);
   assert.match(byName["WinRateSheet.vue"], /ALPHAZERO_ASSESSMENT_NOTE/);
-  assert.match(byName["WinRateSheet.vue"], /常规 \(200\)/);
-  assert.match(byName["WinRateSheet.vue"], /深度 \(400\)/);
+  assert.match(byName["WinRateSheet.vue"], /formatWinRateDepthButton/);
+  assert.match(byName["WinRateSheet.vue"], /followUpReturn/);
+  assert.match(byName["WinRateSheet.vue"], /returnPlan/);
+  assert.match(byName["DaylightTable.vue"], /returnPlanBanner/);
+  assert.match(byName["DaylightTable.vue"], /is-az-rec/);
+  assert.match(byName["PortraitTable.vue"], /returnPlanBanner/);
+  assert.match(byName["PortraitTable.vue"], /is-az-rec/);
   assert.match(byName["WinRateBar.vue"], /WinRateMedalsB/);
   assert.doesNotMatch(byName["WinRateBar.vue"], /收起|展开|关闭局势|关闭胜率|开启分析/);
   assert.doesNotMatch(byName["DaylightTable.vue"], /WinRatePreviewSwitch|dl-winrate-pill/);
@@ -295,7 +320,7 @@ test("联机打包 dist/ 零权重混入与合规验证", async () => {
         assert.equal(content.includes(signature), false, `联机包 ${file.name} 混入权重载荷`);
       }
       if (/\.(js|map)$/.test(file.name)) {
-        for (const marker of ["determinizeViewState", "HYBRID_OBS_TOKENS", "createLocalRoomSession", "postgameReview(history", "StandaloneApp.vue"]) {
+        for (const marker of ["determinizeViewState", "HYBRID_OBS_TOKENS", "HYBRID_WASM_GZIP_B64", "splendor-hybrid-wasm", "createLocalRoomSession", "postgameReview(history", "StandaloneApp.vue"]) {
           assert.equal(content.includes(marker), false, `联机包 ${file.name} 混入 ${marker}`);
         }
       }

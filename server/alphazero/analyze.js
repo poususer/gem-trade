@@ -1,6 +1,8 @@
 // Real-time 2/3/4-player AlphaZero win-rate & candidate action analysis engine.
 // Strictly operates on sanitized view(game, seat) and supports time-sliced AbortSignal & nn_only fallback.
 
+import { colors } from "../game.js";
+import { WINRATE_DEPTH_PROFILES } from "../local-ai-catalog.js";
 import {
   ACTION_SIZE,
   boardSizeForPlayers,
@@ -8,14 +10,20 @@ import {
   evaluateNodePriors,
   sanitizeViewState,
 } from "./encode.js";
-import { evaluateHybridNodePriors, makeHybridScratch } from "./hybrid-encode.js";
 import {
-  getCachedHybridEvaluator,
-  getHybridEvaluator,
-} from "./hybrid-net.js";
+  evaluateHybridBatchPriors,
+  evaluateHybridNodePriors,
+  makeHybridScratch,
+} from "./hybrid-encode.js";
+import {
+  getCachedHybridBackend,
+  getHybridBackend,
+} from "./hybrid-backend.js";
+import { scaleWinProbsByTemperature } from "./hybrid-net.js";
 import {
   cloneSimState,
   createAbortError,
+  findDeterministicForcedWins,
   playableSimActions,
   runRootMcts,
   simActions,
@@ -29,6 +37,54 @@ function round1(value) {
   return rounded === 0 ? 0 : rounded;
 }
 
+function sumChips(chips) {
+  let s = 0;
+  if (!chips) return 0;
+  for (let i = 0; i < chips.length; i++) s += Number(chips[i]) || 0;
+  return s;
+}
+
+/** Format a 6-color return count array into concise Chinese text (e.g. "归还 红晶×1、月白×1"). */
+export function formatReturnCountsLabel(counts) {
+  const parts = [];
+  for (let c = 0; c < 6; c++) {
+    const n = Number(counts?.[c]) || 0;
+    if (n > 0) parts.push(`${colors[c]}×${n}`);
+  }
+  return parts.length ? `归还 ${parts.join("、")}` : "";
+}
+
+function enumerateLegalReturnCombos(chips, overflow) {
+  if (overflow <= 0 || overflow > 4) return [];
+  const out = [];
+  const counts = [0, 0, 0, 0, 0, 0];
+  const dfs = (color, rem) => {
+    if (rem === 0) {
+      out.push([...counts]);
+      return;
+    }
+    if (color >= 6) return;
+    const maxTake = Math.min(rem, Number(chips[color]) || 0);
+    for (let k = maxTake; k >= 0; k--) {
+      counts[color] = k;
+      dfs(color + 1, rem - k);
+    }
+    counts[color] = 0;
+  };
+  dfs(0, overflow);
+  return out;
+}
+
+function applyReturnCountsToSim(sim, counts) {
+  for (let c = 0; c < 6; c++) {
+    const n = Number(counts[c]) || 0;
+    for (let k = 0; k < n; k++) {
+      if (sim.phase !== "return" || sim.done) return;
+      simPlay(sim, { type: "return", id: `return:${c}`, c });
+    }
+  }
+}
+
 function makeScratch(playerCount, backend = "v80") {
   if (backend === "hybrid") {
     return makeHybridScratch(playerCount);
@@ -39,212 +95,6 @@ function makeScratch(playerCount, backend = "v80") {
     policy: new Float32Array(ACTION_SIZE),
     value: new Float32Array(playerCount),
   };
-}
-
-function canAffordCard(player, card) {
-  if (!card || !Array.isArray(card.cost)) return false;
-  let goldNeed = 0;
-  for (let c = 0; c < 5; c++) {
-    const need = Math.max(0, (card.cost[c] ?? 0) - (player.bonus?.[c] ?? 0));
-    const have = player.chips?.[c] ?? 0;
-    if (have < need) goldNeed += need - have;
-  }
-  return goldNeed <= (player.chips?.[5] ?? 0);
-}
-
-/**
- * Sound, privacy-safe upper bound on a remaining opponent's score after their single
- * remaining turn in the final round. Never inspects hidden reserve cards or deck order.
- */
-/**
- * Sound, privacy-safe upper bound on a remaining opponent's score after their single
- * remaining turn in the final round. Strictly uses public `sanitized` state plus
- * worst-case upper bounds for any newly flipped deck card or hidden blind reserve.
- */
-function conservativeFinalTurnMaxScore(
-  sanitized,
-  oppSeat,
-  isImmediateNext,
-  removedMarketCardId,
-  flippedDeckTier,
-) {
-  const opp = sanitized.players[oppSeat];
-  const hasGoals = Array.isArray(sanitized.goals) && sanitized.goals.length > 0;
-  const maxNoblePts = hasGoals ? 3 : 0;
-
-  // If this player acts immediately next, the public market is fixed except for
-  // at most one newly flipped replacement card from `flippedDeckTier`.
-  if (isImmediateNext) {
-    let maxBuyPts = 0;
-    for (let t = 0; t < 3; t++) {
-      const row = sanitized.market?.[t] ?? [];
-      for (let i = 0; i < row.length; i++) {
-        const card = row[i];
-        if (!card || card.id === removedMarketCardId) continue;
-        if (canAffordCard(opp, card) && (card.points ?? 0) > maxBuyPts) {
-          maxBuyPts = card.points;
-        }
-      }
-    }
-    if (flippedDeckTier >= 0 && (sanitized.decks?.[flippedDeckTier] ?? 0) > 0) {
-      const tierMaxPts = flippedDeckTier === 2 ? 5 : flippedDeckTier === 1 ? 3 : 1;
-      if (tierMaxPts > maxBuyPts) maxBuyPts = tierMaxPts;
-    }
-    const rawReserves = Array.isArray(opp?.reserve) ? opp.reserve : [];
-    for (let i = 0; i < rawReserves.length; i++) {
-      const card = rawReserves[i];
-      if (!card) continue;
-      if (card.hidden) {
-        if (5 > maxBuyPts) maxBuyPts = 5;
-      } else if (canAffordCard(opp, card) && (card.points ?? 0) > maxBuyPts) {
-        maxBuyPts = card.points;
-      }
-    }
-    return (opp.score ?? 0) + maxBuyPts + maxNoblePts;
-  }
-
-  // For later seats in the final round, earlier seats may flip a new card (up to 5 pts).
-  return (opp.score ?? 0) + 5 + maxNoblePts;
-}
-
-/**
- * Detect deterministic 1-move forced solo wins for `turn` using ONLY public `sanitized`
- * information (zero dependence on RNG determinization, hidden reserves, or deck order).
- * Returns a Set of action IDs that guarantee a 100.0% solo win.
- */
-function findDeterministicForcedWins(sanitized, legal) {
-  const forcedWinIds = new Set();
-  if (!sanitized || sanitized.done || !Array.isArray(legal) || legal.length === 0) {
-    return forcedWinIds;
-  }
-
-  const playerCount = sanitized.players?.length ?? 0;
-  if (playerCount < 2) return forcedWinIds;
-
-  const turn = sanitized.turn ?? 0;
-  const player = sanitized.players[turn];
-  if (!player) return forcedWinIds;
-
-  const startingSeat = Number.isInteger(sanitized.startingSeat)
-    ? ((sanitized.startingSeat % playerCount) + playerCount) % playerCount
-    : 0;
-  const nextTurn = (turn + 1) % playerCount;
-  const closesRound = nextTurn === startingSeat;
-
-  for (let i = 0; i < legal.length; i++) {
-    const action = legal[i];
-    if (action.type !== "buy" && action.type !== "goal") continue;
-
-    let myScore = player.score ?? 0;
-    let myBought = player.bought ?? 0;
-    let removedMarketCardId = null;
-    let flippedDeckTier = -1;
-
-    if (action.type === "buy") {
-      if (sanitized.phase !== "act") continue;
-      let card = null;
-      let marketTier = -1;
-      for (let t = 0; t < 3 && !card; t++) {
-        const hit = (sanitized.market?.[t] ?? []).find((c) => c?.id === action.target);
-        if (hit) {
-          card = hit;
-          marketTier = t;
-        }
-      }
-      if (!card) {
-        const resHit = (player.reserve ?? []).find((c) => c && !c.hidden && c.id === action.target);
-        if (resHit) card = resHit;
-      }
-      // Never assume outcome for a hidden opponent reserve card.
-      if (!card) continue;
-
-      const nextBonus = [...(player.bonus ?? [0, 0, 0, 0, 0])];
-      if (card.bonus >= 0 && card.bonus < 5) nextBonus[card.bonus]++;
-      const eligibleGoals = (sanitized.goals ?? []).filter((goal) =>
-        goal.cost.every((need, color) => nextBonus[color] >= need),
-      );
-      const nobleGain = eligibleGoals.length > 0 ? 3 : 0;
-      myScore += (card.points ?? 0) + nobleGain;
-      myBought += 1;
-      if (marketTier >= 0) {
-        removedMarketCardId = card.id;
-        flippedDeckTier = marketTier;
-      }
-    } else if (action.type === "goal") {
-      if (sanitized.phase !== "goal") continue;
-      const targetId =
-        action.target ??
-        (typeof action.id === "string" && action.id.startsWith("goal:")
-          ? action.id.slice("goal:".length)
-          : action.id);
-      const goal = (sanitized.goals ?? []).find((g) => g.id === targetId || g.id === action.id);
-      if (!goal) continue;
-      myScore += goal.points ?? 3;
-    }
-
-    const anyReached15 =
-      myScore >= 15 ||
-      sanitized.players.some((p, idx) => idx !== turn && (p.score ?? 0) >= 15);
-    if (!anyReached15) continue;
-
-    if (closesRound) {
-      let soloWin = true;
-      for (let seatIdx = 0; seatIdx < playerCount; seatIdx++) {
-        if (seatIdx === turn) continue;
-        const opp = sanitized.players[seatIdx];
-        const oppScore = opp.score ?? 0;
-        const oppBought = opp.bought ?? 0;
-        if (oppScore > myScore || (oppScore === myScore && oppBought <= myBought)) {
-          soloWin = false;
-          break;
-        }
-      }
-      if (soloWin) forcedWinIds.add(action.id);
-      continue;
-    }
-
-    if (myScore < 15) continue;
-
-    // Determine remaining seats that still have a turn before the round closes at startingSeat.
-    const remainingSeats = new Set();
-    let cursor = nextTurn;
-    while (cursor !== startingSeat) {
-      remainingSeats.add(cursor);
-      cursor = (cursor + 1) % playerCount;
-    }
-
-    let guaranteedSoloWin = true;
-    for (let seatIdx = 0; seatIdx < playerCount; seatIdx++) {
-      if (seatIdx === turn) continue;
-      if (!remainingSeats.has(seatIdx)) {
-        const opp = sanitized.players[seatIdx];
-        const oppScore = opp.score ?? 0;
-        const oppBought = opp.bought ?? 0;
-        if (oppScore > myScore || (oppScore === myScore && oppBought <= myBought)) {
-          guaranteedSoloWin = false;
-          break;
-        }
-      } else {
-        const maxOppScore = conservativeFinalTurnMaxScore(
-          sanitized,
-          seatIdx,
-          seatIdx === nextTurn,
-          removedMarketCardId,
-          flippedDeckTier,
-        );
-        if (maxOppScore >= myScore) {
-          guaranteedSoloWin = false;
-          break;
-        }
-      }
-    }
-
-    if (guaranteedSoloWin) {
-      forcedWinIds.add(action.id);
-    }
-  }
-
-  return forcedWinIds;
 }
 
 /**
@@ -304,7 +154,7 @@ export function normalizeProbabilitiesToPercent1(probs) {
  * Convert an absolute-seat value vector v[0..N-1] in [-1, 1] into normalized
  * 1-decimal-place win rates (0..100) summing strictly to 100.0.
  */
-export function normalizeWinRates(vVecAbs) {
+export function normalizeWinRates(vVecAbs, displayTemperature = 1.0) {
   const n = vVecAbs?.length ?? 0;
   if (n === 0) return [];
 
@@ -319,7 +169,11 @@ export function normalizeWinRates(vVecAbs) {
   if (sum <= 1e-6) {
     raw.fill(1 / n);
   }
-  return normalizeProbabilitiesToPercent1(raw);
+  const calibrated =
+    Number.isFinite(displayTemperature) && Math.abs(displayTemperature - 1.0) > 1e-4
+      ? scaleWinProbsByTemperature(raw, n, displayTemperature)
+      : raw;
+  return normalizeProbabilitiesToPercent1(calibrated);
 }
 
 function buildTerminalAnalysis(sanitized, viewerSeat, playerCount, hasQuery) {
@@ -366,6 +220,254 @@ function buildTerminalAnalysis(sanitized, viewerSeat, playerCount, hasQuery) {
   };
 }
 
+function evalStatePriorsForAnalyze(state, legal, evaluator, scratch, backend, valueTemperature = 1.0) {
+  if (backend === "hybrid") {
+    return evaluateHybridNodePriors(state, legal, evaluator, scratch, { valueTemperature });
+  }
+  return evaluateNodePriors(state, legal, evaluator, scratch);
+}
+
+function scoreReturnPriorColors(state, evaluator, scratch, backend) {
+  const chips = state.players[state.turn].chips;
+  const singleLegal = [];
+  for (let c = 0; c < 6; c++) {
+    if ((chips[c] || 0) > 0) {
+      singleLegal.push({ type: "return", id: `return:${c}`, label: `归还${colors[c]}`, c });
+    }
+  }
+  const colorPriors = new Float64Array(6);
+  if (!singleLegal.length) return colorPriors;
+  const { priors } = evalStatePriorsForAnalyze(state, singleLegal, evaluator, scratch, backend, 1.0);
+  for (let i = 0; i < singleLegal.length; i++) {
+    colorPriors[singleLegal[i].c] = Math.max(priors[i] || 0, 1e-4);
+  }
+  return colorPriors;
+}
+
+/**
+ * Expand a `phase==="return"` post-act position by evaluating top-R legal return combinations
+ * after full return completion, returning `{ winRate, followUpReturn }`.
+ */
+function evaluateReturnCombos(
+  postActStates,
+  comboCountsList,
+  turn,
+  evaluator,
+  scratch,
+  signal,
+  backend,
+  displayTemperature,
+) {
+  const playerCount = postActStates[0].players.length;
+  let bestCounts = comboCountsList[0];
+  let bestWinRate = -1;
+
+  const comboStates = [];
+  const nnStates = [];
+  const nnLegals = [];
+  for (let i = 0; i < comboCountsList.length; i++) {
+    const counts = comboCountsList[i];
+    const perU = [];
+    for (let u = 0; u < postActStates.length; u++) {
+      if (signal?.aborted) throw createAbortError();
+      const postRet = cloneSimState(postActStates[u]);
+      applyReturnCountsToSim(postRet, counts);
+      perU.push(postRet);
+      if (!postRet.done) {
+        nnStates.push(postRet);
+        nnLegals.push(playableSimActions(postRet, backend !== "hybrid"));
+      }
+    }
+    comboStates.push(perU);
+  }
+
+  let batchResults = null;
+  if (backend === "hybrid" && nnStates.length > 1 && typeof evaluator.evaluateBatch === "function") {
+    batchResults = evaluateHybridBatchPriors(nnStates, nnLegals, evaluator, null, { valueTemperature: 1.0 });
+  }
+
+  let nnCursor = 0;
+  for (let i = 0; i < comboCountsList.length; i++) {
+    if (signal?.aborted) throw createAbortError();
+    const absSum = new Float64Array(playerCount);
+    for (let u = 0; u < postActStates.length; u++) {
+      const postRet = comboStates[i][u];
+      let valTurn;
+      if (postRet.done) {
+        valTurn = terminalValuesForTurn(postRet);
+      } else if (batchResults) {
+        valTurn = batchResults[nnCursor++].value;
+      } else {
+        const nextLegal = nnLegals[nnCursor++];
+        valTurn = evalStatePriorsForAnalyze(postRet, nextLegal, evaluator, scratch, backend, 1.0).value;
+      }
+      for (let off = 0; off < playerCount; off++) {
+        absSum[(postRet.turn + off) % playerCount] += valTurn[off];
+      }
+    }
+    const inv = 1 / postActStates.length;
+    for (let p = 0; p < playerCount; p++) absSum[p] *= inv;
+    const edgeWinRates = normalizeWinRates(absSum, displayTemperature);
+    const wr = edgeWinRates[turn] ?? 0;
+    if (wr > bestWinRate) {
+      bestWinRate = wr;
+      bestCounts = comboCountsList[i];
+    }
+  }
+
+  return { bestCounts, bestWinRate: bestWinRate >= 0 ? bestWinRate : 0 };
+}
+
+function evaluateReturnContinuation(
+  postActStates,
+  turn,
+  evaluator,
+  scratch,
+  signal,
+  backend,
+  displayTemperature,
+  maxCombos = 2,
+) {
+  if (signal?.aborted) throw createAbortError();
+  const refState = postActStates[0];
+  const chips = refState.players[turn].chips;
+  const overflow = sumChips(chips) - 10;
+  if (overflow <= 0 || overflow > 4) return null;
+
+  const combos = enumerateLegalReturnCombos(chips, overflow);
+  if (!combos.length) return null;
+
+  const colorPriors = scoreReturnPriorColors(refState, evaluator, scratch, backend);
+  const scored = combos.map((counts) => {
+    let score = 1.0;
+    for (let c = 0; c < 6; c++) {
+      if (counts[c] > 0) score *= Math.pow(Math.max(colorPriors[c], 1e-4), counts[c]);
+    }
+    return { counts, score };
+  });
+  scored.sort((a, b) => b.score - a.score);
+
+  const limit = overflow === 1 ? Math.min(scored.length, 6) : Math.min(scored.length, Math.max(1, maxCombos));
+  const topCountsList = scored.slice(0, limit).map((s) => s.counts);
+  const { bestCounts, bestWinRate } = evaluateReturnCombos(
+    postActStates,
+    topCountsList,
+    turn,
+    evaluator,
+    scratch,
+    signal,
+    backend,
+    displayTemperature,
+  );
+
+  return {
+    winRate: bestWinRate,
+    followUpReturn: {
+      counts: bestCounts,
+      label: formatReturnCountsLabel(bestCounts),
+      overflow,
+      source: "shallow",
+    },
+  };
+}
+
+/**
+ * Extract an optimal multi-chip return plan from a `phase==="return"` MCTS node.
+ * Returns `{ suggestion, hasVisitedReturnEdge, reachedPostReturnByMcts }`.
+ */
+function extractReturnPlanFromNode(
+  startNode,
+  evaluator,
+  scratch,
+  backend,
+  preferredFirstActionId = null,
+) {
+  if (!startNode?.state || startNode.state.phase !== "return" || startNode.state.done) {
+    return null;
+  }
+  const sim = cloneSimState(startNode.state);
+  const turn = sim.turn;
+  const overflow = sumChips(sim.players[turn].chips) - 10;
+  if (overflow <= 0 || overflow > 4) return null;
+
+  const counts = [0, 0, 0, 0, 0, 0];
+  let curNode = startNode;
+  let allFromMcts = true;
+  let hasVisitedReturnEdge = false;
+  let guard = 0;
+
+  while (sim.phase === "return" && !sim.done && guard < 4) {
+    guard++;
+    const chips = sim.players[turn].chips;
+    let chosenEdge = null;
+    if (curNode?.edges?.length) {
+      if (guard === 1 && preferredFirstActionId) {
+        const pref = curNode.edges.find((e) => e.action.id === preferredFirstActionId);
+        if (pref && pref.action.c != null && chips[pref.action.c] > 0) {
+          chosenEdge = pref;
+        }
+      }
+      if (!chosenEdge) {
+        for (const edge of curNode.edges) {
+          const c = edge.action?.c;
+          if (c == null || chips[c] <= 0) continue;
+          if (
+            !chosenEdge ||
+            edge.n > chosenEdge.n ||
+            (edge.n === chosenEdge.n && edge.q > chosenEdge.q) ||
+            (edge.n === chosenEdge.n && edge.q === chosenEdge.q && edge.prior > chosenEdge.prior)
+          ) {
+            chosenEdge = edge;
+          }
+        }
+      }
+    }
+
+    if (chosenEdge) {
+      if (chosenEdge.n > 0 && chosenEdge.child) hasVisitedReturnEdge = true;
+      else allFromMcts = false;
+      counts[chosenEdge.action.c] += 1;
+      simPlay(sim, chosenEdge.action);
+      curNode = chosenEdge.child ?? null;
+      continue;
+    }
+
+    // Complete remaining steps via single-chip NN return prior
+    allFromMcts = false;
+    const colorPriors = scoreReturnPriorColors(sim, evaluator, scratch, backend);
+    let bestColor = -1;
+    let bestP = -1;
+    for (let c = 0; c < 6; c++) {
+      if (chips[c] > 0 && colorPriors[c] > bestP) {
+        bestP = colorPriors[c];
+        bestColor = c;
+      }
+    }
+    if (bestColor < 0) break;
+    counts[bestColor] += 1;
+    simPlay(sim, { type: "return", id: `return:${bestColor}`, c: bestColor });
+    curNode = null;
+  }
+
+  const label = formatReturnCountsLabel(counts);
+  if (!label) return null;
+  const reachedPostReturnByMcts =
+    allFromMcts &&
+    hasVisitedReturnEdge &&
+    (sim.phase !== "return" || sim.done) &&
+    Boolean(curNode && (curNode.expanded || curNode.terminal));
+  return {
+    hasVisitedReturnEdge,
+    reachedPostReturnByMcts,
+    suggestion: {
+      counts,
+      label,
+      overflow,
+      source: reachedPostReturnByMcts ? "mcts" : "shallow",
+    },
+  };
+}
+
 function evaluateShallowAction(
   action,
   sampleStates,
@@ -376,35 +478,69 @@ function evaluateShallowAction(
   scratch,
   signal,
   backend = "v80",
+  displayTemperature = 1.0,
+  isDirectQuery = false,
 ) {
   if (signal?.aborted) throw createAbortError();
   const safePrior = Number.isFinite(prior) ? Math.max(0, Math.min(1, prior)) : 0;
   try {
     const playerCount = sampleStates[0].players.length;
-    const absSum = new Float64Array(playerCount);
+    const nextStates = [];
     for (let u = 0; u < sampleStates.length; u++) {
       if (signal?.aborted) throw createAbortError();
       const nextState = cloneSimState(sampleStates[u]);
       simPlay(nextState, action);
+      nextStates.push(nextState);
+    }
+
+    // If this action causes >10 chips and enters return phase, expand optimal return before valuing!
+    if (!nextStates[0].done && nextStates[0].phase === "return") {
+      const retRes = evaluateReturnContinuation(
+        nextStates,
+        turn,
+        evaluator,
+        scratch,
+        signal,
+        backend,
+        displayTemperature,
+        isDirectQuery ? 4 : 2,
+      );
+      if (retRes) {
+        return {
+          actionId: action.id,
+          type: action.type,
+          label: action.label,
+          winRate: retRes.winRate,
+          delta: round1(retRes.winRate - turnWinRate),
+          visitShare: 0,
+          visits: 0,
+          prior: safePrior,
+          source: "shallow",
+          followUpReturn: retRes.followUpReturn,
+        };
+      }
+    }
+
+    const absSum = new Float64Array(playerCount);
+    for (let u = 0; u < nextStates.length; u++) {
+      if (signal?.aborted) throw createAbortError();
+      const nextState = nextStates[u];
       let valTurn;
       if (nextState.done) {
         valTurn = terminalValuesForTurn(nextState);
       } else {
-        const nextLegal = playableSimActions(nextState, true);
-        valTurn =
-          backend === "hybrid"
-            ? evaluateHybridNodePriors(nextState, nextLegal, evaluator, scratch).value
-            : evaluateNodePriors(nextState, nextLegal, evaluator, scratch).value;
+        const nextLegal = playableSimActions(nextState, backend !== "hybrid");
+        valTurn = evalStatePriorsForAnalyze(nextState, nextLegal, evaluator, scratch, backend, 1.0).value;
       }
       for (let off = 0; off < playerCount; off++) {
         absSum[(nextState.turn + off) % playerCount] += valTurn[off];
       }
     }
-    const inv = 1 / sampleStates.length;
+    const inv = 1 / nextStates.length;
     for (let p = 0; p < playerCount; p++) {
       absSum[p] *= inv;
     }
-    const edgeWinRates = normalizeWinRates(absSum);
+    const edgeWinRates = normalizeWinRates(absSum, displayTemperature);
     const winRate = edgeWinRates[turn] ?? 0;
     return {
       actionId: action.id,
@@ -484,7 +620,7 @@ async function buildDegradedFallback(
       const evaluator =
         evaluatorOpt ??
         (backend === "hybrid"
-          ? getCachedHybridEvaluator() ?? (await getHybridEvaluator())
+          ? getCachedHybridBackend() ?? (await getHybridBackend())
           : getCachedV80Evaluator(playerCount) ?? (await getV80Evaluator(playerCount)));
       if (signal?.aborted) throw createAbortError();
 
@@ -591,10 +727,27 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
     Number.isInteger(viewerSeat) && viewerSeat >= 0 && viewerSeat < playerCount ? viewerSeat : 0;
 
   const isDeep = options?.depth === "deep";
+  const depthProfile = isDeep ? WINRATE_DEPTH_PROFILES.deep : WINRATE_DEPTH_PROFILES.fast;
   const backend = options?.backend === "hybrid" ? "hybrid" : "v80";
-  const defaultSims = backend === "hybrid" ? (isDeep ? 48 : 28) : (isDeep ? 400 : 200);
+  let resolvedEvaluator = options?.evaluator ?? null;
+  if (!resolvedEvaluator && backend === "hybrid" && !sanitized.done && (playerCount === 2 || playerCount === 3 || playerCount === 4)) {
+    try {
+      resolvedEvaluator = getCachedHybridBackend() ?? (await getHybridBackend());
+    } catch {
+      resolvedEvaluator = null;
+    }
+  }
+  const useJsBudget = backend === "hybrid" && resolvedEvaluator?.accel !== "wasm-simd";
+  const defaultSims =
+    backend === "hybrid"
+      ? (useJsBudget ? depthProfile.jsFallbackSims : depthProfile.sims)
+      : depthProfile.v80Sims;
+  const defaultUniverses =
+    backend === "hybrid"
+      ? (useJsBudget ? depthProfile.jsFallbackUniverses : depthProfile.universes)
+      : depthProfile.v80Universes;
   const sims = Math.max(1, Math.trunc(options?.sims ?? defaultSims));
-  const universes = Math.max(1, Math.trunc(options?.universes ?? (isDeep && backend !== "hybrid" ? 2 : 1)));
+  const universes = Math.max(1, Math.trunc(options?.universes ?? defaultUniverses));
   const topK = Math.max(0, Math.trunc(options?.topK ?? 6));
   const queryActionId = options?.queryActionId;
   const hasQuery = typeof queryActionId === "string" && queryActionId.length > 0;
@@ -643,7 +796,7 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
         timeoutMs,
         yieldEverySims,
         yieldSliceMs,
-        evaluator: options?.evaluator,
+        evaluator: resolvedEvaluator ?? options?.evaluator,
         backend,
         rng,
       },
@@ -661,6 +814,12 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
       byId.set(entry.action.id, entry);
       rootActions.push(entry.action);
     }
+
+    // Apply calibrated display temperature only to Hybrid outputs (search ran sharply at T=1.0).
+    const displayTemperature =
+      backend === "hybrid" && Number.isFinite(mctsRes.evaluator?.temperature)
+        ? mctsRes.evaluator.temperature
+        : 1.0;
 
     // 1. Check for mathematically guaranteed 1-move solo wins using ONLY public `sanitized` info
     //    (zero dependence on RNG determinization or hidden deck/reserve sampling).
@@ -689,7 +848,7 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
       if (bestEntry && bestEntry.visits > 0) {
         const invBest = 1 / bestEntry.visits;
         for (let p = 0; p < playerCount; p++) tmpVec[p] = bestEntry.wVec[p] * invBest;
-        bestEntryTurnWin = normalizeWinRates(tmpVec)[turn] ?? 0;
+        bestEntryTurnWin = normalizeWinRates(tmpVec, displayTemperature)[turn] ?? 0;
 
         // If another well-visited move clearly has higher Q for the turn player, prefer it.
         for (let i = 0; i < mctsRes.aggregated.length; i++) {
@@ -697,7 +856,7 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
           if (entry === bestEntry || entry.visits < minTrustedVisits) continue;
           const inv = 1 / entry.visits;
           for (let p = 0; p < playerCount; p++) tmpVec[p] = entry.wVec[p] * inv;
-          const wr = normalizeWinRates(tmpVec)[turn] ?? 0;
+          const wr = normalizeWinRates(tmpVec, displayTemperature)[turn] ?? 0;
           if (wr > bestEntryTurnWin) {
             bestEntry = entry;
             bestEntryTurnWin = wr;
@@ -706,14 +865,14 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
 
         const inv = 1 / bestEntry.visits;
         for (let p = 0; p < playerCount; p++) tmpVec[p] = bestEntry.wVec[p] * inv;
-        winRates = normalizeWinRates(tmpVec);
+        winRates = normalizeWinRates(tmpVec, displayTemperature);
       } else {
         const avgRootVVec = new Float64Array(playerCount);
         const denom = mctsRes.rootVCount > 0 ? mctsRes.rootVCount : 1;
         for (let p = 0; p < playerCount; p++) {
           avgRootVVec[p] = mctsRes.rootVVec[p] / denom;
         }
-        winRates = normalizeWinRates(avgRootVVec);
+        winRates = normalizeWinRates(avgRootVVec, displayTemperature);
       }
     }
 
@@ -723,9 +882,47 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
     const edgeAvgVec = new Float64Array(playerCount);
     let shallowScratch = null;
     const candidateCache = new Map();
+    const primaryRootNode = mctsRes.rootNodes?.[0] ?? null;
 
-    const buildCandidate = (entry) => {
-      const cached = candidateCache.get(entry.action.id);
+    const findBestChildNodeForAction = (actionId) => {
+      let bestChild = null;
+      let bestVisits = -1;
+      for (const rNode of mctsRes.rootNodes ?? []) {
+        const edge = rNode.edges?.find((e) => e.action.id === actionId);
+        if (edge?.child && edge.n > bestVisits) {
+          bestVisits = edge.n;
+          bestChild = edge.child;
+        }
+      }
+      return bestChild;
+    };
+
+    const actionTriggersOverflowReturn = (action) => {
+      if (sanitized.phase !== "act") return false;
+      const curTotal = sumChips(sanitized.players[turn]?.chips);
+      if (action.type === "take") {
+        return curTotal + (action.cs?.length ?? 0) > 10;
+      }
+      if (action.type === "reserve" || action.type === "blind") {
+        return (sanitized.bank?.[5] ?? 0) > 0 && curTotal + 1 > 10;
+      }
+      return false;
+    };
+
+    const returnStepLeavesInReturnPhase = (action) => {
+      if (sanitized.phase !== "return" || action.type !== "return") return false;
+      if (action.counts) return false;
+      return sumChips(sanitized.players[turn]?.chips) - 1 > 10;
+    };
+
+    const buildCandidate = (entry, isDirectQuery = false) => {
+      const triggersOverflow = actionTriggersOverflowReturn(entry.action);
+      const staysInReturn = returnStepLeavesInReturnPhase(entry.action);
+      const cacheKey =
+        triggersOverflow || staysInReturn
+          ? `${entry.action.id}:${isDirectQuery ? "q" : "k"}`
+          : entry.action.id;
+      const cached = candidateCache.get(cacheKey);
       if (cached) return cached;
 
       let result;
@@ -746,8 +943,57 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
         for (let p = 0; p < playerCount; p++) {
           edgeAvgVec[p] = entry.wVec[p] * inv;
         }
-        const edgeWinRates = normalizeWinRates(edgeAvgVec);
-        const winRate = edgeWinRates[turn] ?? 0;
+        const edgeWinRates = normalizeWinRates(edgeAvgVec, displayTemperature);
+        let winRate = edgeWinRates[turn] ?? 0;
+        let followUpReturn = null;
+
+        if (triggersOverflow || staysInReturn) {
+          if (!shallowScratch) shallowScratch = makeScratch(playerCount, backend);
+          const childNode = findBestChildNodeForAction(entry.action.id);
+          const extracted = childNode
+            ? extractReturnPlanFromNode(childNode, mctsRes.evaluator, shallowScratch, backend)
+            : null;
+          const postActStates = mctsRes.sampleStates.map((st) => {
+            const copy = cloneSimState(st);
+            simPlay(copy, entry.action);
+            return copy;
+          });
+          if (extracted && extracted.reachedPostReturnByMcts) {
+            if (triggersOverflow) followUpReturn = extracted.suggestion;
+            // Evaluate the exact post-return state reached by `extracted.suggestion.counts` so early
+            // visits that terminated inside `phase === "return"` never dilute `winRate`.
+            winRate = evaluateReturnCombos(
+              postActStates,
+              [extracted.suggestion.counts],
+              turn,
+              mctsRes.evaluator,
+              shallowScratch,
+              signal,
+              backend,
+              displayTemperature,
+            ).bestWinRate;
+          } else {
+            // Tree did not expand all return steps to a post-return leaf (`phase !== "return"`):
+            // evaluate the complete post-return continuation and override winRate accordingly.
+            const cont = evaluateReturnContinuation(
+              postActStates,
+              turn,
+              mctsRes.evaluator,
+              shallowScratch,
+              signal,
+              backend,
+              displayTemperature,
+              isDirectQuery ? 4 : 2,
+            );
+            if (cont) {
+              winRate = cont.winRate;
+              if (triggersOverflow) followUpReturn = cont.followUpReturn;
+            } else if (extracted && triggersOverflow) {
+              followUpReturn = extracted.suggestion;
+            }
+          }
+        }
+
         result = {
           actionId: entry.action.id,
           type: entry.action.type,
@@ -758,6 +1004,7 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
           visits: entry.visits,
           prior: Number.isFinite(entry.prior) ? Math.max(0, Math.min(1, entry.prior)) : 0,
           source: "mcts",
+          ...(followUpReturn ? { followUpReturn } : {}),
         };
       } else {
         if (!shallowScratch) shallowScratch = makeScratch(playerCount, backend);
@@ -771,9 +1018,11 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
           shallowScratch,
           signal,
           backend,
+          displayTemperature,
+          isDirectQuery,
         );
       }
-      candidateCache.set(entry.action.id, result);
+      candidateCache.set(cacheKey, result);
       return result;
     };
 
@@ -784,12 +1033,63 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
       return b.visits - a.visits || b.prior - a.prior;
     });
 
-    const candidates = includeCandidates ? sorted.slice(0, topK).map(buildCandidate) : [];
+    const candidates = includeCandidates ? sorted.slice(0, topK).map((e) => buildCandidate(e, false)) : [];
 
     let queriedAction;
     if (hasQuery) {
       const entry = byId.get(queryActionId);
-      queriedAction = entry ? buildCandidate(entry) : null;
+      queriedAction = entry ? buildCandidate(entry, true) : null;
+    }
+
+    let returnPlan = null;
+    if (sanitized.phase === "return" && includeCandidates && primaryRootNode) {
+      if (!shallowScratch) shallowScratch = makeScratch(playerCount, backend);
+      const topActionId = candidates[0]?.actionId ?? null;
+      const extracted = extractReturnPlanFromNode(
+        primaryRootNode,
+        mctsRes.evaluator,
+        shallowScratch,
+        backend,
+        topActionId,
+      );
+      if (extracted?.reachedPostReturnByMcts) {
+        const planWinRate = evaluateReturnCombos(
+          mctsRes.sampleStates,
+          [extracted.suggestion.counts],
+          turn,
+          mctsRes.evaluator,
+          shallowScratch,
+          signal,
+          backend,
+          displayTemperature,
+        ).bestWinRate;
+        returnPlan = {
+          ...extracted.suggestion,
+          winRate: planWinRate,
+        };
+      } else {
+        const cont = evaluateReturnContinuation(
+          mctsRes.sampleStates,
+          turn,
+          mctsRes.evaluator,
+          shallowScratch,
+          signal,
+          backend,
+          displayTemperature,
+          4,
+        );
+        if (cont) {
+          returnPlan = {
+            ...cont.followUpReturn,
+            winRate: cont.winRate,
+          };
+        } else if (extracted) {
+          returnPlan = {
+            ...extracted.suggestion,
+            winRate: candidates[0]?.winRate ?? turnWinRate,
+          };
+        }
+      }
     }
 
     return {
@@ -805,12 +1105,15 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
       turnWinRate,
       candidates,
       ...(hasQuery ? { queriedAction } : {}),
+      ...(returnPlan ? { returnPlan } : {}),
       meta: {
         sims: mctsRes.totalCompletedSims,
+        targetSims: sims,
         universes: mctsRes.rootTrees,
         elapsedMs: Math.round(performance.now() - startTime),
         degraded: Boolean(mctsRes.softTimeout),
         source: "mcts",
+        accel: mctsRes.evaluator?.accel ?? "js",
       },
     };
   } catch (err) {

@@ -3,6 +3,7 @@ import { readModelOutput } from "./model-stream.js";
 import { ruleBot } from "./rule-bot.js";
 import { LOCAL_AI_MODELS, isAsyncLocalAi } from "./local-ai-catalog.js";
 import { decideLocalAi } from "./local-ai.js";
+import { computeDecideLocalAi } from "./alphazero/compute-client.js";
 import { STRATEGIES, normalizeStrategy } from "./ai-strategy.js";
 import {
   advanceThinkingFallback,
@@ -563,7 +564,9 @@ function makeDegradedError(reason, fallback, retryAfterMs) {
 
 export async function decide(game, seat, profile, signal, onDelta, onPlan) {
   if (profile.provider === ruleBot.provider) {
-    const decision = await decideLocalAi(game, seat, profile, signal);
+    const decision = isAsyncLocalAi(profile.model)
+      ? await computeDecideLocalAi(view(game, seat), seat, profile, signal)
+      : await decideLocalAi(game, seat, profile, signal);
     if (isAsyncLocalAi(profile.model)) {
       onDelta?.({ thinking: decision.thinking, summary: decision.summary });
     }

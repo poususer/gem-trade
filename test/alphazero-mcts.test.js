@@ -78,7 +78,7 @@ test("local-ai-catalog 保持极薄零权重并正确规范化 5 档本地 AI", 
   assert.equal(isAsyncLocalAi("alphazero-lite"), true);
   assert.equal(isAsyncLocalAi("rule-bot"), false);
 
-  assert.equal(localAiLabel("alphazero-master"), "AlphaZero · 64 步");
+  assert.equal(localAiLabel("alphazero-master"), "AlphaZero · 320 步");
   assert.equal(getLocalAiTier("unknown").id, "rule-bot");
   const lite = getLocalAiTier("alphazero-lite");
   const pro = getLocalAiTier("alphazero-pro");
@@ -91,12 +91,12 @@ test("local-ai-catalog 保持极薄零权重并正确规范化 5 档本地 AI", 
   assert.equal(pro.backend, "hybrid");
   assert.equal(master.backend, "hybrid");
   assert.equal(superhuman.backend, "hybrid");
-  assert.equal(lite.sims, 8);
-  assert.equal(pro.sims, 24);
-  assert.equal(master.sims, 64);
+  assert.equal(lite.sims, 32);
+  assert.equal(pro.sims, 128);
+  assert.equal(master.sims, 320);
   assert.equal(master.cpuct, 1.25);
   assert.equal(master.fpuRoot, 0);
-  assert.equal(superhuman.sims, 128);
+  assert.equal(superhuman.sims, 640);
 });
 
 test("SimGame 状态转移与 server/game.js 在 2/3/4 人随机 500+ 步动作序列上逐字段完全等价", () => {
@@ -661,7 +661,7 @@ test("AbortController 立即中断搜索抛 AbortError，2/3人原生支持 Alph
     });
     assert.equal(res.engine, "alphazero");
     assert.equal(res.degraded, false);
-    assert.equal(res.stats.sims, 64);
+    assert.equal(res.stats.sims, 320);
     assert.ok(actions(gMulti).some((a) => a.id === res.actionId));
   }
 

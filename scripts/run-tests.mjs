@@ -4,6 +4,7 @@ import path from "node:path";
 
 const SERIAL_TIMING_TESTS = new Set([
   "alphazero-analyze.test.js",
+  "alphazero-hybrid.test.js",
   "alphazero-infer.test.js",
   "alphazero-mcts.test.js",
   "local-ai-ladder.test.js",

@@ -11,7 +11,7 @@ import { WebSocket } from "ws";
 import { actions, createGame, endGameEarly, play, view } from "../server/game.js";
 import { getReviewHistory, restoreReviewHistory, reviewTerminal } from "../server/review-history.js";
 import { postgameReview } from "../server/alphazero/postgame-review.js";
-import { getHybridEvaluator } from "../server/alphazero/hybrid-net.js";
+import { getHybridBackend } from "../server/alphazero/hybrid-backend.js";
 import { deserializeRoom, saveRoomsSnapshot, serializeRoom } from "../server/room-snapshot.js";
 import { createLocalRoomSession } from "../src/standalone/local-room.ts";
 
@@ -70,7 +70,7 @@ function room(game, code = "REVIEWTEST") {
 }
 
 test("真实 Hybrid 2 席自然并列、非零首席、超 60 步、贵族与盲留买入", async (t) => {
-  const evaluator = await getHybridEvaluator();
+  const evaluator = await getHybridBackend();
   const forward = evaluator.evaluateInto;
   let forwardCalls = 0;
   evaluator.evaluateInto = (...args) => { forwardCalls++; return forward(...args); };
@@ -256,6 +256,7 @@ test("公网真实 WS 快照恢复、首帧鉴权、独立限流、共享取消�
   host.send({ type: "review_game", ...r, requestId: "host" });
   await host.wait((f) => f.event === "review_progress" && f.requestId === "host");
   const otherR = { gameId: another.game.gameId, seq: another.game.seq };
+  const otherBusyAt = Date.now();
   other.send({ type: "review_game", ...otherR, requestId: "busy" });
   await other.wait((f) => f.event === "review_error" && f.requestId === "busy" && f.code === "SEC_BUSY");
   guest.send({ type: "review_game", ...r, requestId: "guest" });
@@ -282,13 +283,20 @@ test("公网真实 WS 快照恢复、首帧鉴权、独立限流、共享取消�
   host.send({ type: "restart_game" });
   await host.wait((f) => f.event === "state" && f.game === null);
   const replacement = await connect(0);
+  // Wait >1s so the per-room review_game bucket (1 req/s, burst 4) refills after fast WASM bursts.
+  await delay(1100);
   replacement.send({ type: "review_game", ...r, requestId: "stale" });
   await replacement.wait((f) => f.event === "review_error" && f.code === "STALE");
+  // Ensure `other`'s 0.2 req/s review bucket has refilled after fast WASM review completion.
+  const waitBeforeCancel = Math.max(0, 5200 - (Date.now() - otherBusyAt));
+  if (waitBeforeCancel > 0) await delay(waitBeforeCancel);
+  const otherCancelAt = Date.now();
   other.send({ type: "review_game", ...otherR, requestId: "cancel-last" });
   await other.wait((f) => f.event === "review_progress" && f.requestId === "cancel-last");
   other.send({ type: "cancel_review", ...otherR, requestId: "cancel-last" });
   await other.wait((f) => f.event === "review_cancelled" && f.requestId === "cancel-last");
-  await delay(3100);
+  const waitBeforeReplaced = Math.max(0, 5200 - (Date.now() - otherCancelAt));
+  if (waitBeforeReplaced > 0) await delay(waitBeforeReplaced);
   assert.equal(other.frames.some((f) => f.event === "review_result" && f.requestId === "cancel-last"), false);
   other.send({ type: "review_game", ...otherR, requestId: "replaced-active" });
   await other.wait((f) => f.event === "review_progress" && f.requestId === "replaced-active");

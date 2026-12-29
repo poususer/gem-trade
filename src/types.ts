@@ -128,7 +128,8 @@ export type LocalAiModelId =
   | "rule-bot"
   | "alphazero-lite"
   | "alphazero-pro"
-  | "alphazero-master";
+  | "alphazero-master"
+  | "alphazero-superhuman";
 
 export interface LocalAiTierMeta {
   readonly id: LocalAiModelId;
@@ -270,6 +271,14 @@ export type ReviewErrorCode = "INVALID" | "NOT_DONE" | "STALE" | "NO_HISTORY" | 
 export type ReviewEvent = ReviewRequest & (ReviewCurve | ReviewResult | ReviewProgress |
   { event: "review_cancelled" } | { event: "review_error"; code: ReviewErrorCode; retryAfterMs?: number });
 
+export interface ReturnSuggestion {
+  counts: number[];
+  label: string;
+  overflow: number;
+  source: "mcts" | "shallow";
+  winRate?: number;
+}
+
 export interface WinRateCandidate {
   actionId: string;
   type: string;
@@ -280,6 +289,7 @@ export interface WinRateCandidate {
   visits: number;
   prior: number;
   source: "mcts" | "shallow" | "terminal";
+  followUpReturn?: ReturnSuggestion | null;
 }
 
 export interface WinRateAnalysis {
@@ -295,12 +305,15 @@ export interface WinRateAnalysis {
   turnWinRate: number;
   candidates: WinRateCandidate[];
   queriedAction?: WinRateCandidate | null;
+  returnPlan?: ReturnSuggestion | null;
   meta: {
     sims: number;
+    targetSims?: number;
     universes: number;
     elapsedMs: number;
     degraded: boolean;
     source: "mcts" | "nn_only" | "terminal";
+    accel?: "wasm-simd" | "js";
   };
 }
 
