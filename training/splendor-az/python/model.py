@@ -372,3 +372,18 @@ class SplendorHybridNet(nn.Module):
         t = max(float(temperature), 1e-4)
         win_probs = F.softmax(value_logits / t, dim=-1)
         return policy_logits, win_probs
+
+
+from model_v3 import (  # noqa: E402,F401
+    V3_ACTIONS,
+    V3_D_DIM,
+    V3_ENTITIES,
+    V3_FNL_DIM,
+    V3_R_ANCHORS,
+    V3_R_DIM,
+    V3_X_DIM,
+    UniGERV3Config,
+    UniGERNetV3,
+    compute_uniger_v3_losses,
+    qat_fake_quant_int8_fp16_scale,
+)

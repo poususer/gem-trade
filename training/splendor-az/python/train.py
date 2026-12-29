@@ -1417,6 +1417,12 @@ def load_state_dict_compat(
 
 
 def run_training(args: argparse.Namespace) -> None:
+    if str(getattr(args, "arch_version", "v1")).strip().lower() == "v3":
+        from train_v3 import run_training_v3
+
+        run_training_v3(args)
+        return
+
     import torch
     from model import ModelConfig, SplendorHybridNet
 
@@ -2027,7 +2033,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Splendor Superhuman AlphaZero Trainer")
     p.add_argument("--save-dir", type=Path, default=Path("./runs/splendor-az"))
     p.add_argument("--lib-path", type=Path, default=None)
-    p.add_argument("--arch-version", choices=["v1", "v2"], default="v1")
+    p.add_argument("--arch-version", "--arch", dest="arch_version", choices=["v1", "v2", "v3"], default="v1")
+    p.add_argument("--no-compile", action="store_true", help="Disable torch.compile CUDA graph capture for v3")
     p.add_argument("--encoder-version", choices=["1", "1.5"], default="1.5")
     p.add_argument("--init-from", type=Path, default=None, help="Optional checkpoint for zero-waste warm-start (e.g. iter 150 best.pt)")
     p.add_argument("--anchor-ckpt", type=Path, default=None, help="Optional frozen anchor checkpoint for Elo gating")

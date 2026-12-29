@@ -173,14 +173,18 @@ impl Deck {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActionOutcome {
     pub bought_tier: i8, // 0, 1, 2 if bought, else -1
+    pub bought_card_id: u8, // 0..90 if bought, else 255
+    pub bought_points: u8,
     pub reserved: bool,
     pub blind_reserved: bool,
     pub claimed_noble: bool,
+    pub claimed_noble_slot: i8, // 0..5 if claimed, else -1
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GameState {
     pub player_count: u8,
+    pub starting_seat: u8,
     pub players: [PlayerState; MAX_PLAYERS],
     pub bank: [u8; 6],
     pub market: [[Option<Card>; 4]; 3],
@@ -200,7 +204,12 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(player_count: u8, rng: &mut Rng) -> Self {
+        Self::new_with_starting_seat(player_count, 0, rng)
+    }
+
+    pub fn new_with_starting_seat(player_count: u8, starting_seat: u8, rng: &mut Rng) -> Self {
         assert!((2..=4).contains(&player_count), "player_count must be 2, 3, or 4");
+        assert!(starting_seat < player_count, "starting_seat must be < player_count");
         let gem_count = match player_count {
             2 => 4,
             3 => 5,
@@ -245,13 +254,14 @@ impl GameState {
 
         Self {
             player_count,
+            starting_seat,
             players: [PlayerState::EMPTY; MAX_PLAYERS],
             bank: [gem_count, gem_count, gem_count, gem_count, gem_count, 5],
             market,
             decks,
             nobles,
             noble_count,
-            turn: 0,
+            turn: starting_seat,
             round: 1,
             ply: 0,
             phase: Phase::Act,
@@ -261,6 +271,12 @@ impl GameState {
             winners_mask: 0,
             perm_id: 0,
         }
+    }
+
+    #[inline]
+    pub fn rel_turn(&self, seat: u8) -> u8 {
+        let n = self.player_count;
+        (seat + n - (self.starting_seat % n)) % n
     }
 
     #[inline]
@@ -375,9 +391,12 @@ impl GameState {
         let seat = self.turn as usize;
         let mut outcome = ActionOutcome {
             bought_tier: -1,
+            bought_card_id: 255,
+            bought_points: 0,
             reserved: false,
             blind_reserved: false,
             claimed_noble: false,
+            claimed_noble_slot: -1,
         };
 
         if action < 12 {
@@ -390,6 +409,8 @@ impl GameState {
             self.players[seat].last_action_kind = 1;
             self.players[seat].last_take_vec = [0; 5];
             outcome.bought_tier = t as i8;
+            outcome.bought_card_id = card.id;
+            outcome.bought_points = card.points;
         } else if action < 24 {
             // Reserve market card
             let idx = action - 12;
@@ -427,6 +448,8 @@ impl GameState {
             self.players[seat].last_action_kind = 1;
             self.players[seat].last_take_vec = [0; 5];
             outcome.bought_tier = card.tier as i8;
+            outcome.bought_card_id = card.id;
+            outcome.bought_points = card.points;
         } else if action < 35 {
             // Take 1
             let c = action - 30;
@@ -474,11 +497,14 @@ impl GameState {
             let ni = action - 66;
             self.claim_noble(seat, ni);
             outcome.claimed_noble = true;
+            outcome.claimed_noble_slot = ni as i8;
             self.advance_turn();
             return outcome;
         } else if action == 71 {
             // Pass
             self.passes += 1;
+            self.players[seat].last_action_kind = 4;
+            self.players[seat].last_take_vec = [0; 5];
         }
 
         if self.phase == Phase::Act && action != 71 {
@@ -567,6 +593,7 @@ impl GameState {
         if elig_len == 1 {
             self.claim_noble(seat, eligible[0]);
             outcome.claimed_noble = true;
+            outcome.claimed_noble_slot = eligible[0] as i8;
             false
         } else if elig_len >= 2 {
             self.phase = Phase::Goal;
@@ -578,7 +605,8 @@ impl GameState {
 
     fn advance_turn(&mut self) {
         let n = self.player_count;
-        if self.turn == n - 1
+        let rel = self.rel_turn(self.turn);
+        if rel == n - 1
             && (self.endgame_triggered || self.passes >= n || self.round >= SAFETY_MAX_ROUNDS)
         {
             self.settle_winners();
@@ -586,8 +614,9 @@ impl GameState {
             self.phase = Phase::Act;
             return;
         }
-        self.turn = (self.turn + 1) % n;
-        if self.turn == 0 {
+        let next = (self.turn + 1) % n;
+        self.turn = next;
+        if next == (self.starting_seat % n) {
             self.round += 1;
         }
         self.ply += 1;
