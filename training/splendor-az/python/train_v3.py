@@ -50,10 +50,10 @@ V3_SCHEMA_VERSION = 3
 
 
 def compute_aux_decay(total_decisions: int, target_decisions: int) -> float:
-    """Strictly clamp auxiliary decay weight inside `[0.5, 1.0]` (never negative)."""
+    """Keep 1.0 for first 80% of target_decisions, linearly decay to 0.5 over final 20%."""
     denom = float(max(1, int(target_decisions)))
     progress = float(total_decisions) / denom
-    return max(0.5, min(1.0, 1.0 - 0.5 * progress))
+    return max(0.5, 1.0 - 0.5 * max(0.0, (progress - 0.8) / 0.2))
 
 
 def parse_mixed_probs_v3(spec: str) -> Tuple[float, float, float]:
@@ -212,6 +212,12 @@ class ReplayBufferV3:
             "val_weights": val_w,
         }
 
+    def clear(self) -> None:
+        """Reset replay buffer cleanly so mismatched generations can never contaminate training."""
+        self.size = 0
+        self.cursor = 0
+        self.generation = 0
+
     def save_atomic(self, path: Path, generation: int) -> None:
         """Persist only the active `[:self.size]` slice via `savez_compressed` atomically."""
         if self.size == 0:
@@ -243,6 +249,45 @@ class ReplayBufferV3:
             )
             f.flush()
             os.fsync(f.fileno())
+        os.replace(tmp, path)
+
+    def save_atomic_dual_gen(self, path: Path, prev_path: Path, generation: int) -> None:
+        """Two-generation atomic replay save: rotates prior `path -> prev_path` before replace."""
+        if self.size == 0:
+            return
+        if path.resolve() == prev_path.resolve():
+            raise ValueError("replay path and prev_path must be distinct")
+        self.generation = int(generation)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.npz")
+        n = self.size
+        with open(tmp, "wb") as f:
+            np.savez_compressed(
+                f,
+                schema_version=np.array([V3_SCHEMA_VERSION], dtype=np.int64),
+                capacity=np.array([self.capacity], dtype=np.int64),
+                size=np.array([self.size], dtype=np.int64),
+                cursor=np.array([self.cursor], dtype=np.int64),
+                generation=np.array([self.generation], dtype=np.int64),
+                x=self.x[:n], r=self.r[:n], d=self.d[:n],
+                mask=self.mask[:n], legal=self.legal[:n], policy=self.policy[:n],
+                player_count=self.player_count[:n],
+                is_full=self.is_full[:n], is_learner=self.is_learner[:n], is_restart=self.is_restart[:n],
+                action_taken=self.action_taken[:n],
+                owner_targets=self.owner_targets[:n],
+                next_opp_family=self.next_opp_family[:n],
+                future4=self.future4[:n],
+                winners_dist=self.winners_dist[:n],
+                mcts_wd=self.mcts_wd[:n],
+                score_diff=self.score_diff[:n],
+                bought_diff=self.bought_diff[:n],
+            )
+            f.flush()
+            os.fsync(f.fileno())
+        if path.is_file():
+            prev_tmp = prev_path.with_name(f"{prev_path.name}.tmp.{os.getpid()}.npz")
+            shutil.copy2(path, prev_tmp)
+            os.replace(prev_tmp, prev_path)
         os.replace(tmp, path)
 
     def load_if_exists(self, path: Path) -> Tuple[bool, str]:
@@ -842,6 +887,64 @@ def _validate_v3_incompatible_args(args: argparse.Namespace) -> Tuple[Optional[P
     return init_path, anchor_path
 
 
+def load_replay_matching_generation(
+    replay_buffer: ReplayBufferV3,
+    buf_path: Path,
+    buf_prev_path: Path,
+    expected_gen: int,
+) -> Tuple[str, str]:
+    """
+    Strictly match checkpoint `buffer_generation == expected_gen`:
+    1. Try primary `buf_path`; accept ONLY if `generation == expected_gen`.
+    2. Fallback to `buf_prev_path`; accept ONLY if `generation == expected_gen`.
+    3. Otherwise `clear()` the buffer to prevent cross-generation contamination.
+    """
+    exp = int(expected_gen)
+    if exp <= 0:
+        replay_buffer.clear()
+        return "empty", "checkpoint expects no replay buffer (gen<=0); starting empty"
+
+    ok1, msg1 = replay_buffer.load_if_exists(buf_path)
+    prim_gen = int(replay_buffer.generation) if ok1 else None
+    if ok1 and prim_gen == exp:
+        return "matched", msg1
+
+    if buf_prev_path.is_file():
+        ok2, msg2 = replay_buffer.load_if_exists(buf_prev_path)
+        prev_gen = int(replay_buffer.generation) if ok2 else None
+        if ok2 and prev_gen == exp:
+            return "matched_prev", f"fallback replay_prev matched ({msg2})"
+        prev_detail = f", prev=({msg2}, gen={prev_gen})" if ok2 else f", prev=({msg2})"
+    else:
+        prev_detail = ""
+
+    mismatch_detail = f"primary=({msg1}, gen={prim_gen})" if ok1 else f"primary=({msg1})"
+    replay_buffer.clear()
+    return (
+        "reset_mismatch",
+        f"generation mismatch (expected={exp}, {mismatch_detail}{prev_detail}); cleared replay buffer to prevent contamination",
+    )
+
+
+def cleanup_fresh_artifacts(ckpt_dir: Path) -> List[str]:
+    """Explicitly remove stale checkpoints, replay files, and `.tmp` residue on `--fresh`."""
+    removed: List[str] = []
+    if not ckpt_dir.is_dir():
+        return removed
+    explicit_names = ("latest.pt", "latest_prev.pt", "best.pt")
+    for name in explicit_names:
+        p = ckpt_dir / name
+        if p.is_file():
+            p.unlink()
+            removed.append(name)
+    for pattern in ("replay_buffer_v3*.npz", "*.tmp", "*.tmp.*"):
+        for p in sorted(ckpt_dir.glob(pattern)):
+            if p.is_file():
+                p.unlink()
+                removed.append(p.name)
+    return removed
+
+
 def run_training_v3(args: argparse.Namespace) -> None:
     import torch
     from model_v3 import UniGERV3Config, UniGERNetV3, compute_uniger_v3_losses
@@ -911,9 +1014,15 @@ def run_training_v3(args: argparse.Namespace) -> None:
     prev_path = ckpt_dir / "latest_prev.pt"
     best_path = ckpt_dir / "best.pt"
     buf_path = ckpt_dir / "replay_buffer_v3.npz"
+    buf_prev_path = ckpt_dir / "replay_buffer_v3_prev.npz"
     metrics_path = save_dir / "metrics.jsonl"
     eval_json_path = save_dir / "eval_report_latest.json"
     throughput_path = save_dir / "throughput_report.json"
+
+    if args.fresh:
+        removed_files = cleanup_fresh_artifacts(ckpt_dir)
+        if removed_files:
+            print(f"[FRESH] cleaned stale artifacts: {', '.join(removed_files)}", flush=True)
 
     bridge = SplendorBridge(args.lib_path)
     cfg = UniGERV3Config()
@@ -989,13 +1098,18 @@ def run_training_v3(args: argparse.Namespace) -> None:
                         torch.set_rng_state(rng_states["torch_rng"].cpu())
                     except Exception:
                         pass
-            buf_ok, buf_msg = replay_buffer.load_if_exists(buf_path)
             exp_gen = int(ckpt.get("buffer_generation", -1))
+            buf_status, buf_msg = load_replay_matching_generation(
+                replay_buffer=replay_buffer,
+                buf_path=buf_path,
+                buf_prev_path=buf_prev_path,
+                expected_gen=exp_gen,
+            )
             resumed_from = src_label
             print(
                 f"[RESUME] from {src_label} | iter={iteration} games={total_games} "
                 f"steps={total_steps} decisions={total_decisions} best={best_score:.4f} | "
-                f"replay={buf_msg} (ok={buf_ok}, ckpt_gen={exp_gen}, buf_gen={replay_buffer.generation})",
+                f"replay={buf_status}: {buf_msg} (ckpt_gen={exp_gen}, buf_gen={replay_buffer.generation}, size={replay_buffer.size})",
                 flush=True,
             )
         elif init_path is not None:
@@ -1107,7 +1221,7 @@ def run_training_v3(args: argparse.Namespace) -> None:
     def _persist_checkpoint(save_replay: bool) -> None:
         nonlocal last_replay_gen
         if save_replay and replay_buffer.size > 0:
-            replay_buffer.save_atomic(buf_path, generation=iteration)
+            replay_buffer.save_atomic_dual_gen(buf_path, buf_prev_path, generation=iteration)
             last_replay_gen = iteration
         atomic_torch_save_dual_gen(_make_ckpt_obj(last_replay_gen), latest_path, prev_path)
 

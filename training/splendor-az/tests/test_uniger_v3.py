@@ -319,9 +319,11 @@ class UniGERV3M0Tests(unittest.TestCase):
         from train import build_arg_parser, run_training
         from train_v3 import compute_aux_decay
 
-        # 1. aux_decay strictly clamped to [0.5, 1.0] even far beyond 12M decisions
+        # 1. aux_decay: keep 1.0 for first 80%, linearly decay to 0.5 over final 20%, strictly clamped >= 0.5
         self.assertAlmostEqual(compute_aux_decay(0, 12_000_000), 1.0, places=7)
-        self.assertAlmostEqual(compute_aux_decay(6_000_000, 12_000_000), 0.75, places=7)
+        self.assertAlmostEqual(compute_aux_decay(6_000_000, 12_000_000), 1.0, places=7)
+        self.assertAlmostEqual(compute_aux_decay(9_600_000, 12_000_000), 1.0, places=7)
+        self.assertAlmostEqual(compute_aux_decay(10_800_000, 12_000_000), 0.75, places=7)
         self.assertAlmostEqual(compute_aux_decay(12_000_000, 12_000_000), 0.5, places=7)
         self.assertAlmostEqual(compute_aux_decay(20_000_000, 12_000_000), 0.5, places=7)
 
@@ -366,6 +368,21 @@ class UniGERV3M0Tests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 run_training(args_bad_init)
+
+            # 4. Early stop strictly respects --target-decisions even when --total-games is huge
+            dec_dir = Path(td) / "dec_stop"
+            args_dec = build_arg_parser().parse_args([
+                "--arch", "v3", "--profile", "cpu", "--save-dir", str(dec_dir),
+                "--num-envs", "4", "--batch-size", "8", "--games-per-iter", "2",
+                "--steps-per-iter", "1", "--full-sims", "4", "--fast-sims", "2",
+                "--eval-every", "10", "--eval-games", "2", "--total-games", "100", "--target-decisions", "100",
+                "--buffer-capacity", "512", "--replay-save-every", "1",
+                "--no-eval-puzzles", "--no-auto-export", "--seed", "11",
+            ])
+            run_training(args_dec)
+            c_dec = torch.load(dec_dir / "checkpoints" / "latest.pt", map_location="cpu", weights_only=False)
+            self.assertGreaterEqual(c_dec["total_decisions"], 100)
+            self.assertLess(c_dec["total_games"], 100)
 
     @unittest.skipUnless(HAS_TORCH, "PyTorch not installed")
     def test_07_real_resume_monotone_and_corrupt_latest_fallback(self) -> None:
@@ -467,6 +484,86 @@ class UniGERV3M0Tests(unittest.TestCase):
         self.assertGreater(res["gpu_fg_sec"], 0.0)
         self.assertGreater(res["rust_bg_sec"], 0.0)
         self.assertGreater(buf.size, 20)
+
+    @unittest.skipUnless(HAS_TORCH, "PyTorch not installed")
+    def test_09_fresh_cleanup_and_replay_generation_guard(self) -> None:
+        import torch
+        from bridge import SAMPLE_V3_META_DTYPE
+        from train import build_arg_parser, run_training
+        from train_v3 import ReplayBufferV3, load_replay_matching_generation
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            ckpt_dir = td_p / "checkpoints"
+            ckpt_dir.mkdir(parents=True, exist_ok=True)
+            buf_p = ckpt_dir / "replay_buffer_v3.npz"
+            buf_prev_p = ckpt_dir / "replay_buffer_v3_prev.npz"
+
+            # --- Part A: strict replay generation guard & replay_prev fallback ---
+            def _fill_buf(gen: int, marker: float) -> ReplayBufferV3:
+                b = ReplayBufferV3(capacity=64)
+                n = 8
+                x = np.full((n, V3_ENTITIES, V3_X_DIM), marker, dtype=np.float32)
+                r = np.zeros((n, V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=np.float32)
+                d = np.zeros((n, V3_ACTIONS, V3_D_DIM), dtype=np.float32)
+                m = np.ones((n, V3_ENTITIES), dtype=np.float32)
+                l = np.ones((n, V3_ACTIONS), dtype=np.uint8)
+                pol = np.full((n, V3_ACTIONS), 1.0 / V3_ACTIONS, dtype=np.float32)
+                meta = np.zeros((n,), dtype=SAMPLE_V3_META_DTYPE)
+                meta["player_count"] = 4
+                meta["winners_dist"] = 0.25
+                b.add_batch(x, r, d, m, l, pol, meta)
+                b.generation = gen
+                return b
+
+            # Create gen=2 in prev and gen=5 in primary
+            _fill_buf(2, 0.25).save_atomic(buf_prev_p, generation=2)
+            _fill_buf(5, 0.75).save_atomic(buf_p, generation=5)
+
+            rb = ReplayBufferV3(capacity=64)
+            st1, _ = load_replay_matching_generation(rb, buf_p, buf_prev_p, expected_gen=5)
+            self.assertEqual(st1, "matched")
+            self.assertEqual(rb.generation, 5)
+            self.assertEqual(rb.size, 8)
+
+            st2, _ = load_replay_matching_generation(rb, buf_p, buf_prev_p, expected_gen=2)
+            self.assertEqual(st2, "matched_prev")
+            self.assertEqual(rb.generation, 2)
+            self.assertEqual(rb.size, 8)
+
+            # Unmatched expected_gen=3 MUST clear buffer to prevent cross-generation contamination
+            st3, _ = load_replay_matching_generation(rb, buf_p, buf_prev_p, expected_gen=3)
+            self.assertEqual(st3, "reset_mismatch")
+            self.assertEqual(rb.size, 0)
+            self.assertEqual(rb.generation, 0)
+
+            # --- Part B: --fresh deletes stale latest/prev/best/replay/.tmp before running ---
+            torch.save({"arch_version": "v3", "iteration": 99, "model_state_dict": {}, "total_games": 999, "total_steps": 999}, ckpt_dir / "latest.pt")
+            torch.save({"arch_version": "v3", "iteration": 98, "model_state_dict": {}, "total_games": 990, "total_steps": 990}, ckpt_dir / "latest_prev.pt")
+            torch.save({"arch_version": "v3", "iteration": 97, "model_state_dict": {}, "total_games": 980, "total_steps": 980}, ckpt_dir / "best.pt")
+            (ckpt_dir / "latest.pt.tmp.12345").write_bytes(b"stale")
+            (ckpt_dir / "replay_buffer_v3.npz.tmp.12345").write_bytes(b"stale")
+
+            args_fresh = build_arg_parser().parse_args([
+                "--arch", "v3", "--fresh", "--profile", "cpu", "--save-dir", td,
+                "--num-envs", "4", "--batch-size", "8", "--games-per-iter", "2",
+                "--steps-per-iter", "1", "--full-sims", "4", "--fast-sims", "2",
+                "--eval-every", "10", "--eval-games", "2", "--total-games", "2", "--target-decisions", "100000",
+                "--buffer-capacity", "512", "--replay-save-every", "1",
+                "--no-eval-puzzles", "--no-auto-export", "--seed", "19",
+            ])
+            run_training(args_fresh)
+
+            c_fresh = torch.load(ckpt_dir / "latest.pt", map_location="cpu", weights_only=False)
+            self.assertEqual(c_fresh["iteration"], 1)
+            self.assertLess(c_fresh["total_games"], 10)
+            self.assertFalse((ckpt_dir / "latest_prev.pt").exists(), "old latest.pt must NOT rotate into latest_prev.pt on --fresh")
+            self.assertFalse((ckpt_dir / "replay_buffer_v3_prev.npz").exists(), "old replay_buffer_v3_prev.npz must be cleaned on --fresh")
+            self.assertFalse(list(ckpt_dir.glob("*.tmp*")), "stale .tmp residue must be cleaned on --fresh")
+            rb_check = ReplayBufferV3(capacity=512)
+            ok_fresh, _ = rb_check.load_if_exists(buf_p)
+            self.assertTrue(ok_fresh)
+            self.assertEqual(rb_check.generation, 1)
 
 
 if __name__ == "__main__":
