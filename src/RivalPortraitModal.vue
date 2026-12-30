@@ -384,6 +384,7 @@ function boughtCardTitle(card: Card) {
                   class="pt-rival__reserve-face is-blind-peek"
                   :class="{ 'is-reduced': reducedMotion }"
                   tabindex="0"
+                  aria-label="盲留发展牌，悬停翻看"
                   title="盲留发展牌 · 悬停翻看"
                 >
                   <span class="pt-rival__blind-flip">
@@ -952,6 +953,34 @@ function boughtCardTitle(card: Card) {
 }
 .pt-rival__reserve-face.is-reduced:is(:hover, :focus-visible) .pt-rival__blind-flip-back {
   opacity: 1;
+}
+@media (hover: none) {
+  .pt-rival__reserve-face.is-blind-peek:focus .pt-rival__blind-flip {
+    transform: rotateY(180deg);
+  }
+  .pt-rival__reserve-face.is-reduced:focus .pt-rival__blind-flip-back {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pt-rival__blind-flip {
+    transition: none;
+    transform: none !important;
+  }
+  .pt-rival__blind-flip-back {
+    transform: none;
+    opacity: 0;
+    transition: opacity .16s ease;
+  }
+  .pt-rival__reserve-face.is-blind-peek:hover .pt-rival__blind-flip-back,
+  .pt-rival__reserve-face.is-blind-peek:focus-visible .pt-rival__blind-flip-back {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) and (hover: none) {
+  .pt-rival__reserve-face.is-blind-peek:focus .pt-rival__blind-flip-back {
+    opacity: 1;
+  }
 }
 .pt-rival__reserve-tag {
   padding: 0 6px;

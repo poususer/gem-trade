@@ -616,8 +616,8 @@ export function view(g, seat, sinceSeq = -1) {
     })),
     players: g.players.map((p, i) => ({
       ...p,
-      reserve: i === seat
-        ? p.reserve
+      reserve: i === seat || g.done
+        ? p.reserve.map((c) => ({ ...c, blind: Boolean(c.blind) }))
         : p.reserve.map((c) =>
             c.blind
               ? { tier: c.tier, blind: true, hidden: true }
