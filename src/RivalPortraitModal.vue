@@ -955,7 +955,7 @@ function boughtCardTitle(card: Card) {
   opacity: 1;
 }
 @media (hover: none) {
-  .pt-rival__reserve-face.is-blind-peek:focus .pt-rival__blind-flip {
+  .pt-rival__reserve-face.is-blind-peek:not(.is-reduced):focus .pt-rival__blind-flip {
     transform: rotateY(180deg);
   }
   .pt-rival__reserve-face.is-reduced:focus .pt-rival__blind-flip-back {

@@ -119,6 +119,11 @@ test("自然终局后其他玩家与观战者可见盲留牌完整卡面，对�
     assert.deepEqual(projected[1].cost, blindCard.cost);
     assert.equal(projected[1].blind, true);
     assert.equal(Object.hasOwn(projected[1], "hidden"), false);
+
+    // 投影对象及 cost 数组须与内部状态隔离，外部修改不得污染原局
+    const origCost0 = g.players[0].reserve[1].cost[0];
+    projected[1].cost[0] = 99;
+    assert.equal(g.players[0].reserve[1].cost[0], origCost0);
   }
 });
 
@@ -357,9 +362,23 @@ test("RivalPortraitModal 在局中展示不可翻卡背，终局后以预留区�
   assert.match(endHtml, /pt-rival__blind-flip-back/);
   assert.ok(endHtml.includes(`${secretCard.id}:${secretCard.name}:${secretCard.points}`));
 
-  // 3. 样式与主牌桌预留区保持同款 3D hover 翻转、减弱动态与触屏兜底
-  assert.match(modalSource, /\.pt-rival__reserve-face\.is-blind-peek:hover \.pt-rival__blind-flip/);
-  assert.match(modalSource, /transform:\s*rotateY\(180deg\)/);
-  assert.match(modalSource, /@media \(prefers-reduced-motion: reduce\)/);
-  assert.match(modalSource, /@media \(hover: none\)/);
+  // 3. 样式与主牌桌预留区保持同款 3D hover 翻转、减弱动态与触屏兜底，且 is-reduced 绝不与 3D 旋转冲突
+  const styleBlock = modalSource.slice(modalSource.indexOf("<style>"));
+  const hoverFlipIdx = styleBlock.indexOf(".pt-rival__reserve-face.is-blind-peek:hover .pt-rival__blind-flip");
+  const reducedResetIdx = styleBlock.indexOf(".pt-rival__reserve-face.is-blind-peek.is-reduced .pt-rival__blind-flip");
+  const touchMediaIdx = styleBlock.indexOf("@media (hover: none)");
+  assert.ok(hoverFlipIdx >= 0 && reducedResetIdx > hoverFlipIdx, "桌面 hover/focus-visible 旋转规则须位于 .is-reduced 重置之前");
+  assert.ok(touchMediaIdx > reducedResetIdx, "@media (hover: none) 须位于基础样式之后");
+  const afterReduced = styleBlock.slice(reducedResetIdx);
+  const lateFlipRotates = [...afterReduced.matchAll(/([^{}@]+)\{\s*transform:\s*rotateY\(180deg\)\s*;?\s*\}/g)]
+    .map((m) => m[1].trim());
+  assert.ok(lateFlipRotates.length >= 1, "应包含触屏聚焦翻转规则");
+  for (const selectorGroup of lateFlipRotates) {
+    for (const part of selectorGroup.split(",")) {
+      assert.match(part, /\.pt-rival__reserve-face\.is-blind-peek:not\(\.is-reduced\)/, `位于 .is-reduced 之后的旋转规则漏排 .is-reduced: ${part}`);
+    }
+  }
+  assert.match(styleBlock, /@media \(hover: none\)\s*\{[\s\S]*?\.pt-rival__reserve-face\.is-blind-peek:not\(\.is-reduced\):focus \.pt-rival__blind-flip[\s\S]*?\.pt-rival__reserve-face\.is-reduced:focus \.pt-rival__blind-flip-back\s*\{\s*opacity:\s*1;\s*\}/);
+  assert.match(styleBlock, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(styleBlock, /@media \(prefers-reduced-motion: reduce\) and \(hover: none\)/);
 });
