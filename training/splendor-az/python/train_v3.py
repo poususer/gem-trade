@@ -435,19 +435,56 @@ def load_latest_with_fallback(
     return None, "none"
 
 
-def _make_v3_infer_fn(model: Any, device: str, use_fp16_pin: bool, compile_model: bool):
+def _detect_host_ram_gb() -> Optional[float]:
+    """Best-effort host system RAM detection in GiB (Linux /proc/meminfo)."""
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        return float(parts[1]) / (1024.0 * 1024.0)
+    except Exception:
+        return None
+    return None
+
+
+def _make_v3_infer_fn(
+    model: Any,
+    device: str,
+    use_fp16_pin: bool,
+    compile_model: bool,
+    static_batch: int = 0,
+):
     import torch
     import torch.nn.functional as F
 
-    infer_net = model
+    eager_net = model
+    compiled_net = model
     compiled_active = False
     if compile_model and device.startswith("cuda"):
         try:
-            infer_net = torch.compile(model, mode="reduce-overhead")
+            compiled_net = torch.compile(model, mode="reduce-overhead")
             compiled_active = True
         except Exception as exc:
             print(f"[WARN] torch.compile fallback to eager: {exc}", flush=True)
-            infer_net = model
+            compiled_net = model
+
+    # Reuse a single static pinned staging buffer for steady-state self-play batches to avoid
+    # per-call cudaHostAlloc fragmentation and CUDA Graph recompilation on dynamic eval sizes.
+    sb = int(static_batch) if static_batch and int(static_batch) > 0 else 0
+    pin_bufs = None
+    if use_fp16_pin and device.startswith("cuda") and sb > 0:
+        try:
+            pin_bufs = (
+                torch.empty((sb, V3_ENTITIES, V3_X_DIM), dtype=torch.float16, pin_memory=True),
+                torch.empty((sb, V3_ENTITIES, V3_R_ANCHORS, V3_R_DIM), dtype=torch.float16, pin_memory=True),
+                torch.empty((sb, V3_ACTIONS, V3_D_DIM), dtype=torch.float16, pin_memory=True),
+                torch.empty((sb, V3_ENTITIES), dtype=torch.float32, pin_memory=True),
+                torch.empty((sb, V3_ACTIONS), dtype=torch.float32, pin_memory=True),
+            )
+        except Exception:
+            pin_bufs = None
 
     @torch.no_grad()
     def infer_fn(x: np.ndarray, r: np.ndarray, d: np.ndarray, mask: np.ndarray, legal: np.ndarray):
@@ -455,18 +492,30 @@ def _make_v3_infer_fn(model: Any, device: str, use_fp16_pin: bool, compile_model
         if n == 0:
             return np.empty((0, V3_ACTIONS), dtype=np.float32), np.empty((0, 4), dtype=np.float32)
 
-        if use_fp16_pin and device.startswith("cuda"):
-            tx = torch.from_numpy(x.astype(np.float16, copy=False)).pin_memory().to(device, dtype=torch.float32, non_blocking=True)
-            tr = torch.from_numpy(r.astype(np.float16, copy=False)).pin_memory().to(device, dtype=torch.float32, non_blocking=True)
-            td = torch.from_numpy(d.astype(np.float16, copy=False)).pin_memory().to(device, dtype=torch.float32, non_blocking=True)
+        use_static_fast = sb > 0 and n == sb
+        if use_static_fast and pin_bufs is not None:
+            px, pr, pd, pm, pl = pin_bufs
+            px.copy_(torch.from_numpy(x.astype(np.float16, copy=False)))
+            pr.copy_(torch.from_numpy(r.astype(np.float16, copy=False)))
+            pd.copy_(torch.from_numpy(d.astype(np.float16, copy=False)))
+            pm.copy_(torch.from_numpy(mask))
+            pl.copy_(torch.from_numpy(legal.astype(np.float32, copy=False)))
+            tx = px.to(device, dtype=torch.float32, non_blocking=True)
+            tr = pr.to(device, dtype=torch.float32, non_blocking=True)
+            td = pd.to(device, dtype=torch.float32, non_blocking=True)
+            tm = pm.to(device, dtype=torch.float32, non_blocking=True)
+            tl = pl.to(device, dtype=torch.float32, non_blocking=True)
         else:
             tx = torch.from_numpy(x).to(device, dtype=torch.float32)
             tr = torch.from_numpy(r).to(device, dtype=torch.float32)
             td = torch.from_numpy(d).to(device, dtype=torch.float32)
-        tm = torch.from_numpy(mask).to(device, dtype=torch.float32)
-        tl = torch.from_numpy(legal.astype(np.float32, copy=False)).to(device, dtype=torch.float32)
+            tm = torch.from_numpy(mask).to(device, dtype=torch.float32)
+            tl = torch.from_numpy(legal.astype(np.float32, copy=False)).to(device, dtype=torch.float32)
 
-        pol_logits, val_logits = infer_net(tx, tr, td, tm, tl)
+        # Only route fixed-size self-play batches through CUDA Graph compiled net;
+        # dynamic eval/puzzle/tail batches stay eager so cudagraph_trees never explodes VRAM.
+        net = compiled_net if (compiled_active and (use_static_fast or sb == 0)) else eager_net
+        pol_logits, val_logits = net(tx, tr, td, tm, tl)
         val_probs = F.softmax(val_logits, dim=-1)
         return (
             pol_logits.detach().cpu().numpy().astype(np.float32, copy=True),
@@ -524,6 +573,7 @@ def _collect_bank_double_buffered(
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         cur_bank = 0
         cur_batch = session.collect_leaves_bank(0, max_bank_batch)
+        empty_streak = 0
 
         while True:
             done_games = int(session.stats().games_finished) - start_games
@@ -543,12 +593,19 @@ def _collect_bank_double_buffered(
             # 2. Foreground: run NN inference on cur_bank IN PARALLEL with Rust worker on nxt_bank!
             n_cur = cur_batch[0].shape[0]
             if n_cur > 0:
+                empty_streak = 0
                 tg = time.perf_counter()
                 logits, vals = infer_fn(cur_batch[0], cur_batch[1], cur_batch[2], cur_batch[3], cur_batch[4])
                 gpu_fg_sec += time.perf_counter() - tg
                 pending_evals[cur_bank] = (logits, vals)
             else:
+                empty_streak += 1
                 pending_evals[cur_bank] = None
+                if empty_streak >= 4:
+                    raise RuntimeError(
+                        f"SelfPlayV3 Bank A/B stalled ({empty_streak} consecutive empty batches; "
+                        f"done_games={done_games}/{target_games})"
+                    )
 
             # 3. NOW join nxt_bank's future only because we are switching to nxt_bank.
             fut = pending_futures[nxt_bank]
@@ -561,14 +618,28 @@ def _collect_bank_double_buffered(
             cur_bank = nxt_bank
             cur_batch = nxt_batch
 
-        # Flush any remaining pending evals on either bank before closing loop
+        # CRITICAL: Always infer the last collected `cur_batch` on `cur_bank` before flushing!
+        # Without this, `cur_bank`'s envs remain stuck with `awaiting_leaf=true`, freezing one bank
+        # after iter 1 and freezing BOTH banks into an infinite empty-batch livelock at iter 3.
+        if cur_batch is not None and cur_batch[0].shape[0] > 0:
+            tg = time.perf_counter()
+            logits, vals = infer_fn(cur_batch[0], cur_batch[1], cur_batch[2], cur_batch[3], cur_batch[4])
+            gpu_fg_sec += time.perf_counter() - tg
+            pending_evals[cur_bank] = (logits, vals)
+
+        # Flush any remaining pending futures and evals on both banks before exiting loop
         for b in (0, 1):
             fut = pending_futures[b]
             if fut is not None:
-                added, _, dt_bg = fut.result()
+                added, b_batch, dt_bg = fut.result()
                 emitted += added
                 rust_bg_sec += dt_bg
                 pending_futures[b] = None
+                if b_batch is not None and b_batch[0].shape[0] > 0:
+                    tg = time.perf_counter()
+                    logits, vals = infer_fn(b_batch[0], b_batch[1], b_batch[2], b_batch[3], b_batch[4])
+                    gpu_fg_sec += time.perf_counter() - tg
+                    pending_evals[b] = (logits, vals)
             ev = pending_evals[b]
             if ev is not None:
                 rust_bg_sec += _bg_apply_only(b, ev)
@@ -959,6 +1030,12 @@ def run_training_v3(args: argparse.Namespace) -> None:
     has_cuda = torch.cuda.is_available() and str(args.profile).lower() != "cpu"
     device = "cuda" if has_cuda else "cpu"
     gpu_name = torch.cuda.get_device_name(0) if has_cuda else "CPU"
+    gpu_vram_gb = (
+        float(torch.cuda.get_device_properties(0).total_memory) / (1024.0 ** 3)
+        if has_cuda
+        else 0.0
+    )
+    host_ram_gb = _detect_host_ram_gb()
     use_bf16 = False
     if has_cuda:
         try:
@@ -966,13 +1043,25 @@ def run_training_v3(args: argparse.Namespace) -> None:
         except TypeError:
             use_bf16 = bool(torch.cuda.is_bf16_supported())
 
-    num_envs = int(args.num_envs) if args.num_envs else (1024 if has_cuda else 8)
+    prof_lower = str(args.profile).strip().lower()
+    is_t4_class = has_cuda and (
+        prof_lower == "t4" or ("T4" in gpu_name.upper()) or (gpu_vram_gb > 0.0 and gpu_vram_gb < 18.0)
+    )
+    default_envs = 512 if is_t4_class else (1024 if has_cuda else 8)
+    num_envs = int(args.num_envs) if args.num_envs else default_envs
     batch_size = int(args.batch_size) if args.batch_size else (512 if has_cuda else 16)
     target_decisions = int(getattr(args, "target_decisions", 12_000_000))
     target_games = int(args.total_games)
     games_per_iter = int(args.games_per_iter)
     steps_per_iter = int(args.steps_per_iter) if args.steps_per_iter else (128 if has_cuda else 20)
     buffer_cap = int(args.buffer_capacity) if args.buffer_capacity else 500_000
+    if (not args.smoke_test) and host_ram_gb is not None and host_ram_gb < 20.0 and buffer_cap > 250_000:
+        print(
+            f"[MEM] host_ram={host_ram_gb:.1f}GB < 20GB -> capping replay buffer "
+            f"{buffer_cap:,} -> 250,000 (~3.3GB) to prevent Colab OOM",
+            flush=True,
+        )
+        buffer_cap = 250_000
     replay_save_every = max(1, int(getattr(args, "replay_save_every", 5)))
     eval_every = max(1, int(args.eval_every))
     eval_games = max(2, int(args.eval_games))
@@ -1170,10 +1259,19 @@ def run_training_v3(args: argparse.Namespace) -> None:
     )
 
     compile_enabled = has_cuda and (not getattr(args, "no_compile", False))
-    infer_fn, compiled_ok = _make_v3_infer_fn(ema_model, device, use_fp16_pin=has_cuda, compile_model=compile_enabled)
+    static_bank_batch = max(num_envs // 2, 1)
+    infer_fn, compiled_ok = _make_v3_infer_fn(
+        ema_model,
+        device,
+        use_fp16_pin=has_cuda,
+        compile_model=compile_enabled,
+        static_batch=static_bank_batch,
+    )
     anchor_infer_fn = None
     if anchor_model is not None:
-        anchor_infer_fn, _ = _make_v3_infer_fn(anchor_model, device, use_fp16_pin=has_cuda, compile_model=False)
+        anchor_infer_fn, _ = _make_v3_infer_fn(
+            anchor_model, device, use_fp16_pin=False, compile_model=False, static_batch=0
+        )
 
     stop_requested = False
 

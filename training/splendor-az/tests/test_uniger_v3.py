@@ -565,6 +565,56 @@ class UniGERV3M0Tests(unittest.TestCase):
             self.assertTrue(ok_fresh)
             self.assertEqual(rb_check.generation, 1)
 
+    @unittest.skipUnless(HAS_TORCH, "PyTorch not installed")
+    def test_10_multi_iter_bank_ab_never_freezes_both_banks_active(self) -> None:
+        """Regression for the 2-iter Bank A/B livelock: 5 consecutive iters on ONE session must never freeze."""
+        from bridge import SelfPlayV3Config
+        from train import build_arg_parser, run_training
+        from train_v3 import ReplayBufferV3, _collect_bank_double_buffered
+
+        buf = ReplayBufferV3(capacity=4096)
+        cfg = SelfPlayV3Config(num_envs=8, full_sims=4, fast_sims=2, num_threads=2, seed=123)
+        batch_sizes: list[int] = []
+
+        def _counting_eval(x, r, d, m, l):
+            n = int(x.shape[0])
+            batch_sizes.append(n)
+            logits = np.where(l > 0, 0.0, -1e9).astype(np.float32)
+            vals = np.full((n, 4), 0.25, dtype=np.float32)
+            return logits, vals
+
+        with self.bridge.create_selfplay_v3(cfg) as sp:
+            for it in range(1, 6):
+                before = len(batch_sizes)
+                res = _collect_bank_double_buffered(sp, _counting_eval, buf, target_games=4, max_bank_batch=4)
+                iter_sizes = batch_sizes[before:]
+                self.assertGreaterEqual(res["games"], 4, f"iter {it} did not finish target games")
+                self.assertGreater(res["leaves"], 0, f"iter {it} produced 0 leaves")
+                self.assertTrue(
+                    all(s == 4 for s in iter_sizes),
+                    f"iter {it} had partial/frozen bank batch sizes: {set(iter_sizes)}",
+                )
+
+        # Also verify 4 consecutive iterations inside a SINGLE run_training process (previously hung at iter 3!)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            args = build_arg_parser().parse_args([
+                "--arch", "v3", "--profile", "cpu", "--save-dir", td,
+                "--num-envs", "4", "--batch-size", "8", "--games-per-iter", "2",
+                "--steps-per-iter", "1", "--full-sims", "2", "--fast-sims", "2",
+                "--eval-every", "10", "--eval-games", "2", "--total-games", "8",
+                "--buffer-capacity", "1024", "--replay-save-every", "2",
+                "--no-eval-puzzles", "--no-auto-export", "--seed", "77",
+            ])
+            run_training(args)
+            rows = [
+                json.loads(ln)
+                for ln in (td_p / "metrics.jsonl").read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
+            self.assertEqual([r["iteration"] for r in rows], [1, 2, 3, 4])
+            self.assertTrue(all(r["selfplay"]["leaves"] > 0 for r in rows))
+
 
 if __name__ == "__main__":
     unittest.main()

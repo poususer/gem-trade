@@ -308,7 +308,10 @@ impl SelfPlayV3Manager {
     ) -> usize {
         let bank = bank_id & 1;
         let n_envs = self.banks[bank].len();
-        self.pending_eval_envs[bank].clear();
+        // Refuse to silently discard un-applied leaves (which would orphan awaiting_leaf envs).
+        if !self.pending_eval_envs[bank].is_empty() {
+            return 0;
+        }
 
         let cap = max_batch.min(n_envs);
         if cap == 0 {
