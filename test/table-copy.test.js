@@ -48,6 +48,13 @@ test("牌桌文案区分有金、无金、预留满、空牌堆和阶段限制",
   assert.equal(copy.formatDeckTitle({ ...deck, canBlind: false, mainActionBlock: "请先归还超出的筹码" }), "请先归还超出的筹码");
   assert.equal(copy.formatBlindReserveLabel(1), "确认盲留 · 得 1 金");
   assert.equal(copy.formatBlindReserveLabel(0), "确认盲留 · 仅预留");
+  assert.equal(copy.formatBlindReserveLabel(0, true), "仍要盲留（无黄金）");
+  assert.equal(copy.formatReservationLabel(1), "预留 · 得 1 金");
+  assert.equal(copy.formatReservationLabel(0), "仅预留（无黄金）");
+  assert.equal(copy.formatReservationLabel(0, true), "仍要预留（无黄金）");
+  assert.equal(copy.formatReserveReadyHint(1), "预留无需付款，可得 1 枚黄金。");
+  assert.equal(copy.formatReserveReadyHint(0), "场上已无黄金，本次留牌不会获得黄金。");
+  assert.equal(copy.formatReserveReadyHint(0, true), "场上已无黄金，本次留牌不会获得黄金，再次点击确认。");
   assert.equal(copy.formatMainActionBlock("", "return"), "请先归还超出的筹码");
   assert.equal(copy.formatShortage([2, 1, 0, 0, 0], 2, 1), "还差 2 枚（可补 红晶×2、蓝晶×1）");
   assert.equal(copy.formatCardAriaLabel({ tier: 0, name: "刻印", points: 0, cost: [0, 0, 0, 0, 0], bonus: 0 }, true),
@@ -247,6 +254,21 @@ test("棱镜提示只显示一条，合并重复项并优先显示警示", () =>
   queue.clear();
   assert.equal(timers.size, 0);
   assert.equal(published.at(-1), null);
+
+  // 同标题红晶警示应即时刷新内容，避免在完成留牌后延迟弹出旧的二次确认提示
+  published.length = 0;
+  queue.push(notices.noGoldBlindReserve);
+  queue.push(notices.noGoldReserveConfirm);
+  assert.deepEqual(
+    published.filter((notice) => notice && !notice.leaving).map(({ kind, title, detail }) => [kind, title, detail]),
+    [
+      ["warn", notices.noGoldBlindReserve.title, notices.noGoldBlindReserve.detail],
+      ["warn", notices.noGoldReserveConfirm.title, notices.noGoldReserveConfirm.detail],
+    ],
+  );
+  tick(3400);
+  tick(420);
+  assert.equal(published.at(-1), null);
 });
 
 test("真实房态变化只触发一次轮次、贵族、终局、还石与席位提示", () => {
@@ -315,9 +337,14 @@ test("牌桌事件和 App 统一使用蓝晶、红晶与翡翠三种模板", asy
     ["PortraitTable.vue", "DaylightTable.vue", "App.vue", "DaylightNotice.vue", "daylight-notice.css"].map(fromSource),
   );
   for (const table of [portrait, horizontal]) {
-    for (const trigger of ["reserveFull", "emptyDeck", "pairShort", "cannotBuy", "notYourTurn", "lowStock", "blindReserve"]) {
+    for (const trigger of [
+      "reserveFull", "emptyDeck", "pairShort", "cannotBuy", "notYourTurn", "lowStock", "blindReserve",
+      "noGoldReserveMode", "noGoldBlindReserve", "noGoldReserveConfirm",
+    ]) {
       assert.ok(table.includes(`TABLE_COPY.notices.${trigger}`), trigger);
     }
+    assert.match(table, /if \(blindTier\.value != null\) return selectedReserveBlock\.value \|\| "";/);
+    assert.match(table, /if \(noGoldAvailable\.value && !confirmingNoGoldReserve\.value\)/);
   }
   assert.equal(Array.from(app.matchAll(/@notice="notices.push"/g)).length, 3);
   assert.match(app, /<DaylightNotice :notice="activeNotice"/);
