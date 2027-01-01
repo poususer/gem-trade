@@ -309,8 +309,26 @@ watch(
 
 const inspection = ref<Inspection | null>(null);
 const reserveMode = ref(false);
+const confirmingNoGoldReserve = ref(false);
 const hint = ref("");
-const reservationLabel = computed(() => formatReservationLabel(game.value?.bank[GOLD] ?? 0));
+const goldBankCount = computed(() => game.value?.bank[GOLD] ?? 0);
+const noGoldAvailable = computed(() => goldBankCount.value <= 0);
+const reservationLabel = computed(() =>
+  formatReservationLabel(goldBankCount.value, confirmingNoGoldReserve.value),
+);
+watch(
+  [
+    inspection,
+    () => game.value?.gameId,
+    () => game.value?.seq,
+    () => game.value?.turn,
+    () => props.room.me,
+    goldBankCount,
+  ],
+  () => {
+    confirmingNoGoldReserve.value = false;
+  },
+);
 const reserveFull = computed(() => reserved.value.length >= 3);
 const reserveBlock = computed(() => formatReserveBlock(reserveFull.value, mainActionBlock.value));
 const selectedCard = computed(() => {
@@ -358,12 +376,14 @@ function blindReserve(tier: number, event: MouseEvent) {
     return;
   }
   if (inspection.value?.kind !== "blind" || inspection.value.tier !== tier) {
-    emit("notice", TABLE_COPY.notices.blindReserve);
+    emit("notice", noGoldAvailable.value ? TABLE_COPY.notices.noGoldBlindReserve : TABLE_COPY.notices.blindReserve);
   }
   inspect({ kind: "blind", tier }, event);
 }
 
-const blindReserveLabel = computed(() => formatBlindReserveLabel(game.value?.bank[GOLD] ?? 0));
+const blindReserveLabel = computed(() =>
+  formatBlindReserveLabel(goldBankCount.value, confirmingNoGoldReserve.value),
+);
 
 const payment = computed(() => selectedCard.value && player.value ? calculatePayment(selectedCard.value, player.value) : null);
 const canAfford = (card: Card) => canAffordCard(card, player.value);
@@ -389,26 +409,45 @@ function blockedNotice() {
 }
 
 function buySelected() {
+  confirmingNoGoldReserve.value = false;
   if (!buyBlock.value) act(buyAction.value);
   else emit("notice", mainActionBlock.value ? blockedNotice() :
     shortage.value ? TABLE_COPY.notices.cannotBuy(shortage.value) : TABLE_COPY.notices.blocked(buyBlock.value));
 }
 
 function reserveSelected() {
-  if (!selectedReserveBlock.value) act(reserveAction.value);
-  else emit("notice", mainActionBlock.value ? blockedNotice() :
-    reserveFull.value ? TABLE_COPY.notices.reserveFull :
-    blindTier.value != null && !game.value?.decks[blindTier.value] ? TABLE_COPY.notices.emptyDeck(blindTier.value) :
-    TABLE_COPY.notices.blocked(selectedReserveBlock.value));
+  if (actionBusy.value) return;
+  if (!selectedReserveBlock.value) {
+    if (noGoldAvailable.value && !confirmingNoGoldReserve.value) {
+      confirmingNoGoldReserve.value = true;
+      emit("notice", TABLE_COPY.notices.noGoldReserveConfirm);
+      return;
+    }
+    confirmingNoGoldReserve.value = false;
+    act(reserveAction.value);
+  } else {
+    confirmingNoGoldReserve.value = false;
+    emit("notice", mainActionBlock.value ? blockedNotice() :
+      reserveFull.value ? TABLE_COPY.notices.reserveFull :
+      blindTier.value != null && !game.value?.decks[blindTier.value] ? TABLE_COPY.notices.emptyDeck(blindTier.value) :
+      TABLE_COPY.notices.blocked(selectedReserveBlock.value));
+  }
 }
 
-const reserveReadyHint = computed(() => formatReserveReadyHint(game.value?.bank[GOLD] ?? 0));
+const reserveReadyHint = computed(() =>
+  formatReserveReadyHint(goldBankCount.value, confirmingNoGoldReserve.value),
+);
+const showNoGoldDockNote = computed(() =>
+  noGoldAvailable.value && !selectedReserveBlock.value &&
+  (confirmingNoGoldReserve.value || reserveMode.value || blindTier.value != null),
+);
 const dockNotes = computed(() => {
+  if (blindTier.value != null) return selectedReserveBlock.value || "";
   const reservation = inspection.value?.kind === "market" ? selectedReserveBlock.value : "";
   const purchase = !mainActionBlock.value && shortage.value === buyBlock.value ? "" : buyBlock.value;
   const notes = purchase === reservation ? purchase : [purchase, reservation].filter(Boolean).join(" · ");
   if (notes) return notes;
-  return reserveMode.value ? reserveReadyHint.value : "";
+  return (reserveMode.value || confirmingNoGoldReserve.value) ? reserveReadyHint.value : "";
 });
 
 const market = ref<HTMLElement | null>(null);
@@ -869,7 +908,12 @@ async function pick(color: number, event: MouseEvent) {
       return;
     }
     reserveMode.value = !reserveMode.value;
-    hint.value = reserveMode.value ? TABLE_COPY.dock.reserveTargetHighlighted : "";
+    if (reserveMode.value && noGoldAvailable.value) {
+      emit("notice", TABLE_COPY.notices.noGoldReserveMode);
+    }
+    hint.value = reserveMode.value
+      ? (noGoldAvailable.value ? TABLE_COPY.dock.reserveTargetHighlightedNoGold : TABLE_COPY.dock.reserveTargetHighlighted)
+      : "";
     return;
   }
   takeMode(true);
@@ -1541,7 +1585,7 @@ defineExpose({
                 </div>
                 <div v-if="dockNotes || (payment?.missing && !mainActionBlock) || hoveredWinRateHint" class="dl-dock-note" role="status">
                   <p v-if="payment?.missing && !mainActionBlock" class="dl-shortage">{{ shortage }}</p>
-                  <p v-if="dockNotes">{{ dockNotes }}</p>
+                  <p v-if="dockNotes" :class="{ 'dl-gold-empty-note': showNoGoldDockNote }">{{ dockNotes }}</p>
                   <p v-if="hoveredWinRateHint" class="dl-az-hint">{{ hoveredWinRateHint }}</p>
                 </div>
                 <div class="dl-buttons">
@@ -1550,6 +1594,10 @@ defineExpose({
                     v-if="inspection?.kind === 'market'"
                     type="button"
                     class="dl-reserve-submit"
+                    :class="{
+                      'is-no-gold': noGoldAvailable && !selectedReserveBlock,
+                      'is-no-gold-confirm': confirmingNoGoldReserve && !selectedReserveBlock,
+                    }"
                     :aria-disabled="!!selectedReserveBlock"
                     :title="reserveReadyHint"
                     @click="reserveSelected"
@@ -1560,13 +1608,17 @@ defineExpose({
               <template v-else-if="blindTier != null">
                 <p class="dl-blind-dock-note">{{ TABLE_COPY.dock.blindDockNote(blindTier, game.decks[blindTier]) }}</p>
                 <div v-if="dockNotes || reserveReadyHint || hoveredWinRateHint" class="dl-dock-note" role="status">
-                  <p>{{ dockNotes || reserveReadyHint }}</p>
+                  <p :class="{ 'dl-gold-empty-note': showNoGoldDockNote }">{{ dockNotes || reserveReadyHint }}</p>
                   <p v-if="hoveredWinRateHint" class="dl-az-hint">{{ hoveredWinRateHint }}</p>
                 </div>
                 <div class="dl-buttons">
                   <button
                     type="button"
                     class="dl-primary dl-reserve-submit"
+                    :class="{
+                      'is-no-gold': noGoldAvailable && !selectedReserveBlock,
+                      'is-no-gold-confirm': confirmingNoGoldReserve && !selectedReserveBlock,
+                    }"
                     :aria-disabled="!!selectedReserveBlock"
                     :title="reserveReadyHint"
                     @click="reserveSelected"
@@ -1660,7 +1712,9 @@ defineExpose({
                 <button v-if="pass" type="button" :disabled="!!mainActionBlock" @click="act(pass)">{{ TABLE_COPY.buttons.pass }}</button>
               </div>
               <div class="dl-hint" role="status">
-                <p>{{ reserveMode ? TABLE_COPY.dock.reserveModePrompt : takeGuide }}</p>
+                <p :class="{ 'dl-gold-empty-note': reserveMode && noGoldAvailable }">
+                  {{ reserveMode ? (noGoldAvailable ? TABLE_COPY.dock.reserveModePromptNoGold : TABLE_COPY.dock.reserveModePrompt) : takeGuide }}
+                </p>
                 <p v-if="hoveredWinRateHint" class="dl-az-hint">{{ hoveredWinRateHint }}</p>
               </div>
             </div>

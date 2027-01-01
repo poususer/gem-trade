@@ -148,7 +148,9 @@ export const TABLE_COPY = {
     dishEmpty: "待取石",
     dishSelected: (count: number) => `已选 ${count} 枚`,
     reserveModePrompt: "点市场明牌检视并预留；点左侧牌堆移入称量盘确认盲留。",
+    reserveModePromptNoGold: "场上已无黄金，本次预留不会获得黄金：点市场明牌或左侧牌堆进入确认。",
     reserveTargetHighlighted: "预留目标已高亮：点市场明牌检视并预留；点左侧牌堆移入称量盘确认盲留。",
+    reserveTargetHighlightedNoGold: "场上已无黄金，本次预留不会获得黄金：点市场明牌或左侧牌堆进入确认。",
     goldReserveButtonTitle: "点击开启预留模式：点明牌预留或点牌堆盲留",
     paymentAria: "付款折抵",
     paymentGroups: {
@@ -172,6 +174,9 @@ export const TABLE_COPY = {
     finalRound: turnNotice("最后一轮", "已有席位达到 15 声望 · 完成本轮后结算", "FINAL ROUND"),
     back: turnNotice("已收回席位", "由你继续操作", "SEAT RECLAIMED"),
     reserveFull: warning("预留槽已满", "购买一张预留牌后可再预留", "3/3"),
+    noGoldReserveMode: warning("场上已无黄金", "本次预留不会获得黄金，仅保留卡牌", "0 金"),
+    noGoldBlindReserve: warning("场上已无黄金", "牌堆顶牌已放上称量盘，本次盲留不会获得黄金", "0 金"),
+    noGoldReserveConfirm: warning("场上已无黄金", "本次留牌不会获得黄金，再次点击确认", "0 金"),
     pairShort: (color: number, count: number) => warning("同色余量不足 4 枚", `${colors[color]}拿取前有 ${count} 枚，本回合不能连拿两枚`),
     overflow: warning("持石超过 10 枚", "请先归还超出的宝石"),
     cannotBuy: (detail: string) => warning("宝石不足，无法购买", detail),
@@ -390,16 +395,21 @@ export function formatHostTransferNotice(secondsLeft: number): string {
   return `房主已离线，${Math.max(0, secondsLeft)} 秒后自动移交房主`;
 }
 
-export function formatReservationLabel(goldBankCount: number): string {
-  return goldBankCount > 0 ? "预留 · 得 1 金" : "仅预留";
+export function formatReservationLabel(goldBankCount: number, confirmingNoGold = false): string {
+  if (goldBankCount > 0) return "预留 · 得 1 金";
+  return confirmingNoGold ? "仍要预留（无黄金）" : "仅预留（无黄金）";
 }
 
-export function formatBlindReserveLabel(goldBankCount: number): string {
-  return goldBankCount > 0 ? "确认盲留 · 得 1 金" : "确认盲留 · 仅预留";
+export function formatBlindReserveLabel(goldBankCount: number, confirmingNoGold = false): string {
+  if (goldBankCount > 0) return "确认盲留 · 得 1 金";
+  return confirmingNoGold ? "仍要盲留（无黄金）" : "确认盲留 · 仅预留";
 }
 
-export function formatReserveReadyHint(goldBankCount: number): string {
-  return goldBankCount > 0 ? "预留无需付款，可得 1 枚黄金。" : "预留无需付款，金池已空。";
+export function formatReserveReadyHint(goldBankCount: number, confirmingNoGold = false): string {
+  if (goldBankCount > 0) return "预留无需付款，可得 1 枚黄金。";
+  return confirmingNoGold
+    ? "场上已无黄金，本次留牌不会获得黄金，再次点击确认。"
+    : "场上已无黄金，本次留牌不会获得黄金。";
 }
 
 export function formatReserveBlock(reserveFull: boolean, mainActionBlock: string): string {

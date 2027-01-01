@@ -41,6 +41,19 @@ export function createNoticeQueue(
     push(notice: TableNotice) {
       if ((active && !active.leaving && sameNotice(active, notice)) ||
           waiting.some((item) => sameNotice(item, notice))) return;
+      const replaceSameWarn = Boolean(
+        active && !active.leaving && active.kind === "warn" &&
+        notice.kind === "warn" && active.title === notice.title,
+      );
+      if (replaceSameWarn) {
+        for (let i = waiting.length - 1; i >= 0; i--) {
+          if (waiting[i].kind === "warn" && waiting[i].title === notice.title) waiting.splice(i, 1);
+        }
+        waiting.unshift(notice);
+        cancel(timer);
+        advance();
+        return;
+      }
       waiting.push(notice);
       waiting.sort((a, b) => priority[a.kind] - priority[b.kind]);
       if (waiting.length > 6) waiting.pop();
