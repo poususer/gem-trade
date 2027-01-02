@@ -71,10 +71,19 @@ function room(game, code = "REVIEWTEST") {
 
 test("真实 Hybrid 2 席自然并列、非零首席、超 60 步、贵族与盲留买入", async (t) => {
   const evaluator = await getHybridBackend();
-  const forward = evaluator.evaluateInto;
   let forwardCalls = 0;
-  evaluator.evaluateInto = (...args) => { forwardCalls++; return forward(...args); };
-  t.after(() => { evaluator.evaluateInto = forward; });
+  if (typeof evaluator.evaluateInto === "function") {
+    const forward = evaluator.evaluateInto;
+    evaluator.evaluateInto = (...args) => { forwardCalls++; return forward(...args); };
+    t.after(() => { evaluator.evaluateInto = forward; });
+  } else {
+    const forwardBatch = evaluator.evaluateBatch;
+    evaluator.evaluateBatch = (batchSize, ...rest) => {
+      forwardCalls += batchSize;
+      return forwardBatch(batchSize, ...rest);
+    };
+    t.after(() => { evaluator.evaluateBatch = forwardBatch; });
+  }
   const { game, kinds } = fixture(2, 46);
   assert.equal(forwardCalls, 0);
   assert.ok(game.seq > 60);
