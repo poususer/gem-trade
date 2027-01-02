@@ -616,12 +616,20 @@ export function view(g, seat, sinceSeq = -1) {
     })),
     players: g.players.map((p, i) => ({
       ...p,
-      reserve: i === seat
-        ? p.reserve
+      reserve: i === seat || g.done
+        ? p.reserve.map((c) => ({
+            ...c,
+            ...(Array.isArray(c.cost) ? { cost: [...c.cost] } : {}),
+            blind: Boolean(c.blind),
+          }))
         : p.reserve.map((c) =>
             c.blind
               ? { tier: c.tier, blind: true, hidden: true }
-              : { ...c, blind: false },
+              : {
+                  ...c,
+                  ...(Array.isArray(c.cost) ? { cost: [...c.cost] } : {}),
+                  blind: false,
+                },
           ),
     })),
     actions: g.turn === seat ? actions(g) : [],
