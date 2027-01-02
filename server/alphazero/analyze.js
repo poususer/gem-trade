@@ -294,7 +294,7 @@ function evaluateReturnCombos(
       const postRet = comboStates[i][u];
       let valTurn;
       if (postRet.done) {
-        valTurn = terminalValuesForTurn(postRet);
+        valTurn = terminalValuesForTurn(postRet, backend === "hybrid");
       } else if (batchResults) {
         valTurn = batchResults[nnCursor++].value;
       } else {
@@ -527,7 +527,7 @@ function evaluateShallowAction(
       const nextState = nextStates[u];
       let valTurn;
       if (nextState.done) {
-        valTurn = terminalValuesForTurn(nextState);
+        valTurn = terminalValuesForTurn(nextState, backend === "hybrid");
       } else {
         const nextLegal = playableSimActions(nextState, backend !== "hybrid");
         valTurn = evalStatePriorsForAnalyze(nextState, nextLegal, evaluator, scratch, backend, 1.0).value;
@@ -815,10 +815,14 @@ export async function analyzePosition(gameOrView, viewerSeat = 0, options = {}, 
       rootActions.push(entry.action);
     }
 
-    // Apply calibrated display temperature only to Hybrid outputs (search ran sharply at T=1.0).
+    // Apply calibrated display temperature only to Hybrid/v3 outputs (search ran sharply at T=1.0).
     const displayTemperature =
-      backend === "hybrid" && Number.isFinite(mctsRes.evaluator?.temperature)
-        ? mctsRes.evaluator.temperature
+      backend === "hybrid"
+        ? (typeof mctsRes.evaluator?.getTemperatureForPlayers === "function"
+            ? mctsRes.evaluator.getTemperatureForPlayers(playerCount)
+            : Number.isFinite(mctsRes.evaluator?.temperature)
+              ? mctsRes.evaluator.temperature
+              : 1.0)
         : 1.0;
 
     // 1. Check for mathematically guaranteed 1-move solo wins using ONLY public `sanitized` info

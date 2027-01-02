@@ -107,6 +107,8 @@ export function cloneSimState(sim) {
       bonus: [...p.bonus],
       score: p.score,
       bought: p.bought,
+      boughtIds: Array.isArray(p.boughtIds) ? [...p.boughtIds] : [],
+      lastActionKind: p.lastActionKind ?? 0,
       reserve: [...p.reserve],
       honors: [...p.honors],
     })),
@@ -134,6 +136,7 @@ export function cloneSimState(sim) {
     done: sim.done,
     passes: sim.passes,
     winners: [...sim.winners],
+    unseenValid: sim.unseenValid !== false,
   };
 }
 
@@ -370,6 +373,10 @@ export function simPlay(sim, actionOrId) {
   } else if (action.type === "buy") {
     for (let c = 0; c < 6; c++) transfer(c, -action.pay[c]);
     p.bought++;
+    if (card?.id) {
+      if (!Array.isArray(p.boughtIds)) p.boughtIds = [];
+      p.boughtIds.push(card.id);
+    }
     p.score += card.points;
     if (card.bonus >= 0) p.bonus[card.bonus]++;
   } else if (action.type === "reserve" || action.type === "blind") {
@@ -399,6 +406,10 @@ export function simPlay(sim, actionOrId) {
 
   if (sim.phase === "act") {
     sim.passes = action.type === "pass" ? sim.passes + 1 : 0;
+    if (action.type === "buy") p.lastActionKind = 1;
+    else if (action.type === "take") p.lastActionKind = 2;
+    else if (action.type === "reserve" || action.type === "blind") p.lastActionKind = 3;
+    else if (action.type === "pass") p.lastActionKind = 4;
   }
   if (total(p.chips) > 10) {
     sim.phase = "return";
@@ -425,10 +436,13 @@ export function simPlay(sim, actionOrId) {
   advanceSim(sim);
 }
 
-export function terminalValuesForTurn(sim) {
+export function terminalValuesForTurn(sim, exactShare = false) {
   const playerCount = sim.players.length;
   const out = new Float32Array(playerCount);
-  const winVal = sim.winners.length > 1 ? 0.01 : 1.0;
+  const k = sim.winners.length;
+  // Hybrid/v3 maps win probability p in [0, 1] linearly via 2p - 1, so a k-way tie (p = 1/k)
+  // equals 2/k - 1 (0.0 for 2-way, -1/3 for 3-way, -0.5 for 4-way). Legacy V80 keeps 0.01.
+  const winVal = k > 1 ? (exactShare ? (2 / k) - 1 : 0.01) : 1.0;
   const winSet = new Set(sim.winners);
   for (let off = 0; off < playerCount; off++) {
     const playerIdx = (sim.turn + off) % playerCount;
@@ -797,7 +811,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
     (options.backend === "hybrid"
       ? await getHybridBackend()
       : await getV80Evaluator(playerCount));
-  const isHybrid = evaluator?.kind === "hybrid";
+  const isHybrid = evaluator?.kind === "hybrid" || evaluator?.kind === "uniger-v3";
   // Inside MCTS search, Hybrid always uses sharp T=1.0 values (matching training & terminal ±1 scale).
   const searchEvalOptions = isHybrid ? { valueTemperature: 1.0 } : null;
   const useEvalCache = options.useEvalCache ?? isHybrid;
@@ -1084,7 +1098,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
           }
 
           if (cur.terminal) {
-            if (!cur.vTerminal) cur.vTerminal = terminalValuesForTurn(cur.state);
+            if (!cur.vTerminal) cur.vTerminal = terminalValuesForTurn(cur.state, isHybrid);
             pending.push({ path, leaf: cur, immediateVal: cur.vTerminal });
           } else {
             const legal = playableSimActions(cur.state, treeBatchReturns);
@@ -1229,7 +1243,7 @@ export async function runRootMcts(gameOrView, seat, options = {}, signal) {
         // 2. Expansion & Evaluation
         let leafValue;
         if (cur.terminal) {
-          if (!cur.vTerminal) cur.vTerminal = terminalValuesForTurn(cur.state);
+          if (!cur.vTerminal) cur.vTerminal = terminalValuesForTurn(cur.state, isHybrid);
           leafValue = cur.vTerminal;
         } else {
           const legal = playableSimActions(cur.state, treeBatchReturns);

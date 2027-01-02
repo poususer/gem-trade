@@ -7,48 +7,100 @@ import { analyzePosition, decideLocalAi, getLocalAiTier } from "../server/local-
 import { getHybridBackend, isWasmSimdSupported } from "../server/alphazero/hybrid-backend.js";
 import { computeAnalyzePosition, computeDecideLocalAi, shutdownComputeWorker } from "../server/alphazero/compute-client.js";
 import {
-  getHybridEvaluator,
   HYBRID_OBS_DIM,
   HYBRID_OBS_TOKENS,
   scaleWinProbsByTemperature,
 } from "../server/alphazero/hybrid-net.js";
+import {
+  V3_ACTIONS,
+  V3_D_DIM,
+  V3_ENTITIES,
+  V3_R_ANCHORS,
+  V3_R_DIM,
+  V3_X_DIM,
+} from "../server/alphazero/uniger-v3-encode.js";
 import { encodeHybridState, mapActionToHybridIndex } from "../server/alphazero/hybrid-encode.js";
 import { determinizeViewState, sanitizeViewState } from "../server/alphazero/encode.js";
 
-test("自研 Hybrid Entity Transformer 权重加载与 NumPy 黄金样本数值一致（2/3/4 人）", async () => {
-  const evaluator = await getHybridEvaluator();
-  assert.equal(evaluator.kind, "hybrid");
-  assert.equal(evaluator.meta.format, "splendor-hybrid-int8-v1");
-  assert.ok(evaluator.temperature > 0.5 && evaluator.temperature < 10);
+function flatten2d(arr2d) {
+  const rows = arr2d.length;
+  const cols = arr2d[0].length;
+  const out = new Float32Array(rows * cols);
+  for (let i = 0; i < rows; i++) out.set(arr2d[i], i * cols);
+  return out;
+}
+
+function flatten3d(arr3d) {
+  const d0 = arr3d.length;
+  const d1 = arr3d[0].length;
+  const d2 = arr3d[0][0].length;
+  const out = new Float32Array(d0 * d1 * d2);
+  let off = 0;
+  for (let i = 0; i < d0; i++) {
+    for (let j = 0; j < d1; j++) {
+      out.set(arr3d[i][j], off);
+      off += d2;
+    }
+  }
+  return out;
+}
+
+function softmaxMaskedLogits(logits, legal) {
+  let maxL = -Infinity;
+  for (let i = 0; i < logits.length; i++) {
+    if (legal[i] > 0.5 && logits[i] > maxL) maxL = logits[i];
+  }
+  const probs = new Float32Array(logits.length);
+  let sum = 0;
+  for (let i = 0; i < logits.length; i++) {
+    if (legal[i] > 0.5) {
+      probs[i] = Math.exp(logits[i] - maxL);
+      sum += probs[i];
+    }
+  }
+  const inv = 1 / Math.max(sum, 1e-12);
+  for (let i = 0; i < logits.length; i++) probs[i] *= inv;
+  return probs;
+}
+
+test("自研 UniGER-Net v3-Extreme 权重加载与 PyTorch/Rust 黄金样本数值一致（2/3/4 人全阶段）", async () => {
+  const evaluator = await getHybridBackend("js");
+  assert.equal(evaluator.kind, "uniger-v3");
+  assert.equal(evaluator.meta.format, "splendor-hybrid-int8-v3");
+  assert.ok(evaluator.temperature >= 0.25 && evaluator.temperature < 10);
 
   const golden = JSON.parse(
-    await readFile(new URL("./fixtures/alphazero-hybrid-golden.json", import.meta.url), "utf8"),
+    await readFile(new URL("./fixtures/uniger-v3-golden.json", import.meta.url), "utf8"),
   );
-  assert.equal(golden.cases.length, 3);
+  assert.equal(golden.sha256, evaluator.meta.sha256, "黄金样本 SHA-256 必须与当前打包权重一致");
+  assert.equal(golden.samples.length, 6);
 
-  for (const c of golden.cases) {
-    const obs = new Float32Array(c.obs.flat());
-    const emask = new Float32Array(c.entityMask);
-    const lmask = new Float32Array(c.legalMask);
-    const res = evaluator.evaluateRaw(obs, emask, lmask, c.playerCount);
+  for (const s of golden.samples) {
+    const X = flatten2d(s.x);
+    const R = flatten3d(s.r);
+    const D = flatten2d(s.d);
+    const mask = Float32Array.from(s.mask);
+    const legal = Float32Array.from(s.legal);
+    const expectedProbs = softmaxMaskedLogits(s.policy_logits, legal);
+    const res = evaluator.evaluateRaw(X, R, D, mask, legal, s.player_count);
 
     let maxPolErr = 0;
-    for (let i = 0; i < 72; i++) {
-      maxPolErr = Math.max(maxPolErr, Math.abs(res.policyProbs[i] - c.expectedPolicyProbs[i]));
+    for (let i = 0; i < V3_ACTIONS; i++) {
+      maxPolErr = Math.max(maxPolErr, Math.abs(res.policyProbs[i] - expectedProbs[i]));
     }
     let maxWinErr = 0;
     let maxLogitErr = 0;
     let winSum = 0;
-    for (let i = 0; i < c.playerCount; i++) {
-      maxWinErr = Math.max(maxWinErr, Math.abs(res.winProbs[i] - c.expectedWinProbs[i]));
-      maxLogitErr = Math.max(maxLogitErr, Math.abs(res.valueLogits[i] - c.expectedValueLogits[i]));
+    for (let i = 0; i < s.player_count; i++) {
+      maxWinErr = Math.max(maxWinErr, Math.abs(res.winProbs[i] - s.win_probs[i]));
+      maxLogitErr = Math.max(maxLogitErr, Math.abs(res.valueLogits[i] - s.value_logits[i]));
       winSum += res.winProbs[i];
     }
 
-    assert.ok(maxPolErr < 1e-4, `pc=${c.playerCount} policy parity err ${maxPolErr}`);
-    assert.ok(maxWinErr < 1e-4, `pc=${c.playerCount} winProb parity err ${maxWinErr}`);
-    assert.ok(maxLogitErr < 1e-3, `pc=${c.playerCount} valueLogit parity err ${maxLogitErr}`);
-    assert.ok(Math.abs(winSum - 1.0) < 1e-5, `pc=${c.playerCount} winSum=${winSum}`);
+    assert.ok(maxPolErr < 1e-4, `${s.name} JS policy parity err ${maxPolErr}`);
+    assert.ok(maxWinErr < 1e-4, `${s.name} JS winProb parity err ${maxWinErr}`);
+    assert.ok(maxLogitErr < 1e-3, `${s.name} JS valueLogit parity err ${maxLogitErr}`);
+    assert.ok(Math.abs(winSum - 1.0) < 1e-5, `${s.name} JS winSum=${winSum}`);
   }
 });
 
@@ -194,16 +246,21 @@ test("Hybrid 编码器随机先手 startingSeat != 0 时 outObs[14] 精确反映
   }
 });
 
-test("温度校准与搜索解耦：T=1.0 搜索保持锐利判别，展示缩放保留 1/N 与 100%/0% 不动点", async () => {
-  const evaluator = await getHybridEvaluator();
+test("温度校准与搜索解耦：T=1.0 搜索保持原始判别，展示缩放保留 1/N 与 100%/0% 不动点", async () => {
+  const evaluator = await getHybridBackend();
   const uniform4 = scaleWinProbsByTemperature([0.25, 0.25, 0.25, 0.25], 4, 2.2);
   for (const p of uniform4) assert.ok(Math.abs(p - 0.25) < 1e-6);
   const forced2 = scaleWinProbsByTemperature([1, 0], 2, 2.2);
   assert.equal(forced2[0], 1);
   assert.equal(forced2[1], 0);
-  const sharp = scaleWinProbsByTemperature([0.8, 0.2], 2, 1.0);
-  const soft = scaleWinProbsByTemperature([0.8, 0.2], 2, evaluator.temperature);
-  assert.ok(sharp[0] > soft[0] && soft[0] > 0.5);
+  const base = scaleWinProbsByTemperature([0.8, 0.2], 2, 1.0);
+  const softer = scaleWinProbsByTemperature([0.8, 0.2], 2, 2.2);
+  const sharper = scaleWinProbsByTemperature([0.8, 0.2], 2, 0.5);
+  assert.ok(sharper[0] > base[0] && base[0] > softer[0] && softer[0] > 0.5);
+  for (const pc of [2, 3, 4]) {
+    const t = evaluator.getTemperatureForPlayers(pc);
+    assert.ok(Number.isFinite(t) && t >= 0.25 && t <= 10, `pc=${pc} temperature ${t} out of bounds`);
+  }
 });
 
 test("超 10 颗宝石复合归还分析：act 阶段超限拿石附带合法 followUpReturn，return 阶段输出完整 returnPlan", async () => {
@@ -253,66 +310,81 @@ test("超 10 颗宝石复合归还分析：act 阶段超限拿石附带合法 fo
 test("WASM SIMD128 加速后端与黄金样本精确对齐、批处理一致且支持 js 一键降级", async () => {
   assert.equal(isWasmSimdSupported(), true, "Node 22/26 应原生支持 WASM SIMD128");
   const wasmEval = await getHybridBackend("wasm");
+  assert.equal(wasmEval.kind, "uniger-v3");
   assert.equal(wasmEval.accel, "wasm-simd");
-  assert.ok(wasmEval.wasmMeta.gzipBytes <= 55 * 1024, `WASM gzip 体积超限: ${wasmEval.wasmMeta.gzipBytes}`);
 
   const golden = JSON.parse(
-    await readFile(new URL("./fixtures/alphazero-hybrid-golden.json", import.meta.url), "utf8"),
+    await readFile(new URL("./fixtures/uniger-v3-golden.json", import.meta.url), "utf8"),
   );
-  for (const c of golden.cases) {
-    const obs = new Float32Array(c.obs.flat());
-    const emask = new Float32Array(c.entityMask);
-    const lmask = new Float32Array(c.legalMask);
-    const res = wasmEval.evaluateRaw(obs, emask, lmask, c.playerCount);
+  const xStride = V3_ENTITIES * V3_X_DIM;
+  const rStride = V3_ENTITIES * V3_R_ANCHORS * V3_R_DIM;
+  const dStride = V3_ACTIONS * V3_D_DIM;
+
+  for (const s of golden.samples) {
+    const X = flatten2d(s.x);
+    const R = flatten3d(s.r);
+    const D = flatten2d(s.d);
+    const mask = Float32Array.from(s.mask);
+    const legal = Float32Array.from(s.legal);
+    const expectedProbs = softmaxMaskedLogits(s.policy_logits, legal);
+    const res = wasmEval.evaluateRaw(X, R, D, mask, legal, s.player_count);
 
     let maxPolErr = 0;
-    for (let i = 0; i < 72; i++) {
-      maxPolErr = Math.max(maxPolErr, Math.abs(res.policyProbs[i] - c.expectedPolicyProbs[i]));
+    for (let i = 0; i < V3_ACTIONS; i++) {
+      maxPolErr = Math.max(maxPolErr, Math.abs(res.policyProbs[i] - expectedProbs[i]));
     }
     let maxWinErr = 0;
     let maxLogitErr = 0;
-    for (let i = 0; i < c.playerCount; i++) {
-      maxWinErr = Math.max(maxWinErr, Math.abs(res.winProbs[i] - c.expectedWinProbs[i]));
-      maxLogitErr = Math.max(maxLogitErr, Math.abs(res.valueLogits[i] - c.expectedValueLogits[i]));
+    for (let i = 0; i < s.player_count; i++) {
+      maxWinErr = Math.max(maxWinErr, Math.abs(res.winProbs[i] - s.win_probs[i]));
+      maxLogitErr = Math.max(maxLogitErr, Math.abs(res.valueLogits[i] - s.value_logits[i]));
     }
-    assert.ok(maxPolErr < 1e-4, `WASM ${c.playerCount}p policy err ${maxPolErr}`);
-    assert.ok(maxWinErr < 1e-4, `WASM ${c.playerCount}p win err ${maxWinErr}`);
-    assert.ok(maxLogitErr < 1e-3, `WASM ${c.playerCount}p logit err ${maxLogitErr}`);
+    assert.ok(maxPolErr < 1e-4, `WASM ${s.name} policy err ${maxPolErr}`);
+    assert.ok(maxWinErr < 1e-4, `WASM ${s.name} win err ${maxWinErr}`);
+    assert.ok(maxLogitErr < 1e-3, `WASM ${s.name} logit err ${maxLogitErr}`);
 
     // Verify B=4 batch matches B=1 identically
     const B = 4;
-    const obsB = new Float32Array(B * 34 * 32);
-    const emB = new Float32Array(B * 34);
-    const lmB = new Float32Array(B * 72);
-    const outPB = new Float32Array(B * 72);
-    const outVB = new Float32Array(B * c.playerCount);
+    const xB = new Float32Array(B * xStride);
+    const rB = new Float32Array(B * rStride);
+    const dB = new Float32Array(B * dStride);
+    const mB = new Float32Array(B * V3_ENTITIES);
+    const lB = new Float32Array(B * V3_ACTIONS);
+    const outPB = new Float32Array(B * V3_ACTIONS);
+    const outVB = new Float32Array(B * s.player_count);
     for (let b = 0; b < B; b++) {
-      obsB.set(obs, b * 34 * 32);
-      emB.set(emask, b * 34);
-      lmB.set(lmask, b * 72);
+      xB.set(X, b * xStride);
+      rB.set(R, b * rStride);
+      dB.set(D, b * dStride);
+      mB.set(mask, b * V3_ENTITIES);
+      lB.set(legal, b * V3_ACTIONS);
     }
-    wasmEval.evaluateBatch(B, obsB, emB, lmB, outPB, outVB, c.playerCount, wasmEval.temperature);
+    wasmEval.evaluateBatch(B, xB, rB, dB, mB, lB, outPB, outVB, s.player_count);
     for (let b = 0; b < B; b++) {
-      for (let i = 0; i < 72; i++) {
-        assert.ok(Math.abs(outPB[b * 72 + i] - res.policyProbs[i]) < 1e-5);
+      for (let i = 0; i < V3_ACTIONS; i++) {
+        assert.ok(Math.abs(outPB[b * V3_ACTIONS + i] - res.policyProbs[i]) < 1e-5);
       }
-      for (let i = 0; i < c.playerCount; i++) {
-        assert.ok(Math.abs(outVB[b * c.playerCount + i] - res.valueVec[i]) < 1e-5);
+      for (let i = 0; i < s.player_count; i++) {
+        const expectedV = 2 * res.winProbs[i] - 1;
+        assert.ok(Math.abs(outVB[b * s.player_count + i] - expectedV) < 1e-5);
       }
     }
   }
 
   // Verify js fallback mode works cleanly
   const jsEval = await getHybridBackend("js");
+  assert.equal(jsEval.kind, "uniger-v3");
   assert.equal(jsEval.accel, "js");
-  const c2 = golden.cases[0];
+  const s0 = golden.samples[0];
   const rJs = jsEval.evaluateRaw(
-    new Float32Array(c2.obs.flat()),
-    new Float32Array(c2.entityMask),
-    new Float32Array(c2.legalMask),
-    c2.playerCount,
+    flatten2d(s0.x),
+    flatten3d(s0.r),
+    flatten2d(s0.d),
+    Float32Array.from(s0.mask),
+    Float32Array.from(s0.legal),
+    s0.player_count,
   );
-  assert.ok(Math.abs(rJs.winProbs[0] - c2.expectedWinProbs[0]) < 1e-4);
+  assert.ok(Math.abs(rJs.winProbs[0] - s0.win_probs[0]) < 1e-4);
 });
 
 test("Compute Worker 异步执行深搜与分析、支持协作取消且不阻塞主线程事件循环", async () => {

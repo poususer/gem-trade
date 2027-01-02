@@ -2,6 +2,10 @@
 // Strictly mirrors training/splendor-az/rust/src/encode.rs & rules.rs (color order [0..4] matches server/game.js 100%).
 
 import { HYBRID_ACTION_SIZE, HYBRID_OBS_DIM, HYBRID_OBS_TOKENS } from "./hybrid-net.js";
+import {
+  evaluateUniGerV3BatchPriors,
+  evaluateUniGerV3NodePriors,
+} from "./uniger-v3-net.js";
 
 const PAIR_INDEX = Array.from({ length: 5 }, () => Array(5).fill(-1));
 {
@@ -417,6 +421,9 @@ function mapPolicySliceToPriors(state, legalActions, azIndices, policySlice, pol
  * Returns an array of `{ priors, value }` aligned 1-to-1 with `states` and `legalLists`.
  */
 export function evaluateHybridBatchPriors(states, legalLists, evaluator, batchScratch, evalOptions = null) {
+  if (evaluator?.kind === "uniger-v3") {
+    return evaluateUniGerV3BatchPriors(states, legalLists, evaluator, batchScratch, evalOptions);
+  }
   const count = states.length;
   if (count === 0) return [];
   const playerCount = states[0].players.length;
@@ -516,6 +523,9 @@ export function evaluateHybridBatchPriors(states, legalLists, evaluator, batchSc
  * Pass `{ valueTemperature: 1.0 }` during MCTS search to preserve sharp unsmoothed discrimination.
  */
 export function evaluateHybridNodePriors(state, legalActions, evaluator, scratch, evalOptions = null) {
+  if (evaluator?.kind === "uniger-v3") {
+    return evaluateUniGerV3NodePriors(state, legalActions, evaluator, scratch, evalOptions);
+  }
   const playerCount = state.players.length;
   const sc = scratch?.obs?.length === HYBRID_OBS_TOKENS * HYBRID_OBS_DIM ? scratch : makeHybridScratch(playerCount);
   const { obs, entityMask, legalMask, policy } = sc;

@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 import { aiActions, createGame, playAiAction } from "../server/game.js";
 import { LOCAL_AI_MODELS } from "../server/local-ai-catalog.js";
 import { getV80Evaluator } from "../server/alphazero/vnet80.js";
-import { getHybridEvaluator } from "../server/alphazero/hybrid-net.js";
+import { getHybridBackend } from "../server/alphazero/hybrid-backend.js";
 import { decideLocalAi } from "../server/local-ai.js";
 
 function makeRng(seed) {
@@ -176,7 +176,7 @@ test("5 档本地 AI 完整对局与 8 局梯度评测（V80 基准）：AlphaZe
 });
 
 test("2 人与 3 人局 AlphaZero（自研 Hybrid）完整自弈到终局且稳定领先内置策略", async () => {
-  await getHybridEvaluator();
+  await getHybridBackend();
   const hybrid23Overrides = {
     "alphazero-lite": { sims: 8 },
     "alphazero-pro": { sims: 24 },

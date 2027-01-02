@@ -56,22 +56,96 @@ unsafe fn hsum_f32x4(v: v128) -> f32 {
     f32x4_extract_lane::<0>(f32x4_add(sum1, shuf2))
 }
 
-/// LayerNorm on a single vector `src[0..dim]` -> `dst[0..dim]`.
+pub const ACT_NONE: u8 = 0;
+pub const ACT_GELU: u8 = 1;
+pub const ACT_RELU: u8 = 2;
+
+/// LayerNorm on a single vector `src[0..dim]` -> `dst[0..dim]` (SIMD128 f32x4 accelerated).
 #[inline]
 pub fn layernorm_vec(src: &[f32], dst: &mut [f32], w: &[f32], b: &[f32], dim: usize) {
-    let mut sum = 0.0f32;
-    for i in 0..dim {
-        sum += src[i];
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        let sp = src.as_ptr();
+        let dp = dst.as_mut_ptr();
+        let wp = w.as_ptr();
+        let bp = b.as_ptr();
+
+        let mut acc0 = f32x4_splat(0.0);
+        let mut acc1 = f32x4_splat(0.0);
+        let mut i = 0usize;
+        while i + 8 <= dim {
+            acc0 = f32x4_add(acc0, v128_load(sp.add(i) as *const v128));
+            acc1 = f32x4_add(acc1, v128_load(sp.add(i + 4) as *const v128));
+            i += 8;
+        }
+        acc0 = f32x4_add(acc0, acc1);
+        while i + 4 <= dim {
+            acc0 = f32x4_add(acc0, v128_load(sp.add(i) as *const v128));
+            i += 4;
+        }
+        let mut sum = hsum_f32x4(acc0);
+        while i < dim {
+            sum += *sp.add(i);
+            i += 1;
+        }
+        let mean = sum / (dim as f32);
+        let vmean = f32x4_splat(mean);
+
+        let mut vac0 = f32x4_splat(0.0);
+        let mut vac1 = f32x4_splat(0.0);
+        i = 0;
+        while i + 8 <= dim {
+            let d0 = f32x4_sub(v128_load(sp.add(i) as *const v128), vmean);
+            let d1 = f32x4_sub(v128_load(sp.add(i + 4) as *const v128), vmean);
+            vac0 = f32x4_add(vac0, f32x4_mul(d0, d0));
+            vac1 = f32x4_add(vac1, f32x4_mul(d1, d1));
+            i += 8;
+        }
+        vac0 = f32x4_add(vac0, vac1);
+        while i + 4 <= dim {
+            let d = f32x4_sub(v128_load(sp.add(i) as *const v128), vmean);
+            vac0 = f32x4_add(vac0, f32x4_mul(d, d));
+            i += 4;
+        }
+        let mut vsum = hsum_f32x4(vac0);
+        while i < dim {
+            let d = *sp.add(i) - mean;
+            vsum += d * d;
+            i += 1;
+        }
+        let inv_std = 1.0f32 / (vsum / (dim as f32) + 1e-5f32).sqrt();
+        let vinv = f32x4_splat(inv_std);
+
+        i = 0;
+        while i + 4 <= dim {
+            let vx = v128_load(sp.add(i) as *const v128);
+            let vw = v128_load(wp.add(i) as *const v128);
+            let vb = v128_load(bp.add(i) as *const v128);
+            let norm = f32x4_mul(f32x4_sub(vx, vmean), vinv);
+            v128_store(dp.add(i) as *mut v128, f32x4_add(f32x4_mul(norm, vw), vb));
+            i += 4;
+        }
+        while i < dim {
+            *dp.add(i) = (*sp.add(i) - mean) * inv_std * *wp.add(i) + *bp.add(i);
+            i += 1;
+        }
     }
-    let mean = sum / (dim as f32);
-    let mut vsum = 0.0f32;
-    for i in 0..dim {
-        let d = src[i] - mean;
-        vsum += d * d;
-    }
-    let inv_std = 1.0f32 / (vsum / (dim as f32) + 1e-5f32).sqrt();
-    for i in 0..dim {
-        dst[i] = (src[i] - mean) * inv_std * w[i] + b[i];
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut sum = 0.0f32;
+        for i in 0..dim {
+            sum += src[i];
+        }
+        let mean = sum / (dim as f32);
+        let mut vsum = 0.0f32;
+        for i in 0..dim {
+            let d = src[i] - mean;
+            vsum += d * d;
+        }
+        let inv_std = 1.0f32 / (vsum / (dim as f32) + 1e-5f32).sqrt();
+        for i in 0..dim {
+            dst[i] = (src[i] - mean) * inv_std * w[i] + b[i];
+        }
     }
 }
 
@@ -215,10 +289,11 @@ pub fn linear_vec(
     }
 }
 
-/// Cache-tiled 4x4 register-blocked SIMD128 GEMM over packed active rows:
-/// `Y[m, out_d] = X[m, in_d] @ W[out_d, in_d]^T + bias[out_d]` for `m in 0..rows`.
+/// Cache-tiled 2x4 register-blocked SIMD128 GEMM over packed active rows with fused activation:
+/// `Y[m, out_d] = act(X[m, in_d] @ W[out_d, in_d]^T + bias[out_d])` for `m in 0..rows`.
+/// `bias` may be empty (`bias.is_empty()`) for bias-free projections.
 /// Outer-tiles `out_d` in 32-row blocks so weight slices stay resident in L1 cache across all `rows`.
-pub fn gemm_nt_rows(
+pub fn gemm_nt_rows_act(
     x: &[f32],
     w: &[f32],
     bias: &[f32],
@@ -227,17 +302,17 @@ pub fn gemm_nt_rows(
     in_d: usize,
     out_d: usize,
     add_residual: bool,
-    apply_gelu: bool,
+    act: u8,
 ) {
+    let has_bias = !bias.is_empty();
     #[cfg(target_arch = "wasm32")]
     unsafe {
         let xp = x.as_ptr();
         let wp = w.as_ptr();
         let bp = bias.as_ptr();
         let op = out.as_mut_ptr();
+        let vzero = f32x4_splat(0.0);
 
-        // Tile output channels in chunks of 32 so weight slices stay hot in L1 cache.
-        // 2x4 micro-kernel uses only 8 accumulators + 3 temps = 11 XMM regs (zero register spills on x86-64!).
         const O_TILE: usize = 32;
         let mut o0 = 0usize;
         while o0 < out_d {
@@ -256,14 +331,14 @@ pub fn gemm_nt_rows(
                     let w2 = wp.add((o + 2) * in_d);
                     let w3 = wp.add((o + 3) * in_d);
 
-                    let mut c00 = f32x4_splat(0.0);
-                    let mut c01 = f32x4_splat(0.0);
-                    let mut c02 = f32x4_splat(0.0);
-                    let mut c03 = f32x4_splat(0.0);
-                    let mut c10 = f32x4_splat(0.0);
-                    let mut c11 = f32x4_splat(0.0);
-                    let mut c12 = f32x4_splat(0.0);
-                    let mut c13 = f32x4_splat(0.0);
+                    let mut c00 = vzero;
+                    let mut c01 = vzero;
+                    let mut c02 = vzero;
+                    let mut c03 = vzero;
+                    let mut c10 = vzero;
+                    let mut c11 = vzero;
+                    let mut c12 = vzero;
+                    let mut c13 = vzero;
 
                     let mut k = 0usize;
                     while k + 4 <= in_d {
@@ -289,22 +364,31 @@ pub fn gemm_nt_rows(
                         k += 4;
                     }
 
-                    // Fast 4-way horizontal reduction of (c00, c01, c02, c03) using shuffle transpose!
+                    let vbias = if has_bias {
+                        v128_load(bp.add(o) as *const v128)
+                    } else {
+                        vzero
+                    };
+
                     let t0a = f32x4_add(i32x4_shuffle::<0, 2, 4, 6>(c00, c01), i32x4_shuffle::<1, 3, 5, 7>(c00, c01));
                     let t0b = f32x4_add(i32x4_shuffle::<0, 2, 4, 6>(c02, c03), i32x4_shuffle::<1, 3, 5, 7>(c02, c03));
-                    let sum0 = f32x4_add(
+                    let mut sum0 = f32x4_add(
                         f32x4_add(i32x4_shuffle::<0, 2, 4, 6>(t0a, t0b), i32x4_shuffle::<1, 3, 5, 7>(t0a, t0b)),
-                        v128_load(bp.add(o) as *const v128),
+                        vbias,
                     );
 
                     let t1a = f32x4_add(i32x4_shuffle::<0, 2, 4, 6>(c10, c11), i32x4_shuffle::<1, 3, 5, 7>(c10, c11));
                     let t1b = f32x4_add(i32x4_shuffle::<0, 2, 4, 6>(c12, c13), i32x4_shuffle::<1, 3, 5, 7>(c12, c13));
-                    let sum1 = f32x4_add(
+                    let mut sum1 = f32x4_add(
                         f32x4_add(i32x4_shuffle::<0, 2, 4, 6>(t1a, t1b), i32x4_shuffle::<1, 3, 5, 7>(t1a, t1b)),
-                        v128_load(bp.add(o) as *const v128),
+                        vbias,
                     );
 
-                    if k == in_d && !apply_gelu {
+                    if k == in_d && act != ACT_GELU {
+                        if act == ACT_RELU {
+                            sum0 = f32x4_max(sum0, vzero);
+                            sum1 = f32x4_max(sum1, vzero);
+                        }
                         if add_residual {
                             let prev0 = v128_load(y0.add(o) as *const v128);
                             let prev1 = v128_load(y1.add(o) as *const v128);
@@ -338,8 +422,16 @@ pub fn gemm_nt_rows(
                             k += 1;
                         }
                         for oi in 0..4 {
-                            let v0 = if apply_gelu { gelu_exact(s0[oi]) } else { s0[oi] };
-                            let v1 = if apply_gelu { gelu_exact(s1[oi]) } else { s1[oi] };
+                            let v0 = match act {
+                                ACT_GELU => gelu_exact(s0[oi]),
+                                ACT_RELU => s0[oi].max(0.0),
+                                _ => s0[oi],
+                            };
+                            let v1 = match act {
+                                ACT_GELU => gelu_exact(s1[oi]),
+                                ACT_RELU => s1[oi].max(0.0),
+                                _ => s1[oi],
+                            };
                             if add_residual {
                                 *y0.add(o + oi) += v0;
                                 *y1.add(o + oi) += v1;
@@ -354,12 +446,14 @@ pub fn gemm_nt_rows(
 
                 while o < o_end {
                     let wrow = &w[o * in_d..(o + 1) * in_d];
-                    let bv = *bp.add(o);
+                    let bv = if has_bias { *bp.add(o) } else { 0.0 };
                     for ri in 0..2 {
-                        let mut v = bv + dot_f32(&x[(r + ri) * in_d..(r + ri + 1) * in_d], wrow, in_d);
-                        if apply_gelu {
-                            v = gelu_exact(v);
-                        }
+                        let raw = bv + dot_f32(&x[(r + ri) * in_d..(r + ri + 1) * in_d], wrow, in_d);
+                        let v = match act {
+                            ACT_GELU => gelu_exact(raw),
+                            ACT_RELU => raw.max(0.0),
+                            _ => raw,
+                        };
                         if add_residual {
                             *op.add((r + ri) * out_d + o) += v;
                         } else {
@@ -376,10 +470,13 @@ pub fn gemm_nt_rows(
                 let xr = &x[r * in_d..(r + 1) * in_d];
                 let yr = &mut out[r * out_d..(r + 1) * out_d];
                 for o in o0..o_end {
-                    let mut v = *bp.add(o) + dot_f32(xr, &w[o * in_d..(o + 1) * in_d], in_d);
-                    if apply_gelu {
-                        v = gelu_exact(v);
-                    }
+                    let bv = if has_bias { *bp.add(o) } else { 0.0 };
+                    let raw = bv + dot_f32(xr, &w[o * in_d..(o + 1) * in_d], in_d);
+                    let v = match act {
+                        ACT_GELU => gelu_exact(raw),
+                        ACT_RELU => raw.max(0.0),
+                        _ => raw,
+                    };
                     if add_residual {
                         yr[o] += v;
                     } else {
@@ -395,18 +492,50 @@ pub fn gemm_nt_rows(
     #[cfg(not(target_arch = "wasm32"))]
     {
         for r in 0..rows {
-            linear_vec(
-                &x[r * in_d..(r + 1) * in_d],
-                w,
-                bias,
-                &mut out[r * out_d..(r + 1) * out_d],
-                in_d,
-                out_d,
-                add_residual,
-                apply_gelu,
-            );
+            let xr = &x[r * in_d..(r + 1) * in_d];
+            let yr = &mut out[r * out_d..(r + 1) * out_d];
+            for o in 0..out_d {
+                let bv = if has_bias { bias[o] } else { 0.0 };
+                let raw = bv + dot_f32(xr, &w[o * in_d..(o + 1) * in_d], in_d);
+                let v = match act {
+                    ACT_GELU => gelu_exact(raw),
+                    ACT_RELU => raw.max(0.0),
+                    _ => raw,
+                };
+                if add_residual {
+                    yr[o] += v;
+                } else {
+                    yr[o] = v;
+                }
+            }
         }
     }
+}
+
+/// Legacy wrapper preserving the exact v1 call signature.
+#[inline(always)]
+pub fn gemm_nt_rows(
+    x: &[f32],
+    w: &[f32],
+    bias: &[f32],
+    out: &mut [f32],
+    rows: usize,
+    in_d: usize,
+    out_d: usize,
+    add_residual: bool,
+    apply_gelu: bool,
+) {
+    gemm_nt_rows_act(
+        x,
+        w,
+        bias,
+        out,
+        rows,
+        in_d,
+        out_d,
+        add_residual,
+        if apply_gelu { ACT_GELU } else { ACT_NONE },
+    );
 }
 
 /// SIMD128 `dst[0..n] += scale * src[0..n]`.

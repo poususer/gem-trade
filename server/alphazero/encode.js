@@ -185,9 +185,14 @@ export function determinizeViewState(gameOrView, seat, rng = Math.random) {
       if (card?.id) seenIds.add(card.id);
     }
   }
+  let unseenValid = true;
   for (let p = 0; p < playerCount; p++) {
     const player = sanitized.players[p];
-    for (const card of player.boughtCards ?? []) {
+    const boughtList = player.boughtCards;
+    if ((player.bought ?? 0) > 0 && (!Array.isArray(boughtList) || boughtList.length < player.bought)) {
+      unseenValid = false;
+    }
+    for (const card of boughtList ?? []) {
       if (card?.id) seenIds.add(card.id);
     }
     for (const card of player.reserve ?? []) {
@@ -233,6 +238,9 @@ export function determinizeViewState(gameOrView, seat, rng = Math.random) {
     bonus: [...p.bonus],
     score: p.score,
     bought: p.bought,
+    boughtIds: Array.isArray(p.boughtCards)
+      ? p.boughtCards.map((c) => c?.id).filter((id) => typeof id === "string" && id.length > 0)
+      : [],
     reserve: (p.reserve ?? []).map((c) => {
       if (idx !== seat && (c.hidden || c.blind)) {
         return { ...takeSampledCard(c.tier ?? 0), blind: true };
@@ -283,6 +291,23 @@ export function determinizeViewState(gameOrView, seat, rng = Math.random) {
     cost: [...g.cost],
   }));
 
+  // Extract last public main-turn action kind per seat from sanitized log (0=none, 1=buy, 2=take, 3=reserve/blind, 4=pass)
+  const lastKinds = new Int8Array(playerCount);
+  if (Array.isArray(sanitized.log)) {
+    for (let i = 0; i < sanitized.log.length; i++) {
+      const entry = sanitized.log[i];
+      if (!entry || !Number.isInteger(entry.seat) || entry.seat < 0 || entry.seat >= playerCount) continue;
+      const k = entry.kind ?? entry.type;
+      if (k === "buy") lastKinds[entry.seat] = 1;
+      else if (k === "take") lastKinds[entry.seat] = 2;
+      else if (k === "reserve" || k === "blind") lastKinds[entry.seat] = 3;
+      else if (k === "pass") lastKinds[entry.seat] = 4;
+    }
+  }
+  for (let i = 0; i < playerCount; i++) {
+    players[i].lastActionKind = lastKinds[i];
+  }
+
   const nobleSlots = buildCanonicalNobleSlots(goals, players);
   const startingSeat = Number.isInteger(sanitized.startingSeat)
     ? ((sanitized.startingSeat % playerCount) + playerCount) % playerCount
@@ -306,6 +331,7 @@ export function determinizeViewState(gameOrView, seat, rng = Math.random) {
     done: Boolean(sanitized.done),
     passes: sanitized.passes ?? 0,
     winners: [...(sanitized.winners ?? [])],
+    unseenValid,
   };
 }
 

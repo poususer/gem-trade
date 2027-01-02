@@ -9,6 +9,7 @@ const SERIAL_TIMING_TESTS = new Set([
   "alphazero-mcts.test.js",
   "local-ai-ladder.test.js",
   "postgame-review.test.js",
+  "uniger-v3.test.js",
   // The live WS fixture waits for complete AI games under short real-time deadlines.
   "resilience.test.js",
 ]);
