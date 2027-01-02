@@ -76,6 +76,8 @@ npx vue-tsc --noEmit
 npm run build
 npm run build:standalone
 npm test
+# 可选：单独运行约 5 分钟的本地 AI 梯队强弱评测
+npm run test:ladder
 ```
 
 启动联机服务：

@@ -41,7 +41,8 @@ npm ci
 npx vue-tsc --noEmit
 npm run build
 npm run build:standalone
-npm test
+npm test              # 常规全量单测（含串行计时套件，不含长耗时梯队评测）
+npm run test:ladder   # 可选：约 5 分钟的本地 AI 梯队强弱评测
 ```
 
 联机启动 `npm start`（默认 8080，可用 `PORT` / `GAME_PORT` 覆盖）；生产容器编排见 `compose.prod.yaml` 与 `docs/CD-GUIDE.md`。CI 另跑 Gitleaks 全历史密钥扫描。

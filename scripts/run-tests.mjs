@@ -7,10 +7,14 @@ const SERIAL_TIMING_TESTS = new Set([
   "alphazero-hybrid.test.js",
   "alphazero-infer.test.js",
   "alphazero-mcts.test.js",
-  "local-ai-ladder.test.js",
   "postgame-review.test.js",
   // The live WS fixture waits for complete AI games under short real-time deadlines.
   "resilience.test.js",
+]);
+
+// Long-running benchmark / ladder suite (~5 min). Run explicitly via `npm run test:ladder`.
+const OPT_IN_TESTS = new Set([
+  "local-ai-ladder.test.js",
 ]);
 
 function runNodeTest(args) {
@@ -29,7 +33,7 @@ if (cliArgs.length > 0) {
 
 const testDir = path.resolve("test");
 const allFiles = readdirSync(testDir)
-  .filter((name) => name.endsWith(".test.js"))
+  .filter((name) => name.endsWith(".test.js") && !OPT_IN_TESTS.has(name))
   .sort();
 
 const parallelFiles = allFiles
