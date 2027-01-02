@@ -129,5 +129,5 @@ SOFTWARE.
 For clarity on asset provenance, the active 2/3/4-player **Hybrid Entity Transformer** weights in this repository are **first-party self-trained assets**, separate from the third-party `cestpasphoto/alpha-zero-general` V80 weights above:
 
 - **File**: `server/alphazero/weights-hybrid.js` (1,655,151 parameters, INT8 per-channel quantization, iter 150 EMA checkpoint trained over 90,006 self-play games; format `splendor-hybrid-int8-v1`)
-- **SHA-256**: `c4c5614a9aae059d6895f6f585401816c159af29c3ac78db5a5658499846a42d`
+- **Decoded payload SHA-256**: `c4c5614a9aae059d6895f6f585401816c159af29c3ac78db5a5658499846a42d`（解压后的权重二进制负载哈希）
 - **Bundling boundary**: The standalone offline HTML (`dist-standalone/gem-trade.html`) inlines **only** these first-party Hybrid weights and the companion Rust WASM SIMD128 kernel (`crates/hybrid-wasm/`); the third-party V80 weights (`weights-2p.js`, `weights-3p.js`, `weights-4p.js`) are excluded from the standalone bundle and retained solely for server-side compatibility and regression tests.

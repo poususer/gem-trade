@@ -685,7 +685,7 @@ function percentile(sorted, p) {
   return sorted[idx];
 }
 
-test("V80 1400 sims 双宇宙时间片让出事件循环（P95 <= 15 ms，单次尖峰 <= 50 ms）", async () => {
+test("V80 1400 sims 双宇宙时间片让出事件循环（P95 <= 15 ms，单次尖峰 win32<=100 ms / 其他<=30 ms）", async () => {
   const game = createGame(makeRng(2026), 4);
   await getV80Evaluator();
   await decideLocalAi(game, 0, { model: "alphazero-master" }, undefined, {

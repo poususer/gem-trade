@@ -8,9 +8,9 @@
 
 ### 1. AlphaZero 双引擎演进：从第三方 V80 到自研 Hybrid Entity Transformer 与编码对齐
 - **状态**：✅ 已落地 `main`（PR #6 `09006da`、PR #7 `9e889a2`、PR #9 `941b44d`、PR #25 `476d621`、PR #27 `7523900`）
-- **背景与痛点**：早期接入的 V80 卷积残差模型（`server/alphazero/vnet80.js`，来自 `cestpasphoto/alpha-zero-general`，遵循 PolyForm Noncommercial 1.0.0）需要为 2/3/4 人维护三套独立权重（`weights-2p/3p/4p.js`，合计 1.32 MiB gzip），棋盘尺寸随人数变化（`32 + 10n + n²` 行 × 7 列），且单机离线版需承担第三方非商用许可传播负担。
+- **背景与痛点**：早期接入的 V80 卷积残差模型（`server/alphazero/vnet80.js`，来自 `cestpasphoto/alpha-zero-general`，遵循 PolyForm Noncommercial 1.0.0）需要为 2/3/4 人维护三套独立权重（`weights-2p/3p/4p.js`，三文件 Base64 约 1.29 MiB / gzip 约 0.97 MiB），棋盘尺寸随人数变化（`32 + 10n + n²` 行 × 7 列），且单机离线版需承担第三方非商用许可传播负担。
 - **决策与实现**：
-  - 引入单一统一的 **Hybrid Entity Transformer**（`server/alphazero/weights-hybrid.js`，1.65M 参数、INT8 per-channel 量化、1.69 MiB 原始负载 / 2.11 MiB Base64 文本，当前权重为 iter 150、累计 90,006 局、EMA 混合评估综合胜率 74.04%），以 `34×32` 实体 Token（全局、12 张市场牌、最多 5 位贵族、玩家与预留槽）与 `72` 维动作空间通吃 2/3/4 人局。
+  - 引入单一统一的 **Hybrid Entity Transformer**（`server/alphazero/weights-hybrid.js`，1.65M 参数、INT8 per-channel 量化、原始负载 1,687,112 B ≈ 1.61 MiB / Base64 文本 2,147,588 B ≈ 2.05 MiB，当前权重为 iter 150、累计 90,006 局、EMA 混合评估综合胜率 74.04%），以 `34×32` 实体 Token（全局、12 张市场牌、最多 5 位贵族、玩家与预留槽）与 `72` 维动作空间通吃 2/3/4 人局。
   - **编码与对称性细节**：
     - V80 侧严格维护 `LOCAL_TO_MODEL_COLOR` 与独立的 `LOCAL_TO_MODEL_DECK_GROUP = [1, 0, 4, 3, 2]`（`server/alphazero/encode.js`），避免误用产出颜色序推导牌堆桶序。
     - Hybrid 侧（`server/alphazero/hybrid-encode.js`）以 `turnSeat` 为视角中心，通过 `relTurnIdx = (turnSeat - startingSeat + nPlayers) % nPlayers` 正确适配随机先手（修复了先手非 0 时的特征偏差，见提交 `884ddbb`）。
@@ -24,7 +24,7 @@
 - **背景与痛点**：纯 JS 逐节点推理在 320–640 步深搜时耗时高，且直接跑在主线程会阻塞 WebSocket 心跳与 UI 交互；若为每个房间或每项功能（AI 决策、实时胜率、终局复盘）分别启 Worker，会重复解码多份权重并抬高 2G 小主机的内存水位。
 - **决策与实现**：
   - 编写零第三方依赖的 Rust crate `crates/hybrid-wasm/`（`cdylib`，`opt-level=3`、`lto=true`、`panic="abort"`、`strip=true`），手写 `gemm_simd.rs` INT8/FP32 SIMD128 批处理算子，编译产物压缩为 26,787 B gzip（原始 85,760 B），以 Base64 内联在 `server/alphazero/hybrid-wasm-bin.js`。
-  - `server/alphazero/hybrid-backend.js` 启动时用一段 46 字节最小合法 WASM 模块（含单条 `v128.const`）探测宿主 SIMD128 能力；支持 `AZ_ACCEL_BACKEND=auto|wasm|js` 环境变量一键退回纯 JS（`hybrid-net.js`）。
+  - `server/alphazero/hybrid-backend.js` 启动时用一段 43 字节最小合法 WASM 模块（含单条 `v128.const`）探测宿主 SIMD128 能力；支持 `AZ_ACCEL_BACKEND=auto|wasm|js` 环境变量一键退回纯 JS（`hybrid-net.js`）。
   - `server/alphazero/mcts.js` 结合自适应微批（`B=1` / `4` / `8`）与温和虚拟损失（`qSelf - 0.25`），在保持主变聚焦度的同时喂饱 SIMD 批处理；并通过 `setImmediate` / `MessageChannel` 分片让出事件循环。
   - 服务端删除旧的独立 `server/review-worker.js`，统一收敛至单个常驻 `server/alphazero/compute-worker.js`（经 `compute-client.js` 调度），进程内仅持一份解码后权重，统一承接本地 AI 落子、实时胜率与终局复盘重算，支持 `AbortSignal` 协作取消与 250ms 超时硬终止自恢复，并受安全层 `runHeavy` 并发闸管控。
 - **结果与取舍**：注——`hybrid-backend.js` 注释中记载 18×–25× 相对纯 JS 加速幅度，仓库本身未附独立跨机基准报告；CI 侧已将耗时敏感的 AlphaZero/复盘/韧性测试放入 `scripts/run-tests.mjs` 的 `SERIAL_TIMING_TESTS` 串行执行以降低抖动。
