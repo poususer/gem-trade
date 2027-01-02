@@ -62,7 +62,7 @@ onMounted(() => {
       activeParticles: 0,
       residualSprites: 0,
       rafRunning: false,
-      webglContexts: 0,
+      renderer: "canvas2d",
       playing: false,
       queued: 0,
       compressionCount: 0,
