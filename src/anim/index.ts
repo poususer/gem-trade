@@ -45,7 +45,7 @@ export interface AnimationStageStats {
   activeParticles: number;
   residualSprites: number;
   rafRunning: boolean;
-  webglContexts: number;
+  renderer: "canvas2d";
   playing: boolean;
   queued: number;
   compressionCount: number;
@@ -249,7 +249,7 @@ export class AtelierAnimationStage {
       activeParticles: gpu.activeParticles,
       residualSprites,
       rafRunning: gpu.rafRunning,
-      webglContexts: gpu.webglContexts,
+      renderer: gpu.renderer,
       playing: this.queue.isPlaying() || this.activeLocalCount > 0,
       queued: this.queue.getPendingCount(),
       compressionCount: this.queue.getCompressionCount(),

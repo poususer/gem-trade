@@ -20,7 +20,7 @@ export interface GpuEngineStats {
   activeGems: number;
   activeParticles: number;
   rafRunning: boolean;
-  webglContexts: number;
+  renderer: "canvas2d";
   oldestParticleAge: number;
   shortestParticleLife: number;
   lastDeltaSeconds: number;
@@ -241,7 +241,7 @@ function easingFor(value: string | undefined): (t: number) => number {
   return fn;
 }
 
-// Shared decoded gem sprite cache (zero WebGL contexts, zero duplicate decodes).
+// Shared decoded gem sprite cache (zero duplicate decodes).
 const gemSprites: (HTMLImageElement | null)[] = Array(6).fill(null);
 function getGemSprite(color: number): HTMLImageElement | null {
   if (typeof Image === "undefined") return null;
@@ -326,7 +326,7 @@ const moveCount = (move: GpuTransitionMove) => {
 
 /**
  * Hardware-accelerated 2D Canvas Gem Flight Engine.
- * - Zero Three.js / Zero WebGL contexts / Zero shader compilation stalls.
+ * - Pure Canvas 2D rendering with zero shader compilation stalls.
  * - Zero idle cost: canvas stays hidden (1x1, display: none) and rAF stopped when idle.
  * - Zero GC during flight: pre-allocated Struct-of-Arrays TypedArray particle pool.
  */
@@ -526,7 +526,7 @@ class GpuTransitionEngineImpl implements GpuTransitionEngine {
       activeGems: this.flights.length,
       activeParticles: this.pCount,
       rafRunning: this.rafId !== 0,
-      webglContexts: 0,
+      renderer: "canvas2d",
       oldestParticleAge: oldest,
       shortestParticleLife: Number.isFinite(shortest) ? shortest : 0,
       lastDeltaSeconds: this.lastDelta,

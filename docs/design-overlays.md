@@ -1,6 +1,6 @@
 # 牌桌浮层设计契约
 
-获批组合为 **方案 C 日光棱镜全局提示**与 **方案 B 黄铜器物全套弹框**。预览位于 `C:\agent_project\gem-trade-workspace\codex\item43-overlay-demos\`。提示以 `c-toast.css`、`toasts.js` 的 C 案为源，弹框以 `b-modal.css`、`m-common.css`、`modals.js` 的 B 案为源。
+获批组合为 **方案 C 日光棱镜全局提示**与 **方案 B 黄铜器物全套弹框**。早期原型演示以 `c-toast.css`、`toasts.js` 的 C 案（日光棱镜）与 `b-modal.css`、`m-common.css`、`modals.js` 的 B 案（黄铜器物）为视觉参考源，现已落地于前端组件与样式中。
 
 ## 日光棱镜
 

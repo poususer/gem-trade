@@ -7,14 +7,15 @@ import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { ingestAiThoughtDelta, mergeRoomState, thoughtStreamVersion } from "../src/ai-thoughts.ts";
 
-test("包依赖与动画引擎已彻底移除 Three.js 且无闲置 WebGL 上下文", async () => {
+test("包依赖与动画引擎已彻底移除 Three.js 且仅使用 Canvas 2D 渲染", async () => {
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.dependencies?.three, undefined);
   assert.equal(pkg.devDependencies?.three, undefined);
 
   const gpuSrc = await readFile(new URL("../src/anim/gpu-engine.ts", import.meta.url), "utf8");
   assert.doesNotMatch(gpuSrc, /from\s+["']three["']/);
-  assert.match(gpuSrc, /webglContexts:\s*0/);
+  assert.doesNotMatch(gpuSrc, /getContext\(\s*["']webgl/i);
+  assert.match(gpuSrc, /renderer:\s*"canvas2d"/);
   assert.match(gpuSrc, /new Float32Array\(MAX_PARTICLES\)/);
 });
 

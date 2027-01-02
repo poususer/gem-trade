@@ -1,56 +1,125 @@
 # 璀璨宝石 · SPLENDOR
 
-四席浏览器策略桌游。房主分享邀请链接或房间码，也可在候场时安排 AI 入座。四个席位全部入座后即可开局。
+面向浏览器与局域网/公网小主机的 **2–4 人《璀璨宝石》策略桌游**，同时提供**联机对战**、**同屏热座**与**离线单文件 HTML**，内置 **6 档本地 AI**（规则脚本 + 自研 1.65M 参数 INT8 **Hybrid Entity Transformer AlphaZero**，Rust WASM SIMD128 批处理加速）及可选的 OpenAI 兼容大模型参谋/托管。
 
-## 单机工坊与同屏游戏
+## 核心亮点
 
-双击 `dist-standalone/gem-trade.html` 即可离线开局。只需这一个文件。默认是一位真人和三个空位。点击空席的「+ 同屏真人」，用昵称旁的铅笔改名，也可以在开局时用规则 AI 补齐空位。联机版房主也能这样安排同屏玩家。轮到下一位本地玩家时，牌桌自动切换视角。自己的盲留牌默认显示牌背，悬停或用键盘聚焦可翻看。请在交接设备前移开指针。
+- **双端同源架构**：联机版（`dist/`，零权重零 WASM）与离线单文件版（`dist-standalone/gem-trade.html`，双击 `file://` 即玩）共享同一套规则引擎、牌桌组件、文案与 AlphaZero 推理源码；构建阶段正则门禁确保单机版无外连资源。
+- **2–4 人完整规则与隐私隔离**：官方标准 90 张发展牌（40/30/20）与 10 位贵族（取人数+1），支持随机先手、单贵族自动来访、横竖双牌桌一键切换；对局中对手盲留牌仅暴露档位与暗背，终局后统一翻牌复盘。
+- **自研 AlphaZero 与 WASM SIMD128 加速**：统一 `34×32` 实体 Token / `72` 维动作空间的 Hybrid Entity Transformer（`weights-hybrid.js`，iter 150，90,006 局训练），搭配零依赖 Rust SIMD128 内核（26.8 KiB gzip，`AZ_ACCEL_BACKEND=auto|wasm|js` 可降级）、实时胜率分析、Top-6 候选、超 10 颗宝石归还落点估值与终局复盘；服务端由常驻单线程 Compute Worker 统一承载重算力。
+- **断线重连与状态持久化**：WS 首帧意图白名单、房主断线 15s 自动交接管理权（不改同屏席归属）、玩家 60s 宽限期重连；房间快照 v1（`server/room-snapshot.js`）以 `0600` 原子写盘持久化，容器重启不丢对局。
+- **零依赖公网安全内核（`dev` / `public` 双档）**：设置 `PUBLIC_ORIGIN(S)` 即启用公网加固档——升级前强验 `Host`/`Origin`、GCRA 单调时钟限流与连接/房间硬上限、独立 `127.0.0.1:ADMIN_PORT` 管理口（`ADMIN_TOKEN`），以及默认 0 预算拒绝零出站的付费 LLM S5 账本与熔断降级。
+- **面向 2G 小主机的 CD 流水线**：构建、测试与镜像打包全在 GitHub Actions 完成（双推 GHCR + 阿里云 ACR），并在沙盒阶段演练“真实坏镜像拦截 → 自动回滚稳定版”，详情见 [docs/CD-GUIDE.md](docs/CD-GUIDE.md)。
 
-单机版的「配置模型 API Key」支持 OpenAI 兼容接口。只有使用外部模型时才需要联网。保存和测试都会把密钥明文存入当前浏览器的 `localStorage`，请只在私人设备上使用可信服务。更换服务地址需要重新输入密钥或清除旧密钥。若服务不允许来自 `file://` 的浏览器跨域请求，可继续使用规则 AI。刷新页面会丢失当前对局。
+## 架构总览
 
-两版均可点击「深度思考中」旁的停止方块，或在席位详情里打断思考。规则 AI 会接手当前回合或给出本次参谋建议，后续回合仍使用原模型。
+```mermaid
+flowchart TB
+  subgraph Client["客户端（双端同源 Vue 3 + TypeScript）"]
+    Web["联机浏览器 (dist/ · 零权重零 WASM)"]
+    Solo["离线单文件 (dist-standalone/gem-trade.html · 内联 Hybrid + WASM + MP3)"]
+  end
 
-## 本机与局域网
+  subgraph Server["Node.js 22 服务端 (server/app.js)"]
+    Sec["安全内核 server/security/ (dev / public 双档 · 零依赖)"]
+    Admin["独立管理口 server/admin.js (127.0.0.1:ADMIN_PORT)"]
+    Game["权威规则引擎 server/game.js (view 隐私投影 + TransitionEvent)"]
+    Worker["常驻 Compute Worker (单份权重 · runHeavy 并发闸)"]
+    Wasm["Rust WASM SIMD128 (crates/hybrid-wasm · JS 自动回退)"]
+    Snap["原子快照 ROOM_SNAPSHOT_FILE + S5 账本"]
+    Llm["外部 LLM 网关 adapter (server/models.js · 流式 + 降级)"]
+  end
 
-在本目录执行 `docker compose up -d --build`。本机打开 http://localhost:8080 。朋友在同一局域网使用房主电脑的局域网 IP 和相同端口。可在 .env 设置 INVITE_ORIGIN 为局域网访问地址，这样从 localhost 开房也能复制可分享的链接。更换网络后需要更新该地址。Windows 私有网络需要允许该端口入站，Wi-Fi 也需要允许设备互访。停止使用 `docker compose down`。
+  subgraph CD["持续交付 (.github/workflows/cd.yml)"]
+    Actions["GitHub Actions (vue-tsc + 双端构建 + npm test)"]
+    Registry["GHCR + 阿里云 ACR"]
+    Sim["沙盒冒烟与坏镜像回滚演练 (scripts/cd-smoke.mjs)"]
+  end
 
-对局由单个服务进程保存于内存。刷新页面可恢复当前席位，关闭容器会清空房间。所有人离线一小时后回收房间。邀请码用于入席，私人重连凭据存在当前浏览器标签页的 sessionStorage 中。
-
-## 联机版模型配置
-
-本地 `npm start` 会自动读取项目根目录的 `.env`；已有的系统环境变量优先，`.env` 只做补位。`.env` 已被 `.gitignore` 忽略，真实密钥只放在这里。Docker 部署时由 `compose.yaml` 透传同名环境变量。
-
-|供应商|配置|
-|---|---|
-|Docker Ollama|`OLLAMA_URL` 指向 Ollama 服务，本地默认 `http://127.0.0.1:11435`；`OLLAMA_MODEL` 填已下载的对话模型。服务端从 `/api/tags` 自动读取可用对话模型。|
-|百炼 API|`BAILIAN_BASE_URL`、`BAILIAN_API_KEY`、`BAILIAN_MODEL` 和 `BAILIAN_MODELS`。默认使用 `https://dashscope.aliyuncs.com/compatible-mode/v1` 和 `qwen4-max`，也兼容 `DASHSCOPE_*` 变量名。目录暂时不可用时仍可选择已保存的模型。|
-|本地 AI|无需配置、密钥或外部服务，可直接入座或用来救援暂停的回合。|
-
-页面右上角提供「模型配置」：可查看各供应商的连接状态和脱敏 Key，修改地址、默认模型、可选模型和 API Key（留空保留原 Key），并立即保存、检测连接。Ollama 模型列表会在刷新后写入席位选择；保存时可选择同时写回本机 `.env`。API Key 只在服务端使用，浏览器只会看到 `sk-ws-***` 这类脱敏提示。
-
-模型配置接口只接受本机回环地址（`127.0.0.1`、`localhost`、`::1`），局域网玩家访问会得到 `403`，页面也不会显示配置入口。写操作还要求同源 `Origin` 和 `Content-Type: application/json`，避免跨站页面借本机浏览器改写配置。
-
-本地 Ollama 容器使用 `11435` 映射：
-
-```sh
-docker start ollama
-curl http://127.0.0.1:11435/api/tags
+  Web -- "HTTP 静态 + WebSocket /room" --> Sec
+  Sec --> Game
+  Admin -. "配置 / 统计 / 止血" .-> Sec
+  Game --> Worker
+  Worker --> Wasm
+  Game --> Snap
+  Game --> Llm
+  Solo -. "本地派发 + 内联推理" .-> Solo
+  Actions --> Registry --> Sim
 ```
 
-房主选定供应商和模型时，AI 立即占用该席。空位才会接受新玩家，房主移出 AI 后可以让好友加入。真人席默认等待重连，房主也可设置断线满 60 秒后由指定 AI 接管。主动托管立即生效，真人重连取回原席并取消尚未完成的推理。模型调用失败时保留局面，房主可重试、切换模型或用规则 AI 接管。
+更精炼的模块边界见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，关键工程取舍见 [docs/DESIGN-DECISIONS.md](docs/DESIGN-DECISIONS.md)。
 
-## 游戏
+## 本地 AI 档位（6 档）
 
-每局使用官方标准的 90 张发展牌（三档 40/30/20 张），各公开四张。回合从拿宝石、购买、预留中选一项。买牌先抵扣再用彩色筹码支付差额，缺少的颜色用黄金补足。牌面显示声望和永久折扣。预留上限三张，回合结束筹码上限十枚。五项公开组合先到先得，每项三分。达到 15 分后打完当轮，总分最高者胜，同分比购牌数少，再平则共享胜利。
+联机与单机共用 `server/local-ai-catalog.js` 定义的 6 档本地 AI（无需 API Key 或联网）：
 
-## 开发与部署
+| 档位 ID | 名称 | 引擎与配置 |
+| --- | --- | --- |
+| `rule-novice` | 内置策略 · 入门 | 规则脚本，适合新手 |
+| `rule-bot` | 内置策略 · 标准 | 规则脚本，支持风格与防守卡人 |
+| `alphazero-lite` | AlphaZero · 32 步 | Hybrid 32 sims（JS 回退 8 sims） |
+| `alphazero-pro` | AlphaZero · 128 步 | Hybrid 128 sims（JS 回退 24 sims） |
+| `alphazero-master` | AlphaZero · 320 步 | Hybrid 320 sims / 2 组盲牌采样（JS 回退 64/1） |
+| `alphazero-superhuman` | AlphaZero · 640 步 | Hybrid 640 sims / 4 组盲牌采样（JS 回退 128/1） |
 
-使用 Node.js 22 的维护版本或更高版本，先运行 `npm ci`。联机版运行 `npm run build` 和 `npm start`。单机版运行 `npm run build:standalone`，构建时优先使用系统 FFmpeg，找不到时使用开发依赖中的平台二进制。两版均构建后再运行 `npm test`，集成测试会读取两份产物。
+## 快速开始
 
-生产服务从同一端口提供静态网页和 /room WebSocket。迁移云端时由 HTTPS 反向代理同时转发普通请求和 WebSocket 升级请求。当前交付面向受信任局域网，发布公网前应在入口配置访问控制及模型额度。
+### 1. 离线单机版（含同屏热座）
+直接打开构建产物 `dist-standalone/gem-trade.html`（或 GitHub Release 附件）即可在浏览器离线游玩，默认 1 位真人和 3 个空位，可添加「+ 同屏真人」或用本地 AI 补齐。单机版若配置 OpenAI 兼容 API Key，密钥将**明文**存入当前浏览器 `localStorage`，请仅在私人设备使用可信服务。刷新页面不会保留单机对局。
 
-## 内置 AlphaZero 模型声明
+### 2. 开发、构建与全量测试
+要求 **Node.js 22+**（与 CI 及 `Dockerfile` 一致）。测试会读取两份构建产物，请先双端构建：
 
-联机与单机均提供五档本地 AI，由易到难为规则 AI · 入门、规则 AI · 标准、AlphaZero · 轻量、AlphaZero · 专家、AlphaZero · 大师。可在候场选档，对局中可换档、参谋或托管。
+```sh
+npm ci
+npx vue-tsc --noEmit
+npm run build
+npm run build:standalone
+npm test
+# 可选：单独运行约 5 分钟的本地 AI 梯队强弱评测
+npm run test:ladder
+```
 
-本项目内置的 2/3/4 人局 AlphaZero V80 预训练权重与网络结构衍生自开源项目 [cestpasphoto/alpha-zero-general](https://github.com/cestpasphoto/alpha-zero-general)（`splendor/pretrained_2players.pt`、`splendor/pretrained_3players.pt`、`splendor/pretrained_4players.pt`），遵循 **PolyForm Noncommercial License 1.0.0**（**仅限非商业用途**；如需商业分发或商业服务请另行联系原作者授权）；其上游 [suragnair/alpha-zero-general](https://github.com/suragnair/alpha-zero-general) 框架部分遵循 **MIT License**。完整许可条款、归属信息与源权重 SHA-256 校验值见仓库根目录 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+启动联机服务：
+
+```sh
+npm start
+# 默认监听 http://localhost:8080（可用 PORT 或 GAME_PORT 覆盖）
+```
+
+> 单机版构建时会优先使用系统 `ffmpeg` 将 `public/sfx/` 下 47 个原始 WAV 转为单声道 MP3 内联；若未安装系统 `ffmpeg`，会自动回退到开发依赖 `@ffmpeg-installer/ffmpeg`。
+
+### 3. Docker 本机 / 局域网部署
+```sh
+docker compose up -d --build
+# 本机访问 http://localhost:8080；局域网联机请在 .env 中配置 INVITE_ORIGIN
+# 停止服务：docker compose down
+```
+
+### 4. 生产部署与环境变量
+生产/沙盒使用 [`compose.prod.yaml`](compose.prod.yaml) 直接拉取 CI 成品镜像，完整步骤与阿里云 ACR 自动部署见 [docs/CD-GUIDE.md](docs/CD-GUIDE.md)。常用环境变量见 [`.env.example`](.env.example)：
+
+| 分类 | 变量 | 说明 |
+| --- | --- | --- |
+| 基础与持久化 | `GAME_PORT` / `INVITE_ORIGIN` / `ROOM_SNAPSHOT_FILE` | 监听端口、邀请链接域名、房间快照持久化路径（容器默认 `/app/data/rooms-snapshot.json`） |
+| 公网安全档 | `PUBLIC_ORIGIN` / `PUBLIC_ORIGINS` / `SECURITY_MODE` | 设置后开启 `public` 档（默认 `enforce`，可设 `observe` 仅记录不拦截） |
+| 硬上限与算力 | `MAX_WS` / `MAX_WS_PER_IP` / `MAX_ROOMS` / `COMPUTE_MAX_CONCURRENCY` | 默认 `128 / 6 / 32 / 1`，保护 2G 小主机 |
+| 独立管理口 | `ADMIN_TOKEN` / `ADMIN_TOKEN_PREV` / `ADMIN_PORT` | 仅在 `ADMIN_TOKEN` ≥32 字符时监听 `127.0.0.1:9090` |
+| 付费 LLM 治理 | `AI_DAILY_BUDGET_MICROS` / `AI_PRICE_TABLE` / `AI_KILLSWITCH` | 公网档默认 0 预算 + 空价格表（拒绝零出站）；设 `1` 立即止血并降级本地 AI |
+| 推理后端 | `AZ_ACCEL_BACKEND` | `auto`（默认，优先 WASM SIMD128）、`wasm`、`js`（强制纯 JS） |
+
+### 5. 可选大模型配置（Ollama / 百炼等 OpenAI 兼容接口）
+本地 `npm start` 自动读取根目录 `.env`（系统环境变量优先）。支持 `OLLAMA_URL` / `OLLAMA_MODEL` 与 `BAILIAN_BASE_URL` / `BAILIAN_API_KEY` / `BAILIAN_MODEL` / `BAILIAN_MODELS`（兼容 `DASHSCOPE_*`），思考强度由 `LLM_THINKING_LEVEL`（`low` / `medium` / `high` / `off`）控制。
+
+在 `dev` 档下，页面右上角「模型配置」接口仅接受本机回环地址且拒绝含代理头的请求，局域网玩家无法访问；修改服务地址而未重传 API Key 会自动清空旧密钥。公网档请通过独立管理口操作。
+
+两版均支持在对局中点击思考状态旁的停止按钮打断当前推理，由规则 AI 救援本回合（后续回合沿用原模型）。
+
+## 模型来源与许可声明
+
+- **自研 Hybrid 模型**：`server/alphazero/weights-hybrid.js`（1.65M 参数 INT8，iter 150，用于现行 6 档目录中的 4 档 AlphaZero 与单机离线版）。
+- **第三方 V80 模型（仅保留于服务端兼容与测试，未打入单机 HTML）**：`server/alphazero/weights-2p.js`、`weights-3p.js`、`weights-4p.js` 衍生自 [cestpasphoto/alpha-zero-general](https://github.com/cestpasphoto/alpha-zero-general)，遵循 **PolyForm Noncommercial License 1.0.0**（仅限非商业用途）；上游框架 [suragnair/alpha-zero-general](https://github.com/suragnair/alpha-zero-general) 遵循 **MIT License**。完整条款与 SHA-256 校验值见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 规则简介
+
+每局使用标准 90 张发展牌（三档 40/30/20，各公开 4 张）与 `人数 + 1` 位公开贵族。每回合从拿宝石、买牌、预留（上限 3 张）中选一项，回合结束筹码上限 10 枚；买牌先扣永久宝石折扣再付筹码，缺口由黄金补足。满足贵族条件（单贵族自动来访，多贵族自选）得 3 分。任一玩家达 15 分后打完当轮，确保全员行动次数相等，总分最高者胜（同分比购牌数少，再平则共享胜利）。

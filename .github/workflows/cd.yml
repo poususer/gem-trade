@@ -317,7 +317,7 @@ jobs:
           set -euo pipefail
           NOTES="### 璀璨宝石 ${TAG}
 
-          - **单机离线版**：下载下方 \`gem-trade.html\` 双击浏览器即可离线游玩（含 2/3/4 人 AlphaZero 权重）。
+          - **单机离线版**：下载下方 \`gem-trade.html\` 双击浏览器即可离线游玩（内联自研 2/3/4 人 Hybrid AlphaZero 权重与 WASM SIMD128 内核，不含第三方 V80 权重）。
           - **联机容器镜像**：\`${IMAGE_REF}\`
           "
           if gh release view "${TAG}" >/dev/null 2>&1; then
