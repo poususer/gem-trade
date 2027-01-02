@@ -27,7 +27,7 @@ curl -fsSL https://get.docker.com | sh
 # 2) 创建部署目录
 sudo mkdir -p /opt/gem-trade && sudo chown "$USER:$USER" /opt/gem-trade
 
-# 3) 写入最小运行配置（不填高额大模型 API Key，只用内置 5 档本地 AI / AlphaZero 最安全）
+# 3) 写入最小运行配置（不填高额大模型 API Key，只用内置 6 档本地 AI / AlphaZero 最安全）
 cat > /opt/gem-trade/.env <<'EOF'
 GAME_BIND=127.0.0.1
 GAME_PORT=8080
